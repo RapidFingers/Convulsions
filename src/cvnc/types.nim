@@ -5,7 +5,8 @@ import std/strutils
 type
   TypeKind* = enum
     tyVoid, tyInt, tyBool, tyChar, tyString, tyRune, tyPointer, tyPtr,
-    tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode, tyUnknown
+    tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode, tyConcept,
+    tyUnknown
 
   Field* = object
     name*: string
@@ -67,6 +68,7 @@ proc typeKey*(t: Type): string =
     "proc_" & parts.join("_")
   of tyError: "error"
   of tyErrorCode: "errcode"
+  of tyConcept: "concept_" & t.name
   of tyUnknown: "unknown"
 
 proc typeArgsKey*(args: seq[Type]): string =
@@ -102,6 +104,8 @@ proc sameType*(a, b: Type): bool =
     result = sameType(a.ret, b.ret)
   of tyObject:
     result = a.cname == b.cname and a.cname.len > 0
+  of tyConcept:
+    result = a.name == b.name
   else:
     result = true
 
@@ -128,6 +132,8 @@ proc typeName*(t: Type): string =
     s
   of tyResult: "!" & typeName(t.elem)
   of tyTask: "Task[" & typeName(t.elem) & "]"
+  of tyConcept:
+    if t.name.len > 0: t.name else: "<concept>"
   of tyError: "error"
   of tyErrorCode: "ErrorCode"
   of tyUnknown: "<unknown>"

@@ -68,7 +68,7 @@ proc skipNewlines(p: var Parser) =
 
 proc unsupported(p: Parser; what, version: string) {.noreturn.} =
   p.failTok("E-UNSUPPORTED",
-            what & " не поддерживается в v0.16 (будет в " & version & ")",
+            what & " не поддерживается в v0.17 (будет в " & version & ")",
             "см. docs/DESIGN.md и docs/MVP.md")
 
 proc versionFor(kw: Keyword): string =
@@ -184,6 +184,30 @@ proc parseGenericParams(p: var Parser; what: string): seq[string] =
     break
   discard p.expect(tkRBracket, "]")
 
+proc parseConceptReq(p: var Parser): AstNode =
+  if not p.at(tkIdent):
+    p.failTok("E-PARSE", "ожидалось имя self в концепте")
+  let st = p.cur
+  let selfName = st.text
+  discard p.advance()
+  discard p.expect(tkDot, ".")
+  if not p.at(tkIdent):
+    p.failTok("E-PARSE", "ожидалось имя метода в концепте")
+  let mt = p.cur
+  let methodName = mt.text
+  discard p.advance()
+  discard p.expect(tkLParen, "(")
+  if not p.at(tkRParen):
+    p.failTok("E-UNSUPPORTED",
+              "параметры методов в концепте не поддерживаются в v0.17")
+  discard p.advance()
+  discard p.expect(tkColon, ":")
+  let ret = p.parseTypeExpr()
+  result = newNode(nkConceptReq, st.line, st.col)
+  result.reqSelf = selfName
+  result.reqName = methodName
+  result.reqRet = ret
+
 proc parseTypeBody(p: var Parser): AstNode =
   if not p.at(tkIdent):
     p.failTok("E-PARSE", "ожидалось имя типа")
@@ -196,6 +220,32 @@ proc parseTypeBody(p: var Parser): AstNode =
   while p.at(tkPragmaOpen):
     pragmas.add p.parsePragmaBlock()
   discard p.expectOp("=")
+  if p.atKw(kwConcept):
+    discard p.advance()
+    if not p.at(tkIdent):
+      p.failTok("E-PARSE", "ожидалось имя self после concept")
+    let selfT = p.cur
+    let selfName = selfT.text
+    discard p.advance()
+    discard p.expect(tkNewline, "перевод строки после concept")
+    discard p.expect(tkIndent, "требования концепта")
+    p.skipNewlines()
+    var reqs: seq[AstNode]
+    while not p.at(tkDedent) and not p.at(tkEof):
+      reqs.add p.parseConceptReq()
+      if p.cur.kind notin {tkNewline, tkDedent, tkEof}:
+        p.failTok("E-PARSE", "ожидался конец требования концепта")
+      p.skipNewlines()
+    discard p.expect(tkDedent, "конец концепта")
+    result = newNode(nkTypeDecl, nt.line, nt.col)
+    result.declName = name
+    result.exportedDecl = exported
+    result.declPragmas = pragmas
+    result.genericParams = gparams
+    result.declConcept = true
+    result.conceptSelf = selfName
+    result.conceptReqs = reqs
+    return
   discard p.expectKw(kwObject, "object")
   while p.at(tkPragmaOpen):
     pragmas.add p.parsePragmaBlock()
@@ -314,8 +364,8 @@ proc parseBlock(p: var Parser): AstNode =
       let consumed = p.consumedBlock
       p.consumedBlock = false
       if not consumed and
-         st.kind notin {nkDefer, nkErrdefer, nkIf, nkWhile, nkTryBlock,
-                        nkCatch} and
+         st.kind notin {nkDefer, nkErrdefer, nkIf, nkWhile, nkFor,
+                        nkTryBlock, nkCatch} and
          p.cur.kind notin {tkNewline, tkDedent, tkEof}:
         p.failTok("E-PARSE", "ожидался конец строки")
       p.skipNewlines()
@@ -716,6 +766,21 @@ proc parseWhile(p: var Parser): AstNode =
   result.whileCond = p.parseExpr()
   result.whileBody = p.parseBodyAfterColon()
 
+proc parseFor(p: var Parser): AstNode =
+  let start = p.cur
+  discard p.advance()
+  if not p.at(tkIdent):
+    p.failTok("E-PARSE", "ожидалось имя переменной for")
+  let vt = p.cur
+  discard p.advance()
+  discard p.expectKw(kwIn, "in")
+  let iterExpr = p.parseExpr()
+  let body = p.parseBodyAfterColon()
+  result = newNode(nkFor, start.line, start.col)
+  result.forName = vt.text
+  result.forExpr = iterExpr
+  result.forBody = body
+
 proc parseStmt(p: var Parser): AstNode =
   let t = p.cur
   case t.kind
@@ -743,6 +808,8 @@ proc parseStmt(p: var Parser): AstNode =
       result.init = initExpr
     of kwIf:
       result = p.parseIf()
+    of kwFor:
+      result = p.parseFor()
     of kwWhile:
       result = p.parseWhile()
     of kwBreak:

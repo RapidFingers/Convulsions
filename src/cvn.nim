@@ -3,7 +3,7 @@
 import std/[os, strutils]
 import cvnc/[diag, options, driver, progress]
 
-const Version = "0.16.0"
+const Version = "0.17.0"
 
 proc usage() =
   echo """cvn """ & Version & """ — Convulsions compiler (kernel MVP)

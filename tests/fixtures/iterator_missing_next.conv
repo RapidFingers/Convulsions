@@ -1,0 +1,12 @@
+{.profile: kernel.}
+import core/option
+import core/iter
+
+type
+  Empty = object
+    n: int
+
+proc main(): !void =
+  var it = Empty(n: 0)
+  for x in it:
+    discard x

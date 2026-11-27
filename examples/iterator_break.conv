@@ -1,0 +1,33 @@
+{.profile: kernel.}
+import core/option
+import core/iter
+import core/io
+
+type
+  Counter = object
+    n: int
+
+proc next(c: var Counter): Option[int] =
+  if c.n >= 5:
+    return Option[int]()
+  let v = c.n
+  c.n = c.n + 1
+  return Option[int](has: true, value: v)
+
+proc main(): !void =
+  var it = Counter(n: 0)
+  var sum = 0
+  for x in it:
+    if x == 2:
+      break
+    sum = sum + x
+  assert(sum == 1)          # 0 + 1, затем break
+
+  var evens = 0
+  var it2 = Counter(n: 0)
+  for x in it2:
+    if x == 1:
+      continue
+    evens = evens + 1
+  assert(evens == 4)        # 0,2,3,4
+  try println("iterator-control-ok")

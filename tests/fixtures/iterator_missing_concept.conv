@@ -1,0 +1,19 @@
+{.profile: kernel.}
+import core/option
+type
+  Counter = object
+    n: int
+
+proc next(c: var Counter): Option[int] =
+  if c.n >= 3:
+    return Option[int]()
+  let v = c.n
+  c.n = c.n + 1
+  return Option[int](has: true, value: v)
+
+proc main(): !void =
+  var it = Counter(n: 0)
+  for x in it:
+    discard x
+
+

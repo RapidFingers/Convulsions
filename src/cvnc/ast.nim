@@ -11,7 +11,7 @@ type
     nkTypeName, nkPtrType, nkResultType, nkFieldDecl, nkNamedField, nkAssign,
     nkDeref, nkTypeApply, nkSpawn, nkAwait, nkBoolLit, nkIf, nkWhile,
     nkBreak, nkContinue, nkTryBlock, nkCatch, nkCatchArm, nkErrdefer,
-    nkPropagate
+    nkPropagate, nkConceptReq, nkFor
 
   AstNode* = ref object
     line*: int
@@ -25,6 +25,12 @@ type
     autoResultType*: Type
     errorCode*: int32
     diverges*: bool
+    declConcept*: bool
+    conceptSelf*: string
+    conceptReqs*: seq[AstNode]
+    forVarSym*: int
+    forNextSym*: int
+    forElemType*: Type
     case kind*: NodeKind
     of nkIdent:
       name*: string
@@ -129,6 +135,14 @@ type
       edBody*: AstNode
     of nkPropagate:
       discard
+    of nkConceptReq:
+      reqSelf*: string
+      reqName*: string
+      reqRet*: AstNode
+    of nkFor:
+      forName*: string
+      forExpr*: AstNode
+      forBody*: AstNode
 
 proc newNode*(kind: NodeKind; line, col: int): AstNode =
   AstNode(kind: kind, line: line, col: col)
@@ -229,6 +243,13 @@ proc dumpAst*(n: AstNode; indent = 0): string =
     result.add dumpAst(n.edBody, indent + 1)
   of nkPropagate:
     discard
+  of nkConceptReq:
+    result.add " " & n.reqSelf & "." & n.reqName & "():"
+    result.add dumpAst(n.reqRet, indent + 1)
+  of nkFor:
+    result.add " " & n.forName & " in"
+    result.add dumpAst(n.forExpr, indent + 1)
+    result.add dumpAst(n.forBody, indent + 1)
   of nkTypeApply:
     for a in n.appliedArgs:
       result.add dumpAst(a, indent + 1)
@@ -244,6 +265,12 @@ proc cloneAst*(n: AstNode): AstNode =
   result.autoResultType = n.autoResultType
   result.errorCode = n.errorCode
   result.diverges = n.diverges
+  result.declConcept = n.declConcept
+  result.conceptSelf = n.conceptSelf
+  result.conceptReqs = n.conceptReqs
+  result.forVarSym = n.forVarSym
+  result.forNextSym = n.forNextSym
+  result.forElemType = n.forElemType
   case n.kind
   of nkIdent: result.name = n.name
   of nkTypeName: result.typeName = n.typeName
@@ -354,3 +381,11 @@ proc cloneAst*(n: AstNode): AstNode =
     result.edBody = cloneAst(n.edBody)
   of nkPropagate:
     discard
+  of nkConceptReq:
+    result.reqSelf = n.reqSelf
+    result.reqName = n.reqName
+    result.reqRet = cloneAst(n.reqRet)
+  of nkFor:
+    result.forName = n.forName
+    result.forExpr = cloneAst(n.forExpr)
+    result.forBody = cloneAst(n.forBody)

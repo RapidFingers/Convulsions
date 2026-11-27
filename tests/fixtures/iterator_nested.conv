@@ -1,0 +1,27 @@
+{.profile: kernel.}
+import core/option
+import core/iter
+import core/io
+
+type
+  Counter = object
+    n: int
+    limit: int
+
+proc next(c: var Counter): Option[int] =
+  if c.n >= c.limit:
+    return Option[int]()
+  let v = c.n
+  c.n = c.n + 1
+  return Option[int](has: true, value: v)
+
+proc main(): !void =
+  var outer = Counter(n: 0, limit: 2)
+  var total = 0
+  for x in outer:
+    var inner = Counter(n: 0, limit: 2)
+    for y in inner:
+      total = total + 1
+    total = total + 1
+  assert(total == 6)
+  try println("iterator-nested-ok")

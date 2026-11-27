@@ -1,0 +1,15 @@
+{.profile: kernel.}
+
+type
+  Option*[T] = object
+    has*: bool
+    value*: T
+
+proc some*[T](v: T): Option[T] =
+  return Option[T](has: true, value: v)
+
+proc none*[T](): Option[T] =
+  return Option[T]()
+
+proc isSome*[T](o: Option[T]): bool =
+  return o.has

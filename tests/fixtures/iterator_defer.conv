@@ -1,0 +1,15 @@
+{.profile: kernel.}
+import core/option
+import core/iter
+
+type
+  Counter = object
+    n: int
+
+proc next(c: var Counter): Option[int] =
+  return Option[int]()
+
+proc main(): !void =
+  var it = Counter(n: 0)
+  for x in it:
+    defer: discard x

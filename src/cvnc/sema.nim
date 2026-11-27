@@ -142,6 +142,9 @@ proc typeFromNode(s: Sema; n: AstNode): Type =
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.line, n.col,
            "неизвестный тип: " & n.typeName)
+    if sym.kind == skConcept:
+      fail("E-CONCEPT-VALUE", s.curMod.file, n.line, n.col,
+           "концепт '" & n.typeName & "' нельзя использовать как тип")
     if sym.kind != skType:
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "'" & n.typeName & "' не является типом")
@@ -155,6 +158,9 @@ proc typeFromNode(s: Sema; n: AstNode): Type =
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.line, n.col,
            "неизвестный тип: " & n.appliedName)
+    if sym.kind == skConcept:
+      fail("E-CONCEPT-VALUE", s.curMod.file, n.line, n.col,
+           "концепт '" & n.appliedName & "' нельзя использовать как тип")
     if sym.kind != skType:
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "'" & n.appliedName & "' не является типом")
@@ -275,6 +281,9 @@ proc typeFromName(s: Sema; n: AstNode; what: string): Type =
   if s.builtins.hasKey(n.name):
     return s.builtins[n.name]
   let sym = s.lookup(n.name)
+  if sym != nil and sym.kind == skConcept:
+    fail("E-CONCEPT-VALUE", s.curMod.file, n.line, n.col,
+         what & ": концепт нельзя использовать как тип")
   if sym == nil or sym.kind != skType:
     fail("E-TYPE", s.curMod.file, n.line, n.col,
          what & ": неизвестный тип " & n.name)
@@ -290,11 +299,33 @@ proc declareTypeShell(s: Sema; n: AstNode) =
          "повторное объявление: " & n.declName)
   s.validatePragmas(n.declPragmas, @["importc", "header"], "типа")
   let importC = pragmaVal(n.declPragmas, "importc")
-  let t = newType(tyObject, n.declName)
+  let isConcept = n.declConcept
+  let t = newType(if isConcept: tyConcept else: tyObject, n.declName)
   t.ownerModule = s.curMod.path
   t.declLine = n.line
   t.declCol = n.col
   t.declFile = s.curMod.file
+  if isConcept:
+    if importC.len > 0:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "concept не может быть importc")
+    if n.genericParams.len > 0:
+      t.isGeneric = true
+      t.genericParams = n.genericParams
+    t.cname = "cvn_concept_" & cSanitize(n.declName)
+    let sym = Symbol(kind: skConcept, name: n.declName, typ: t, node: n,
+                     exported: n.exportedDecl, modulePath: s.curMod.path,
+                     isGeneric: n.genericParams.len > 0,
+                     genericParams: n.genericParams,
+                     conceptSelf: n.conceptSelf,
+                     conceptReqs: n.conceptReqs)
+    discard s.addSym(sym)
+    t.templateId = sym.id
+    s.curMod.scope.define(sym)
+    if n.exportedDecl:
+      s.curMod.addExport(sym)
+    n.symId = sym.id
+    return
   if n.genericParams.len > 0:
     if importC.len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
@@ -580,6 +611,56 @@ proc sameOrCoerce(a, b: Type): bool =
   if b.kind == tyString and a.kind == tyString:
     return true
   false
+
+proc optionElemOf(t: Type): Type =
+  if t != nil and t.kind == tyObject and t.name.startsWith("Option["):
+    let hi = fieldIndex(t, "has")
+    let vi = fieldIndex(t, "value")
+    if hi >= 0 and vi >= 0 and t.fields[hi].typ.kind == tyBool:
+      return t.fields[vi].typ
+  nil
+
+proc iteratorNext(s: Sema; itType: Type; n: AstNode):
+    tuple[nextSym: Symbol, elem: Type] =
+  let cs = s.lookup("Iterator")
+  if cs == nil or cs.kind != skConcept:
+    fail("E-CONCEPT-MISSING", s.curMod.file, n.line, n.col,
+         "для for нужен концепт Iterator",
+         "import core/iter")
+  if cs.genericParams.len != 1:
+    fail("E-CONCEPT-ARGS", s.curMod.file, n.line, n.col,
+         "Iterator должен иметь один generic-параметр")
+  if cs.conceptReqs.len == 0:
+    fail("E-CONCEPT-REQ", s.curMod.file, n.line, n.col,
+         "Iterator не содержит требований")
+  var req: AstNode = nil
+  for r in cs.conceptReqs:
+    if r.kind == nkConceptReq and r.reqName == "next":
+      req = r
+      break
+  if req == nil:
+    fail("E-CONCEPT-REQ", s.curMod.file, n.line, n.col,
+         "Iterator не требует next")
+  if req.reqRet.kind != nkTypeApply or req.reqRet.appliedName != "Option":
+    fail("E-CONCEPT-REQ", s.curMod.file, req.line, req.col,
+         "next в Iterator должен возвращать Option[T]")
+  let sym = s.lookup("next")
+  if sym == nil or sym.kind != skProc:
+    fail("E-CONCEPT-METHOD", s.curMod.file, n.line, n.col,
+         "у типа " & typeName(itType) & " нет метода next")
+  if sym.isGeneric:
+    fail("E-CONCEPT-METHOD", s.curMod.file, n.line, n.col,
+         "generic next в концепте не поддерживается")
+  if sym.typ.params.len != 1 or
+     not sameType(sym.typ.params[0], itType):
+    fail("E-CONCEPT-METHOD", s.curMod.file, n.line, n.col,
+         "next не принимает " & typeName(itType))
+  let elem = optionElemOf(sym.typ.ret)
+  if elem == nil:
+    fail("E-CONCEPT-RET", s.curMod.file, n.line, n.col,
+         "next должен возвращать Option[T], получен " &
+         typeName(sym.typ.ret))
+  (sym, elem)
 
 proc analExpr(s: Sema; n: AstNode): Type
 proc analExprRaw(s: Sema; n: AstNode): Type
@@ -1282,16 +1363,34 @@ proc analStmt(s: Sema; n: AstNode) =
     dec s.controlDepth
     dec s.loopDepth
     n.typ = s.builtins["void"]
+  of nkFor:
+    let itType = s.analExpr(n.forExpr)
+    let found = s.iteratorNext(itType, n)
+    n.forNextSym = found.nextSym.id
+    n.forElemType = found.elem
+    s.push()
+    let vs = Symbol(kind: skLet, name: n.forName, typ: found.elem,
+                    modulePath: s.curMod.path)
+    discard s.addSym(vs)
+    s.define(vs)
+    n.forVarSym = vs.id
+    inc s.loopDepth
+    inc s.controlDepth
+    s.analStmt(n.forBody)
+    dec s.controlDepth
+    dec s.loopDepth
+    s.pop()
+    n.typ = s.builtins["void"]
   of nkBreak, nkContinue:
     if s.loopDepth == 0:
       fail("E-LOOP-CONTROL", s.curMod.file, n.line, n.col,
            (if n.kind == nkBreak: "break" else: "continue") &
-           " допустим только внутри while")
+           " допустим только внутри while/for")
     n.typ = s.builtins["void"]
   of nkDefer:
     if s.controlDepth > 0:
       fail("E-DEFER-CONTROL", s.curMod.file, n.line, n.col,
-           "defer внутри if/while не поддерживается",
+           "defer внутри if/while/for не поддерживается",
            "вынесите defer на уровень процедуры")
     inc s.inDefer
     s.analStmt(n.deferBody)
@@ -1300,7 +1399,7 @@ proc analStmt(s: Sema; n: AstNode) =
   of nkErrdefer:
     if s.controlDepth > 0:
       fail("E-DEFER-CONTROL", s.curMod.file, n.line, n.col,
-           "errdefer внутри if/while не поддерживается",
+           "errdefer внутри if/while/for не поддерживается",
            "вынесите errdefer на уровень процедуры")
     inc s.inDefer
     s.analStmt(n.edBody)

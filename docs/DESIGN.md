@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.16.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.17.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -58,6 +58,8 @@ proc main(): !void =
 | `seq[T]` | динамический массив; `data`/`len`/`cap`, владеющий backing |
 | `Buffer` | владеющий байтовый буфер |
 | `Channel` | ограниченный канал строк |
+| `Option[T]` | `{ has: bool, value: T }`; value-объект |
+| `concept` | compile-time набор требований к методам |
 | `ErrorCode` | compile-time коды ошибок |
 
 - Объекты: поля, `T(f: v)` (именованные поля), `a.create(T)`, `a.destroy(p)`,
@@ -66,6 +68,25 @@ proc main(): !void =
   мономорфизируется, глубина — 64.
 - Приведения — только явные для скаляров (`int(x)`, `Rune(c)`, `char`).
 - `nil`/`null`-литерала нет; нулевой `ptr` получается из zero-инициализации.
+
+### Концепты и `for`
+
+```conv
+type
+  Iterator*[T] = concept it
+    it.next(): Option[T]
+```
+
+- Концепт — compile-time набор требований; runtime-представления нет.
+- Базовый matcher: zero-arg методы, self value/`var`, return `Option[T]` или
+  именованный тип; параметры методов/композиция не поддержаны.
+- `for x in it:` требует видимый концепт `Iterator` и метод
+  `next(): Option[U]`; тело выполняется, пока `has == true`.
+- `break`/`continue` и вложенные `for` поддержаны.
+- Итератор в `for` копируется; `next(var T)` мутирует копию. Исходная
+  переменная не обязана быть продвинутой после цикла.
+- `Option[T]`: `has`/`value`; `some`, `none`, `isSome`.
+- Generic-ограничения (`proc f[I: Iterator[T]]`) — следующий этап.
 
 ## 4. Память
 
@@ -134,7 +155,7 @@ defer: deinitBuffer(buf)
   `len`/`cap` — поля. `asSlice()`/`subSlice(start,count)` возвращают
   read-only `Slice[T]` без копирования. Copy разделяет backing, владелец
   один; `add`/`reserve`/`deinitSeq` инвалидируют срезы; индексации `s[i]`
-  и `for` нет. `seq[ptr T]` хранит указатели; элементы освобождаются
+  и `for` по seq нет. `seq[ptr T]` хранит указатели; элементы освобождаются
   вручную через `destroy` до `deinitSeq`.
 
 ## 7. Конкурентность
@@ -158,7 +179,8 @@ defer: deinitBuffer(buf)
 - `{.importc: "name", header: "<h.h>", cdecl.}` — C-функция/тип.
 - Внешние типы непрозрачны; поля недоступны.
 - `core/net`, `core/slice`, `core/seq`, `core/mem`, `core/string`,
-  `core/concurrency`, `core/io` — стандартные модули.
+  `core/concurrency`, `core/option`, `core/iter`, `core/io` — стандартные
+  модули.
 
 ## 9. ABI и рантайм
 
@@ -186,14 +208,16 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.16
+## 11. Ограничения v0.17
 
 - Только `kernel`; `user`, VM, GC нет.
-- Нет `for`, `union`/`enum`/`distinct`, `class`, массивов, `nil`,
-  срезов строк, `addr`/`cast`, `p[i]`.
+- Нет `for` по диапазонам/seq, `union`/`enum`/`distinct`, `class`,
+  массивов, `nil`, срезов строк, `addr`/`cast`, `p[i]`.
+- Концепты базовые: только zero-arg методы; нет generic-ограничений,
+  композиции и параметров методов.
 - Нет `catch e:`-формы из старой спецификации; используется `catch:` с кодами.
 - `Slice[T]` невладеющий и без lifetime-проверок; `Buffer` только байтовый.
-- `seq[T]`: нет `s[i]`/`for`, нет автоматического `deinit` элементов,
+- `seq[T]`: нет `s[i]`/`for` по seq, нет автоматического `deinit` элементов,
   shallow-копия разделяет backing; срезы seq read-only и инвалидируются
   при `add`/`reserve`/`deinitSeq`.
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
@@ -213,5 +237,5 @@ cvn version
 
 `nimble test` покрывает: лексер/парсер, типы/объекты, строки/UTF-8,
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
-Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, примеры и
-C-юниты рантайма. Подробности — [MVP](MVP.md).
+Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, `Option`,
+концепты/`for`, примеры и C-юниты рантайма. Подробности — [MVP](MVP.md).

@@ -1041,6 +1041,39 @@ block:
   checkEq r.code, 0, "seq_slice example: запуск (" & r.output & ")"
   checkEq r.output, "seq-slice-ok\n", "seq_slice example: stdout"
 
+# ---------------------------------------------------------------- concepts/for
+let iterPositives = [
+  ("option_basic.conv", "option_basic", "option-ok\n"),
+  ("iterator_break_continue.conv", "iterator_break_continue",
+   "iterator-control-ok\n"),
+  ("iterator_nested.conv", "iterator_nested", "iterator-nested-ok\n"),
+]
+
+for item in iterPositives:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+for item in [("iterator_missing_concept.conv", "E-CONCEPT-MISSING"),
+             ("iterator_missing_next.conv", "E-CONCEPT-METHOD"),
+             ("iterator_bad_ret.conv", "E-CONCEPT-RET"),
+             ("iterator_bad_params.conv", "E-CONCEPT-METHOD"),
+             ("iterator_defer.conv", "E-DEFER-CONTROL")]:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 1, item[0] & ": ошибка сборки"
+  check item[1] in b.output, item[0] & ": код ошибки"
+
+for item in [("iterator_for.conv", "iterator-for-ok\n"),
+             ("iterator_break.conv", "iterator-control-ok\n")]:
+  let r = run(cvn, @["run", root / "examples" / item[0],
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "example " & item[0] & ": запуск (" & r.output & ")"
+  checkEq r.output, item[1], "example " & item[0] & ": stdout"
+
 block:
   let b = buildFixture("slice_basic.conv", "slice_basic")
   checkEq b.code, 0, "slice: собирается (" & b.output & ")"
@@ -1061,7 +1094,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.16.0" in r.output, "version: номер версии"
+  check "0.17.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

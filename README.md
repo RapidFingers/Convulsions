@@ -25,6 +25,8 @@ hello, convulsions
   ошибки.
 - **Fibers с автораспределением.** `spawn` кладёт задачу на пул воркеров,
   сокеты и каналы паркуют фибру в event loop, а не блокируют поток.
+- **Итераторы через концепты.** `Iterator[T]` описывает `next():
+  Option[T]`, а `for` работает по этому протоколу.
 - **Один C11-файл.** Прозрачный бэкенд, простой дебаг, линковка с C и
   `{.importc.}` без FFI-магии.
 - **Данные без копий.** `Slice[T]`/`Slice[byte]` и `Buffer` заменяют
@@ -42,6 +44,8 @@ $ bin/cvn run examples/allocators.conv
 $ bin/cvn run examples/generics.conv
 $ bin/cvn run examples/seq.conv
 $ bin/cvn run examples/seq_slice.conv
+$ bin/cvn run examples/iterator_for.conv
+$ bin/cvn run examples/iterator_break.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
@@ -189,8 +193,55 @@ while i < middle.len:
 backing не переаллоцирован. Полный пример:
 [examples/seq_slice.conv](examples/seq_slice.conv).
 
-Копия `Seq` разделяет backing; владелец один. Индексации `xs[i]` и `for` пока
-нет — используйте `get`/`set` и `while`.
+Копия `Seq` разделяет backing; владелец один. Индексации `xs[i]` и `for`
+по seq пока нет — используйте `get`/`set` и `while`.
+
+## Концепты, `Iterator[T]` и `for`
+
+`core/iter` определяет концепт:
+
+```conv
+type
+  Iterator*[T] = concept it
+    it.next(): Option[T]
+```
+
+Итератор реализует метод `next()`, возвращающий `Option[T]`:
+
+```conv
+import core/option
+import core/iter
+import core/io
+
+type
+  Counter = object
+    n: int
+
+proc next(c: var Counter): Option[int] =
+  if c.n >= 3:
+    return Option[int]()
+  let v = c.n
+  c.n = c.n + 1
+  return Option[int](has: true, value: v)
+
+proc main(): !void =
+  var it = Counter(n: 0)
+  var sum = 0
+  for x in it:
+    sum = sum + x
+  assert(sum == 3)
+  try println("iterator-for-ok")
+```
+
+- Концепт — именованный набор требований к методам; здесь `next()`.
+- `for` проверяет, что тип итератора удовлетворяет `Iterator`, вызывает
+  `next`, проверяет `Option.has` и связывает `x` с `Option.value`.
+- `break`/`continue` работают; вложенные `for` поддерживаются.
+- Итератор в `for` копируется; `next(var Counter)` мутирует копию.
+- `Option[T]` — обычный value-объект с полями `has`/`value`;
+  `some(v)`, `none[T]()`, `isSome`.
+- Generic-ограничения (`proc f[I: Iterator[int]]`) пока нет; `for` использует
+  концепт `Iterator` из `core/iter`.
 
 ## Fibers и producer–consumer
 
@@ -310,8 +361,10 @@ proc main(): !void =
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `newSeq`, `add`, `get`/`set` | да |
 | `seq.asSlice`/`subSlice` → `Slice[T]` | да |
+| `Option[T]`, концепт `Iterator[T]`, `for` | да |
 | `user`-профиль, VM, GC | нет |
-| `for`, `class`, `union`/`enum` | нет |
+| `for` по диапазонам/seq, generic constraints | нет |
+| `class`, `union`/`enum` | нет |
 | `thread`-исполнитель, TLS/DNS | нет |
 
 ## CLI

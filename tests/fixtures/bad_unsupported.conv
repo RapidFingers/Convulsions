@@ -1,4 +1,7 @@
 {.profile: kernel.}
+type
+  Bad*[T] = concept it
+    it.next(x: int): Option[T]
+
 proc main(): !void =
-  for x in 1:
-    discard x
+  discard

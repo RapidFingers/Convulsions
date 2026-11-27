@@ -10,8 +10,8 @@ type
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,
     hiPathDeinit, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
     hiObjDestroy, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,
-    hiStrPtr, hiPtrOffset, hiPtrCast, hiPtrLoad, hiPtrStore, hiResultErrCode,
-    hiNop
+    hiStrPtr, hiPtrOffset, hiPtrCast, hiPtrLoad, hiPtrStore, hiAddrSlot,
+    hiResultErrCode, hiNop
 
   HirInstr* = object
     op*: HirOp

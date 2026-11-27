@@ -1,0 +1,14 @@
+{.profile: kernel.}
+import core/option
+import core/io
+
+proc main(): !void =
+  let a = some(42)
+  assert(a.has)
+  assert(a.value == 42)
+  assert(isSome(a))
+  let b = none[int]()
+  assert(not b.has)
+  let c = Option[int]()
+  assert(not c.has)
+  try println("option-ok")

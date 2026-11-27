@@ -1,0 +1,6 @@
+{.profile: kernel.}
+import core/option
+
+type
+  Iterator*[T] = concept it
+    it.next(): Option[T]

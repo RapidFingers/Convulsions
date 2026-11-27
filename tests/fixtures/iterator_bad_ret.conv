@@ -1,0 +1,15 @@
+{.profile: kernel.}
+import core/option
+import core/iter
+
+type
+  Bad = object
+    n: int
+
+proc next(b: var Bad): int =
+  return b.n
+
+proc main(): !void =
+  var it = Bad(n: 0)
+  for x in it:
+    discard x

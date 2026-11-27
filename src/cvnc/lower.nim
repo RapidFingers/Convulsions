@@ -537,6 +537,65 @@ proc lowerStmt(l: Lower; n: AstNode) =
     jb.label = startL
     l.emit(jb)
     l.emit(newInstr(hiLabel).withLabel(endL))
+  of nkFor:
+    let itSlot = l.lowerExpr(n.forExpr)
+    let itType = n.forExpr.typ
+    let nextSym = l.prog.syms[n.forNextSym]
+    let elemType = n.forElemType
+    let optType = nextSym.typ.ret
+    let loopSlot = l.newSlot(elemType)
+    l.symSlots[n.forVarSym] = loopSlot
+    let startL = l.newLabel()
+    let endL = l.newLabel()
+    l.emit(newInstr(hiLabel).withLabel(startL))
+    let optSlot = l.newSlot(optType)
+    var call = newInstr(hiCall)
+    call.dst = optSlot
+    call.symId = nextSym.id
+    if nextSym.paramVars[0]:
+      let addrSlot = l.newSlot(ptrTo(itType))
+      var ad = newInstr(hiAddrSlot)
+      ad.dst = addrSlot
+      ad.a = itSlot
+      ad.typeRef = ptrTo(itType)
+      l.emit(ad)
+      call.args = @[addrSlot]
+    else:
+      call.args = @[itSlot]
+    l.emit(call)
+    var hasType: Type = nil
+    for f in optType.fields:
+      if f.name == "has":
+        hasType = f.typ
+    let hasSlot = l.newSlot(hasType)
+    var g = newInstr(hiPathGet)
+    g.dst = hasSlot
+    g.a = optSlot
+    g.path = @["has"]
+    l.emit(g)
+    var j = newInstr(hiJmpIfFalse)
+    j.a = hasSlot
+    j.label = endL
+    l.emit(j)
+    let valSlot = l.newSlot(elemType)
+    var gv = newInstr(hiPathGet)
+    gv.dst = valSlot
+    gv.a = optSlot
+    gv.path = @["value"]
+    l.emit(gv)
+    var mv = newInstr(hiMov)
+    mv.dst = loopSlot
+    mv.a = valSlot
+    l.emit(mv)
+    l.breakLabels.add endL
+    l.continueLabels.add startL
+    l.lowerStmt(n.forBody)
+    discard l.breakLabels.pop()
+    discard l.continueLabels.pop()
+    var jb = newInstr(hiJmp)
+    jb.label = startL
+    l.emit(jb)
+    l.emit(newInstr(hiLabel).withLabel(endL))
   of nkBreak:
     if l.breakLabels.len == 0:
       fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,

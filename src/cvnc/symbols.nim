@@ -5,7 +5,7 @@ import ast, types
 
 type
   SymKind* = enum
-    skProc, skVar, skLet, skParam, skType, skModule, skBuiltin
+    skProc, skVar, skLet, skParam, skType, skModule, skBuiltin, skConcept
 
   Symbol* = ref object
     id*: int
@@ -28,6 +28,8 @@ type
     typeArgs*: seq[Type]
     templateId*: int
     monoDepth*: int
+    conceptSelf*: string
+    conceptReqs*: seq[AstNode]
     typeEnv*: Table[string, Type]
 
   Scope* = ref object

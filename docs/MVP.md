@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.16): kernel, UTF-8, объекты, аллокаторы, generics, seq, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.17): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -31,6 +31,10 @@ $ bin/cvn run examples/seq.conv
 seq-objects-ok
 $ bin/cvn run examples/seq_slice.conv
 seq-slice-ok
+$ bin/cvn run examples/iterator_for.conv
+iterator-for-ok
+$ bin/cvn run examples/iterator_break.conv
+iterator-control-ok
 $ bin/cvn run examples/producer_consumer.conv
 producer-consumer-ok
 $ bin/cvn run examples/fibers.conv
@@ -90,6 +94,7 @@ cvn: готово: build/hello.exe (0.332s)
 | Channel | `newChannel(a, capacity)`, `send`, `recv`, `closeChannel`, `freeChannel`; bounded строковый канал на fibers |
 | Slice | `Slice[T]`, `Slice[byte]`, `sub`, `at`, `bytes`, `Buffer`, `newBuffer`, `slice`, `view`, `deinitBuffer` |
 | Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `deinitSeq`, `asSlice`, `subSlice` |
+| Option/concepts | `Option[T]`, `some`, `none`, `isSome`, `concept`, `Iterator[T]`, `for` по iterator |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -104,8 +109,8 @@ cvn: готово: build/hello.exe (0.332s)
 `E-DUP-SYMBOL`; приватные имена не импортируются. Все примеры используют
 `import`.
 
-Не поддерживается (ошибка `E-UNSUPPORTED` с версией): `for`,
-`catch e:`-форма из спецификации, исключения/`throw`,
+Не поддерживается (ошибка `E-UNSUPPORTED` с версией): `for` по
+диапазонам/seq, `catch e:`-форма из спецификации, исключения/`throw`,
 `union`/`enum`/`distinct`, `class`/`interface`,
 `runes`, срезы строк, `addr`/`p[i]`, `nil`, `alloc[T]` для массивов,
 constraints/`static`-параметры, UDP/IPv6/DNS/TLS, `{.packed.}`/`{.align.}`,
@@ -303,6 +308,45 @@ preemption, `thread`-исполнителя, каналов/мьютексов/�
 завершения программы. Программы без `spawn`/`await` не запускают потоки.
 Сетевые сокеты — следующий милстоун поверх event loop.
 
+## Option, концепты и for
+
+`core/iter` определяет:
+
+```conv
+type
+  Iterator*[T] = concept it
+    it.next(): Option[T]
+```
+
+Итератор:
+
+```conv
+type Counter = object
+  n: int
+
+proc next(c: var Counter): Option[int] =
+  if c.n >= 3:
+    return Option[int]()
+  let v = c.n
+  c.n = c.n + 1
+  return Option[int](has: true, value: v)
+
+proc main(): !void =
+  var it = Counter(n: 0)
+  var sum = 0
+  for x in it:
+    sum = sum + x
+  assert(sum == 3)
+  try println("iterator-for-ok")
+```
+
+- `Option[T]` — `has`/`value`; `some`, `none`, `isSome`.
+- `for` проверяет `Iterator`, вызывает `next`, проверяет `has`, читает
+  `value`.
+- `break`/`continue`, вложенные `for`.
+- Итератор копируется; `next(var T)` мутирует копию.
+- Концепты базовые: zero-arg методы, без generic-ограничений и композиции.
+
 ## Seq
 
 `seq[T]` — динамический массив; `seq[int]` и `Seq[int]` эквивалентны.
@@ -351,7 +395,7 @@ proc main(): !void =
 - `deinitSeq` освобождает backing; копия `Seq` делит данные, владелец один.
 - Элементы не деинициализируются автоматически: для `seq[ptr Node]` нужен
   `freeNodes`/`destroy`; `defer` LIFO освобождает узлы раньше массива.
-- `s[i]` и `for` пока нет — `get`/`set` + `while`.
+- `s[i]` и `for` по seq пока нет — `get`/`set` + `while`.
 - Срезы seq через `Slice[T]`:
 
 ```conv
@@ -560,7 +604,7 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
 - HIR без оптимизаций; `defer`-очистки дублируются на каждом выходе.
 - `deinit` и `assert` встроены в компилятор.
 - Нет классов/методов: аллокаторы и `deinit` — функции/встроенные операции.
-- `seq[T]`: нет `s[i]`/`for`, нет автоматического `deinit` элементов;
+- `seq[T]`: нет `s[i]`/`for` по seq, нет автоматического `deinit` элементов;
   shallow-копия разделяет backing; `get`/`set` — assert.
 - Отладка утечек даёт тип/`file:line` и автоотчёт, но не stack trace,
   не символизацию и не heap-профилирование; строки/`concat` не тегируются.
@@ -588,7 +632,10 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
 - Ошибки: спецификационная форма `catch e:` не реализована (MVP — `catch:` с
   `error.<Code>`); нет guards/`_`/payload; `WouldBlock` не выходит из сокетов;
   auto-try не разворачивает `return`/`spawn`/`try`/`catch`.
-- `runes`/`for`, срезы, `union`/`enum`, `addr`/`p[i]`, `nil`, `{.packed.}`,
+- Концепты: zero-arg методы, без generic-ограничений/композиции; `for`
+  работает только через `Iterator` и `next(): Option[T]`; нет for по
+  диапазонам/seq.
+- `runes`, срезы, `union`/`enum`, `addr`/`p[i]`, `nil`, `{.packed.}`,
   сравнение объектов и строк, debug-аллокатор по умолчанию не реализованы.
 
 ## Тесты
@@ -617,6 +664,11 @@ $ nimble test
   `seq_slice_empty.conv`, `seq_slice_bounds.conv`,
   `seq_slice_start_negative.conv`, `examples/seq.conv`,
   `examples/seq_slice.conv`),
+  Option/concepts/for (`option_basic.conv`, `iterator_break_continue.conv`,
+  `iterator_nested.conv`, негативы `iterator_missing_concept`,
+  `iterator_missing_next`, `iterator_bad_ret`, `iterator_bad_params`,
+  `iterator_defer`, `examples/iterator_for.conv`,
+  `examples/iterator_break.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.
