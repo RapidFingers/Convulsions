@@ -1,0 +1,15 @@
+{.profile: kernel.}
+import core/seq
+import core/slice
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 0)
+  defer: deinitSeq(xs)
+  let all = xs.asSlice()
+  let zero = xs.subSlice(0, 0)
+  assert(all.len == 0)
+  assert(zero.len == 0)
+  try println("seq-slice-empty-ok")

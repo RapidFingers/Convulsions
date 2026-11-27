@@ -995,6 +995,8 @@ let seqPositives = [
   ("seq_basic.conv", "seq_basic", "seq-ok\n"),
   ("seq_initial.conv", "seq_initial", "seq-initial-ok\n"),
   ("seq_grow.conv", "seq_grow", "seq-grow-ok\n"),
+  ("seq_slice.conv", "seq_slice", "seq-slice-ok\n"),
+  ("seq_slice_empty.conv", "seq_slice_empty", "seq-slice-empty-ok\n"),
 ]
 
 for item in seqPositives:
@@ -1007,7 +1009,10 @@ for item in seqPositives:
 
 for item in [("seq_bounds.conv", "seq_bounds"),
              ("seq_set_bounds.conv", "seq_set_bounds"),
-             ("seq_negative.conv", "seq_negative")]:
+             ("seq_negative.conv", "seq_negative"),
+             ("seq_slice_bounds.conv", "seq_slice_bounds"),
+             ("seq_slice_start_negative.conv",
+              "seq_slice_start_negative")]:
   let b = buildFixture(item[0], item[1])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
   if b.code == 0:
@@ -1030,6 +1035,13 @@ block:
   checkEq r.output, "seq-objects-ok\n", "seq example: stdout"
 
 block:
+  let r = run(cvn, @["run", root / "examples" / "seq_slice.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "seq_slice example: запуск (" & r.output & ")"
+  checkEq r.output, "seq-slice-ok\n", "seq_slice example: stdout"
+
+block:
   let b = buildFixture("slice_basic.conv", "slice_basic")
   checkEq b.code, 0, "slice: собирается (" & b.output & ")"
   if b.code == 0:
@@ -1049,7 +1061,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.15.0" in r.output, "version: номер версии"
+  check "0.16.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

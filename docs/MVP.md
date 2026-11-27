@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.15): kernel, UTF-8, объекты, аллокаторы, generics, seq, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.16): kernel, UTF-8, объекты, аллокаторы, generics, seq, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -29,6 +29,8 @@ $ bin/cvn run examples/error_levels.conv
 error-levels-ok
 $ bin/cvn run examples/seq.conv
 seq-objects-ok
+$ bin/cvn run examples/seq_slice.conv
+seq-slice-ok
 $ bin/cvn run examples/producer_consumer.conv
 producer-consumer-ok
 $ bin/cvn run examples/fibers.conv
@@ -87,7 +89,7 @@ cvn: готово: build/hello.exe (0.332s)
 | Fibers | `spawn f(args)`, `await t`, `sleep(ms)`, пул воркеров, event loop, `--workers`, `--stack-size` |
 | Channel | `newChannel(a, capacity)`, `send`, `recv`, `closeChannel`, `freeChannel`; bounded строковый канал на fibers |
 | Slice | `Slice[T]`, `Slice[byte]`, `sub`, `at`, `bytes`, `Buffer`, `newBuffer`, `slice`, `view`, `deinitBuffer` |
-| Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `deinitSeq` |
+| Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `deinitSeq`, `asSlice`, `subSlice` |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -350,6 +352,19 @@ proc main(): !void =
 - Элементы не деинициализируются автоматически: для `seq[ptr Node]` нужен
   `freeNodes`/`destroy`; `defer` LIFO освобождает узлы раньше массива.
 - `s[i]` и `for` пока нет — `get`/`set` + `while`.
+- Срезы seq через `Slice[T]`:
+
+```conv
+let all = xs.asSlice()
+let mid = xs.subSlice(1, 2)
+assert(mid.len == 2)
+let p = mid.at(0)
+```
+
+  `asSlice`/`subSlice` — zero-copy read-only view. `Slice` не владеет
+  backing; `add`/`reserve`/`deinitSeq` инвалидируют срез. Для объявления
+  `Slice[T]` нужен `import core/slice`. Изменение элемента — через
+  `Seq.set`, пока backing не переаллоцирован.
 
 ## Slice и Buffer
 
@@ -562,8 +577,10 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
   `char`; `Buffer` только байтовый и передаётся по значению (копия = два
   владельца); нет `Slice[T]`-cap, range-синтаксиса, `s[i]`, growable buffer;
   `sub`/`at` — assert, не `!T`.
-- Seq: `seq[T]` — shallow-копия backing; нет индексации/`for`, автоматического
-  deinit элементов, COW/move; `get`/`set` — assert.
+- Seq: `seq[T]` — shallow-копия backing; нет индексации/`for`,
+  автоматического deinit элементов, COW/move; `get`/`set` — assert.
+  Срезы seq (`asSlice`/`subSlice`) read-only и инвалидируются при
+  `add`/`reserve`/`deinitSeq`; mutable `Slice`/range-синтаксиса нет.
 - Сокеты: только TCP IPv4 (numeric/`localhost`), без DNS/IPv6/UDP/TLS; одна
   незавершённая операция на сокет; `close` во время ожидания не поддержан;
   EOF — `error.Closed`. `defer`/`errdefer` внутри `if`/`while` запрещены
@@ -596,7 +613,10 @@ $ nimble test
   (детерминизм), Slice/Buffer (`slice_basic.conv`, `slice_bounds.conv`,
   `slice_buffer_bounds.conv`, `--workers=1` для producer/consumer),
   seq (`seq_basic.conv`, `seq_initial.conv`, `seq_grow.conv`,
-  `seq_bounds.conv`, `seq_negative.conv`, `examples/seq.conv`),
+  `seq_bounds.conv`, `seq_negative.conv`, `seq_slice.conv`,
+  `seq_slice_empty.conv`, `seq_slice_bounds.conv`,
+  `seq_slice_start_negative.conv`, `examples/seq.conv`,
+  `examples/seq_slice.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

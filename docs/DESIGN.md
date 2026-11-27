@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.15.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.16.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -131,8 +131,10 @@ defer: deinitBuffer(buf)
 - `Slice` не продлевает жизнь backing storage; `Buffer` нельзя копировать
   как владельца.
 - `seq[T]`: `newSeq(a,n)`, `reserve`, `add`, `get`, `set`, `deinitSeq`;
-  `len`/`cap` — поля. Copy разделяет backing, владелец один; индексации
-  `s[i]` и `for` нет. `seq[ptr T]` хранит указатели; элементы освобождаются
+  `len`/`cap` — поля. `asSlice()`/`subSlice(start,count)` возвращают
+  read-only `Slice[T]` без копирования. Copy разделяет backing, владелец
+  один; `add`/`reserve`/`deinitSeq` инвалидируют срезы; индексации `s[i]`
+  и `for` нет. `seq[ptr T]` хранит указатели; элементы освобождаются
   вручную через `destroy` до `deinitSeq`.
 
 ## 7. Конкурентность
@@ -184,7 +186,7 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.15
+## 11. Ограничения v0.16
 
 - Только `kernel`; `user`, VM, GC нет.
 - Нет `for`, `union`/`enum`/`distinct`, `class`, массивов, `nil`,
@@ -192,7 +194,8 @@ cvn version
 - Нет `catch e:`-формы из старой спецификации; используется `catch:` с кодами.
 - `Slice[T]` невладеющий и без lifetime-проверок; `Buffer` только байтовый.
 - `seq[T]`: нет `s[i]`/`for`, нет автоматического `deinit` элементов,
-  shallow-копия разделяет backing.
+  shallow-копия разделяет backing; срезы seq read-only и инвалидируются
+  при `add`/`reserve`/`deinitSeq`.
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
 - Сокеты: только TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
 - Нет preemption, миграции задач, отмены, `select`, per-task арен.
@@ -201,7 +204,7 @@ cvn version
 ## 12. Дальше
 
 1. Generic `Channel[T]`, per-task арены, освобождение записей задач.
-2. `for`/срезы, `user`-профиль, VM.
+2. `for`/строковые срезы, `user`-профиль, VM.
 3. Отмена/таймауты, `Scope`, `select`.
 4. DNS/IPv6/TLS, промышленный event loop.
 5. Preemption и `thread`-исполнитель.
@@ -210,5 +213,5 @@ cvn version
 
 `nimble test` покрывает: лексер/парсер, типы/объекты, строки/UTF-8,
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
-Channel, сокеты, Slice/Buffer, `seq[T]`, примеры и C-юниты рантайма.
-Подробности — [MVP](MVP.md).
+Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, примеры и
+C-юниты рантайма. Подробности — [MVP](MVP.md).

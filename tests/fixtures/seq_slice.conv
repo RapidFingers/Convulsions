@@ -1,0 +1,26 @@
+{.profile: kernel.}
+import core/seq
+import core/slice
+import core/mem
+import core/io
+
+proc main(): !void =
+  var xs = try newSeq[int](taskAllocator(), 5)
+  defer: deinitSeq(xs)
+
+  var i = 0
+  while i < 5:
+    xs.set(i, i * 10)
+    i = i + 1
+
+  let all = xs.asSlice()
+  let mid = xs.subSlice(1, 3)
+  assert(all.len == 5)
+  assert(mid.len == 3)
+  assert(mid.at(0) == 10)
+  assert(mid.at(2) == 30)
+
+  xs.set(1, 99)
+  assert(mid.at(0) == 99)
+
+  try println("seq-slice-ok")

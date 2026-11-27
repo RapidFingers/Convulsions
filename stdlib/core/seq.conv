@@ -1,6 +1,7 @@
 {.profile: kernel.}
 {.header: "<cvnrt.h>".}
 import core/mem
+import core/slice
 
 type
   Seq*[T] = object
@@ -51,6 +52,15 @@ proc get*[T](s: Seq[T], i: int): T =
 proc set*[T](s: var Seq[T], i: int, v: T): void =
   assert(i >= 0 and i < s.len)
   ptrSet[T](s.data, i, v)
+
+proc asSlice*[T](s: Seq[T]): Slice[T] =
+  return Slice[T](data: ptrCast[T](s.data), len: s.len)
+
+proc subSlice*[T](s: Seq[T], start: int, count: int): Slice[T] =
+  assert(start >= 0 and count >= 0 and start + count <= s.len)
+  return Slice[T](
+    data: ptrOffset(ptrCast[T](s.data), start),
+    len: count)
 
 proc deinitSeq*[T](s: var Seq[T]): void =
   if s.cap > 0:

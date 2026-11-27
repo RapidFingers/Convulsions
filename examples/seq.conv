@@ -1,5 +1,6 @@
 {.profile: kernel.}
 import core/seq
+import core/slice
 import core/mem
 import core/io
 
@@ -28,13 +29,20 @@ proc build(a: Allocator): !void =
   try xs.add(try make(a, 30))
 
   assert(xs.len == 3)
+  let nodes = xs.asSlice()
+  let middle = xs.subSlice(1, 2)
+  assert(nodes.len == 3)
+  assert(middle.len == 2)
+
   var i = 0
   var sum = 0
-  while i < xs.len:
-    let p = xs.get(i)
+  while i < nodes.len:
+    let p = nodes.at(i)
     sum = sum + p.value
     i = i + 1
   assert(sum == 60)
+  let mid0 = middle.at(0)
+  assert(mid0.value == 20)
 
 proc main(): !void =
   let dbg = initDebug(taskAllocator())

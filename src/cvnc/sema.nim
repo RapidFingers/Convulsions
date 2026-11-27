@@ -28,6 +28,7 @@ type
     builtinPtrOffset: Symbol
     builtinPtrAt: Symbol
     builtinPtrSet: Symbol
+    builtinPtrCast: Symbol
     builtinSizes: Table[string, Symbol]
     builtinCreate: Symbol
     builtinDestroy: Symbol
@@ -998,6 +999,21 @@ proc analCall(s: Sema; n: AstNode): Type =
         n.symId = s.builtinPtrSet.id
         n.typ = s.builtins["void"]
       return n.typ
+    if cname == "ptrCast" and s.lookup(cname).isNil:
+      if n.genericArgs.len != 1:
+        fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "ptrCast требует один аргумент типа: ptrCast[T](...)")
+      if n.args.len != 1:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "ptrCast ожидает один pointer")
+      let elem = s.typeFromNode(n.genericArgs[0])
+      let pt = s.analExpr(n.args[0])
+      if pt.kind != tyPointer:
+        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "ptrCast требует pointer")
+      n.symId = s.builtinPtrCast.id
+      n.typ = ptrTo(elem)
+      return n.typ
     let sym = s.lookup(cname)
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.callee.line, n.callee.col,
@@ -1593,6 +1609,14 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                          typ: ptrSetType, builtin: "ptrSet")
   s.builtinPtrSet = ptrSetSym
   discard s.addSym(ptrSetSym)
+
+  let ptrCastType = newType(tyProc)
+  ptrCastType.params = @[s.builtins["pointer"]]
+  ptrCastType.ret = s.builtins["pointer"]
+  let ptrCastSym = Symbol(kind: skBuiltin, name: "ptrCast",
+                          typ: ptrCastType, builtin: "ptrCast")
+  s.builtinPtrCast = ptrCastSym
+  discard s.addSym(ptrCastSym)
 
   for nm in ["sizeof", "alignof", "offsetof"]:
     let ty = newType(tyProc)

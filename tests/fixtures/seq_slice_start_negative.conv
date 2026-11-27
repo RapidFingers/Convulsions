@@ -1,0 +1,13 @@
+{.profile: kernel.}
+import core/seq
+import core/slice
+import core/mem
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 3)
+  defer: deinitSeq(xs)
+  var start = 0
+  start = start - 1
+  let bad = xs.subSlice(start, 1)
+  discard bad.len

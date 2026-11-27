@@ -41,6 +41,7 @@ $ bin/cvn run examples/objects_alloc.conv
 $ bin/cvn run examples/allocators.conv
 $ bin/cvn run examples/generics.conv
 $ bin/cvn run examples/seq.conv
+$ bin/cvn run examples/seq_slice.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
@@ -167,6 +168,27 @@ proc main(): !void =
 `defer` идут LIFO, поэтому узлы освобождаются раньше массива. Debug-аллокатор
 проверяет, что утечек нет (`debugReport == 0`).
 
+Срезы seq — zero-copy и read-only:
+
+```conv
+let all = xs.asSlice()        # Slice[ptr Node]
+let middle = xs.subSlice(1, 2)
+
+var i = 0
+var sum = 0
+while i < middle.len:
+  let p = middle.at(i)
+  sum = sum + p.value
+  i = i + 1
+```
+
+`asSlice`/`subSlice` возвращают `Slice[T]`, который смотрит в backing seq.
+Для `Slice` и `.at` нужен `import core/slice`.
+`add`/`reserve`/`deinitSeq` инвалидируют срез; владелец seq должен жить
+дольше. Изменение элемента — через `Seq.set`; срез отражает изменение, пока
+backing не переаллоцирован. Полный пример:
+[examples/seq_slice.conv](examples/seq_slice.conv).
+
 Копия `Seq` разделяет backing; владелец один. Индексации `xs[i]` и `for` пока
 нет — используйте `get`/`set` и `while`.
 
@@ -287,6 +309,7 @@ proc main(): !void =
 | TCP IPv4-сокеты | да |
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `newSeq`, `add`, `get`/`set` | да |
+| `seq.asSlice`/`subSlice` → `Slice[T]` | да |
 | `user`-профиль, VM, GC | нет |
 | `for`, `class`, `union`/`enum` | нет |
 | `thread`-исполнитель, TLS/DNS | нет |
