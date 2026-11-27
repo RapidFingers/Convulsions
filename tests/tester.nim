@@ -534,6 +534,20 @@ block:
     checkEq r.code, 0, "c-channel: запуск (" & r.output & ")"
     check "c-channel-ok" in r.output, "c-channel: маркер"
 
+# ---------------------------------------------------------- C-юнит seq
+block:
+  let ctest = tmp / ("test_seq" & ExeSuffix)
+  let b = run("gcc", @["-std=c11", "-Wall", "-Wextra", "-Werror",
+                       "-I", runtime, "-o", ctest,
+                       root / "tests" / "rt" / "test_seq.c",
+                       runtime / "cvnrt.c", runtime / "cvnrt_alloc.c",
+                       runtime / "cvnrt_seq.c"])
+  checkEq b.code, 0, "c-seq: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-seq: запуск (" & r.output & ")"
+    check "c-seq-ok" in r.output, "c-seq: маркер"
+
 # ------------------------------------------------------------------ e2e: UTF-8
 block:
   let b = buildFixture("utf_ok.conv", "utf_ok")
@@ -976,6 +990,45 @@ for workers in [0, 1]:
     checkEq r.output, "producer-consumer-ok\n",
             "producer-consumer: stdout workers=" & $workers
 
+# ---------------------------------------------------------------- e2e: seq
+let seqPositives = [
+  ("seq_basic.conv", "seq_basic", "seq-ok\n"),
+  ("seq_initial.conv", "seq_initial", "seq-initial-ok\n"),
+  ("seq_grow.conv", "seq_grow", "seq-grow-ok\n"),
+]
+
+for item in seqPositives:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+for item in [("seq_bounds.conv", "seq_bounds"),
+             ("seq_set_bounds.conv", "seq_set_bounds"),
+             ("seq_negative.conv", "seq_negative")]:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 2, item[0] & ": assert"
+
+block:
+  let b = buildFixture("seq_null_alloc.conv", "seq_null_alloc")
+  checkEq b.code, 0, "seq null alloc: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 1, "seq null alloc: exit code"
+    check "error[2]" in r.output, "seq null alloc: ошибка"
+
+block:
+  let r = run(cvn, @["run", root / "examples" / "seq.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "seq example: запуск (" & r.output & ")"
+  checkEq r.output, "seq-objects-ok\n", "seq example: stdout"
+
 block:
   let b = buildFixture("slice_basic.conv", "slice_basic")
   checkEq b.code, 0, "slice: собирается (" & b.output & ")"
@@ -996,7 +1049,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.14.0" in r.output, "version: номер версии"
+  check "0.15.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

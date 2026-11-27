@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.14): kernel, UTF-8, объекты, аллокаторы, generics, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.15): kernel, UTF-8, объекты, аллокаторы, generics, seq, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -6,8 +6,7 @@ value-объекты и их аллокацию в куче, аллокатор�
 отчёт об утечках с типом и `file:line`, мономорфизируемые дженерики,
 `spawn`/`await` под исполнителем `fiber` с пулом воркеров и event loop,
 TCP-сокеты поверх фибр, уровни обработки ошибок `try:`/`{.propagate.}`/
-частичный `catch:`/`errdefer`, fiber-aware `Channel`, `Slice[T]`/`Buffer`
-и видимый прогресс сборки.
+частичный `catch:`/`errdefer`, fiber-aware `Channel`, `Slice[T]`/`Buffer`, `seq[T]` и видимый прогресс сборки.
 Спецификация языка — [DESIGN.md](DESIGN.md).
 
 ## Сборка и запуск
@@ -28,6 +27,8 @@ $ bin/cvn run examples/generics.conv
 generics ok
 $ bin/cvn run examples/error_levels.conv
 error-levels-ok
+$ bin/cvn run examples/seq.conv
+seq-objects-ok
 $ bin/cvn run examples/producer_consumer.conv
 producer-consumer-ok
 $ bin/cvn run examples/fibers.conv
@@ -59,7 +60,7 @@ cvn:       процедур: 3, инструкций: 120 (0.000s)
 cvn: [4/6] генерация C
 cvn:       C: 12.4 КиБ, строк: 420 (0.000s)
 cvn: [5/6] подготовка
-cvn:       runtime: ...\runtime, файлов: 5 (0.001s)
+cvn:       runtime: ...\runtime, файлов: 6 (0.001s)
 cvn: [6/6] компиляция C
 cvn:       gcc (0.320s)
 cvn: готово: build/hello.exe (0.332s)
@@ -86,6 +87,7 @@ cvn: готово: build/hello.exe (0.332s)
 | Fibers | `spawn f(args)`, `await t`, `sleep(ms)`, пул воркеров, event loop, `--workers`, `--stack-size` |
 | Channel | `newChannel(a, capacity)`, `send`, `recv`, `closeChannel`, `freeChannel`; bounded строковый канал на fibers |
 | Slice | `Slice[T]`, `Slice[byte]`, `sub`, `at`, `bytes`, `Buffer`, `newBuffer`, `slice`, `view`, `deinitBuffer` |
+| Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `deinitSeq` |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -101,7 +103,7 @@ cvn: готово: build/hello.exe (0.332s)
 `import`.
 
 Не поддерживается (ошибка `E-UNSUPPORTED` с версией): `for`,
-`catch e:`-форма из спецификации, исключения/`throw`, `seq`,
+`catch e:`-форма из спецификации, исключения/`throw`,
 `union`/`enum`/`distinct`, `class`/`interface`,
 `runes`, срезы строк, `addr`/`p[i]`, `nil`, `alloc[T]` для массивов,
 constraints/`static`-параметры, UDP/IPv6/DNS/TLS, `{.packed.}`/`{.align.}`,
@@ -155,9 +157,9 @@ exit 3); `debug` ловит double free, неверный размер, redzone 
 (`debugReport`/`debugFailOnLeak`); `taskAllocator()` пока возвращает
 `cAllocator()` — аллокатор корневой задачи.
 
-До появления `seq[T]`/дженериков `alloc[T]` для массивов, `free(Slice)` и `dupe`
-не реализованы. Для одиночных объектов уже работают `create`/`destroy`
-(см. «Аллокация объектов»); байтовый API остаётся для остального.
+`seq[T]` и `Slice[T]`/`Buffer` реализованы; `alloc[T]` для массивов,
+`free(Slice)` и `dupe` пока нет. Для одиночных объектов работают
+`create`/`destroy`.
 
 ## Объекты
 
@@ -298,6 +300,56 @@ preemption, `thread`-исполнителя, каналов/мьютексов/�
 `string`/объекты в аргументах копируются поверхностно; записи задач живут до
 завершения программы. Программы без `spawn`/`await` не запускают потоки.
 Сетевые сокеты — следующий милстоун поверх event loop.
+
+## Seq
+
+`seq[T]` — динамический массив; `seq[int]` и `Seq[int]` эквивалентны.
+
+```conv
+type Node = object
+  value: int
+
+proc make(a: Allocator, value: int): !ptr Node =
+  let p = try a.create(Node)
+  p.value = value
+  return p
+
+proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
+  var i = 0
+  while i < xs.len:
+    a.destroy(xs.get(i))
+    i = i + 1
+
+proc build(a: Allocator): !void =
+  var xs = try newSeq[ptr Node](a, 0)
+  defer: deinitSeq(xs)
+  defer: freeNodes(a, xs)
+  try xs.add(try make(a, 10))
+  try xs.add(try make(a, 20))
+  try xs.add(try make(a, 30))
+  var i = 0
+  var sum = 0
+  while i < xs.len:
+    let p = xs.get(i)
+    sum = sum + p.value
+    i = i + 1
+  assert(sum == 60)
+
+proc main(): !void =
+  let dbg = initDebug(taskAllocator())
+  defer: debugDeinit(dbg)
+  try build(dbg)
+  assert(debugReport(dbg) == 0)
+  try println("seq-objects-ok")
+```
+
+- `newSeq(a,n)` создаёт `n` zero-инициализированных элементов.
+- `reserve`/`add` растут геометрически; `len`/`cap` — поля.
+- `get`/`set` проверяют границы через `assert`.
+- `deinitSeq` освобождает backing; копия `Seq` делит данные, владелец один.
+- Элементы не деинициализируются автоматически: для `seq[ptr Node]` нужен
+  `freeNodes`/`destroy`; `defer` LIFO освобождает узлы раньше массива.
+- `s[i]` и `for` пока нет — `get`/`set` + `while`.
 
 ## Slice и Buffer
 
@@ -493,8 +545,8 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
 - HIR без оптимизаций; `defer`-очистки дублируются на каждом выходе.
 - `deinit` и `assert` встроены в компилятор.
 - Нет классов/методов: аллокаторы и `deinit` — функции/встроенные операции.
-- Нет `seq`/`Slice`/дженериков: байтовый API и `create/destroy` одиночных
-  объектов; массивов объектов в куче нет.
+- `seq[T]`: нет `s[i]`/`for`, нет автоматического `deinit` элементов;
+  shallow-копия разделяет backing; `get`/`set` — assert.
 - Отладка утечек даёт тип/`file:line` и автоотчёт, но не stack trace,
   не символизацию и не heap-профилирование; строки/`concat` не тегируются.
 - Дженерики: мономорфизация без constraints/`static`/частичного вывода;
@@ -510,6 +562,8 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
   `char`; `Buffer` только байтовый и передаётся по значению (копия = два
   владельца); нет `Slice[T]`-cap, range-синтаксиса, `s[i]`, growable buffer;
   `sub`/`at` — assert, не `!T`.
+- Seq: `seq[T]` — shallow-копия backing; нет индексации/`for`, автоматического
+  deinit элементов, COW/move; `get`/`set` — assert.
 - Сокеты: только TCP IPv4 (numeric/`localhost`), без DNS/IPv6/UDP/TLS; одна
   незавершённая операция на сокет; `close` во время ожидания не поддержан;
   EOF — `error.Closed`. `defer`/`errdefer` внутри `if`/`while` запрещены
@@ -541,10 +595,13 @@ $ nimble test
   ошибки (`err_*.conv`, `examples/error_levels.conv`), `--emit-c`
   (детерминизм), Slice/Buffer (`slice_basic.conv`, `slice_bounds.conv`,
   `slice_buffer_bounds.conv`, `--workers=1` для producer/consumer),
+  seq (`seq_basic.conv`, `seq_initial.conv`, `seq_grow.conv`,
+  `seq_bounds.conv`, `seq_negative.conv`, `examples/seq.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.
 - C-channel: bounded ring, backpressure на одном воркере, close/Closed,
   invalid capacity.
+- C-seq: alloc/realloc/free, zero-init, сохранение данных, invalid bytes.
 - негативы: ошибки компилятора, OOM fixed, bad align, null allocator,
   stack LIFO, double free, неверный размер, redzone, утечка.

@@ -1,0 +1,60 @@
+{.profile: kernel.}
+{.header: "<cvnrt.h>".}
+import core/mem
+
+type
+  Seq*[T] = object
+    data: pointer
+    len*: int
+    cap*: int
+    alloc: Allocator
+
+proc seqAlloc(a: Allocator, bytes: int, align: int): !pointer
+  {.importc: "cvn_seq_alloc", cdecl.}
+
+proc seqRealloc(a: Allocator, p: pointer, oldBytes: int, newBytes: int,
+                align: int): !pointer
+  {.importc: "cvn_seq_realloc", cdecl.}
+
+proc seqFree(a: Allocator, p: pointer, bytes: int): void
+  {.importc: "cvn_seq_free", cdecl.}
+
+proc nullPtr(): pointer
+  {.importc: "cvn_null_ptr", cdecl.}
+
+proc newSeq*[T](a: Allocator, n: int): !seq[T] =
+  assert(n >= 0)
+  let p = try seqAlloc(a, n * sizeof(T), alignof(T))
+  return Seq[T](data: p, len: n, cap: n, alloc: a)
+
+proc reserve*[T](s: var Seq[T], n: int): !void =
+  assert(n >= 0)
+  if n > s.cap:
+    let p = try seqRealloc(s.alloc, s.data, s.cap * sizeof(T),
+                           n * sizeof(T), alignof(T))
+    s.data = p
+    s.cap = n
+
+proc add*[T](s: var Seq[T], v: T): !void =
+  if s.len == s.cap:
+    var nc = s.cap * 2
+    if nc < 4:
+      nc = 4
+    try reserve(s, nc)
+  ptrSet[T](s.data, s.len, v)
+  s.len = s.len + 1
+
+proc get*[T](s: Seq[T], i: int): T =
+  assert(i >= 0 and i < s.len)
+  return ptrAt[T](s.data, i)
+
+proc set*[T](s: var Seq[T], i: int, v: T): void =
+  assert(i >= 0 and i < s.len)
+  ptrSet[T](s.data, i, v)
+
+proc deinitSeq*[T](s: var Seq[T]): void =
+  if s.cap > 0:
+    seqFree(s.alloc, s.data, s.cap * sizeof(T))
+  s.data = nullPtr()
+  s.len = 0
+  s.cap = 0

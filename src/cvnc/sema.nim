@@ -26,6 +26,8 @@ type
     builtinPanic: Symbol
     builtinStrData: Symbol
     builtinPtrOffset: Symbol
+    builtinPtrAt: Symbol
+    builtinPtrSet: Symbol
     builtinSizes: Table[string, Symbol]
     builtinCreate: Symbol
     builtinDestroy: Symbol
@@ -267,6 +269,8 @@ proc typeFromName(s: Sema; n: AstNode; what: string): Type =
   if n.kind != nkIdent:
     fail("E-TYPE", s.curMod.file, n.line, n.col,
          what & ": ожидалось имя типа")
+  if s.typeEnv.hasKey(n.name):
+    return s.typeEnv[n.name]
   if s.builtins.hasKey(n.name):
     return s.builtins[n.name]
   let sym = s.lookup(n.name)
@@ -966,6 +970,34 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.symId = s.builtinPtrOffset.id
       n.typ = pt
       return n.typ
+    if cname in ["ptrAt", "ptrSet"] and s.lookup(cname).isNil:
+      if n.genericArgs.len != 1:
+        fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
+             cname & " требует один аргумент типа: " & cname & "[T](...)")
+      let elem = s.typeFromNode(n.genericArgs[0])
+      let want = if cname == "ptrAt": 2 else: 3
+      if n.args.len != want:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             cname & " ожидает " & $want & " аргумент(ов)")
+      let pt = s.analExpr(n.args[0])
+      if pt.kind != tyPointer:
+        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             cname & " требует pointer")
+      let it = s.analExpr(n.args[1])
+      if it.kind != tyInt:
+        fail("E-TYPE", s.curMod.file, n.args[1].line, n.args[1].col,
+             cname & ": индекс должен быть int")
+      if cname == "ptrAt":
+        n.symId = s.builtinPtrAt.id
+        n.typ = elem
+      else:
+        let vt = s.analExpr(n.args[2])
+        if not sameType(vt, elem):
+          fail("E-TYPE", s.curMod.file, n.args[2].line, n.args[2].col,
+               "ptrSet[" & typeName(elem) & "] получил " & typeName(vt))
+        n.symId = s.builtinPtrSet.id
+        n.typ = s.builtins["void"]
+      return n.typ
     let sym = s.lookup(cname)
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.callee.line, n.callee.col,
@@ -1546,6 +1578,21 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                             typ: ptrOffsetType, builtin: "ptrOffset")
   s.builtinPtrOffset = ptrOffsetSym
   discard s.addSym(ptrOffsetSym)
+
+  let ptrAtType = newType(tyProc)
+  ptrAtType.params = @[s.builtins["pointer"], s.builtins["int"]]
+  let ptrAtSym = Symbol(kind: skBuiltin, name: "ptrAt",
+                        typ: ptrAtType, builtin: "ptrAt")
+  s.builtinPtrAt = ptrAtSym
+  discard s.addSym(ptrAtSym)
+
+  let ptrSetType = newType(tyProc)
+  ptrSetType.params = @[s.builtins["pointer"], s.builtins["int"]]
+  ptrSetType.ret = s.builtins["void"]
+  let ptrSetSym = Symbol(kind: skBuiltin, name: "ptrSet",
+                         typ: ptrSetType, builtin: "ptrSet")
+  s.builtinPtrSet = ptrSetSym
+  discard s.addSym(ptrSetSym)
 
   for nm in ["sizeof", "alignof", "offsetof"]:
     let ty = newType(tyProc)

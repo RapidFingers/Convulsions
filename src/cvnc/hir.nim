@@ -10,13 +10,14 @@ type
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,
     hiPathDeinit, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
     hiObjDestroy, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,
-    hiStrPtr, hiPtrOffset, hiResultErrCode, hiNop
+    hiStrPtr, hiPtrOffset, hiPtrLoad, hiPtrStore, hiResultErrCode, hiNop
 
   HirInstr* = object
     op*: HirOp
     dst*: int
     a*: int
     b*: int
+    c*: int
     symId*: int
     imm*: int64
     strIdx*: int

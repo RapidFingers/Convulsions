@@ -284,6 +284,28 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.typeRef = n.typ
       l.emit(ins)
       return
+    if callee.builtin == "ptrAt":
+      let a = l.lowerExpr(n.args[0])
+      let b = l.lowerExpr(n.args[1])
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiPtrLoad)
+      ins.dst = result
+      ins.a = a
+      ins.b = b
+      ins.typeRef = n.typ
+      l.emit(ins)
+      return
+    if callee.builtin == "ptrSet":
+      let a = l.lowerExpr(n.args[0])
+      let b = l.lowerExpr(n.args[1])
+      let c = l.lowerExpr(n.args[2])
+      var ins = newInstr(hiPtrStore)
+      ins.a = a
+      ins.b = b
+      ins.c = c
+      ins.typeRef = n.args[2].typ
+      l.emit(ins)
+      return -1
     if callee.builtin == "create":
       let a = l.lowerExpr(n.args[0])
       result = l.newSlot(n.typ)

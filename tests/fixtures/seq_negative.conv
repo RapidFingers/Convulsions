@@ -1,0 +1,9 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+
+proc main(): !void =
+  var n = 0
+  n = n - 1
+  var xs = try newSeq[int](taskAllocator(), n)
+  deinitSeq(xs)

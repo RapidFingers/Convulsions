@@ -169,6 +169,15 @@ cvn_error         cvn_channel_send(void *state, cvn_string value);
 cvn_result_string cvn_channel_recv(void *state);
 void              cvn_channel_close(void *state);
 void              cvn_channel_free(void *state);
+
+/* Typed-array helpers для seq[T]. */
+cvn_result_ptr    cvn_seq_alloc(cvn_allocator a, int64_t bytes,
+                                int64_t align);
+cvn_result_ptr    cvn_seq_realloc(cvn_allocator a, void *p,
+                                  int64_t old_bytes, int64_t new_bytes,
+                                  int64_t align);
+void              cvn_seq_free(cvn_allocator a, void *p, int64_t bytes);
+void             *cvn_null_ptr(void);
 int       cvn_worker_id(void);
 cvn_error cvn_error_make(int32_t code);
 int       cvn_task_wait_fd(int fd, uint32_t events);

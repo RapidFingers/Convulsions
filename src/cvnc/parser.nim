@@ -68,7 +68,7 @@ proc skipNewlines(p: var Parser) =
 
 proc unsupported(p: Parser; what, version: string) {.noreturn.} =
   p.failTok("E-UNSUPPORTED",
-            what & " не поддерживается в v0.14 (будет в " & version & ")",
+            what & " не поддерживается в v0.15 (будет в " & version & ")",
             "см. docs/DESIGN.md и docs/MVP.md")
 
 proc versionFor(kw: Keyword): string =
@@ -291,7 +291,7 @@ proc parseTypeExpr(p: var Parser): AstNode =
       discard p.expect(tkRBracket, "]")
     if args.len > 0:
       result = newNode(nkTypeApply, t.line, t.col)
-      result.appliedName = t.text
+      result.appliedName = (if t.text == "seq": "Seq" else: t.text)
       result.appliedArgs = args
     else:
       result = newNode(nkTypeName, t.line, t.col)

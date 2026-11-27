@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 3)
+  defer: deinitSeq(xs)
+  assert(xs.len == 3)
+  assert(xs.cap == 3)
+  assert(xs.get(0) == 0)
+  try xs.add(4)
+  assert(xs.len == 4)
+  assert(xs.get(3) == 4)
+  assert(xs.get(0) == 0)
+  try println("seq-initial-ok")

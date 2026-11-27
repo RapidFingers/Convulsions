@@ -40,6 +40,7 @@ $ bin/cvn run examples/hello.conv
 $ bin/cvn run examples/objects_alloc.conv
 $ bin/cvn run examples/allocators.conv
 $ bin/cvn run examples/generics.conv
+$ bin/cvn run examples/seq.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
@@ -112,6 +113,62 @@ let n = readInto(c, buf.slice()) catch:
 
 В `!T`-функции непокрытые коды уходят наверх. В `void`-функции нужен
 `else => panic(...)`: потерять ошибку молча нельзя.
+
+## `seq[T]` с объектами в куче
+
+```conv
+import core/seq
+import core/mem
+import core/io
+
+type
+  Node = object
+    value: int
+
+proc make(a: Allocator, value: int): !ptr Node =
+  let p = try a.create(Node)
+  p.value = value
+  return p
+
+proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
+  var i = 0
+  while i < xs.len:
+    a.destroy(xs.get(i))
+    i = i + 1
+
+proc build(a: Allocator): !void =
+  var xs = try newSeq[ptr Node](a, 0)
+  defer: deinitSeq(xs)
+  defer: freeNodes(a, xs)       # LIFO: сначала узлы, затем backing
+
+  try xs.add(try make(a, 10))
+  try xs.add(try make(a, 20))
+  try xs.add(try make(a, 30))
+
+  var i = 0
+  var sum = 0
+  while i < xs.len:
+    let p = xs.get(i)
+    sum = sum + p.value
+    i = i + 1
+  assert(sum == 60)
+
+proc main(): !void =
+  let dbg = initDebug(taskAllocator())
+  defer: debugDeinit(dbg)
+
+  try build(dbg)
+  assert(debugReport(dbg) == 0)
+  try println("seq-objects-ok")
+```
+
+`seq[ptr Node]` хранит указатели на объекты, созданные `create`. `freeNodes`
+вызывает `destroy` для каждого элемента, `deinitSeq` освобождает backing.
+`defer` идут LIFO, поэтому узлы освобождаются раньше массива. Debug-аллокатор
+проверяет, что утечек нет (`debugReport == 0`).
+
+Копия `Seq` разделяет backing; владелец один. Индексации `xs[i]` и `for` пока
+нет — используйте `get`/`set` и `while`.
 
 ## Fibers и producer–consumer
 
@@ -229,8 +286,9 @@ proc main(): !void =
 | `Channel` (bounded, строки) | да |
 | TCP IPv4-сокеты | да |
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
+| `seq[T]`, `newSeq`, `add`, `get`/`set` | да |
 | `user`-профиль, VM, GC | нет |
-| `seq`, `for`, `class`, `union`/`enum` | нет |
+| `for`, `class`, `union`/`enum` | нет |
 | `thread`-исполнитель, TLS/DNS | нет |
 
 ## CLI

@@ -1,0 +1,45 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+type
+  Node = object
+    value: int
+
+proc make(a: Allocator, value: int): !ptr Node =
+  let p = try a.create(Node)
+  p.value = value
+  return p
+
+proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
+  var i = 0
+  while i < xs.len:
+    a.destroy(xs.get(i))
+    i = i + 1
+
+proc build(a: Allocator): !void =
+  var xs = try newSeq[ptr Node](a, 0)
+  defer: deinitSeq(xs)
+  defer: freeNodes(a, xs)
+
+  try xs.add(try make(a, 10))
+  try xs.add(try make(a, 20))
+  try xs.add(try make(a, 30))
+
+  assert(xs.len == 3)
+  var i = 0
+  var sum = 0
+  while i < xs.len:
+    let p = xs.get(i)
+    sum = sum + p.value
+    i = i + 1
+  assert(sum == 60)
+
+proc main(): !void =
+  let dbg = initDebug(taskAllocator())
+  defer: debugDeinit(dbg)
+
+  try build(dbg)
+  assert(debugReport(dbg) == 0)
+  try println("seq-objects-ok")

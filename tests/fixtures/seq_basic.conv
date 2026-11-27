@@ -1,0 +1,25 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+proc total(xs: seq[int]): int =
+  var i = 0
+  var sum = 0
+  while i < xs.len:
+    sum = sum + xs.get(i)
+    i = i + 1
+  return sum
+
+proc main(): !void =
+  var xs = try newSeq[int](taskAllocator(), 0)
+  defer: deinitSeq(xs)
+
+  try xs.add(10)
+  try xs.add(20)
+  try xs.add(30)
+  xs.set(1, 25)
+
+  assert(xs.len == 3)
+  assert(total(xs) == 65)
+  try println("seq-ok")

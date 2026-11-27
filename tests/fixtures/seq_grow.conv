@@ -1,0 +1,22 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 0)
+  defer: deinitSeq(xs)
+  var i = 0
+  while i < 100:
+    try xs.add(i)
+    i = i + 1
+  assert(xs.len == 100)
+  assert(xs.cap >= 100)
+  var sum = 0
+  i = 0
+  while i < xs.len:
+    sum = sum + xs.get(i)
+    i = i + 1
+  assert(sum == 4950)
+  try println("seq-grow-ok")

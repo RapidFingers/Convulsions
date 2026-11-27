@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+
+proc main(): !void =
+  var xs = try newSeq[int](nullAllocator(), 4)
+  deinitSeq(xs)
+
