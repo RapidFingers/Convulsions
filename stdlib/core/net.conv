@@ -8,6 +8,9 @@ type
 proc listen*(host: string, port: int): !Socket
   {.importc: "cvn_net_listen", cdecl.}
 
+proc listenBacklog*(host: string, port: int, backlog: int): !Socket
+  {.importc: "cvn_net_listen_backlog", cdecl.}
+
 proc accept*(s: Socket): !Socket
   {.importc: "cvn_net_accept", cdecl.}
 
@@ -20,11 +23,24 @@ proc cvnNetReadInto(s: Socket, buf: ptr byte, maxBytes: int): !int
 proc cvnNetWriteBytes(s: Socket, buf: ptr byte, n: int): !void
   {.importc: "cvn_net_write_bytes", cdecl.}
 
+proc cvnNetWrite2(s: Socket, a: ptr byte, an: int, b: ptr byte,
+                  bn: int): !void
+  {.importc: "cvn_net_write2", cdecl.}
+
 proc readInto*(s: Socket, buf: Slice[byte]): !int =
   return cvnNetReadInto(s, buf.data, buf.len)
 
 proc write*(s: Socket, data: Slice[byte]): !void {.propagate.} =
   cvnNetWriteBytes(s, data.data, data.len)
+
+proc write2*(s: Socket, a: Slice[byte], b: Slice[byte]): !void {.propagate.} =
+  cvnNetWrite2(s, a.data, a.len, b.data, b.len)
+
+proc setNoDelay*(s: Socket, on: bool): void
+  {.importc: "cvn_net_set_nodelay", cdecl.}
+
+proc setKeepAlive*(s: Socket, on: bool): void
+  {.importc: "cvn_net_set_keepalive", cdecl.}
 
 proc close*(s: Socket): void
   {.importc: "cvn_net_close", cdecl.}

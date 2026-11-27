@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 0)
+  defer: deinitSeq(xs)
+  try xs.add(10)
+  try xs.add(20)
+  try xs.add(30)
+  var sum = 0
+  for x in xs:
+    sum = sum + x
+  assert(sum == 60)
+  try println("for-seq-ok")

@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.17): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.19): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -35,6 +35,10 @@ $ bin/cvn run examples/iterator_for.conv
 iterator-for-ok
 $ bin/cvn run examples/iterator_break.conv
 iterator-control-ok
+$ bin/cvn run examples/for_collections.conv
+for-collections-ok
+$ bin/cvn run examples/http_server.conv
+http server on 127.0.0.1:8080
 $ bin/cvn run examples/producer_consumer.conv
 producer-consumer-ok
 $ bin/cvn run examples/fibers.conv
@@ -95,6 +99,8 @@ cvn: готово: build/hello.exe (0.332s)
 | Slice | `Slice[T]`, `Slice[byte]`, `sub`, `at`, `bytes`, `Buffer`, `newBuffer`, `slice`, `view`, `deinitBuffer` |
 | Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `deinitSeq`, `asSlice`, `subSlice` |
 | Option/concepts | `Option[T]`, `some`, `none`, `isSome`, `concept`, `Iterator[T]`, `for` по iterator |
+| `for` collections | `for` по `seq[T]`, `Slice[T]`, `string`, `Buffer`; string/Buffer — байты |
+| HTTP/1.1 | `HttpConn`, `readRequest`, `writeResponse`, keep-alive, pipelining, CL, chunked request, 100-continue |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -347,6 +353,55 @@ proc main(): !void =
 - Итератор копируется; `next(var T)` мутирует копию.
 - Концепты базовые: zero-arg методы, без generic-ограничений и композиции.
 
+### `for` по коллекциям
+
+```conv
+for x in xs:                  # seq[int] -> int
+  sum = sum + x
+
+for x in xs.subSlice(1, 2):   # Slice[int] -> int
+  sum = sum + x
+
+for b in "abc":               # string -> byte
+  bytes = bytes + int(b)
+
+for b in buf:                 # Buffer -> byte
+  count = count + 1
+```
+
+- `seq[T]`/`Slice[T]` дают `T`; `string`/`Buffer` — байты UTF-8.
+- Длина фиксируется на входе в цикл; не делайте `add`/`reserve` внутри.
+- `break`/`continue`, вложенные циклы.
+- Для коллекций `core/iter` не нужен; кастомный iterator — нужен.
+- `Channel` не итерируется (бесконечный поток); `Option` — не коллекция.
+
+## HTTP/1.1
+
+`core/http` — parser/writer поверх `core/net`:
+
+```conv
+var conn = try newHttpConn(a, c, defaultHttpConfig())
+defer: deinitHttpConn(conn)
+
+let req = try readRequest(conn)
+if req.status != 0:
+  return
+let res = Response(status: 200, body: "hello\n".bytes(),
+                   contentType: "text/plain".bytes())
+try writeResponse(conn, req, res)
+```
+
+- `HttpConn`: 16 KiB buffer, `Seq[Header]`, body/wire buffers.
+- Headers/body — `Slice[byte]`; zero-copy.
+- Keep-alive, pipelining, `Content-Length`, chunked request body,
+  `100-continue`; HEAD/204/304 без тела.
+- Chunked ответы/стриминг не поддержаны: response body всегда с CL.
+  Chunked request body должен помещаться в connection buffer (16 KiB).
+- Лимиты: 16 KiB head, 8 MiB body, 100 headers.
+- Ошибки: 400/413/417/431/501/505.
+- `write2`, `TCP_NODELAY`, `listenBacklog`, HTTP `Date`.
+- Таймаутов чтения/slowloris нет — reverse proxy обязателен.
+
 ## Seq
 
 `seq[T]` — динамический массив; `seq[int]` и `Seq[int]` эквивалентны.
@@ -395,7 +450,7 @@ proc main(): !void =
 - `deinitSeq` освобождает backing; копия `Seq` делит данные, владелец один.
 - Элементы не деинициализируются автоматически: для `seq[ptr Node]` нужен
   `freeNodes`/`destroy`; `defer` LIFO освобождает узлы раньше массива.
-- `s[i]` и `for` по seq пока нет — `get`/`set` + `while`.
+- `s[i]` пока нет; `for x in xs` работает по seq; изменение — `get`/`set`.
 - Срезы seq через `Slice[T]`:
 
 ```conv
@@ -604,7 +659,7 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
 - HIR без оптимизаций; `defer`-очистки дублируются на каждом выходе.
 - `deinit` и `assert` встроены в компилятор.
 - Нет классов/методов: аллокаторы и `deinit` — функции/встроенные операции.
-- `seq[T]`: нет `s[i]`/`for` по seq, нет автоматического `deinit` элементов;
+- `seq[T]`: нет `s[i]`, нет автоматического `deinit` элементов;
   shallow-копия разделяет backing; `get`/`set` — assert.
 - Отладка утечек даёт тип/`file:line` и автоотчёт, но не stack trace,
   не символизацию и не heap-профилирование; строки/`concat` не тегируются.
@@ -633,8 +688,11 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
   `error.<Code>`); нет guards/`_`/payload; `WouldBlock` не выходит из сокетов;
   auto-try не разворачивает `return`/`spawn`/`try`/`catch`.
 - Концепты: zero-arg методы, без generic-ограничений/композиции; `for`
-  работает только через `Iterator` и `next(): Option[T]`; нет for по
-  диапазонам/seq.
+  по коллекциям встроен (`seq[T]`, `Slice[T]`, `string`, `Buffer`),
+  кастомный — только через `Iterator` и `next(): Option[T]`; нет for по
+  диапазонам.
+- HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
+  callback-фреймворка, таймаутов чтения (slowloris) и graceful shutdown.
 - `runes`, срезы, `union`/`enum`, `addr`/`p[i]`, `nil`, `{.packed.}`,
   сравнение объектов и строк, debug-аллокатор по умолчанию не реализованы.
 
@@ -669,6 +727,10 @@ $ nimble test
   `iterator_missing_next`, `iterator_bad_ret`, `iterator_bad_params`,
   `iterator_defer`, `examples/iterator_for.conv`,
   `examples/iterator_break.conv`),
+  for по коллекциям (`for_seq.conv`, `for_slice.conv`, `for_string.conv`,
+  `for_buffer.conv`, `for_seq_control.conv`, `for_empty.conv`,
+  `for_option.conv` — негатив, `examples/for_collections.conv`),
+  HTTP (`http_parser.conv`, `http_e2e.conv`, `examples/http_server.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

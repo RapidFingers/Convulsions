@@ -620,6 +620,30 @@ proc optionElemOf(t: Type): Type =
       return t.fields[vi].typ
   nil
 
+proc collectionInfo(s: Sema; t: Type):
+    tuple[kind: ForKind, elem: Type] =
+  result = (fkIterator, nil)
+  if t == nil:
+    return
+  if t.kind == tyString:
+    return (fkString, s.builtins["char"])
+  if t.kind != tyObject:
+    return
+  let own = t.ownerModule
+  if t.name.startsWith("Seq[") and own.endsWith("core/seq"):
+    if t.typeArgs.len != 1:
+      fail("E-FOR-COLLECTION", s.curMod.file, 0, 0,
+           "seq без аргумента типа")
+    return (fkSeq, t.typeArgs[0])
+  if t.name.startsWith("Slice[") and own.endsWith("core/slice"):
+    if t.typeArgs.len != 1:
+      fail("E-FOR-COLLECTION", s.curMod.file, 0, 0,
+           "Slice без аргумента типа")
+    return (fkSlice, t.typeArgs[0])
+  if t.name == "Buffer" and own.endsWith("core/slice"):
+    return (fkBuffer, s.builtins["char"])
+  result = (fkIterator, nil)
+
 proc iteratorNext(s: Sema; itType: Type; n: AstNode):
     tuple[nextSym: Symbol, elem: Type] =
   let cs = s.lookup("Iterator")
@@ -1365,11 +1389,18 @@ proc analStmt(s: Sema; n: AstNode) =
     n.typ = s.builtins["void"]
   of nkFor:
     let itType = s.analExpr(n.forExpr)
-    let found = s.iteratorNext(itType, n)
-    n.forNextSym = found.nextSym.id
-    n.forElemType = found.elem
+    let info = s.collectionInfo(itType)
+    n.forKind = info.kind
+    n.forElemType = info.elem
+    if info.kind == fkIterator:
+      let found = s.iteratorNext(itType, n)
+      n.forNextSym = found.nextSym.id
+      n.forElemType = found.elem
+    elif n.forElemType == nil:
+      fail("E-FOR-COLLECTION", s.curMod.file, n.line, n.col,
+           "не удалось определить тип элемента коллекции")
     s.push()
-    let vs = Symbol(kind: skLet, name: n.forName, typ: found.elem,
+    let vs = Symbol(kind: skLet, name: n.forName, typ: n.forElemType,
                     modulePath: s.curMod.path)
     discard s.addSym(vs)
     s.define(vs)

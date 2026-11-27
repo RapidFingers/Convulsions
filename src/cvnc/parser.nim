@@ -68,7 +68,7 @@ proc skipNewlines(p: var Parser) =
 
 proc unsupported(p: Parser; what, version: string) {.noreturn.} =
   p.failTok("E-UNSUPPORTED",
-            what & " не поддерживается в v0.17 (будет в " & version & ")",
+            what & " не поддерживается в v0.19 (будет в " & version & ")",
             "см. docs/DESIGN.md и docs/MVP.md")
 
 proc versionFor(kw: Keyword): string =
@@ -199,7 +199,7 @@ proc parseConceptReq(p: var Parser): AstNode =
   discard p.expect(tkLParen, "(")
   if not p.at(tkRParen):
     p.failTok("E-UNSUPPORTED",
-              "параметры методов в концепте не поддерживаются в v0.17")
+              "параметры методов в концепте не поддерживаются в v0.18")
   discard p.advance()
   discard p.expect(tkColon, ":")
   let ret = p.parseTypeExpr()

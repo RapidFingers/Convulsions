@@ -23,4 +23,9 @@ proc main(): !void =
   xs.set(1, 99)
   assert(mid.at(0) == 99)
 
+  var sum = 0
+  for x in mid:
+    sum = sum + x
+  assert(sum == 149)        # 99 + 20 + 30
+
   try println("seq-slice-ok")

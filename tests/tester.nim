@@ -1074,6 +1074,39 @@ for item in [("iterator_for.conv", "iterator-for-ok\n"),
   checkEq r.code, 0, "example " & item[0] & ": запуск (" & r.output & ")"
   checkEq r.output, item[1], "example " & item[0] & ": stdout"
 
+# ---------------------------------------------------- e2e: for по коллекциям
+let forCollectionPositives = [
+  ("for_seq.conv", "for_seq", "for-seq-ok\n"),
+  ("for_slice.conv", "for_slice", "for-slice-ok\n"),
+  ("for_string.conv", "for_string", "for-string-ok\n"),
+  ("for_buffer.conv", "for_buffer", "for-buffer-ok\n"),
+  ("for_seq_control.conv", "for_seq_control",
+   "for-seq-control-ok\n"),
+  ("for_empty.conv", "for_empty", "for-empty-ok\n"),
+]
+
+for item in forCollectionPositives:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let b = buildFixture("for_option.conv", "for_option")
+  checkEq b.code, 1, "for option: ошибка сборки"
+  check "E-CONCEPT-MISSING" in b.output, "for option: код ошибки"
+
+block:
+  let r = run(cvn, @["run", root / "examples" / "for_collections.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "for collections example: запуск (" &
+            r.output & ")"
+  checkEq r.output, "for-collections-ok\n",
+          "for collections example: stdout"
+
 block:
   let b = buildFixture("slice_basic.conv", "slice_basic")
   checkEq b.code, 0, "slice: собирается (" & b.output & ")"
@@ -1090,11 +1123,33 @@ block:
       let r = run(b.exe, @[])
       checkEq r.code, 2, f & ": assert вне границ"
 
+block:
+  let b = buildFixture("http_parser.conv", "http_parser")
+  checkEq b.code, 0, "http parser: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "http parser: exit code"
+    checkEq r.output, "http-parser-ok\n", "http parser: stdout"
+
+block:
+  let b = buildFixture("http_e2e.conv", "http_e2e")
+  checkEq b.code, 0, "http e2e: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "http e2e: exit code"
+    checkEq r.output, "http-e2e-ok\n", "http e2e: stdout"
+
+block:
+  let b = run(cvn, @["build", root / "examples" / "http_server.conv",
+                     "-o", tmp / "http_server",
+                     "--path=" & stdlib, "--runtime-path=" & runtime])
+  checkEq b.code, 0, "http_server example: собирается (" & b.output & ")"
+
 # ---------------------------------------------------------------- e2e: version
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.17.0" in r.output, "version: номер версии"
+  check "0.19.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -352,4 +353,42 @@ void cvn_rt_report_error(cvn_error e) {
   if (e.code == CVN_ERR_IO && e.payload != 0)
     fprintf(stderr, "  errno: %d\n", (int)e.payload);
   fflush(stderr);
+}
+
+cvn_string cvn_http_date(void) {
+  static _Thread_local char buf[64];
+  static _Thread_local time_t cached = 0;
+  static _Thread_local int have = 0;
+  time_t now = time(NULL);
+  struct tm tmv;
+  cvn_string out;
+  if (!have || now != cached) {
+#ifdef _WIN32
+    if (gmtime_s(&tmv, &now) != 0)
+      return cvn_str_empty;
+#else
+    if (gmtime_r(&now, &tmv) == NULL)
+      return cvn_str_empty;
+#endif
+    if (strftime(buf, sizeof buf, "%a, %d %b %Y %H:%M:%S GMT",
+                 &tmv) == 0)
+      return cvn_str_empty;
+    cached = now;
+    have = 1;
+  }
+  memset(&out, 0, sizeof out);
+  out.ptr = buf;
+  out.len = (int64_t)strlen(buf);
+  out.cap = (int64_t)sizeof buf;
+  out.alloc.vtable = NULL;
+  out.alloc.state = NULL;
+  return out;
+}
+
+cvn_result_i64 cvn_error_i64(int32_t code) {
+  cvn_result_i64 r;
+  memset(&r, 0, sizeof r);
+  r.tag = 1u;
+  r.u.err = cvn_error_make(code);
+  return r;
 }

@@ -1,0 +1,7 @@
+{.profile: kernel.}
+import core/option
+
+proc main(): !void =
+  let o = some(1)
+  for x in o:
+    discard x

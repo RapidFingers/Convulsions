@@ -1,0 +1,38 @@
+{.profile: kernel.}
+import core/seq
+import core/slice
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 0)
+  defer: deinitSeq(xs)
+  try xs.add(10)
+  try xs.add(20)
+  try xs.add(30)
+
+  var seqSum = 0
+  for x in xs:
+    seqSum = seqSum + x
+  assert(seqSum == 60)
+
+  let part = xs.subSlice(1, 2)
+  var sliceSum = 0
+  for x in part:
+    sliceSum = sliceSum + x
+  assert(sliceSum == 50)
+
+  var bytes = 0
+  for b in "abc":
+    bytes = bytes + int(b)
+  assert(bytes == 294)
+
+  var buf = try newBuffer(a, 3)
+  defer: deinitBuffer(buf)
+  var bufBytes = 0
+  for b in buf:
+    bufBytes = bufBytes + 1
+  assert(bufBytes == 3)
+
+  try println("for-collections-ok")

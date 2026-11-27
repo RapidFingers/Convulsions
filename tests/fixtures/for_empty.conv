@@ -1,0 +1,23 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 0)
+  defer: deinitSeq(xs)
+  var count = 0
+  for x in xs:
+    count = count + 1
+  assert(count == 0)
+
+  let empty = xs.asSlice()
+  for x in empty:
+    count = count + 1
+  assert(count == 0)
+
+  for b in "":
+    count = count + 1
+  assert(count == 0)
+  try println("for-empty-ok")

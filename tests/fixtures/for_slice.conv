@@ -1,0 +1,19 @@
+{.profile: kernel.}
+import core/seq
+import core/slice
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 3)
+  defer: deinitSeq(xs)
+  xs.set(0, 10)
+  xs.set(1, 20)
+  xs.set(2, 30)
+  let part = xs.subSlice(1, 2)
+  var sum = 0
+  for x in part:
+    sum = sum + x
+  assert(sum == 50)
+  try println("for-slice-ok")

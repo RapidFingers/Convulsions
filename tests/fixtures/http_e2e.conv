@@ -1,0 +1,78 @@
+{.profile: kernel.}
+import core/http
+import core/net
+import core/slice
+import core/mem
+import core/seq
+import core/string
+import core/io
+
+proc contains(hay: Slice[byte], needle: string): bool =
+  let n = needle.bytes()
+  if n.len > hay.len:
+    return false
+  var i = 0
+  while i + n.len <= hay.len:
+    var j = 0
+    var ok = true
+    while j < n.len:
+      if hay.at(i + j) != n.at(j):
+        ok = false
+        break
+      j = j + 1
+    if ok:
+      return true
+    i = i + 1
+  return false
+
+proc serve(l: Socket): !void {.propagate.} =
+  let c = l.accept()
+  var conn = try newHttpConn(taskAllocator(), c, defaultHttpConfig())
+  defer: deinitHttpConn(conn)
+
+  let r1 = try readRequest(conn)
+  if r1.status != 0:
+    return
+  let res1 = Response(status: 200, body: "hello\n".bytes(),
+                      contentType: "text/plain".bytes())
+  try writeResponse(conn, r1, res1)
+
+  let r2 = try readRequest(conn)
+  if r2.status != 0:
+    return
+  let res2 = Response(status: 200, body: "bye\n".bytes(),
+                      contentType: "text/plain".bytes(), close: true)
+  try writeResponse(conn, r2, res2)
+
+proc main(): !void {.propagate.} =
+  let a = taskAllocator()
+  let l = listen("127.0.0.1", 0)
+  defer: l.close()
+  let port = l.localPort()
+  let t = spawn serve(l)
+  let c = connect("127.0.0.1", port)
+  defer: c.close()
+
+  let req = "GET /hello HTTP/1.1\r\nHost: x\r\n\r\nGET /bye HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+  try write(c, req.bytes())
+
+  let buf = try newBuffer(a, 4096)
+  defer: deinitBuffer(buf)
+  var out = try newSeq[byte](a, 0)
+  defer: deinitSeq(out)
+  while true:
+    let n = readInto(c, buf.slice()) catch:
+      error.Closed => break
+      else => propagate
+    var i = 0
+    let bv = buf.slice()
+    while i < n:
+      let b = bv.at(i)
+      try out.add(b)
+      i = i + 1
+
+  assert(contains(out.asSlice(), "hello\n"))
+  assert(contains(out.asSlice(), "bye\n"))
+  assert(contains(out.asSlice(), "HTTP/1.1 200 OK"))
+  discard await t
+  try println("http-e2e-ok")

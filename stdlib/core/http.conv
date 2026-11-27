@@ -1,0 +1,734 @@
+{.profile: kernel.}
+{.header: "<cvnrt.h>".}
+import core/net
+import core/slice
+import core/mem
+import core/seq
+import core/option
+
+type
+  Header* = object
+    name*: Slice[byte]
+    value*: Slice[byte]
+
+  Request* = object
+    method*: Slice[byte]
+    target*: Slice[byte]
+    version*: Slice[byte]
+    headers*: Seq[Header]
+    body*: Slice[byte]
+    keepAlive*: bool
+    close*: bool
+    contentLength*: int
+    chunked*: bool
+    status*: int
+
+  Response* = object
+    status*: int
+    body*: Slice[byte]
+    contentType*: Slice[byte]
+    headers*: Seq[Header]
+    close*: bool
+
+  HttpConfig* = object
+    maxHeaderBytes*: int
+    maxBodyBytes*: int
+    maxHeaders*: int
+
+  HeadInfo* = object
+    status*: int
+    used*: int
+    contentLength*: int
+    chunked*: bool
+    keepAlive*: bool
+    expectContinue*: bool
+
+  ChunkInfo* = object
+    status*: int
+    used*: int
+
+  HttpConn* = object
+    sock: Socket
+    alloc: Allocator
+    cfg: HttpConfig
+    buf: Buffer
+    start: int
+    stop: int
+    headers: Seq[Header]
+    bodyBuf: Seq[byte]
+    wire: Seq[byte]
+    errorStatus: int
+
+proc httpDate(): string
+  {.importc: "cvn_http_date", cdecl.}
+
+proc failInt(code: int): !int
+  {.importc: "cvn_error_i64", cdecl.}
+
+proc defaultHttpConfig*(): HttpConfig =
+  return HttpConfig(maxHeaderBytes: 16384, maxBodyBytes: 8 * 1024 * 1024,
+                    maxHeaders: 100)
+
+proc sameString(a: Slice[byte], b: string): bool =
+  let bs = b.bytes()
+  if a.len != bs.len:
+    return false
+  var i = 0
+  while i < a.len:
+    if a.at(i) != bs.at(i):
+      return false
+    i = i + 1
+  return true
+
+proc lowerCode(b: byte): int =
+  let v = int(b)
+  if v >= 65 and v <= 90:
+    return v + 32
+  return v
+
+proc sameStringCI(a: Slice[byte], b: string): bool =
+  let bs = b.bytes()
+  if a.len != bs.len:
+    return false
+  var i = 0
+  while i < a.len:
+    if lowerCode(a.at(i)) != lowerCode(bs.at(i)):
+      return false
+    i = i + 1
+  return true
+
+proc findByte(data: Slice[byte], start: int, b: byte): int =
+  var i = start
+  while i < data.len:
+    if data.at(i) == b:
+      return i
+    i = i + 1
+  return (0 - 1)
+
+proc findCRLF(data: Slice[byte], start: int): int =
+  var i = start
+  while i + 1 < data.len:
+    if data.at(i) == '\r' and data.at(i + 1) == '\n':
+      return i
+    i = i + 1
+  return (0 - 1)
+
+proc findHeadEnd(data: Slice[byte]): int =
+  var i = 0
+  while i + 3 < data.len:
+    if data.at(i) == '\r' and data.at(i + 1) == '\n' and data.at(i + 2) == '\r' and data.at(i + 3) == '\n':
+      return i + 4
+    i = i + 1
+  return (0 - 1)
+
+proc trimSlice(s: Slice[byte]): Slice[byte] =
+  var a = 0
+  var b = s.len
+  while a < b:
+    let c = s.at(a)
+    if c == ' ' or c == '\t':
+      a = a + 1
+    else:
+      break
+  while b > a:
+    let c = s.at(b - 1)
+    if c == ' ' or c == '\t':
+      b = b - 1
+    else:
+      break
+  return s.sub(a, b - a)
+
+proc parseDecimal(s: Slice[byte]): int =
+  if s.len == 0:
+    return (0 - 1)
+  var v = 0
+  var i = 0
+  while i < s.len:
+    let c = s.at(i)
+    if c < '0' or c > '9':
+      return (0 - 1)
+    v = v * 10 + int(c) - int('0')
+    if v > 1000000000:
+      return (0 - 1)
+    i = i + 1
+  return v
+
+proc hexVal(c: byte): int =
+  if c >= '0' and c <= '9':
+    return int(c) - int('0')
+  if c >= 'a' and c <= 'f':
+    return int(c) - int('a') + 10
+  if c >= 'A' and c <= 'F':
+    return int(c) - int('A') + 10
+  return (0 - 1)
+
+proc parseHex(s: Slice[byte]): int =
+  if s.len == 0 or s.len > 8:
+    return (0 - 1)
+  var v = 0
+  var i = 0
+  while i < s.len:
+    let h = hexVal(s.at(i))
+    if h < 0:
+      return (0 - 1)
+    v = v * 16 + h
+    i = i + 1
+  return v
+
+proc tokenInList(value: Slice[byte], token: string): bool =
+  var i = 0
+  while i < value.len:
+    let comma = findByte(value, i, ',')
+    var end = comma
+    if comma < 0:
+      end = value.len
+    let part = trimSlice(value.sub(i, end - i))
+    if sameStringCI(part, token):
+      return true
+    if comma < 0:
+      break
+    i = comma + 1
+  return false
+
+proc parseHead*(data: Slice[byte], headers: var Seq[Header]): !HeadInfo {.propagate.} =
+  var info = HeadInfo(status: 0, used: 0, contentLength: (0 - 1), chunked: false, keepAlive: true, expectContinue: false)
+  headers.clear()
+  let firstEnd = findCRLF(data, 0)
+  if firstEnd < 0:
+    info.status = 400
+    return info
+  let line = data.sub(0, firstEnd)
+  let sp1 = findByte(line, 0, ' ')
+  if sp1 <= 0:
+    info.status = 400
+    return info
+  let sp2 = findByte(line, sp1 + 1, ' ')
+  if sp2 <= sp1 + 1:
+    info.status = 400
+    return info
+  let method = line.sub(0, sp1)
+  let target = line.sub(sp1 + 1, sp2 - sp1 - 1)
+  let version = line.sub(sp2 + 1, line.len - sp2 - 1)
+  if target.len == 0 or version.len == 0:
+    info.status = 400
+    return info
+  if not sameString(version, "HTTP/1.1"):
+    if sameString(version, "HTTP/1.0"):
+      info.keepAlive = false
+    else:
+      info.status = 505
+      return info
+  var pos = firstEnd + 2
+  var hostSeen = false
+  var clSeen = false
+  var teSeen = false
+  var connClose = false
+  var connKeep = false
+  var count = 0
+  while true:
+    let le = findCRLF(data, pos)
+    if le < 0:
+      info.status = 400
+      return info
+    if le == pos:
+      pos = le + 2
+      break
+    if count >= 100:
+      info.status = 431
+      return info
+    let hl = data.sub(pos, le - pos)
+    if hl.at(0) == ' ' or hl.at(0) == '\t':
+      info.status = 400
+      return info
+    let colon = findByte(hl, 0, ':')
+    if colon <= 0:
+      info.status = 400
+      return info
+    let name = trimSlice(hl.sub(0, colon))
+    let value = trimSlice(hl.sub(colon + 1, hl.len - colon - 1))
+    if name.len == 0:
+      info.status = 400
+      return info
+    headers.add(Header(name: name, value: value))
+    count = count + 1
+    if sameStringCI(name, "host"):
+      hostSeen = true
+    elif sameStringCI(name, "content-length"):
+      if clSeen:
+        info.status = 400
+        return info
+      let v = parseDecimal(value)
+      if v < 0:
+        info.status = 400
+        return info
+      info.contentLength = v
+      clSeen = true
+    elif sameStringCI(name, "transfer-encoding"):
+      if not sameStringCI(value, "chunked"):
+        info.status = 501
+        return info
+      info.chunked = true
+      teSeen = true
+    elif sameStringCI(name, "connection"):
+      if tokenInList(value, "close"):
+        connClose = true
+      if tokenInList(value, "keep-alive"):
+        connKeep = true
+    elif sameStringCI(name, "expect"):
+      if sameStringCI(value, "100-continue"):
+        info.expectContinue = true
+      else:
+        info.status = 417
+        return info
+    pos = le + 2
+  info.used = pos
+  if info.chunked and clSeen:
+    info.status = 400
+    return info
+  if info.chunked and not teSeen:
+    info.status = 400
+    return info
+  if info.contentLength >= 0 and not clSeen:
+    info.status = 400
+    return info
+  if not hostSeen and sameString(version, "HTTP/1.1"):
+    info.status = 400
+    return info
+  if connClose:
+    info.keepAlive = false
+  elif connKeep:
+    info.keepAlive = true
+  info.status = 0
+  return info
+
+proc decodeChunked*(data: Slice[byte], body: var Seq[byte],
+                    maxBody: int): !ChunkInfo {.propagate.} =
+  var info = ChunkInfo(status: 0, used: 0)
+  body.clear()
+  var pos = 0
+  while true:
+    let le = findCRLF(data, pos)
+    if le < 0:
+      info.status = (0 - 1)
+      return info
+    let line = data.sub(pos, le - pos)
+    let semi = findByte(line, 0, ';')
+    var sizeSlice = line
+    if semi >= 0:
+      sizeSlice = line.sub(0, semi)
+    let size = parseHex(trimSlice(sizeSlice))
+    if size < 0:
+      info.status = 400
+      return info
+    pos = le + 2
+    if size == 0:
+      while true:
+        let te = findCRLF(data, pos)
+        if te < 0:
+          info.status = (0 - 1)
+          return info
+        if te == pos:
+          pos = te + 2
+          info.used = pos
+          return info
+        pos = te + 2
+    if pos + size + 2 > data.len:
+      info.status = (0 - 1)
+      return info
+    if body.len + size > maxBody:
+      info.status = 413
+      return info
+    var i = 0
+    while i < size:
+      let idx = pos + i
+      let byteVal = data.at(idx)
+      body.add(byteVal)
+      i = i + 1
+    pos = pos + size
+    if data.at(pos) != '\r' or data.at(pos + 1) != '\n':
+      info.status = 400
+      return info
+    pos = pos + 2
+
+proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn =
+  setNoDelay(s, true)
+  setKeepAlive(s, true)
+  let b = try newBuffer(a, cfg.maxHeaderBytes)
+  var h = try newSeq[Header](a, 0)
+  var body = try newSeq[byte](a, 0)
+  var wire = try newSeq[byte](a, 256)
+  wire.clear()
+  return HttpConn(sock: s, alloc: a, cfg: cfg, buf: b, start: 0,
+                  stop: 0, headers: h, bodyBuf: body, wire: wire,
+                  errorStatus: 0)
+
+proc deinitHttpConn*(c: var HttpConn): void =
+  c.sock.close()
+  deinitBuffer(c.buf)
+  deinitSeq(c.headers)
+  deinitSeq(c.bodyBuf)
+  deinitSeq(c.wire)
+
+proc lastStatus*(c: HttpConn): int =
+  return c.errorStatus
+
+proc compact(c: var HttpConn): void =
+  if c.start != 0:
+    let full = c.buf.slice()
+    let n = c.stop - c.start
+    if n > 0:
+      let src = full.sub(c.start, n)
+      memCopy(full.data, src.data, n)
+    c.start = 0
+    c.stop = n
+
+proc readMore(c: var HttpConn): !int {.propagate.} =
+  compact(c)
+  let full = c.buf.slice()
+  if c.stop >= full.len:
+    c.errorStatus = 431
+    return failInt(3)
+  let n = try readInto(c.sock, full.sub(c.stop, full.len - c.stop))
+  if n <= 0:
+    c.errorStatus = 400
+    return failInt(10)
+  c.stop = c.stop + n
+  return 1
+
+proc readHead(c: var HttpConn): !int {.propagate.} =
+  while true:
+    let rel = c.stop - c.start
+    if rel > c.cfg.maxHeaderBytes:
+      c.errorStatus = 431
+      return failInt(3)
+    let full = c.buf.slice()
+    let h = findHeadEnd(full.sub(c.start, rel))
+    if h >= 0:
+      return c.start + h
+    if rel >= c.cfg.maxHeaderBytes:
+      c.errorStatus = 431
+      return failInt(3)
+    discard try readMore(c)
+
+proc readExact(c: var HttpConn, dst: Slice[byte]): !int {.propagate.} =
+  var got = 0
+  while got < dst.len:
+    let n = try readInto(c.sock, dst.sub(got, dst.len - got))
+    got = got + n
+  return got
+
+proc header*(r: Request, name: string): Option[Slice[byte]] =
+  var i = 0
+  while i < r.headers.len:
+    let h = r.headers.get(i)
+    if sameStringCI(h.name, name):
+      return Option[Slice[byte]](has: true, value: h.value)
+    i = i + 1
+  return Option[Slice[byte]]()
+
+proc headerInt*(r: Request, name: string): !int {.propagate.} =
+  let o = header(r, name)
+  if not o.has:
+    return failInt(3)
+  let v = parseDecimal(o.value)
+  if v < 0:
+    return failInt(3)
+  return v
+
+proc methodIs*(r: Request, m: string): bool =
+  return sameString(r.method, m)
+
+proc targetIs*(r: Request, t: string): bool =
+  return sameString(r.target, t)
+
+proc rawAppend(w: var Seq[byte], s: string): !void {.propagate.} =
+  let b = s.bytes()
+  var i = 0
+  while i < b.len:
+    let ch = b.at(i)
+    try w.add(ch)
+    i = i + 1
+
+proc addDigit(w: var Seq[byte], d: int): !void {.propagate.} =
+  if d == 0:
+    try w.add('0')
+  elif d == 1:
+    try w.add('1')
+  elif d == 2:
+    try w.add('2')
+  elif d == 3:
+    try w.add('3')
+  elif d == 4:
+    try w.add('4')
+  elif d == 5:
+    try w.add('5')
+  elif d == 6:
+    try w.add('6')
+  elif d == 7:
+    try w.add('7')
+  elif d == 8:
+    try w.add('8')
+  else:
+    try w.add('9')
+
+proc rawInt(w: var Seq[byte], n0: int): !void {.propagate.} =
+  var n = n0
+  if n == 0:
+    try w.add('0')
+    return
+  var div = 1
+  while n / div >= 10:
+    div = div * 10
+  while div > 0:
+    let d = n / div
+    try addDigit(w, d)
+    n = n - d * div
+    div = div / 10
+
+proc errorBody(status: int): string =
+  if status == 400:
+    return "bad request\n"
+  elif status == 413:
+    return "payload too large\n"
+  elif status == 417:
+    return "expectation failed\n"
+  elif status == 431:
+    return "headers too large\n"
+  elif status == 501:
+    return "not implemented\n"
+  elif status == 505:
+    return "version not supported\n"
+  return "error\n"
+
+proc errorReason(status: int): string =
+  if status == 400:
+    return "Bad Request"
+  elif status == 404:
+    return "Not Found"
+  elif status == 413:
+    return "Payload Too Large"
+  elif status == 417:
+    return "Expectation Failed"
+  elif status == 431:
+    return "Request Header Fields Too Large"
+  elif status == 501:
+    return "Not Implemented"
+  elif status == 505:
+    return "HTTP Version Not Supported"
+  return "Error"
+
+proc emitError(c: var HttpConn, status: int): !void {.propagate.} =
+  let body = errorBody(status).bytes()
+  c.wire.clear()
+  try rawAppend(c.wire, "HTTP/1.1 ")
+  try rawInt(c.wire, status)
+  try rawAppend(c.wire, " ")
+  try rawAppend(c.wire, errorReason(status))
+  try rawAppend(c.wire, "\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ")
+  try rawInt(c.wire, body.len)
+  try rawAppend(c.wire, "\r\n\r\n")
+  var i = 0
+  while i < body.len:
+    let ch = body.at(i)
+    try c.wire.add(ch)
+    i = i + 1
+  try write(c.sock, c.wire.asSlice())
+
+proc readRequest*(c: var HttpConn): !Request {.propagate.} =
+  let headEnd = try readHead(c)
+  let bufView = c.buf.slice()
+  let headBytes = bufView.sub(c.start, headEnd - c.start)
+  let hi = try parseHead(headBytes, c.headers)
+  var r = Request(method: headBytes.sub(0, 0), target: headBytes.sub(0, 0),
+                  version: headBytes.sub(0, 0), headers: c.headers,
+                  body: headBytes.sub(0, 0), keepAlive: hi.keepAlive,
+                  close: not hi.keepAlive, contentLength: hi.contentLength,
+                  chunked: hi.chunked, status: hi.status)
+  if hi.status != 0:
+    c.errorStatus = hi.status
+    try emitError(c, hi.status)
+    return r
+  let sp1 = findByte(headBytes, 0, ' ')
+  let sp2 = findByte(headBytes, sp1 + 1, ' ')
+  let firstEnd = findCRLF(headBytes, 0)
+  r.method = headBytes.sub(0, sp1)
+  r.target = headBytes.sub(sp1 + 1, sp2 - sp1 - 1)
+  r.version = headBytes.sub(sp2 + 1, firstEnd - sp2 - 1)
+  let bodyStart = headEnd
+  if hi.chunked:
+    let avail = c.stop - bodyStart
+    let rawView = c.buf.slice()
+    let raw = rawView.sub(bodyStart, avail)
+    let ci = try decodeChunked(raw, c.bodyBuf, c.cfg.maxBodyBytes)
+    if ci.status == (0 - 1):
+      c.errorStatus = 413
+      try emitError(c, 413)
+      r.status = 413
+      return r
+    if ci.status != 0:
+      c.errorStatus = ci.status
+      try emitError(c, ci.status)
+      r.status = ci.status
+      return r
+    c.start = bodyStart + ci.used
+    r.body = c.bodyBuf.asSlice()
+  elif hi.contentLength > 0:
+    if hi.contentLength > c.cfg.maxBodyBytes:
+      c.errorStatus = 413
+      try emitError(c, 413)
+      r.status = 413
+      return r
+    let avail = c.stop - bodyStart
+    if avail >= hi.contentLength:
+      r.body = bufView.sub(bodyStart, hi.contentLength)
+      c.start = bodyStart + hi.contentLength
+    else:
+      if hi.expectContinue:
+        let cont = "HTTP/1.1 100 Continue\r\n\r\n".bytes()
+        try write(c.sock, cont)
+      c.bodyBuf.clear()
+      try c.bodyBuf.reserve(hi.contentLength)
+      c.bodyBuf.len = hi.contentLength
+      if avail > 0:
+        let dst = c.bodyBuf.asSlice()
+        let src = bufView.sub(bodyStart, avail)
+        memCopy(dst.data, src.data, avail)
+      let dst2 = c.bodyBuf.asSlice()
+      discard try readExact(c, dst2.sub(avail, hi.contentLength - avail))
+      c.start = c.stop
+      r.body = c.bodyBuf.asSlice()
+  else:
+    c.start = bodyStart
+  return r
+
+proc appendString(w: var Seq[byte], s: string): !void {.propagate.} =
+  let b = s.bytes()
+  var i = 0
+  while i < b.len:
+    let ch = b.at(i)
+    try w.add(ch)
+    i = i + 1
+
+proc appendInt(w: var Seq[byte], n0: int): !void {.propagate.} =
+  var n = n0
+  if n < 0:
+    n = 0
+  if n == 0:
+    try w.add('0')
+    return
+  var div = 1
+  while n / div >= 10:
+    div = div * 10
+  while div > 0:
+    let d = n / div
+    try addDigit(w, d)
+    n = n - d * div
+    div = div / 10
+
+proc reasonPhrase(status: int): string =
+  if status == 100:
+    return "Continue"
+  elif status == 200:
+    return "OK"
+  elif status == 204:
+    return "No Content"
+  elif status == 301:
+    return "Moved Permanently"
+  elif status == 304:
+    return "Not Modified"
+  elif status == 400:
+    return "Bad Request"
+  elif status == 404:
+    return "Not Found"
+  elif status == 408:
+    return "Request Timeout"
+  elif status == 411:
+    return "Length Required"
+  elif status == 413:
+    return "Payload Too Large"
+  elif status == 417:
+    return "Expectation Failed"
+  elif status == 431:
+    return "Request Header Fields Too Large"
+  elif status == 500:
+    return "Internal Server Error"
+  elif status == 501:
+    return "Not Implemented"
+  elif status == 505:
+    return "HTTP Version Not Supported"
+  return "Error"
+
+proc statusBody(status: int): string =
+  if status == 400:
+    return "bad request\n"
+  elif status == 404:
+    return "not found\n"
+  elif status == 413:
+    return "payload too large\n"
+  elif status == 417:
+    return "expectation failed\n"
+  elif status == 431:
+    return "headers too large\n"
+  elif status == 501:
+    return "not implemented\n"
+  elif status == 505:
+    return "version not supported\n"
+  return "error\n"
+
+proc writeResponse*(c: var HttpConn, req: Request,
+                    res: Response): !void {.propagate.} =
+  c.wire.clear()
+  try appendString(c.wire, "HTTP/1.1 ")
+  try appendInt(c.wire, res.status)
+  try appendString(c.wire, " ")
+  try appendString(c.wire, reasonPhrase(res.status))
+  try appendString(c.wire, "\r\n")
+  try appendString(c.wire, "Date: ")
+  try appendString(c.wire, httpDate())
+  try appendString(c.wire, "\r\nServer: convulsions/0.19\r\n")
+  if res.contentType.len > 0:
+    try appendString(c.wire, "Content-Type: ")
+    var i = 0
+    while i < res.contentType.len:
+      let ch = res.contentType.at(i)
+      try c.wire.add(ch)
+      i = i + 1
+    try appendString(c.wire, "\r\n")
+  let bodyless = res.status == 204 or res.status == 304
+  if not bodyless:
+    try appendString(c.wire, "Content-Length: ")
+    try appendInt(c.wire, res.body.len)
+    try appendString(c.wire, "\r\n")
+  let close = res.close or req.close
+  if close:
+    try appendString(c.wire, "Connection: close\r\n")
+  else:
+    try appendString(c.wire, "Connection: keep-alive\r\n")
+  var i = 0
+  while i < res.headers.len:
+    let h = res.headers.get(i)
+    var j = 0
+    while j < h.name.len:
+      let ch = h.name.at(j)
+      try c.wire.add(ch)
+      j = j + 1
+    try appendString(c.wire, ": ")
+    j = 0
+    while j < h.value.len:
+      let ch = h.value.at(j)
+      try c.wire.add(ch)
+      j = j + 1
+    try appendString(c.wire, "\r\n")
+    i = i + 1
+  try appendString(c.wire, "\r\n")
+  let suppress = bodyless or methodIs(req, "HEAD")
+  if suppress or res.body.len == 0:
+    try write(c.sock, c.wire.asSlice())
+  else:
+    try write2(c.sock, c.wire.asSlice(), res.body)
+
+proc writeError*(c: var HttpConn, status: int, close: bool): !void {.propagate.} =
+  let body = statusBody(status).bytes()
+  let req = Request(method: "GET".bytes(), target: "/".bytes(), version: "HTTP/1.1".bytes(), headers: c.headers, body: body, keepAlive: not close, close: close, contentLength: 0, chunked: false)
+  let res = Response(status: status, body: body, contentType: "text/plain".bytes(), close: close)
+  try writeResponse(c, req, res)

@@ -1,0 +1,43 @@
+{.profile: kernel.}
+import core/http
+import core/seq
+import core/slice
+import core/mem
+import core/string
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var hs = try newSeq[Header](a, 0)
+  defer: deinitSeq(hs)
+
+  let raw = "GET /hello HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n"
+  let hi = try parseHead(raw.bytes(), hs)
+  assert(hi.status == 0)
+  assert(hi.contentLength == 5)
+  assert(hi.keepAlive)
+  assert(hs.len == 2)
+  assert(hi.used == raw.len)
+
+  var hs2 = try newSeq[Header](a, 0)
+  let bad = "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
+  let hi2 = try parseHead(bad.bytes(), hs2)
+  assert(hi2.status == 400)
+  deinitSeq(hs2)
+
+  var hs3 = try newSeq[Header](a, 0)
+  let nohost = "GET / HTTP/1.1\r\n\r\n"
+  let hi3 = try parseHead(nohost.bytes(), hs3)
+  assert(hi3.status == 400)
+  deinitSeq(hs3)
+
+  var body = try newSeq[byte](a, 0)
+  defer: deinitSeq(body)
+  let chunks = "5\r\nhello\r\n0\r\n\r\n"
+  let ci = try decodeChunked(chunks.bytes(), body, 1024)
+  assert(ci.status == 0)
+  assert(body.len == 5)
+  assert(body.get(0) == 'h')
+
+  try println("http-parser-ok")
+

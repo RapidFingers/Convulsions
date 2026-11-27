@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.17.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.19.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -81,7 +81,11 @@ type
 - Базовый matcher: zero-arg методы, self value/`var`, return `Option[T]` или
   именованный тип; параметры методов/композиция не поддержаны.
 - `for x in it:` требует видимый концепт `Iterator` и метод
-  `next(): Option[U]`; тело выполняется, пока `has == true`.
+  `next(): Option[U]`, либо коллекцию: `seq[T]`, `Slice[T]`, `string`,
+  `Buffer`. Для коллекций `for` разворачивается в индексный цикл без
+  `Iterator`.
+- `seq[T]`/`Slice[T]` дают `T`; `string`/`Buffer` — байты UTF-8.
+- Длина коллекции фиксируется на входе в цикл.
 - `break`/`continue` и вложенные `for` поддержаны.
 - Итератор в `for` копируется; `next(var T)` мутирует копию. Исходная
   переменная не обязана быть продвинутой после цикла.
@@ -155,7 +159,7 @@ defer: deinitBuffer(buf)
   `len`/`cap` — поля. `asSlice()`/`subSlice(start,count)` возвращают
   read-only `Slice[T]` без копирования. Copy разделяет backing, владелец
   один; `add`/`reserve`/`deinitSeq` инвалидируют срезы; индексации `s[i]`
-  и `for` по seq нет. `seq[ptr T]` хранит указатели; элементы освобождаются
+  нет. `seq[ptr T]` хранит указатели; элементы освобождаются
   вручную через `destroy` до `deinitSeq`.
 
 ## 7. Конкурентность
@@ -179,8 +183,22 @@ defer: deinitBuffer(buf)
 - `{.importc: "name", header: "<h.h>", cdecl.}` — C-функция/тип.
 - Внешние типы непрозрачны; поля недоступны.
 - `core/net`, `core/slice`, `core/seq`, `core/mem`, `core/string`,
-  `core/concurrency`, `core/option`, `core/iter`, `core/io` — стандартные
-  модули.
+  `core/concurrency`, `core/option`, `core/iter`, `core/http`, `core/io` —
+  стандартные модули.
+
+## HTTP/1.1
+
+`core/http` — buffered parser/writer поверх `core/net`, без TLS/HTTP2.
+
+- `Request`/`Response`: заголовки и тело — `Slice[byte]`, без копирования.
+- `HttpConn`: 16 KiB connection buffer, `Seq[Header]`, body/wire buffers.
+- Keep-alive, pipelining, `Content-Length`, chunked request body,
+  `100-continue`.
+- Лимиты: 16 KiB head, 8 MiB body, 100 headers; ошибки 400/413/417/431/
+  501/505.
+- `write2`, `TCP_NODELAY`, `listenBacklog`, HTTP `Date`.
+- Reference server: inline router, fiber на соединение.
+- Таймауты чтения/slowloris пока не реализованы; сервер за reverse proxy.
 
 ## 9. ABI и рантайм
 
@@ -208,16 +226,18 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.17
+## 11. Ограничения v0.19
 
 - Только `kernel`; `user`, VM, GC нет.
-- Нет `for` по диапазонам/seq, `union`/`enum`/`distinct`, `class`,
+- HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
+  callback-фреймворка и таймаутов чтения.
+- Нет `for` по диапазонам, `union`/`enum`/`distinct`, `class`,
   массивов, `nil`, срезов строк, `addr`/`cast`, `p[i]`.
 - Концепты базовые: только zero-arg методы; нет generic-ограничений,
   композиции и параметров методов.
 - Нет `catch e:`-формы из старой спецификации; используется `catch:` с кодами.
 - `Slice[T]` невладеющий и без lifetime-проверок; `Buffer` только байтовый.
-- `seq[T]`: нет `s[i]`/`for` по seq, нет автоматического `deinit` элементов,
+- `seq[T]`: нет `s[i]`, нет автоматического `deinit` элементов,
   shallow-копия разделяет backing; срезы seq read-only и инвалидируются
   при `add`/`reserve`/`deinitSeq`.
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
@@ -238,4 +258,5 @@ cvn version
 `nimble test` покрывает: лексер/парсер, типы/объекты, строки/UTF-8,
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
 Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, `Option`,
-концепты/`for`, примеры и C-юниты рантайма. Подробности — [MVP](MVP.md).
+концепты/`for`, `for` по seq/Slice/string/Buffer, примеры и C-юниты
+рантайма. Подробности — [MVP](MVP.md).

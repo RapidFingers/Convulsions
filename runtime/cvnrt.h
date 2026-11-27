@@ -196,6 +196,8 @@ cvn_result_i64    cvn_str_rune_offset(cvn_string s, int64_t rune_idx);
 int64_t           cvn_str_rune_len(cvn_string s);
 cvn_result_u32    cvn_rune_checked(int64_t x);
 cvn_result_string cvn_str_from_rune(cvn_allocator a, uint32_t r);
+cvn_string        cvn_http_date(void);
+cvn_result_i64    cvn_error_i64(int32_t code);
 
 void              cvn_rt_init(void);
 void              cvn_rt_report_error(cvn_error e);

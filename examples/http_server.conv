@@ -1,0 +1,42 @@
+{.profile: kernel.}
+import core/http
+import core/net
+import core/slice
+import core/mem
+import core/io
+
+proc handleConn(a: Allocator, c: Socket): !void {.propagate.} =
+  var conn = try newHttpConn(a, c, defaultHttpConfig())
+  defer: deinitHttpConn(conn)
+
+  while true:
+    let req = readRequest(conn) catch:
+      error.Closed => break
+      error.Invalid => break
+      else => propagate
+
+    if req.status != 0:
+      break
+    var res = Response(status: 404, body: "not found\n".bytes(),
+                       contentType: "text/plain".bytes())
+    if methodIs(req, "GET") or methodIs(req, "HEAD"):
+      if targetIs(req, "/"):
+        res = Response(status: 200, body: "convulsions\n".bytes(),
+                       contentType: "text/plain".bytes())
+      elif targetIs(req, "/hello"):
+        res = Response(status: 200, body: "hello\n".bytes(),
+                       contentType: "text/plain".bytes())
+    elif methodIs(req, "POST"):
+      if targetIs(req, "/echo"):
+        res = Response(status: 200, body: req.body,
+                       contentType: "application/octet-stream".bytes())
+    try writeResponse(conn, req, res)
+    if req.close:
+      break
+
+proc main(): !void {.propagate.} =
+  let l = listen("0.0.0.0", 8080)
+  println("http server on 127.0.0.1:8080")
+  while true:
+    let c = l.accept()
+    discard spawn handleConn(taskAllocator(), c)

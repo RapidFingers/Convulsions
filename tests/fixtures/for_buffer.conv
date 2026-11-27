@@ -1,0 +1,14 @@
+{.profile: kernel.}
+import core/slice
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var buf = try newBuffer(a, 3)
+  defer: deinitBuffer(buf)
+  var count = 0
+  for b in buf:
+    count = count + 1
+  assert(count == 3)
+  try println("for-buffer-ok")

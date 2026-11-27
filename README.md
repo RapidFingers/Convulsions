@@ -25,8 +25,9 @@ hello, convulsions
   ошибки.
 - **Fibers с автораспределением.** `spawn` кладёт задачу на пул воркеров,
   сокеты и каналы паркуют фибру в event loop, а не блокируют поток.
-- **Итераторы через концепты.** `Iterator[T]` описывает `next():
-  Option[T]`, а `for` работает по этому протоколу.
+- **Итераторы и коллекции в `for`.** `Iterator[T]` описывает
+  `next(): Option[T]`, а `seq`, `Slice`, `string` и `Buffer` итерируются
+  напрямую.
 - **Один C11-файл.** Прозрачный бэкенд, простой дебаг, линковка с C и
   `{.importc.}` без FFI-магии.
 - **Данные без копий.** `Slice[T]`/`Slice[byte]` и `Buffer` заменяют
@@ -44,8 +45,10 @@ $ bin/cvn run examples/allocators.conv
 $ bin/cvn run examples/generics.conv
 $ bin/cvn run examples/seq.conv
 $ bin/cvn run examples/seq_slice.conv
+$ bin/cvn run examples/for_collections.conv
 $ bin/cvn run examples/iterator_for.conv
 $ bin/cvn run examples/iterator_break.conv
+$ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
@@ -193,8 +196,8 @@ while i < middle.len:
 backing не переаллоцирован. Полный пример:
 [examples/seq_slice.conv](examples/seq_slice.conv).
 
-Копия `Seq` разделяет backing; владелец один. Индексации `xs[i]` и `for`
-по seq пока нет — используйте `get`/`set` и `while`.
+Копия `Seq` разделяет backing; владелец один. `for x in xs` итерирует
+элементы seq; индексации `xs[i]` пока нет.
 
 ## Концепты, `Iterator[T]` и `for`
 
@@ -242,6 +245,78 @@ proc main(): !void =
   `some(v)`, `none[T]()`, `isSome`.
 - Generic-ограничения (`proc f[I: Iterator[int]]`) пока нет; `for` использует
   концепт `Iterator` из `core/iter`.
+
+### `for` по коллекциям
+
+```conv
+for x in xs:              # seq[int] -> int
+  sum = sum + x
+
+for x in xs.subSlice(1, 2):   # Slice[int] -> int
+  sum = sum + x
+
+for b in "abc":           # string -> byte (UTF-8 байт)
+  bytes = bytes + int(b)
+
+for b in buf:             # Buffer -> byte
+  count = count + 1
+```
+
+- `seq[T]`/`Slice[T]` дают `T`; `string`/`Buffer` — байты.
+- Длина фиксируется на входе в цикл; `add`/`reserve` внутри тела может
+  переаллоцировать seq — не делайте этого.
+- `for` по коллекциям не требует `import core/iter`; кастомный `Iterator` —
+  требует.
+- `break`, `continue` и вложенные `for` работают.
+
+## HTTP/1.1
+
+```conv
+import core/http
+import core/net
+import core/slice
+import core/mem
+import core/io
+
+proc handleConn(a: Allocator, c: Socket): !void {.propagate.} =
+  var conn = try newHttpConn(a, c, defaultHttpConfig())
+  defer: deinitHttpConn(conn)
+  while true:
+    let req = readRequest(conn) catch:
+      error.Closed => break
+      error.Invalid => break
+      else => propagate
+    if req.status != 0:
+      break
+    let res = Response(status: 200, body: "hello\n".bytes(),
+                       contentType: "text/plain".bytes())
+    try writeResponse(conn, req, res)
+    if req.close:
+      break
+
+proc main(): !void {.propagate.} =
+  let l = listen("0.0.0.0", 8080)
+  while true:
+    let c = l.accept()
+    discard spawn handleConn(taskAllocator(), c)
+```
+
+[examples/http_server.conv](examples/http_server.conv) — reference server с
+роутами `/`, `/hello`, `POST /echo`.
+
+```console
+$ bin/cvn run examples/http_server.conv
+$ curl -v http://127.0.0.1:8080/hello
+```
+
+- `HttpConn`: буферизованный HTTP/1.1-парсер/писатель.
+- Keep-alive, pipelining, `Content-Length`, chunked request body,
+  `100-continue`. Chunked body — в пределах connection buffer (16 KiB).
+- Заголовки/тело — zero-copy `Slice[byte]`; `Request`/`Response` value.
+- `write2` и `TCP_NODELAY`, `listenBacklog`, HTTP `Date`.
+- Лимиты: 16 KiB заголовки, 8 MiB тело, 100 заголовков.
+- Нет TLS, HTTP/2, chunked/streaming response и callback-фреймворка.
+- Таймауты slowloris пока не реализованы — ставьте сервер за reverse proxy.
 
 ## Fibers и producer–consumer
 
@@ -362,8 +437,9 @@ proc main(): !void =
 | `seq[T]`, `newSeq`, `add`, `get`/`set` | да |
 | `seq.asSlice`/`subSlice` → `Slice[T]` | да |
 | `Option[T]`, концепт `Iterator[T]`, `for` | да |
+| HTTP/1.1 primitives, keep-alive, pipelining, chunked | да |
 | `user`-профиль, VM, GC | нет |
-| `for` по диапазонам/seq, generic constraints | нет |
+| `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |
 | `thread`-исполнитель, TLS/DNS | нет |
 
@@ -383,6 +459,7 @@ cvn version
 
 - [Дизайн языка](docs/DESIGN.md) — типы, память, ошибки, ABI.
 - [MVP и ограничения](docs/MVP.md) — что реализовано, примеры, тесты.
+- [HTTP/1.1](docs/HTTP.md) — API, лимиты, производительность, безопасность.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.
 

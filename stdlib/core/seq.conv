@@ -36,6 +36,9 @@ proc reserve*[T](s: var Seq[T], n: int): !void =
     s.data = p
     s.cap = n
 
+proc clear*[T](s: var Seq[T]): void =
+  s.len = 0
+
 proc add*[T](s: var Seq[T], v: T): !void =
   if s.len == s.cap:
     var nc = s.cap * 2

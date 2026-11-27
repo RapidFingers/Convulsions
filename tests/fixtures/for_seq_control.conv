@@ -1,0 +1,34 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = taskAllocator()
+  var xs = try newSeq[int](a, 0)
+  defer: deinitSeq(xs)
+  var i = 0
+  while i < 5:
+    try xs.add(i)
+    i = i + 1
+
+  var sum = 0
+  for x in xs:
+    if x == 2:
+      break
+    sum = sum + x
+  assert(sum == 1)
+
+  var evens = 0
+  for x in xs:
+    if x % 2 == 1:
+      continue
+    evens = evens + 1
+  assert(evens == 3)
+
+  var nested = 0
+  for x in xs:
+    for y in xs:
+      nested = nested + 1
+  assert(nested == 25)
+  try println("for-seq-control-ok")

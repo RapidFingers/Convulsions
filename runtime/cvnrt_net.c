@@ -129,12 +129,14 @@ static bool valid_socket(cvn_socket s, int kind) {
   return s.fd >= 0 && s.kind == kind;
 }
 
-cvn_result_obj_cvn_socket cvn_net_listen(cvn_string host, int64_t port) {
+cvn_result_obj_cvn_socket cvn_net_listen_backlog(cvn_string host,
+                                                  int64_t port,
+                                                  int64_t backlog) {
   struct sockaddr_in addr;
   cvn_fd_t fd;
   cvn_socket s;
   int opt = 1;
-  if (port < 0 || port > 65535)
+  if (port < 0 || port > 65535 || backlog <= 0 || backlog > 65535)
     return sock_err(CVN_ERR_INVALID);
   if (host_to_addr(host, &addr) != 0)
     return sock_err(CVN_ERR_INVALID);
@@ -145,7 +147,7 @@ cvn_result_obj_cvn_socket cvn_net_listen(cvn_string host, int64_t port) {
   (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt,
                    (socklen_t)sizeof opt);
   if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
-      listen(fd, CVN_NET_BACKLOG) != 0) {
+      listen(fd, (int)backlog) != 0) {
     close_fd(fd);
     return sock_err(CVN_ERR_IO);
   }
@@ -157,6 +159,10 @@ cvn_result_obj_cvn_socket cvn_net_listen(cvn_string host, int64_t port) {
   s.kind = CVN_SOCK_LISTENER;
   s._pad = 0;
   return sock_ok(s);
+}
+
+cvn_result_obj_cvn_socket cvn_net_listen(cvn_string host, int64_t port) {
+  return cvn_net_listen_backlog(host, port, CVN_NET_BACKLOG);
 }
 
 cvn_result_obj_cvn_socket cvn_net_accept(cvn_socket s) {
@@ -336,6 +342,28 @@ static cvn_error write_bytes_raw(cvn_socket s, const char *buf, int64_t n) {
 
 cvn_error cvn_net_write_bytes(cvn_socket s, void *buf, int64_t n) {
   return write_bytes_raw(s, (const char *)buf, n);
+}
+
+cvn_error cvn_net_write2(cvn_socket s, void *a, int64_t an,
+                         void *b, int64_t bn) {
+  cvn_error e = write_bytes_raw(s, (const char *)a, an);
+  if (e.code != 0)
+    return e;
+  return write_bytes_raw(s, (const char *)b, bn);
+}
+
+void cvn_net_set_nodelay(cvn_socket s, bool on) {
+  int v = on ? 1 : 0;
+  if (s.fd >= 0)
+    (void)setsockopt((cvn_fd_t)s.fd, IPPROTO_TCP, TCP_NODELAY,
+                     (const char *)&v, (socklen_t)sizeof v);
+}
+
+void cvn_net_set_keepalive(cvn_socket s, bool on) {
+  int v = on ? 1 : 0;
+  if (s.fd >= 0)
+    (void)setsockopt((cvn_fd_t)s.fd, SOL_SOCKET, SO_KEEPALIVE,
+                     (const char *)&v, (socklen_t)sizeof v);
 }
 
 cvn_error cvn_net_write(cvn_socket s, cvn_string data) {

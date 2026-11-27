@@ -4,6 +4,9 @@ import std/strutils
 import types
 
 type
+  ForKind* = enum
+    fkIterator, fkSeq, fkSlice, fkString, fkBuffer
+
   NodeKind* = enum
     nkModule, nkPragma, nkFromImport, nkTypeDecl, nkProcDecl, nkParam,
     nkBlock, nkLet, nkVar, nkDefer, nkReturn, nkDiscard, nkCall, nkField,
@@ -31,6 +34,7 @@ type
     forVarSym*: int
     forNextSym*: int
     forElemType*: Type
+    forKind*: ForKind
     case kind*: NodeKind
     of nkIdent:
       name*: string
@@ -271,6 +275,7 @@ proc cloneAst*(n: AstNode): AstNode =
   result.forVarSym = n.forVarSym
   result.forNextSym = n.forNextSym
   result.forElemType = n.forElemType
+  result.forKind = n.forKind
   case n.kind
   of nkIdent: result.name = n.name
   of nkTypeName: result.typeName = n.typeName

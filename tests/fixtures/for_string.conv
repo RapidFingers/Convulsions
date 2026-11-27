@@ -1,0 +1,13 @@
+{.profile: kernel.}
+import core/io
+
+proc main(): !void =
+  var ascii = 0
+  for b in "abc":
+    ascii = ascii + int(b)
+  assert(ascii == 294)
+  var count = 0
+  for b in "привет":
+    count = count + 1
+  assert(count == 12)
+  try println("for-string-ok")

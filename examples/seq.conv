@@ -14,10 +14,8 @@ proc make(a: Allocator, value: int): !ptr Node =
   return p
 
 proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
-  var i = 0
-  while i < xs.len:
-    a.destroy(xs.get(i))
-    i = i + 1
+  for p in xs:
+    a.destroy(p)
 
 proc build(a: Allocator): !void =
   var xs = try newSeq[ptr Node](a, 0)
@@ -34,12 +32,9 @@ proc build(a: Allocator): !void =
   assert(nodes.len == 3)
   assert(middle.len == 2)
 
-  var i = 0
   var sum = 0
-  while i < nodes.len:
-    let p = nodes.at(i)
+  for p in nodes:
     sum = sum + p.value
-    i = i + 1
   assert(sum == 60)
   let mid0 = middle.at(0)
   assert(mid0.value == 20)

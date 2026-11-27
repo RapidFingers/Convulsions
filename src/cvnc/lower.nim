@@ -25,6 +25,13 @@ proc newSlot(l: Lower; t: Type): int =
   result = l.slots.len
   l.slots.add t
 
+proc fieldTypeOf(t: Type; name: string): Type =
+  if t != nil:
+    for f in t.fields:
+      if f.name == name:
+        return f.typ
+  nil
+
 proc emit(l: Lower; ins: HirInstr) =
   l.instrs.add ins
 
@@ -538,64 +545,168 @@ proc lowerStmt(l: Lower; n: AstNode) =
     l.emit(jb)
     l.emit(newInstr(hiLabel).withLabel(endL))
   of nkFor:
-    let itSlot = l.lowerExpr(n.forExpr)
-    let itType = n.forExpr.typ
-    let nextSym = l.prog.syms[n.forNextSym]
-    let elemType = n.forElemType
-    let optType = nextSym.typ.ret
-    let loopSlot = l.newSlot(elemType)
-    l.symSlots[n.forVarSym] = loopSlot
-    let startL = l.newLabel()
-    let endL = l.newLabel()
-    l.emit(newInstr(hiLabel).withLabel(startL))
-    let optSlot = l.newSlot(optType)
-    var call = newInstr(hiCall)
-    call.dst = optSlot
-    call.symId = nextSym.id
-    if nextSym.paramVars[0]:
-      let addrSlot = l.newSlot(ptrTo(itType))
-      var ad = newInstr(hiAddrSlot)
-      ad.dst = addrSlot
-      ad.a = itSlot
-      ad.typeRef = ptrTo(itType)
-      l.emit(ad)
-      call.args = @[addrSlot]
+    if n.forKind == fkIterator:
+      let itSlot = l.lowerExpr(n.forExpr)
+      let itType = n.forExpr.typ
+      let nextSym = l.prog.syms[n.forNextSym]
+      let elemType = n.forElemType
+      let optType = nextSym.typ.ret
+      let loopSlot = l.newSlot(elemType)
+      l.symSlots[n.forVarSym] = loopSlot
+      let startL = l.newLabel()
+      let endL = l.newLabel()
+      l.emit(newInstr(hiLabel).withLabel(startL))
+      let optSlot = l.newSlot(optType)
+      var call = newInstr(hiCall)
+      call.dst = optSlot
+      call.symId = nextSym.id
+      if nextSym.paramVars[0]:
+        let addrSlot = l.newSlot(ptrTo(itType))
+        var ad = newInstr(hiAddrSlot)
+        ad.dst = addrSlot
+        ad.a = itSlot
+        ad.typeRef = ptrTo(itType)
+        l.emit(ad)
+        call.args = @[addrSlot]
+      else:
+        call.args = @[itSlot]
+      l.emit(call)
+      var hasType: Type = nil
+      for f in optType.fields:
+        if f.name == "has":
+          hasType = f.typ
+      let hasSlot = l.newSlot(hasType)
+      var g = newInstr(hiPathGet)
+      g.dst = hasSlot
+      g.a = optSlot
+      g.path = @["has"]
+      l.emit(g)
+      var j = newInstr(hiJmpIfFalse)
+      j.a = hasSlot
+      j.label = endL
+      l.emit(j)
+      let valSlot = l.newSlot(elemType)
+      var gv = newInstr(hiPathGet)
+      gv.dst = valSlot
+      gv.a = optSlot
+      gv.path = @["value"]
+      l.emit(gv)
+      var mv = newInstr(hiMov)
+      mv.dst = loopSlot
+      mv.a = valSlot
+      l.emit(mv)
+      l.breakLabels.add endL
+      l.continueLabels.add startL
+      l.lowerStmt(n.forBody)
+      discard l.breakLabels.pop()
+      discard l.continueLabels.pop()
+      var jb = newInstr(hiJmp)
+      jb.label = startL
+      l.emit(jb)
+      l.emit(newInstr(hiLabel).withLabel(endL))
     else:
-      call.args = @[itSlot]
-    l.emit(call)
-    var hasType: Type = nil
-    for f in optType.fields:
-      if f.name == "has":
-        hasType = f.typ
-    let hasSlot = l.newSlot(hasType)
-    var g = newInstr(hiPathGet)
-    g.dst = hasSlot
-    g.a = optSlot
-    g.path = @["has"]
-    l.emit(g)
-    var j = newInstr(hiJmpIfFalse)
-    j.a = hasSlot
-    j.label = endL
-    l.emit(j)
-    let valSlot = l.newSlot(elemType)
-    var gv = newInstr(hiPathGet)
-    gv.dst = valSlot
-    gv.a = optSlot
-    gv.path = @["value"]
-    l.emit(gv)
-    var mv = newInstr(hiMov)
-    mv.dst = loopSlot
-    mv.a = valSlot
-    l.emit(mv)
-    l.breakLabels.add endL
-    l.continueLabels.add startL
-    l.lowerStmt(n.forBody)
-    discard l.breakLabels.pop()
-    discard l.continueLabels.pop()
-    var jb = newInstr(hiJmp)
-    jb.label = startL
-    l.emit(jb)
-    l.emit(newInstr(hiLabel).withLabel(endL))
+      let elemType = n.forElemType
+      let loopSlot = l.newSlot(elemType)
+      l.symSlots[n.forVarSym] = loopSlot
+      let collSlot = l.lowerExpr(n.forExpr)
+      let collType = n.forExpr.typ
+      let intTy = newType(tyInt, "int")
+      let boolTy = newType(tyBool, "bool")
+      let startL = l.newLabel()
+      let checkL = l.newLabel()
+      let endL = l.newLabel()
+      let lenSlot = l.newSlot(intTy)
+      if n.forKind == fkString:
+        var sl = newInstr(hiStrLen)
+        sl.dst = lenSlot
+        sl.a = collSlot
+        l.emit(sl)
+      else:
+        var gl = newInstr(hiPathGet)
+        gl.dst = lenSlot
+        gl.a = collSlot
+        gl.path = @["len"]
+        l.emit(gl)
+      let idxSlot = l.newSlot(intTy)
+      var z = newInstr(hiConstInt)
+      z.dst = idxSlot
+      z.imm = 0
+      l.emit(z)
+      var first = newInstr(hiJmp)
+      first.label = checkL
+      l.emit(first)
+      l.emit(newInstr(hiLabel).withLabel(startL))
+      let oneSlot = l.newSlot(intTy)
+      var one = newInstr(hiConstInt)
+      one.dst = oneSlot
+      one.imm = 1
+      l.emit(one)
+      var inc = newInstr(hiBinary)
+      inc.dst = idxSlot
+      inc.text = "+"
+      inc.a = idxSlot
+      inc.b = oneSlot
+      l.emit(inc)
+      l.emit(newInstr(hiLabel).withLabel(checkL))
+      let condSlot = l.newSlot(boolTy)
+      var lt = newInstr(hiBinary)
+      lt.dst = condSlot
+      lt.text = "<"
+      lt.a = idxSlot
+      lt.b = lenSlot
+      l.emit(lt)
+      var j = newInstr(hiJmpIfFalse)
+      j.a = condSlot
+      j.label = endL
+      l.emit(j)
+      var ptrSlot: int
+      if n.forKind == fkSeq:
+        let dataTy = fieldTypeOf(collType, "data")
+        let dataSlot = l.newSlot(dataTy)
+        var gd = newInstr(hiPathGet)
+        gd.dst = dataSlot
+        gd.a = collSlot
+        gd.path = @["data"]
+        l.emit(gd)
+        ptrSlot = l.newSlot(ptrTo(elemType))
+        var pc = newInstr(hiPtrCast)
+        pc.dst = ptrSlot
+        pc.a = dataSlot
+        pc.typeRef = ptrTo(elemType)
+        l.emit(pc)
+      elif n.forKind == fkSlice or n.forKind == fkBuffer:
+        ptrSlot = l.newSlot(ptrTo(elemType))
+        var gp = newInstr(hiPathGet)
+        gp.dst = ptrSlot
+        gp.a = collSlot
+        gp.path = @["data"]
+        l.emit(gp)
+      else:
+        ptrSlot = l.newSlot(ptrTo(elemType))
+        var sp = newInstr(hiStrPtr)
+        sp.dst = ptrSlot
+        sp.a = collSlot
+        l.emit(sp)
+      let elemSlot = l.newSlot(elemType)
+      var ld = newInstr(hiPtrLoad)
+      ld.dst = elemSlot
+      ld.a = ptrSlot
+      ld.b = idxSlot
+      ld.typeRef = elemType
+      l.emit(ld)
+      var mv = newInstr(hiMov)
+      mv.dst = loopSlot
+      mv.a = elemSlot
+      l.emit(mv)
+      l.breakLabels.add endL
+      l.continueLabels.add startL
+      l.lowerStmt(n.forBody)
+      discard l.breakLabels.pop()
+      discard l.continueLabels.pop()
+      var jb = newInstr(hiJmp)
+      jb.label = startL
+      l.emit(jb)
+      l.emit(newInstr(hiLabel).withLabel(endL))
   of nkBreak:
     if l.breakLabels.len == 0:
       fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
