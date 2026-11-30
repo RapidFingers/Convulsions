@@ -1,0 +1,139 @@
+{.profile: kernel.}
+import core/http
+import core/seq
+import core/mem
+import core/slice
+import core/string
+
+type
+  Handler* = proc(req: Request, res: var Response): !void
+
+  Route* = object
+    method*: string
+    path*: string
+    handler*: Handler
+
+  Router* = object
+    a: Allocator
+    routes: Seq[Route]
+
+proc sameSliceString(s: Slice[byte], lit: string): bool =
+  let b = lit.bytes()
+  if s.len != b.len:
+    return false
+  var i = 0
+  while i < s.len:
+    if s.at(i) != b.at(i):
+      return false
+    i = i + 1
+  return true
+
+proc findByte(data: Slice[byte], start: int, c: byte): int =
+  var i = start
+  while i < data.len:
+    if data.at(i) == c:
+      return i
+    i = i + 1
+  return (0 - 1)
+
+proc segmentEnd(data: Slice[byte], pos: int): int =
+  let x = findByte(data, pos, '/')
+  if x < 0:
+    return data.len
+  return x
+
+proc matchPath(pattern: string, path: Slice[byte],
+               params: var Seq[Param]): !bool {.propagate.} =
+  let pb = pattern.bytes()
+  var pp = 0
+  var tp = 0
+  if pb.len > 0 and pb.at(0) == '/':
+    pp = 1
+  if path.len > 0 and path.at(0) == '/':
+    tp = 1
+  while true:
+    if pp >= pb.len and tp >= path.len:
+      return true
+    if pp >= pb.len or tp >= path.len:
+      return false
+    let pe = segmentEnd(pb, pp)
+    let te = segmentEnd(path, tp)
+    if pe - pp == 1 and pb.at(pp) == '*':
+      let name = pb.sub(pp, 1)
+      let value = path.sub(tp, path.len - tp)
+      try params.add(Param(name: name, value: value))
+      return true
+    if pb.at(pp) == ':':
+      if te <= tp:
+        return false
+      let name = pb.sub(pp + 1, pe - pp - 1)
+      let value = path.sub(tp, te - tp)
+      try params.add(Param(name: name, value: value))
+    else:
+      if pe - pp != te - tp:
+        return false
+      var i = 0
+      while i < pe - pp:
+        if pb.at(pp + i) != path.at(tp + i):
+          return false
+        i = i + 1
+    if pe >= pb.len and te >= path.len:
+      return true
+    if pe >= pb.len or te >= path.len:
+      return false
+    pp = pe + 1
+    tp = te + 1
+  return false
+
+proc requestPath(req: Request): Slice[byte] =
+  let q = findByte(req.target, 0, '?')
+  if q < 0:
+    return req.target
+  return req.target.sub(0, q)
+
+proc sameStringString(a: string, b: string): bool =
+  return sameSliceString(a.bytes(), b)
+
+proc methodMatches(routeMethod: string, req: Request): bool =
+  if sameStringString(routeMethod, "*"):
+    return true
+  if sameSliceString(req.method, routeMethod):
+    return true
+  if sameSliceString(req.method, "HEAD") and sameStringString(routeMethod, "GET"):
+    return true
+  return false
+
+proc newRouter*(a: Allocator): !Router =
+  let routes = try newSeq[Route](a, 0)
+  return Router(a: a, routes: routes)
+
+proc deinitRouter*(r: var Router): void =
+  deinitSeq(r.routes)
+
+proc addRoute*(r: var Router, method: string, path: string,
+          h: Handler): !void =
+  try r.routes.add(Route(method: method, path: path, handler: h))
+
+proc handle*(r: Router, req: Request, res: var Response,
+             params: var Seq[Param]): !int {.propagate.} =
+  let path = requestPath(req)
+  var pathMatched = false
+  var i = 0
+  while i < r.routes.len:
+    let route = r.routes.get(i)
+    params.clear()
+    let ok = try matchPath(route.path, path, params)
+    if ok:
+      if methodMatches(route.method, req):
+        var req2 = req
+        req2.params = params
+        let h = route.handler
+        try h(req2, res)
+        return 0
+      else:
+        pathMatched = true
+    params.clear()
+    i = i + 1
+  if pathMatched:
+    return 405
+  return 404

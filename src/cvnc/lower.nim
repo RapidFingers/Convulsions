@@ -147,6 +147,14 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     ins.strIdx = l.internString(n.strVal)
     l.emit(ins)
   of nkIdent:
+    let sym0 = l.prog.syms[n.symId]
+    if sym0.kind == skProc:
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiFuncRef)
+      ins.dst = result
+      ins.symId = n.symId
+      l.emit(ins)
+      return
     if not l.symSlots.hasKey(n.symId):
       fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
            "нет слота для символа")
@@ -242,6 +250,46 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.convType = n.convTo
       l.emit(ins)
       return
+    if n.symId < 0:
+      let fslot = l.lowerExpr(n.callee)
+      let ft = n.callee.typ
+      var argSlots: seq[int]
+      for i, a in n.args:
+        let isVar = i < ft.paramVars.len and ft.paramVars[i]
+        if isVar:
+          if a.kind == nkIdent and l.prog.syms[a.symId].byRef:
+            argSlots.add l.symSlots[a.symId]
+          elif a.kind == nkDeref:
+            argSlots.add l.lowerExpr(a.derefObj)
+          else:
+            let r = l.lowerPath(a)
+            let ps = l.newSlot(ptrTo(a.typ))
+            var ad = newInstr(hiPathAddr)
+            ad.dst = ps
+            ad.a = r.slot
+            ad.rootPtr = r.rootPtr
+            ad.path = r.path
+            l.emit(ad)
+            argSlots.add ps
+        else:
+          if a.kind == nkIdent and l.prog.syms[a.symId].byRef:
+            let sym = l.prog.syms[a.symId]
+            let s = l.newSlot(sym.typ)
+            var ld = newInstr(hiLoadPtr)
+            ld.dst = s
+            ld.a = l.symSlots[a.symId]
+            l.emit(ld)
+            argSlots.add s
+          else:
+            argSlots.add l.lowerExpr(a)
+      let dst = l.newSlot(n.typ)
+      var ins = newInstr(hiCallPtr)
+      ins.dst = dst
+      ins.a = fslot
+      ins.typeRef = ft
+      ins.args = argSlots
+      l.emit(ins)
+      return dst
     let callee = l.prog.syms[n.symId]
     if callee.kind == skType:
       let t = n.typeRef

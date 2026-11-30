@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.19): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.20): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -101,6 +101,7 @@ cvn: готово: build/hello.exe (0.332s)
 | Option/concepts | `Option[T]`, `some`, `none`, `isSome`, `concept`, `Iterator[T]`, `for` по iterator |
 | `for` collections | `for` по `seq[T]`, `Slice[T]`, `string`, `Buffer`; string/Buffer — байты |
 | HTTP/1.1 | `HttpConn`, `readRequest`, `writeResponse`, keep-alive, pipelining, CL, chunked request, 100-continue |
+| Router | `Handler`, `addRoute`, exact/`:param`/`*`, 404/405, HEAD→GET, function pointers |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -374,6 +375,30 @@ for b in buf:                 # Buffer -> byte
 - `break`/`continue`, вложенные циклы.
 - Для коллекций `core/iter` не нужен; кастомный iterator — нужен.
 - `Channel` не итерируется (бесконечный поток); `Option` — не коллекция.
+
+## Router
+
+```conv
+type
+  Handler* = proc(req: Request, res: var Response): !void
+
+proc hello(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "hello\n".bytes()
+
+var router = try newRouter(a)
+try router.addRoute("GET", "/hello", hello)
+try router.addRoute("GET", "/users/:id", user)
+
+let status = try router.handle(req, res, params)  # 0/404/405
+```
+
+- `core/router`, `Handler` — C function pointer.
+- Exact, `:param`, `*`; query отрезается; percent-decode нет.
+- `Request.params`/`param(req,"id")`; params — borrowed slices.
+- 405 если path есть, method нет; HEAD fallback на GET; `*` method.
+- Routes — порядок регистрации; первый match.
+- Function values только top-level non-generic `!void`; closures нет.
 
 ## HTTP/1.1
 
@@ -692,7 +717,9 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
   кастомный — только через `Iterator` и `next(): Option[T]`; нет for по
   диапазонам.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
-  callback-фреймворка, таймаутов чтения (slowloris) и graceful shutdown.
+  middleware/route groups, таймаутов чтения (slowloris) и graceful shutdown.
+- Function values: только top-level non-generic `!void`-процедуры; нет
+  closures, bound methods, generic handler values.
 - `runes`, срезы, `union`/`enum`, `addr`/`p[i]`, `nil`, `{.packed.}`,
   сравнение объектов и строк, debug-аллокатор по умолчанию не реализованы.
 
@@ -731,6 +758,7 @@ $ nimble test
   `for_buffer.conv`, `for_seq_control.conv`, `for_empty.conv`,
   `for_option.conv` — негатив, `examples/for_collections.conv`),
   HTTP (`http_parser.conv`, `http_e2e.conv`, `examples/http_server.conv`),
+  router (`router_basic.conv`, `router_e2e.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

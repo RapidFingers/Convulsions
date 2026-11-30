@@ -17,6 +17,7 @@ type
     kind*: TypeKind
     elem*: Type
     params*: seq[Type]
+    paramVars*: seq[bool]
     ret*: Type
     name*: string
     cname*: string
@@ -62,8 +63,11 @@ proc typeKey*(t: Type): string =
   of tyObject: t.cname
   of tyProc:
     var parts: seq[string]
-    for p in t.params:
-      parts.add typeKey(p)
+    for i, p in t.params:
+      if i < t.paramVars.len and t.paramVars[i]:
+        parts.add "var_" & typeKey(p)
+      else:
+        parts.add typeKey(p)
     parts.add typeKey(t.ret)
     "proc_" & parts.join("_")
   of tyError: "error"
@@ -100,6 +104,10 @@ proc sameType*(a, b: Type): bool =
       return false
     for i in 0 ..< a.params.len:
       if not sameType(a.params[i], b.params[i]):
+        return false
+      let av = i < a.paramVars.len and a.paramVars[i]
+      let bv = i < b.paramVars.len and b.paramVars[i]
+      if av != bv:
         return false
     result = sameType(a.ret, b.ret)
   of tyObject:

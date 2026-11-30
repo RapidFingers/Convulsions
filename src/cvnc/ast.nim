@@ -14,7 +14,7 @@ type
     nkTypeName, nkPtrType, nkResultType, nkFieldDecl, nkNamedField, nkAssign,
     nkDeref, nkTypeApply, nkSpawn, nkAwait, nkBoolLit, nkIf, nkWhile,
     nkBreak, nkContinue, nkTryBlock, nkCatch, nkCatchArm, nkErrdefer,
-    nkPropagate, nkConceptReq, nkFor
+    nkPropagate, nkConceptReq, nkFor, nkProcType
 
   AstNode* = ref object
     line*: int
@@ -31,6 +31,8 @@ type
     declConcept*: bool
     conceptSelf*: string
     conceptReqs*: seq[AstNode]
+    declAlias*: bool
+    aliasTypeNode*: AstNode
     forVarSym*: int
     forNextSym*: int
     forElemType*: Type
@@ -147,6 +149,9 @@ type
       forName*: string
       forExpr*: AstNode
       forBody*: AstNode
+    of nkProcType:
+      procTypeParams*: seq[AstNode]
+      procTypeRet*: AstNode
 
 proc newNode*(kind: NodeKind; line, col: int): AstNode =
   AstNode(kind: kind, line: line, col: col)
@@ -254,6 +259,12 @@ proc dumpAst*(n: AstNode; indent = 0): string =
     result.add " " & n.forName & " in"
     result.add dumpAst(n.forExpr, indent + 1)
     result.add dumpAst(n.forBody, indent + 1)
+  of nkProcType:
+    result.add " proc("
+    for p in n.procTypeParams:
+      result.add dumpAst(p, indent + 1)
+    result.add "):"
+    result.add dumpAst(n.procTypeRet, indent + 1)
   of nkTypeApply:
     for a in n.appliedArgs:
       result.add dumpAst(a, indent + 1)
@@ -272,6 +283,8 @@ proc cloneAst*(n: AstNode): AstNode =
   result.declConcept = n.declConcept
   result.conceptSelf = n.conceptSelf
   result.conceptReqs = n.conceptReqs
+  result.declAlias = n.declAlias
+  result.aliasTypeNode = cloneAst(n.aliasTypeNode)
   result.forVarSym = n.forVarSym
   result.forNextSym = n.forNextSym
   result.forElemType = n.forElemType
@@ -394,3 +407,7 @@ proc cloneAst*(n: AstNode): AstNode =
     result.forName = n.forName
     result.forExpr = cloneAst(n.forExpr)
     result.forBody = cloneAst(n.forBody)
+  of nkProcType:
+    result.procTypeRet = cloneAst(n.procTypeRet)
+    for p in n.procTypeParams:
+      result.procTypeParams.add cloneAst(p)

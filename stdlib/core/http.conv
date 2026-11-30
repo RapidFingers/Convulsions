@@ -11,11 +11,16 @@ type
     name*: Slice[byte]
     value*: Slice[byte]
 
+  Param* = object
+    name*: Slice[byte]
+    value*: Slice[byte]
+
   Request* = object
     method*: Slice[byte]
     target*: Slice[byte]
     version*: Slice[byte]
     headers*: Seq[Header]
+    params*: Seq[Param]
     body*: Slice[byte]
     keepAlive*: bool
     close*: bool
@@ -440,6 +445,15 @@ proc methodIs*(r: Request, m: string): bool =
 
 proc targetIs*(r: Request, t: string): bool =
   return sameString(r.target, t)
+
+proc param*(r: Request, name: string): Option[Slice[byte]] =
+  var i = 0
+  while i < r.params.len:
+    let p = r.params.get(i)
+    if sameStringCI(p.name, name):
+      return Option[Slice[byte]](has: true, value: p.value)
+    i = i + 1
+  return Option[Slice[byte]]()
 
 proc rawAppend(w: var Seq[byte], s: string): !void {.propagate.} =
   let b = s.bytes()

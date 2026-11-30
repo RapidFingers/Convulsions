@@ -4,7 +4,8 @@ import types
 
 type
   HirOp* = enum
-    hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstStr, hiCall, hiDeinit,
+    hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstStr, hiCall,
+    hiCallPtr, hiFuncRef, hiDeinit,
     hiCheckResult,
     hiExtractOk, hiMov, hiBinary, hiUnary, hiRet, hiRetVal, hiRetErrFrom,
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,

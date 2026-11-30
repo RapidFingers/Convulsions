@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.19.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.20.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -183,8 +183,8 @@ defer: deinitBuffer(buf)
 - `{.importc: "name", header: "<h.h>", cdecl.}` — C-функция/тип.
 - Внешние типы непрозрачны; поля недоступны.
 - `core/net`, `core/slice`, `core/seq`, `core/mem`, `core/string`,
-  `core/concurrency`, `core/option`, `core/iter`, `core/http`, `core/io` —
-  стандартные модули.
+  `core/concurrency`, `core/option`, `core/iter`, `core/http`,
+  `core/router`, `core/io` — стандартные модули.
 
 ## HTTP/1.1
 
@@ -197,8 +197,22 @@ defer: deinitBuffer(buf)
 - Лимиты: 16 KiB head, 8 MiB body, 100 headers; ошибки 400/413/417/431/
   501/505.
 - `write2`, `TCP_NODELAY`, `listenBacklog`, HTTP `Date`.
-- Reference server: inline router, fiber на соединение.
+- Reference server: `core/router`, fiber на соединение.
 - Таймауты чтения/slowloris пока не реализованы; сервер за reverse proxy.
+
+### Procedure values и роутинг
+
+- `type Handler = proc(req: Request, res: var Response): !void`.
+- Top-level non-generic `!void`-процедуры — значения (C function pointers).
+- Type aliases (`type Handler = proc(...)`) поддерживаются для non-generic.
+- Indirect call с `var`-параметрами; closures/захват — нет.
+- `core/router`:
+  - `Router.addRoute(method, path, handler)`;
+  - exact, `:param`, `*`;
+  - `Router.handle(req,res,params)` → `0/404/405`;
+  - `Request.params` и `param(req,name)`.
+- Routes — registration order; HEAD fallback на GET; `*` method.
+- Handler получает borrowed `Request`/`Response`; ошибки — `!void`.
 
 ## 9. ABI и рантайм
 
@@ -226,7 +240,7 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.19
+## 11. Ограничения v0.20
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
@@ -258,5 +272,6 @@ cvn version
 `nimble test` покрывает: лексер/парсер, типы/объекты, строки/UTF-8,
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
 Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, `Option`,
-концепты/`for`, `for` по seq/Slice/string/Buffer, примеры и C-юниты
+концепты/`for`, `for` по seq/Slice/string/Buffer, HTTP/router, function
+pointers, примеры и C-юниты
 рантайма. Подробности — [MVP](MVP.md).

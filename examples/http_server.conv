@@ -1,42 +1,71 @@
 {.profile: kernel.}
 import core/http
+import core/router
 import core/net
+import core/seq
 import core/slice
+import core/string
 import core/mem
 import core/io
 
-proc handleConn(a: Allocator, c: Socket): !void {.propagate.} =
+proc handleRoot(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "convulsions\n".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc handleHello(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "hello\n".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc handleUser(req: Request, res: var Response): !void =
+  let p = param(req, "id")
+  if p.has:
+    res.status = 200
+    res.body = p.value
+    res.contentType = "text/plain".bytes()
+  else:
+    res.status = 500
+
+proc handleEcho(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = req.body
+  res.contentType = "application/octet-stream".bytes()
+
+proc handleConn(a: Allocator, c: Socket, router: Router): !void {.propagate.} =
   var conn = try newHttpConn(a, c, defaultHttpConfig())
   defer: deinitHttpConn(conn)
+  var params = try newSeq[Param](a, 0)
+  defer: deinitSeq(params)
 
   while true:
     let req = readRequest(conn) catch:
       error.Closed => break
       error.Invalid => break
       else => propagate
-
     if req.status != 0:
       break
-    var res = Response(status: 404, body: "not found\n".bytes(),
-                       contentType: "text/plain".bytes())
-    if methodIs(req, "GET") or methodIs(req, "HEAD"):
-      if targetIs(req, "/"):
-        res = Response(status: 200, body: "convulsions\n".bytes(),
-                       contentType: "text/plain".bytes())
-      elif targetIs(req, "/hello"):
-        res = Response(status: 200, body: "hello\n".bytes(),
-                       contentType: "text/plain".bytes())
-    elif methodIs(req, "POST"):
-      if targetIs(req, "/echo"):
-        res = Response(status: 200, body: req.body,
-                       contentType: "application/octet-stream".bytes())
-    try writeResponse(conn, req, res)
+
+    var res = Response(status: 404)
+    let status = try router.handle(req, res, params)
+    if status == 0:
+      try writeResponse(conn, req, res)
+    else:
+      try writeError(conn, status, false)
     if req.close:
       break
 
 proc main(): !void {.propagate.} =
+  let a = taskAllocator()
+  var router = try newRouter(a)
+  defer: deinitRouter(router)
+  try router.addRoute("GET", "/", handleRoot)
+  try router.addRoute("GET", "/hello", handleHello)
+  try router.addRoute("GET", "/users/:id", handleUser)
+  try router.addRoute("POST", "/echo", handleEcho)
+
   let l = listen("0.0.0.0", 8080)
   println("http server on 127.0.0.1:8080")
   while true:
     let c = l.accept()
-    discard spawn handleConn(taskAllocator(), c)
+    discard spawn handleConn(taskAllocator(), c, router)

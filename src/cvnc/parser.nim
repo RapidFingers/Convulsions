@@ -68,7 +68,7 @@ proc skipNewlines(p: var Parser) =
 
 proc unsupported(p: Parser; what, version: string) {.noreturn.} =
   p.failTok("E-UNSUPPORTED",
-            what & " не поддерживается в v0.19 (будет в " & version & ")",
+            what & " не поддерживается в v0.20 (будет в " & version & ")",
             "см. docs/DESIGN.md и docs/MVP.md")
 
 proc versionFor(kw: Keyword): string =
@@ -220,6 +220,16 @@ proc parseTypeBody(p: var Parser): AstNode =
   while p.at(tkPragmaOpen):
     pragmas.add p.parsePragmaBlock()
   discard p.expectOp("=")
+  if p.atKw(kwProc):
+    let at = p.parseTypeExpr()
+    result = newNode(nkTypeDecl, nt.line, nt.col)
+    result.declName = name
+    result.exportedDecl = exported
+    result.declPragmas = pragmas
+    result.genericParams = gparams
+    result.declAlias = true
+    result.aliasTypeNode = at
+    return
   if p.atKw(kwConcept):
     discard p.advance()
     if not p.at(tkIdent):
@@ -306,6 +316,36 @@ proc parseTypeSection(p: var Parser): seq[AstNode] =
   else:
     result.add p.parseTypeBody()
 
+proc parseProcType(p: var Parser): AstNode =
+  let t = p.cur
+  discard p.advance()
+  discard p.expect(tkLParen, "(")
+  var params: seq[AstNode]
+  if not p.at(tkRParen):
+    while true:
+      if not p.at(tkIdent):
+        p.failTok("E-PARSE", "ожидалось имя параметра proc-типа")
+      let pn = p.cur
+      discard p.advance()
+      discard p.expect(tkColon, ":")
+      let isVar = p.acceptKw(kwVar)
+      let pt = p.parseTypeExpr()
+      var param = newNode(nkParam, pn.line, pn.col)
+      param.paramName = pn.text
+      param.paramVar = isVar
+      param.paramTypeNode = pt
+      params.add param
+      if p.at(tkComma):
+        discard p.advance()
+        continue
+      break
+  discard p.expect(tkRParen, ")")
+  discard p.expect(tkColon, ":")
+  let ret = p.parseTypeExpr()
+  result = newNode(nkProcType, t.line, t.col)
+  result.procTypeParams = params
+  result.procTypeRet = ret
+
 proc parseTypeExpr(p: var Parser): AstNode =
   if p.atOp("!"):
     let t = p.cur
@@ -313,6 +353,8 @@ proc parseTypeExpr(p: var Parser): AstNode =
     let inner = p.parseTypeExpr()
     result = newNode(nkResultType, t.line, t.col)
     result.elemType = inner
+  elif p.atKw(kwProc):
+    result = p.parseProcType()
   elif p.atKw(kwPtr):
     let t = p.cur
     discard p.advance()

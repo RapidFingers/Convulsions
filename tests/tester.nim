@@ -1124,6 +1124,22 @@ block:
       checkEq r.code, 2, f & ": assert вне границ"
 
 block:
+  let b = buildFixture("router_basic.conv", "router_basic")
+  checkEq b.code, 0, "router basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "router basic: exit code"
+    checkEq r.output, "router-ok\n", "router basic: stdout"
+
+block:
+  let b = buildFixture("router_e2e.conv", "router_e2e")
+  checkEq b.code, 0, "router e2e: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "router e2e: exit code"
+    checkEq r.output, "router-e2e-ok\n", "router e2e: stdout"
+
+block:
   let b = buildFixture("http_parser.conv", "http_parser")
   checkEq b.code, 0, "http parser: собирается (" & b.output & ")"
   if b.code == 0:
@@ -1149,7 +1165,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.19.0" in r.output, "version: номер версии"
+  check "0.20.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

@@ -302,7 +302,31 @@ proc main(): !void {.propagate.} =
 ```
 
 [examples/http_server.conv](examples/http_server.conv) — reference server с
-роутами `/`, `/hello`, `POST /echo`.
+роутером:
+
+`core/router` определяет `Handler = proc(req, res): !void`:
+
+```conv
+import core/router
+import core/http
+
+proc hello(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "hello\n".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc user(req: Request, res: var Response): !void =
+  let p = param(req, "id")
+  res.status = 200
+  if p.has:
+    res.body = p.value
+
+proc main(): !void {.propagate.} =
+  var router = try newRouter(taskAllocator())
+  try router.addRoute("GET", "/hello", hello)
+  try router.addRoute("GET", "/users/:id", user)
+  # ... listen/accept/spawn handleConn(..., router)
+```
 
 ```console
 $ bin/cvn run examples/http_server.conv
@@ -312,10 +336,14 @@ $ curl -v http://127.0.0.1:8080/hello
 - `HttpConn`: буферизованный HTTP/1.1-парсер/писатель.
 - Keep-alive, pipelining, `Content-Length`, chunked request body,
   `100-continue`. Chunked body — в пределах connection buffer (16 KiB).
+- `core/router`: `Handler = proc(req, res): !void`, exact/`:param`/`*`,
+  404/405, HEAD→GET.
+- Function values — только top-level non-generic `!void`-процедуры;
+  closures и захват состояния не поддержаны.
 - Заголовки/тело — zero-copy `Slice[byte]`; `Request`/`Response` value.
 - `write2` и `TCP_NODELAY`, `listenBacklog`, HTTP `Date`.
 - Лимиты: 16 KiB заголовки, 8 MiB тело, 100 заголовков.
-- Нет TLS, HTTP/2, chunked/streaming response и callback-фреймворка.
+- Нет TLS, HTTP/2, chunked/streaming response, middleware и route groups.
 - Таймауты slowloris пока не реализованы — ставьте сервер за reverse proxy.
 
 ## Fibers и producer–consumer
@@ -438,6 +466,7 @@ proc main(): !void =
 | `seq.asSlice`/`subSlice` → `Slice[T]` | да |
 | `Option[T]`, концепт `Iterator[T]`, `for` | да |
 | HTTP/1.1 primitives, keep-alive, pipelining, chunked | да |
+| HTTP router, `:param`, `*`, 404/405/HEAD | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |

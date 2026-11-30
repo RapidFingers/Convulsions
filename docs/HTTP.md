@@ -28,6 +28,30 @@ try writeResponse(conn, req, res)
 - `header(req, "host")`, `headerInt`, `methodIs`, `targetIs`.
 - `writeError`, `writeResponse`.
 
+## Роутинг
+
+```conv
+type
+  Handler* = proc(req: Request, res: var Response): !void
+
+var router = try newRouter(a)
+try router.addRoute("GET", "/hello", hello)
+try router.addRoute("GET", "/users/:id", user)
+try router.addRoute("GET", "/static/*", static)
+
+let status = try router.handle(req, res, params)  # 0, 404, 405
+```
+
+- `Handler` — C function pointer; top-level non-generic `!void`-процедуры.
+- Exact, `:param` (один сегмент), `*` (остаток пути).
+- Query строка отрезается; percent-decoding нет.
+- `params` — caller-owned `Seq[Param]`, заполняется на match.
+- `Request.params`/`param(req, "id")`; значения — borrowed slices.
+- 405, если path совпал, method — нет; HEAD fallback на GET; `*` method.
+- Routes — порядок регистрации; первый match.
+- Дубликаты не диагностируются.
+- Нет middleware/групп/regex/URL-decode и closures.
+
 ## Поведение
 
 - Request line `METHOD SP target SP version CRLF`; только CRLF.
@@ -78,7 +102,7 @@ $ wrk -t4 -c256 -d10s http://127.0.0.1:8080/hello
 
 ## Ограничения
 
-- Нет callback/function values: reference server маршрутизирует inline.
+- Нет middleware/route groups/автоматического 405 на уровне фреймворка.
 - Нет chunked/streaming responses, SSE, HTTP/2, WebSocket.
 - Нет graceful shutdown, connection limit, max requests per connection.
 - `readRequest` protocol errors уже отправляют ответ и возвращают

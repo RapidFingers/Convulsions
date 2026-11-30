@@ -1,0 +1,62 @@
+{.profile: kernel.}
+import core/router
+import core/http
+import core/seq
+import core/slice
+import core/string
+import core/mem
+import core/io
+
+proc hHello(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "hello\n".bytes()
+
+proc hUser(req: Request, res: var Response): !void =
+  res.status = 200
+  let p = param(req, "id")
+  if p.has:
+    res.body = p.value
+  else:
+    res.status = 500
+
+proc main(): !void =
+  let a = taskAllocator()
+  var router = try newRouter(a)
+  defer: deinitRouter(router)
+  try router.addRoute("GET", "/hello", hHello)
+  try router.addRoute("GET", "/users/:id", hUser)
+
+  var params = try newSeq[Param](a, 0)
+  defer: deinitSeq(params)
+
+  var req = Request(method: "GET".bytes(), target: "/hello".bytes(),
+                    version: "HTTP/1.1".bytes(), keepAlive: true,
+                    close: false, contentLength: 0, chunked: false,
+                    status: 0)
+  var res = Response(status: 0)
+  assert((try router.handle(req, res, params)) == 0)
+  assert(res.status == 200)
+
+  req.target = "/users/42".bytes()
+  res = Response(status: 0)
+  assert((try router.handle(req, res, params)) == 0)
+  assert(res.status == 200)
+  assert(res.body.len == 2)
+
+  req.method = "HEAD".bytes()
+  req.target = "/hello".bytes()
+  res = Response(status: 0)
+  assert((try router.handle(req, res, params)) == 0)
+  assert(res.status == 200)
+
+  req.method = "PATCH".bytes()
+  res = Response(status: 0)
+  assert((try router.handle(req, res, params)) == 405)
+
+  req.method = "GET".bytes()
+  req.target = "/nope".bytes()
+  res = Response(status: 0)
+  assert((try router.handle(req, res, params)) == 404)
+
+  try println("router-ok")
+

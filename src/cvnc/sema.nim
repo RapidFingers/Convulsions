@@ -10,6 +10,7 @@ type
     syms*: seq[Symbol]
     procs*: seq[Symbol]
     objectTypes*: seq[Type]
+    procTypes*: seq[Type]
     entryMain*: Symbol
     strings*: seq[string]
     opts*: BuildOptions
@@ -46,6 +47,15 @@ proc addSym(s: Sema; sym: Symbol): int =
   sym.id = s.prog.syms.len
   s.prog.syms.add sym
   sym.id
+
+proc registerProcType(s: Sema; t: Type): Type =
+  if t.cname.len == 0:
+    t.cname = "cvn_fn_" & cSanitize(typeKey(t))
+  for p in s.prog.procTypes:
+    if p.cname == t.cname:
+      return p
+  s.prog.procTypes.add t
+  t
 
 proc makeBuiltins(): Table[string, Type] =
   result = initTable[string, Type]()
@@ -186,6 +196,22 @@ proc typeFromNode(s: Sema; n: AstNode): Type =
     let t = newType(tyResult)
     t.elem = inner
     t
+  of nkProcType:
+    var params: seq[Type]
+    var pvars: seq[bool]
+    for p in n.procTypeParams:
+      params.add s.typeFromNode(p.paramTypeNode)
+      pvars.add p.paramVar
+    let ret = s.typeFromNode(n.procTypeRet)
+    if ret.kind != tyResult or ret.elem.kind != tyVoid:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "function values пока поддерживают только !void",
+           "handler должен возвращать !void")
+    let t = newType(tyProc)
+    t.params = params
+    t.paramVars = pvars
+    t.ret = ret
+    s.registerProcType(t)
   else:
     fail("E-PARSE", s.curMod.file, n.line, n.col, "ожидался тип")
 
@@ -298,6 +324,19 @@ proc declareTypeShell(s: Sema; n: AstNode) =
     fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
          "повторное объявление: " & n.declName)
   s.validatePragmas(n.declPragmas, @["importc", "header"], "типа")
+  if n.declAlias:
+    if n.genericParams.len > 0:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "generic-алиасы типов не поддерживаются")
+    let at = s.typeFromNode(n.aliasTypeNode)
+    let sym = Symbol(kind: skType, name: n.declName, typ: at, node: n,
+                     exported: n.exportedDecl, modulePath: s.curMod.path)
+    discard s.addSym(sym)
+    s.curMod.scope.define(sym)
+    if n.exportedDecl:
+      s.curMod.addExport(sym)
+    n.symId = sym.id
+    return
   let importC = pragmaVal(n.declPragmas, "importc")
   let isConcept = n.declConcept
   let t = newType(if isConcept: tyConcept else: tyObject, n.declName)
@@ -377,6 +416,8 @@ proc resolveFieldsInto(s: Sema; t: Type; fieldNodes: seq[AstNode];
                        exported: fn.declFieldExported)
 
 proc resolveTypeFields(s: Sema; n: AstNode) =
+  if n.declAlias:
+    return
   let sym = s.prog.syms[n.symId]
   let t = sym.typ
   if t.opaque or t.isGeneric:
@@ -426,7 +467,9 @@ proc declareProc(s: Sema; n: AstNode) =
   let ret = s.typeFromNode(n.retTypeNode)
   let ptype = newType(tyProc)
   ptype.params = params
+  ptype.paramVars = pvars
   ptype.ret = ret
+  discard s.registerProcType(ptype)
 
   let importName = pragmaVal(n.procPragmas, "importc")
   let isExternal = importName.len > 0
@@ -842,7 +885,47 @@ proc checkCall(s: Sema; sym: Symbol; args: seq[AstNode]; n: AstNode) =
           msg = "нельзя передать неизменяемое значение в var-параметр"
       fail(code, s.curMod.file, args[i].line, args[i].col, msg)
 
+proc checkIndirectCall(s: Sema; ft: Type; args: seq[AstNode];
+                       n: AstNode) =
+  if args.len != ft.params.len:
+    fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+         "indirect call ожидает " & $ft.params.len &
+         " аргумент(ов), получено " & $args.len)
+  for i, a in args:
+    let at = s.analExpr(a)
+    if not sameType(at, ft.params[i]):
+      fail("E-TYPE", s.curMod.file, a.line, a.col,
+           "indirect call: ожидался " & typeName(ft.params[i]) &
+           ", получен " & typeName(at))
+    if i < ft.paramVars.len and ft.paramVars[i] and
+       not s.isMutableLvalue(a):
+      fail("E-NOT-ADDRESSABLE", s.curMod.file, a.line, a.col,
+           "нельзя передать неизменяемое значение в var-параметр")
+  n.symId = -1
+  n.typ = ft.ret
+
 proc analCall(s: Sema; n: AstNode): Type =
+  if n.callee.kind == nkIdent:
+    let maybe = s.lookup(n.callee.name)
+    if maybe != nil and maybe.kind in {skVar, skLet, skParam} and
+       maybe.typ.kind == tyProc:
+      n.callee.symId = maybe.id
+      n.callee.typ = maybe.typ
+      s.checkIndirectCall(maybe.typ, n.args, n)
+      return n.typ
+  elif n.callee.kind == nkField:
+    let ot = s.analExpr(n.callee.obj)
+    if ot.kind == tyObject:
+      let fi = fieldIndex(ot, n.callee.fieldName)
+      if fi >= 0 and ot.fields[fi].typ.kind == tyProc:
+        n.callee.typ = ot.fields[fi].typ
+        s.checkIndirectCall(ot.fields[fi].typ, n.args, n)
+        return n.typ
+  elif n.callee.kind != nkIdent:
+    let ft = s.analExpr(n.callee)
+    if ft.kind == tyProc:
+      s.checkIndirectCall(ft, n.args, n)
+      return n.typ
   if n.callee.kind == nkField:
     let fld = n.callee
     let objType = s.analExpr(fld.obj)
@@ -1165,9 +1248,17 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       fail("E-GENERIC-VALUE", s.curMod.file, n.line, n.col,
            "generic-процедура '" & n.name & "' не существует без конкретизации",
            "вызовите её с аргументами или укажите [T]")
-    if sym.kind in {skProc, skBuiltin}:
+    if sym.kind == skProc:
+      if sym.typ.ret.kind != tyResult or sym.typ.ret.elem.kind != tyVoid:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "значение процедуры поддерживается только для !void",
+             "handler должен возвращать !void")
+      n.symId = sym.id
+      n.typ = sym.typ
+      return n.typ
+    if sym.kind == skBuiltin:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-           "процедура как значение не поддерживается в v0.1 (v0.3)")
+           "builtin как значение не поддерживается")
     if sym.kind == skType:
       if sym.typ.isGeneric:
         fail("E-GENERIC-NEEDS-ARGS", s.curMod.file, n.line, n.col,
@@ -1676,7 +1767,7 @@ proc computeTypeOrder(s: Sema) =
 
 proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
-                     objectTypes: @[], strings: @[])
+                     objectTypes: @[], procTypes: @[], strings: @[])
   var s = Sema(prog: prog, builtins: makeBuiltins(),
                builtinSizes: initTable[string, Symbol](),
                typeCache: initTable[string, Type](),
