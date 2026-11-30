@@ -40,10 +40,13 @@ proc contains(hay: Slice[byte], needle: string): bool =
   return false
 
 proc serve(l: Socket, router: Router): !void {.propagate.} =
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: arenaDeinit(a)
+
   let c = l.accept()
-  var conn = try newHttpConn(taskAllocator(), c, defaultHttpConfig())
+  var conn = try newHttpConn(a, c, defaultHttpConfig())
   defer: deinitHttpConn(conn)
-  var params = try newSeq[Param](taskAllocator(), 0)
+  var params = try newSeq[Param](a, 0)
   defer: deinitSeq(params)
 
   while true:
@@ -60,7 +63,7 @@ proc serve(l: Socket, router: Router): !void {.propagate.} =
       return
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   var router = try newRouter(a)
   defer: deinitRouter(router)
   try router.addRoute("GET", "/hello", hHello)

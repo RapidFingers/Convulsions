@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.21): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.22): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -129,6 +129,11 @@ constraints/`static`-параметры, UDP/IPv6/DNS/TLS, `{.packed.}`/`{.align
 
 ## Аллокаторы
 
+Выбор — по времени жизни: `cAllocator` для глобальных/межзадачных данных,
+`arenaAllocator` для соединения/запроса, `stackAllocator` для LIFO,
+`fixedAllocator` для ограниченного буфера. Неявного per-task аллокатора нет;
+подробности — [MEMORY](MEMORY.md).
+
 `Allocator` — значение 16 байт `{vtable, state}`; операции — функции.
 
 ```console
@@ -172,8 +177,8 @@ debugDeinit(dbg)
 на 64 КиБ; `fixed/arena/stack` не потокобезопасны; `arena/fixed` игнорируют
 индивидуальный `free`; `stack` требует LIFO (нарушение — `allocator error`,
 exit 3); `debug` ловит double free, неверный размер, redzone и утечки
-(`debugReport`/`debugFailOnLeak`); `taskAllocator()` пока возвращает
-`cAllocator()` — аллокатор корневой задачи.
+(`debugReport`/`debugFailOnLeak`); `cAllocator()` — общий heap;
+неявного per-task аллокатора нет.
 
 `seq[T]` и `Slice[T]`/`Buffer` реализованы; `alloc[T]` для массивов,
 `free(Slice)` и `dupe` пока нет. Для одиночных объектов работают
@@ -488,7 +493,7 @@ proc build(a: Allocator): !void =
   assert(sum == 60)
 
 proc main(): !void =
-  let dbg = initDebug(taskAllocator())
+  let dbg = initDebug(cAllocator())
   defer: debugDeinit(dbg)
   try build(dbg)
   assert(debugReport(dbg) == 0)
@@ -535,7 +540,7 @@ backing storage.
 `Buffer` — владеющий байтовый буфер:
 
 ```conv
-let buf = try newBuffer(taskAllocator(), 4096)
+let buf = try newBuffer(cAllocator(), 4096)
 defer: deinitBuffer(buf)
 let all = buf.slice()
 let part = buf.view(100)
@@ -556,7 +561,7 @@ TCP IPv4 поверх `fiber`: все ожидания (`accept`, `connect`, `re
 # сервер
 proc handle(c: Socket): !void {.propagate.} =
   defer: c.close()
-  let buf = newBuffer(taskAllocator(), 4096)
+  let buf = newBuffer(cAllocator(), 4096)
   defer: deinitBuffer(buf)
   while true:
     let n = readInto(c, buf.slice()) catch:
@@ -570,7 +575,7 @@ while true:
   discard spawn handle(c)
 
 # клиент
-let buf = try newBuffer(taskAllocator(), 4096)
+let buf = try newBuffer(cAllocator(), 4096)
 defer: deinitBuffer(buf)
 let s = try connect("127.0.0.1", 7700)
 defer: s.close()
@@ -609,7 +614,7 @@ proc consumer(ch: Channel): !int =
   return total
 
 proc main(): !void {.propagate.} =
-  let ch = newChannel(taskAllocator(), 1)
+  let ch = newChannel(cAllocator(), 1)
   defer: ch.freeChannel()
   let p = spawn producer(ch)
   let c = spawn consumer(ch)

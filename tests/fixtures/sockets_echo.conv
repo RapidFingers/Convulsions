@@ -8,7 +8,7 @@ import core/io
 proc serve(l: Socket): !void =
   let c = try l.accept()
   defer: c.close()
-  let a = taskAllocator()
+  let a = cAllocator()
   let buf = try newBuffer(a, 256)
   defer: deinitBuffer(buf)
   let n = try readInto(c, buf.slice())
@@ -21,7 +21,7 @@ proc main(): !void =
   let srv = spawn serve(l)
   let s = try connect("127.0.0.1", l.localPort())
   defer: s.close()
-  let a = taskAllocator()
+  let a = cAllocator()
   let buf = try newBuffer(a, 256)
   defer: deinitBuffer(buf)
   try write(s, "echo!".bytes())

@@ -5,7 +5,7 @@ import core/mem
 import core/io
 
 proc main(): !void =
-  var xs = try newSeq[int](taskAllocator(), 5)
+  var xs = try newSeq[int](cAllocator(), 5)
   defer: deinitSeq(xs)
 
   var i = 0

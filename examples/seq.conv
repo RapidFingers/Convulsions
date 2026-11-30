@@ -40,7 +40,7 @@ proc build(a: Allocator): !void =
   assert(mid0.value == 20)
 
 proc main(): !void =
-  let dbg = initDebug(taskAllocator())
+  let dbg = initDebug(cAllocator())
   defer: debugDeinit(dbg)
 
   try build(dbg)

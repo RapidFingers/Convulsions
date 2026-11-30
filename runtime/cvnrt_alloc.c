@@ -783,11 +783,6 @@ void cvn_debug_deinit(cvn_allocator a) {
 
 /* ------------------------------------------------------------ task --- */
 
-cvn_allocator cvn_task_allocator(void) {
-  /* В v0.4 нет исполнителей: аллокатор корневой задачи — cAllocator. */
-  return cvn_c_allocator();
-}
-
 /* --------------------------------------------------------- wrappers --- */
 
 static cvn_result_ptr ptr_ok(void *p) {

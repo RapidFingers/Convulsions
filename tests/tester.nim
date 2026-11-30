@@ -1218,7 +1218,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.21.0" in r.output, "version: номер версии"
+  check "0.22.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

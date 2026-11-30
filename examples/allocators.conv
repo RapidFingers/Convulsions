@@ -52,8 +52,9 @@ proc main(): !void =
   freeBytes(dbg, d1, 16)
   assert(debugReport(dbg) == 0)
 
-  let ta = taskAllocator()
-  let t1 = try allocBytes(ta, 8)
-  freeBytes(ta, t1, 8)
+  let arena = arenaAllocator(cAllocator(), 4096)
+  defer: arenaDeinit(arena)
+  let t1 = try allocBytes(arena, 8)
+  freeBytes(arena, t1, 8)
 
   try println("allocators ok")

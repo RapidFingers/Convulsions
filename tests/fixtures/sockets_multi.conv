@@ -8,7 +8,7 @@ import core/io
 
 proc handle(c: Socket): !void =
   defer: c.close()
-  let a = taskAllocator()
+  let a = cAllocator()
   let buf = try newBuffer(a, 256)
   defer: deinitBuffer(buf)
   let n = try readInto(c, buf.slice())
@@ -26,7 +26,7 @@ proc client(port: int): !void =
   let s = try connect("127.0.0.1", port)
   defer: s.close()
   try write(s, "ping".bytes())
-  let a = taskAllocator()
+  let a = cAllocator()
   let buf = try newBuffer(a, 256)
   defer: deinitBuffer(buf)
   let n = try readInto(s, buf.slice())

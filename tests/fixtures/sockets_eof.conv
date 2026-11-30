@@ -17,7 +17,7 @@ proc main(): !void =
   let srv = spawn serve(l)
   let s = try connect("127.0.0.1", l.localPort())
   defer: s.close()
-  let a = taskAllocator()
+  let a = cAllocator()
   let buf = try newBuffer(a, 64)
   defer: deinitBuffer(buf)
   let n = try readInto(s, buf.slice())

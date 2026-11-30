@@ -3,5 +3,5 @@ import core/concurrency
 import core/mem
 
 proc main(): !void =
-  let ch = try newChannel(taskAllocator(), 0)
+  let ch = try newChannel(cAllocator(), 0)
   ch.freeChannel()

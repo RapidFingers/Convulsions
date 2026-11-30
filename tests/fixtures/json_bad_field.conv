@@ -7,7 +7,7 @@ type
     p: ptr int
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   let b = Bad()
   let s = try toJson(b, a)
   s.deinit()

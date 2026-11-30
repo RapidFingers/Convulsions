@@ -12,7 +12,7 @@ type
     tags*: seq[int]
 
 proc main(): !void {.propagate.} =
-  let a = initDebug(taskAllocator())
+  let a = initDebug(cAllocator())
   defer: debugDeinit(a)
 
   var tags = try newSeq[int](a, 0)

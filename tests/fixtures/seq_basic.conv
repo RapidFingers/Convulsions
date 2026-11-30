@@ -12,7 +12,7 @@ proc total(xs: seq[int]): int =
   return sum
 
 proc main(): !void =
-  var xs = try newSeq[int](taskAllocator(), 0)
+  var xs = try newSeq[int](cAllocator(), 0)
   defer: deinitSeq(xs)
 
   try xs.add(10)

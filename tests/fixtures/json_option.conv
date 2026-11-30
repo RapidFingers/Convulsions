@@ -10,7 +10,7 @@ type
     name*: Option[string]
 
 proc main(): !void =
-  let a = taskAllocator()
+  let a = cAllocator()
 
   let noneVal = Maybe(value: none[int](), name: none[string]())
   let text = try toJson(noneVal, a)

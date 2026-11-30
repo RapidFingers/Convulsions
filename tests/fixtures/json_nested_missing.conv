@@ -9,7 +9,7 @@ type
     i: Inner
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   let o = Outer(i: Inner(x: 1))
   let s = try toJson(o, a)
   s.deinit()

@@ -9,7 +9,7 @@ type
     name*: string
 
 proc main(): !void =
-  let a = initDebug(taskAllocator())
+  let a = initDebug(cAllocator())
   defer: debugDeinit(a)
 
   let unknown = "{\"x\":7,\"name\":\"a\",\"extra\":[1,2]}"

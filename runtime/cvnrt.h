@@ -115,7 +115,6 @@ cvn_allocator     cvn_fixed_allocator(void *buf, int64_t size);
 cvn_allocator     cvn_arena_allocator(cvn_allocator backing, int64_t chunk);
 cvn_allocator     cvn_stack_allocator(cvn_allocator backing, int64_t size);
 cvn_allocator     cvn_debug_allocator(cvn_allocator backing);
-cvn_allocator     cvn_task_allocator(void);
 
 cvn_result_ptr    cvn_alloc_bytes(cvn_allocator a, int64_t n);
 cvn_result_ptr    cvn_alloc_aligned(cvn_allocator a, int64_t n, int64_t align);

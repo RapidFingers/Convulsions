@@ -14,10 +14,10 @@ type
     age*: int
     tags*: seq[string]
 
-let text = try toJson(user, taskAllocator())
+let text = try toJson(user, cAllocator())
 defer: text.deinit()
 
-var copy = try fromJson[User](text, taskAllocator())
+var copy = try fromJson[User](text, cAllocator())
 defer: deinitJson(copy)
 ```
 

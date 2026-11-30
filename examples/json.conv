@@ -18,7 +18,7 @@ type
     scores*: seq[int]
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   var scores = try newSeq[int](a, 0)
   defer: deinitSeq(scores)
   try scores.add(10)

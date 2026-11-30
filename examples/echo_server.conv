@@ -7,7 +7,9 @@ import core/io
 
 proc handle(c: Socket): !void {.propagate.} =
   defer: c.close()
-  let buf = newBuffer(taskAllocator(), 4096)
+  let a = arenaAllocator(cAllocator(), 4096)
+  defer: arenaDeinit(a)
+  let buf = newBuffer(a, 4096)
   defer: deinitBuffer(buf)
   while true:
     let n = readInto(c, buf.slice()) catch:

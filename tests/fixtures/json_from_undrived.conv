@@ -7,7 +7,7 @@ type
     x: int
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   var p = try fromJson[P]("{}", a)
   deinitJson(p)
 

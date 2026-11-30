@@ -4,7 +4,7 @@ import core/slice
 import core/mem
 
 proc main(): !void =
-  let a = taskAllocator()
+  let a = cAllocator()
   var xs = try newSeq[int](a, 3)
   defer: deinitSeq(xs)
   let bad = xs.subSlice(1, 3)

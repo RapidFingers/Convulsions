@@ -46,7 +46,7 @@ proc roundtrip(a: Allocator): !void {.propagate.} =
   assert(equal(text, text2))
 
 proc main(): !void =
-  let a = initDebug(taskAllocator())
+  let a = initDebug(cAllocator())
   defer: debugDeinit(a)
   try roundtrip(a)
   assert(debugReport(a) == 0)

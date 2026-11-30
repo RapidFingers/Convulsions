@@ -32,7 +32,10 @@ proc handleEcho(req: Request, res: var Response): !void =
   res.body = req.body
   res.contentType = "application/octet-stream".bytes()
 
-proc handleConn(a: Allocator, c: Socket, router: Router): !void {.propagate.} =
+proc handleConn(c: Socket, router: Router): !void {.propagate.} =
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: arenaDeinit(a)
+
   var conn = try newHttpConn(a, c, defaultHttpConfig())
   defer: deinitHttpConn(conn)
   var params = try newSeq[Param](a, 0)
@@ -56,7 +59,7 @@ proc handleConn(a: Allocator, c: Socket, router: Router): !void {.propagate.} =
       break
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   var router = try newRouter(a)
   defer: deinitRouter(router)
   try router.addRoute("GET", "/", handleRoot)
@@ -68,4 +71,4 @@ proc main(): !void {.propagate.} =
   println("http server on 127.0.0.1:8080")
   while true:
     let c = l.accept()
-    discard spawn handleConn(taskAllocator(), c, router)
+    discard spawn handleConn(c, router)

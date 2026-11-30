@@ -10,7 +10,7 @@ import core/http
 import core/net
 import core/mem
 
-var conn = try newHttpConn(taskAllocator(), sock, defaultHttpConfig())
+var conn = try newHttpConn(cAllocator(), sock, defaultHttpConfig())
 defer: deinitHttpConn(conn)
 
 let req = try readRequest(conn)
@@ -22,6 +22,8 @@ try writeResponse(conn, req, res)
 ```
 
 - `HttpConn` владеет сокетом и буферами.
+- `newHttpConn` принимает любой `Allocator`; аллокатор должен жить дольше
+  соединения, `deinitHttpConn` — до `arenaDeinit`.
 - `Request`/`Response` — значения.
 - `headers`/`body` — borrowed `Slice[byte]`; живут до следующего
   `readRequest`/`deinitHttpConn`.

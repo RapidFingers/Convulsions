@@ -20,7 +20,7 @@ proc consumer(ch: Channel): !int =
   return total
 
 proc main(): !void {.propagate.} =
-  let ch = newChannel(taskAllocator(), 1)
+  let ch = newChannel(cAllocator(), 1)
   defer: ch.freeChannel()
   let p = spawn producer(ch)
   let c = spawn consumer(ch)

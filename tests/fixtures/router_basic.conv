@@ -20,7 +20,7 @@ proc hUser(req: Request, res: var Response): !void =
     res.status = 500
 
 proc main(): !void =
-  let a = taskAllocator()
+  let a = cAllocator()
   var router = try newRouter(a)
   defer: deinitRouter(router)
   try router.addRoute("GET", "/hello", hHello)

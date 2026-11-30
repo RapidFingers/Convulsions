@@ -5,7 +5,7 @@ import core/mem
 import core/io
 
 proc main(): !void {.propagate.} =
-  let a = taskAllocator()
+  let a = cAllocator()
   let s = connect("127.0.0.1", 7700)
   defer: s.close()
   let buf = newBuffer(a, 1024)

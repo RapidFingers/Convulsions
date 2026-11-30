@@ -4,7 +4,7 @@ import core/mem
 import core/io
 
 proc main(): !void =
-  let a = taskAllocator()
+  let a = cAllocator()
   var buf = try newBuffer(a, 3)
   defer: deinitBuffer(buf)
   var count = 0

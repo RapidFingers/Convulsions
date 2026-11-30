@@ -11,7 +11,7 @@ proc main(): !void =
   assert(t.len == 3)
   assert(t.at(0) == 'e')
   assert(t.at(2) == 'l')
-  let b = try newBuffer(taskAllocator(), 8)
+  let b = try newBuffer(cAllocator(), 8)
   defer: deinitBuffer(b)
   let full = b.slice()
   assert(full.len == 8)

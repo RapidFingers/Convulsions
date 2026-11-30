@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.21.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.22.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -98,7 +98,7 @@ type
 (`vtable + state`):
 
 - `nullAllocator`, `cAllocator`, `pageAllocator`, `fixedAllocator`,
-  `arenaAllocator`, `stackAllocator`, `taskAllocator`;
+  `arenaAllocator`, `stackAllocator`;
 - `initDebug(backing)` — redzone, теги типа/места, отчёт об утечках;
 - `allocBytes`, `allocAligned`, `reallocBytes`, `freeBytes`, `memCopy`,
   `memFill`, `memByte`.
@@ -111,9 +111,13 @@ type
 - `Slice[T]` не владеет; `Buffer` владеет и освобождается `deinitBuffer`.
 - `create` только выделяет объект; `destroy` не вызывает `deinit` полей.
 - Debug-аллокатор не потокобезопасен.
+- Аллокатор выбирается по времени жизни: `cAllocator` — глобальные/
+  межзадачные данные; `arenaAllocator` — соединение/запрос; `stack` —
+  LIFO; `fixed` — ограниченный буфер.
+- Неявного per-task аллокатора нет; `taskAllocator` удалён в 0.22.
 
 ```conv
-let a = taskAllocator()
+let a = cAllocator()
 let p = try a.create(Point)
 defer: a.destroy(p)
 
@@ -261,7 +265,7 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.21
+## 11. Ограничения v0.22
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,

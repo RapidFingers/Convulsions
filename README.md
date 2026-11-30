@@ -82,7 +82,7 @@ type
     y: int
 
 proc main(): !void =
-  let a = taskAllocator()
+  let a = cAllocator()
   let p = try a.create(Point)
   defer: a.destroy(p)
 
@@ -163,7 +163,7 @@ proc build(a: Allocator): !void =
   assert(sum == 60)
 
 proc main(): !void =
-  let dbg = initDebug(taskAllocator())
+  let dbg = initDebug(cAllocator())
   defer: debugDeinit(dbg)
 
   try build(dbg)
@@ -279,7 +279,10 @@ import core/slice
 import core/mem
 import core/io
 
-proc handleConn(a: Allocator, c: Socket): !void {.propagate.} =
+proc handleConn(c: Socket): !void {.propagate.} =
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: arenaDeinit(a)
+
   var conn = try newHttpConn(a, c, defaultHttpConfig())
   defer: deinitHttpConn(conn)
   while true:
@@ -299,7 +302,7 @@ proc main(): !void {.propagate.} =
   let l = listen("0.0.0.0", 8080)
   while true:
     let c = l.accept()
-    discard spawn handleConn(taskAllocator(), c)
+    discard spawn handleConn(c)
 ```
 
 [examples/http_server.conv](examples/http_server.conv) — reference server с
@@ -323,7 +326,7 @@ proc user(req: Request, res: var Response): !void =
     res.body = p.value
 
 proc main(): !void {.propagate.} =
-  var router = try newRouter(taskAllocator())
+  var router = try newRouter(cAllocator())
   try router.addRoute("GET", "/hello", hello)
   try router.addRoute("GET", "/users/:id", user)
   # ... listen/accept/spawn handleConn(..., router)
@@ -358,10 +361,10 @@ type
     age*: int
     tags*: seq[string]
 
-let text = try toJson(user, taskAllocator())
+let text = try toJson(user, cAllocator())
 defer: text.deinit()
 
-var copy = try fromJson[User](text, taskAllocator())
+var copy = try fromJson[User](text, cAllocator())
 defer: deinitJson(copy)
 ```
 
@@ -395,7 +398,7 @@ proc consumer(ch: Channel): !int =
   return total
 
 proc main(): !void {.propagate.} =
-  let ch = newChannel(taskAllocator(), 1)
+  let ch = newChannel(cAllocator(), 1)
   defer: ch.freeChannel()
 
   let p = spawn producer(ch)
@@ -419,7 +422,7 @@ import core/io
 
 proc handle(c: Socket): !void {.propagate.} =
   defer: c.close()
-  let buf = newBuffer(taskAllocator(), 4096)
+  let buf = newBuffer(cAllocator(), 4096)
   defer: deinitBuffer(buf)
 
   while true:
@@ -516,6 +519,7 @@ cvn version
 - [MVP и ограничения](docs/MVP.md) — что реализовано, примеры, тесты.
 - [HTTP/1.1](docs/HTTP.md) — API, лимиты, производительность, безопасность.
 - [JSON](docs/JSON.md) — derive, encode/decode, ownership.
+- [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.
 
