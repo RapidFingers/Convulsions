@@ -35,6 +35,16 @@ hello, convulsions
 - **UTF-8 и generics.** Строки с NUL-инвариантом, `Rune`; дженерики
   мономорфизируются.
 
+```console
+$ bin/cvn build examples/hello.conv
+$ bin/cvn run examples/hello.conv
+$ bin/cvn build --release examples/hello.conv
+$ bin/cvn run --release examples/http_server.conv
+```
+
+По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор, проверка
+утечек на exit (код 3). `--release` — `-O2`, без tracking.
+
 ## Быстрый старт
 
 ```console
@@ -520,6 +530,7 @@ proc main(): !void =
 | HTTP router, `:param`, `*`, 404/405/HEAD | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
 | FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}`, SQLite | да |
+| debug по умолчанию, `--release` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |

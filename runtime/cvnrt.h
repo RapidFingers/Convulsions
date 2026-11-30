@@ -138,6 +138,7 @@ bool              cvn_debug_check(cvn_allocator a);
 int64_t           cvn_debug_report(cvn_allocator a);
 void              cvn_debug_fail_on_leak(cvn_allocator a);
 void              cvn_debug_deinit(cvn_allocator a);
+void              cvn_debug_global_init(void);
 
 bool              cvn_is_aligned(void *p, int64_t align);
 bool              cvn_is_null_ptr(void *p);

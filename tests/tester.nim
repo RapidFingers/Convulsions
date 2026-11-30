@@ -18,7 +18,7 @@ template checkEq(a, b: untyped; msg: string) =
     inc failures
     echo "FAIL: ", msg, " (got ", a, ", want ", b, ")"
 
-proc run(cmd: string; args: seq[string]): tuple[code: int, output: string] =
+proc runRaw(cmd: string; args: seq[string]): tuple[code: int, output: string] =
   let p = startProcess(cmd, args = args,
                        options = {poUsePath, poStdErrToStdOut})
   var s = ""
@@ -31,6 +31,15 @@ proc run(cmd: string; args: seq[string]): tuple[code: int, output: string] =
   result.output = s
   result.code = p.waitForExit()
   p.close()
+
+var autoRelease = false
+
+proc run(cmd: string; args: seq[string]): tuple[code: int, output: string] =
+  var a = args
+  if autoRelease and a.len > 0 and a[0] in ["build", "run"] and
+     "--release" notin a and "--debug" notin a:
+    a.insert("--release", 1)
+  runRaw(cmd, a)
 
 proc expectCvnError(code: string; body: proc () {.closure.}) =
   try:
@@ -46,6 +55,7 @@ let runtime = root / "runtime"
 let fixtures = root / "tests" / "fixtures"
 let tmp = root / "tests" / "tmp"
 let cvn = root / "bin" / ("cvn" & ExeSuffix)
+autoRelease = true
 
 if not fileExists(cvn):
   echo "FAIL: нет ", cvn, "; сначала соберите компилятор (nimble build)"
@@ -1150,6 +1160,54 @@ for item in [("ffi_cstring.conv", "ffi-cstring-ok"),
     checkEq r.output, item[1] & "\n", item[0] & ": stdout"
 
 block:
+  let exe = tmp / ("debug_clean" & ExeSuffix)
+  let b = runRaw(cvn, @["build", fixtures / "debug_mode_clean.conv",
+                        "-o", exe, "--path=" & fixtures,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--debug", "--quiet"])
+  checkEq b.code, 0, "debug mode: clean собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runRaw(exe, @[])
+    checkEq r.code, 0, "debug mode: clean exit code"
+    checkEq r.output, "debug-clean-ok\n", "debug mode: clean stdout"
+
+block:
+  let exe = tmp / ("debug_nested" & ExeSuffix)
+  let b = runRaw(cvn, @["build", fixtures / "debug_mode_nested.conv",
+                        "-o", exe, "--path=" & fixtures,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--debug", "--quiet"])
+  checkEq b.code, 0, "debug mode: nested собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runRaw(exe, @[])
+    checkEq r.code, 0, "debug mode: nested exit code"
+    checkEq r.output, "debug-nested-ok\n", "debug mode: nested stdout"
+
+block:
+  let exe = tmp / ("debug_leak" & ExeSuffix)
+  let b = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                        "-o", exe, "--path=" & fixtures,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--quiet"])
+  checkEq b.code, 0, "debug mode: default собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runRaw(exe, @[])
+    checkEq r.code, 3, "debug mode: leak exit code"
+    check "leaked" in r.output, "debug mode: leak report"
+
+block:
+  let exe = tmp / ("release_leak" & ExeSuffix)
+  let b = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                        "-o", exe, "--path=" & fixtures,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--release", "--quiet"])
+  checkEq b.code, 0, "release mode: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runRaw(exe, @[])
+    checkEq r.code, 0, "release mode: leak не проверяется"
+    check "leaked" notin r.output, "release mode: нет leak report"
+
+block:
   let b = buildFixture("json_basic.conv", "json_basic")
   checkEq b.code, 0, "json basic: собирается (" & b.output & ")"
   if b.code == 0:
@@ -1228,10 +1286,11 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.23.0" in r.output, "version: номер версии"
+  check "0.24.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"
   quit 1
 else:
   echo "все проверки пройдены"
+

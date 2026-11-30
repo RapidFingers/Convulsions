@@ -13,6 +13,7 @@ type
     cc*: string
     cflags*: string
     ldflags*: string
+    release*: bool
     runtimePath*: string
     profile*: string
     searchPaths*: seq[string]

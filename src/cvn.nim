@@ -3,7 +3,7 @@
 import std/[os, strutils]
 import cvnc/[diag, options, driver, progress]
 
-const Version = "0.23.0"
+const Version = "0.24.0"
 
 proc usage() =
   echo """cvn """ & Version & """ — Convulsions compiler (kernel MVP)
@@ -11,6 +11,7 @@ proc usage() =
 Usage:
   cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
+    [--debug|--release]
     [--workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
                          [--dump-ast] [--dump-hir] [--keep-temp]
@@ -65,6 +66,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.ldflags = a["--ldflags=".len .. ^1]
     elif a == "--ldflags":
       result.opts.ldflags = needValue(argv, i, a)
+    elif a == "--release":
+      result.opts.release = true
+    elif a == "--debug":
+      result.opts.release = false
     elif a.startsWith("--workers="):
       result.opts.workers = parseInt(a["--workers=".len .. ^1])
     elif a.startsWith("--stack-size="):

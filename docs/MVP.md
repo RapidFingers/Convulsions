@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.23): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.24): kernel, UTF-8, объекты, аллокаторы, debug/release, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -134,6 +134,10 @@ constraints/`static`-параметры, UDP/IPv6/DNS/TLS, `{.packed.}`/`{.align
 `arenaAllocator` для соединения/запроса, `stackAllocator` для LIFO,
 `fixedAllocator` для ограниченного буфера. Неявного per-task аллокатора нет;
 подробности — [MEMORY](MEMORY.md).
+
+`cvn build`/`cvn run` по умолчанию — debug: `-O0 -g3`, глобальный
+debug-аллокатор, leak report на exit и код 3. `--release` — `-O2`,
+без debug tracking.
 
 `Allocator` — значение 16 байт `{vtable, state}`; операции — функции.
 
@@ -817,6 +821,8 @@ $ nimble test
   `json_errors.conv`, негативы `json_bad_field`, `json_nested_missing`,
   `json_from_undrived`, `json_generic_derive`, `examples/json.conv`),
   FFI (`ffi_cstring.conv`, `ffi_outparam.conv`, `ffi_fail.conv`),
+  debug/release (`debug_mode_clean.conv`, `debug_mode_nested.conv`,
+  `debug_mode_leak.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.23.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.24.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -115,6 +115,24 @@ type
   межзадачные данные; `arenaAllocator` — соединение/запрос; `stack` —
   LIFO; `fixed` — ограниченный буфер.
 - Неявного per-task аллокатора нет; `taskAllocator` удалён в 0.22.
+
+### Debug/release
+
+- `cvn build`/`cvn run` по умолчанию — **debug**:
+  - `-O0 -g3 -fno-omit-frame-pointer`;
+  - `-DCVN_DEBUG_ALLOC=1`;
+  - `cAllocator()` возвращает глобальный debug-аллокатор;
+  - redzone/double-free/leak tracking;
+  - leak report на exit и код возврата 3.
+- `--release`:
+  - `-O2 -DNDEBUG`;
+  - без глобального debug-аллокатора и leak tracking.
+- `--debug` — явно debug.
+- `initDebug(cAllocator())` в debug-режиме разворачивает глобальный
+  wrapper в raw `cAllocator`, чтобы не было двойного учёта.
+- Debug-аллокатор потокобезопасен (lock вокруг live/freed списков).
+- `CVN_DEBUG_FAIL_ON_LEAK=1` дополнительно включает fail для явных
+  `initDebug`-обёрток.
 
 ```conv
 let a = cAllocator()
@@ -271,7 +289,7 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.23
+## 11. Ограничения v0.24
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
@@ -310,4 +328,5 @@ cvn version
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
 Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, `Option`,
 концепты/`for`, `for` по seq/Slice/string/Buffer, HTTP/router, derive JSON,
-function pointers, примеры и C-юниты рантайма. Подробности — [MVP](MVP.md).
+FFI/SQLite, function pointers, debug/release+leak, примеры и C-юниты
+рантайма. Подробности — [MVP](MVP.md).

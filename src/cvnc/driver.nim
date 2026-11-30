@@ -47,6 +47,7 @@ proc build*(opts: BuildOptions): string =
   progress.header("сборка " & opts.entry)
   progress.verbose("entry: " & absolutePath(opts.entry))
   progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
+  progress.verbose("режим: " & (if opts.release: "release" else: "debug"))
   progress.verbose("runtime path: " & absolutePath(opts.runtimePath))
   progress.verbose("search paths: " & opts.searchPaths.join(";"))
 
@@ -123,9 +124,14 @@ proc build*(opts: BuildOptions): string =
 
     progress.stage("компиляция C")
     let cc = findCC(opts.cc)
-    var args = @["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+    var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
                  "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
                  "-I", runtimeDir]
+    if opts.release:
+      args.add @["-O2", "-DNDEBUG"]
+    else:
+      args.add @["-O0", "-g3", "-fno-omit-frame-pointer",
+                 "-DCVN_DEBUG_ALLOC=1"]
     if opts.cflags.len > 0:
       for f in opts.cflags.splitWhitespace():
         if f.len > 0:

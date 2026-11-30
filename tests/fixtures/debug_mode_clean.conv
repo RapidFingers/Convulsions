@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+proc main(): !void =
+  let a = cAllocator()
+  let s = try concat(a, "x", "y")
+  defer: s.deinit()
+  try println("debug-clean-ok")

@@ -9,10 +9,27 @@
 #include <string.h>
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <windows.h>
 #else
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#endif
+
+#ifdef _WIN32
+static volatile LONG g_dbg_lock = 0;
+static void dbg_lock(void) {
+  while (InterlockedCompareExchange(&g_dbg_lock, 1, 0) != 0)
+    Sleep(0);
+}
+static void dbg_unlock(void) { InterlockedExchange(&g_dbg_lock, 0); }
+#else
+static pthread_mutex_t g_dbg_lock = PTHREAD_MUTEX_INITIALIZER;
+static void dbg_lock(void) { pthread_mutex_lock(&g_dbg_lock); }
+static void dbg_unlock(void) { pthread_mutex_unlock(&g_dbg_lock); }
 #endif
 
 #define CVN_PAGE_SIZE 65536
@@ -31,7 +48,7 @@
 static void alloc_fatal(const char *msg) {
   fprintf(stderr, "allocator error: %s\n", msg);
   fflush(stderr);
-  exit(3);
+  _Exit(3);
 }
 
 static void alloc_fatalf(const char *fmt, ...) {
@@ -100,11 +117,23 @@ static void c_free(void *state, void *p, size_t size) {
 static const cvn_allocator_vtable c_vtable = {
     1u, 4u, "cAllocator", c_alloc, c_realloc, c_free};
 
-cvn_allocator cvn_c_allocator(void) {
+static cvn_allocator c_allocator_raw(void) {
   cvn_allocator a;
   a.vtable = &c_vtable;
   a.state = NULL;
   return a;
+}
+
+#ifdef CVN_DEBUG_ALLOC
+static cvn_allocator debug_global_allocator(void);
+#endif
+
+cvn_allocator cvn_c_allocator(void) {
+#ifdef CVN_DEBUG_ALLOC
+  return debug_global_allocator();
+#else
+  return c_allocator_raw();
+#endif
 }
 
 /* -------------------------------------------------------------- page --- */
@@ -479,6 +508,7 @@ typedef struct dbg_state_s {
   dbg_node *freed;
   const char *pending_tag;
   const char *pending_where;
+  int fail_on_leak;
   struct dbg_state_s *next_global;
 } dbg_state;
 
@@ -496,6 +526,13 @@ typedef struct {
 _Static_assert(sizeof(dbg_hdr) == CVN_DBG_HDR, "debug header size");
 
 static dbg_state *g_dbg_states = NULL;
+static dbg_state *g_global_dbg = NULL;
+static _Thread_local const char *tls_dbg_tag = NULL;
+static _Thread_local const char *tls_dbg_where = NULL;
+#ifdef CVN_DEBUG_ALLOC
+static cvn_allocator g_global_alloc;
+static int g_global_dbg_active = 0;
+#endif
 static int g_dbg_atexit_installed = 0;
 static void dbg_atexit(void);
 static int64_t dbg_report_state(dbg_state *s);
@@ -563,21 +600,24 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   h->total = total;
   h->owner = s;
   memset(user + size, CVN_DBG_TAIL_FILL, CVN_DBG_TAIL);
+  dbg_lock();
   node = dbg_take_freed(s, user);
   if (node == NULL) {
     node = (dbg_node *)malloc(sizeof *node);
     if (node == NULL) {
+      dbg_unlock();
       s->backing.vtable->free(s->backing.state, base, (size_t)total);
       return NULL;
     }
   }
   node->user = user;
-  node->tag = s->pending_tag != NULL ? s->pending_tag : "bytes";
-  node->where = s->pending_where != NULL ? s->pending_where : "?";
+  node->tag = tls_dbg_tag != NULL ? tls_dbg_tag : "bytes";
+  node->where = tls_dbg_where != NULL ? tls_dbg_where : "?";
   node->size = (int64_t)size;
   node->next = s->live;
   s->live = node;
   h->node = node;
+  dbg_unlock();
   return user;
 }
 
@@ -590,6 +630,7 @@ static void dbg_free(void *st, void *p, size_t size) {
     return;
   if (!dbg_state_ok(s))
     alloc_fatal("debug free with wrong allocator");
+  dbg_lock();
   for (cur = s->freed; cur != NULL; cur = cur->next)
     if (cur->user == p)
       alloc_fatalf("double free of %s (%lld byte(s)) allocated at %s",
@@ -609,8 +650,13 @@ static void dbg_free(void *st, void *p, size_t size) {
   h->magic = CVN_DBG_DEAD;
   h->node->next = s->freed;
   s->freed = h->node;
-  if (s->backing.vtable != NULL && s->backing.vtable->free != NULL)
-    s->backing.vtable->free(s->backing.state, h->base, (size_t)h->total);
+  {
+    void *base = h->base;
+    size_t total = (size_t)h->total;
+    dbg_unlock();
+    if (s->backing.vtable != NULL && s->backing.vtable->free != NULL)
+      s->backing.vtable->free(s->backing.state, base, total);
+  }
 }
 
 static void *dbg_realloc(void *st, void *oldp, size_t old_size,
@@ -634,6 +680,9 @@ static const cvn_allocator_vtable debug_vtable = {
 cvn_allocator cvn_debug_allocator(cvn_allocator backing) {
   dbg_state *s;
   cvn_allocator a;
+  if (backing.vtable == &debug_vtable) {
+    backing = c_allocator_raw();
+  }
   s = (dbg_state *)malloc(sizeof *s);
   if (s == NULL)
     return cvn_null_allocator();
@@ -643,12 +692,15 @@ cvn_allocator cvn_debug_allocator(cvn_allocator backing) {
   s->freed = NULL;
   s->pending_tag = NULL;
   s->pending_where = NULL;
+  s->fail_on_leak = 0;
+  dbg_lock();
   s->next_global = g_dbg_states;
   g_dbg_states = s;
   if (!g_dbg_atexit_installed) {
     atexit(dbg_atexit);
     g_dbg_atexit_installed = 1;
   }
+  dbg_unlock();
   a.vtable = &debug_vtable;
   a.state = s;
   return a;
@@ -657,19 +709,28 @@ cvn_allocator cvn_debug_allocator(cvn_allocator backing) {
 bool cvn_debug_check(cvn_allocator a) {
   dbg_state *s = (dbg_state *)a.state;
   dbg_node *cur;
+  bool ok = true;
   if (!dbg_state_ok(s))
     return false;
+  dbg_lock();
   for (cur = s->live; cur != NULL; cur = cur->next) {
     dbg_hdr *h = hdr_of(cur->user);
     int64_t i;
-    if (h->magic != CVN_DBG_MAGIC || h->owner != s)
-      return false;
+    if (h->magic != CVN_DBG_MAGIC || h->owner != s) {
+      ok = false;
+      break;
+    }
     for (i = 0; i < CVN_DBG_TAIL; i++)
       if ((unsigned char)((char *)cur->user)[h->size + i] !=
-          CVN_DBG_TAIL_FILL)
-        return false;
+          CVN_DBG_TAIL_FILL) {
+        ok = false;
+        break;
+      }
+    if (!ok)
+      break;
   }
-  return true;
+  dbg_unlock();
+  return ok;
 }
 
 static int64_t dbg_report_state(dbg_state *s) {
@@ -719,20 +780,31 @@ static int64_t dbg_report_state(dbg_state *s) {
 
 int64_t cvn_debug_report(cvn_allocator a) {
   dbg_state *s = (dbg_state *)a.state;
+  int64_t n;
   if (!dbg_state_ok(s))
     return 0;
-  return dbg_report_state(s);
+  dbg_lock();
+  n = dbg_report_state(s);
+  dbg_unlock();
+  return n;
 }
 
 static void dbg_atexit(void) {
   dbg_state *s;
   int leaked = 0;
+  int fail = 0;
   const char *env = getenv("CVN_DEBUG_FAIL_ON_LEAK");
-  int fail = env != NULL && strcmp(env, "1") == 0;
+  if (env != NULL && strcmp(env, "1") == 0)
+    fail = 1;
+  dbg_lock();
   for (s = g_dbg_states; s != NULL; s = s->next_global) {
-    if (dbg_state_ok(s) && dbg_report_state(s) > 0)
+    if (dbg_state_ok(s) && dbg_report_state(s) > 0) {
       leaked = 1;
+      if (s->fail_on_leak)
+        fail = 1;
+    }
   }
+  dbg_unlock();
   if (leaked && fail) {
     fflush(stderr);
     _Exit(3);
@@ -755,6 +827,9 @@ void cvn_debug_deinit(cvn_allocator a) {
   dbg_state **link;
   if (!dbg_state_ok(s))
     return;
+  if (s == g_global_dbg)
+    return;
+  dbg_lock();
   if (s->live != NULL)
     (void)dbg_report_state(s);
   link = &g_dbg_states;
@@ -779,7 +854,27 @@ void cvn_debug_deinit(cvn_allocator a) {
   }
   s->magic = 0;
   free(s);
+  dbg_unlock();
 }
+
+#ifdef CVN_DEBUG_ALLOC
+static cvn_allocator debug_global_allocator(void) {
+  if (g_global_dbg_active)
+    return g_global_alloc;
+  return c_allocator_raw();
+}
+
+void cvn_debug_global_init(void) {
+  if (g_global_dbg_active)
+    return;
+  g_global_alloc = cvn_debug_allocator(c_allocator_raw());
+  g_global_dbg = (dbg_state *)g_global_alloc.state;
+  if (g_global_dbg == NULL)
+    return;
+  g_global_dbg->fail_on_leak = 1;
+  g_global_dbg_active = 1;
+}
+#endif
 
 /* ------------------------------------------------------------ task --- */
 
@@ -831,11 +926,11 @@ cvn_result_ptr cvn_alloc_tagged(cvn_allocator a, int64_t n, int64_t align,
     dbg_state *s = (dbg_state *)a.state;
     if (dbg_state_ok(s)) {
       cvn_result_ptr r;
-      s->pending_tag = tag != NULL ? tag : "?";
-      s->pending_where = where != NULL ? where : "?";
+      tls_dbg_tag = tag != NULL ? tag : "?";
+      tls_dbg_where = where != NULL ? where : "?";
       r = cvn_alloc_aligned(a, n, align);
-      s->pending_tag = NULL;
-      s->pending_where = NULL;
+      tls_dbg_tag = NULL;
+      tls_dbg_where = NULL;
       return r;
     }
   }
