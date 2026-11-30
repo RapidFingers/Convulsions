@@ -1,0 +1,46 @@
+{.profile: kernel.}
+import core/json
+import core/mem
+import core/io
+
+type
+  Point* = object {.derive: json.}
+    x*: int
+    name*: string
+
+proc main(): !void =
+  let a = initDebug(taskAllocator())
+  defer: debugDeinit(a)
+
+  let unknown = "{\"x\":7,\"name\":\"a\",\"extra\":[1,2]}"
+  var p = try fromJson[Point](unknown, a)
+  assert(p.x == 7)
+  deinitJson(p)
+
+  let missing = "{}"
+  var q = try fromJson[Point](missing, a)
+  assert(q.x == 0)
+  assert(q.name.len == 0)
+  deinitJson(q)
+
+  let bad = "{\"x\":}"
+  let r = fromJson[Point](bad, a) catch:
+    error.Invalid => Point(x: 99, name: "")
+    else => propagate
+  assert(r.x == 99)
+
+  let nul = "{\"name\":\"a\\u0000b\"}"
+  let s = fromJson[Point](nul, a) catch:
+    error.Invalid => Point(x: 98, name: "")
+    else => propagate
+  assert(s.x == 98)
+
+  let trailing = "{\"x\":1} junk"
+  let t = fromJson[Point](trailing, a) catch:
+    error.Invalid => Point(x: 97, name: "")
+    else => propagate
+  assert(t.x == 97)
+
+  assert(debugReport(a) == 0)
+  try println("json-errors-ok")
+

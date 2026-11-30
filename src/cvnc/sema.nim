@@ -11,6 +11,7 @@ type
     procs*: seq[Symbol]
     objectTypes*: seq[Type]
     procTypes*: seq[Type]
+    jsonTypes*: seq[Type]
     entryMain*: Symbol
     strings*: seq[string]
     opts*: BuildOptions
@@ -30,6 +31,9 @@ type
     builtinPtrAt: Symbol
     builtinPtrSet: Symbol
     builtinPtrCast: Symbol
+    builtinJsonEncode: Symbol
+    builtinJsonDecode: Symbol
+    builtinJsonFree: Symbol
     builtinSizes: Table[string, Symbol]
     builtinCreate: Symbol
     builtinDestroy: Symbol
@@ -56,6 +60,43 @@ proc registerProcType(s: Sema; t: Type): Type =
       return p
   s.prog.procTypes.add t
   t
+
+proc addJsonType(s: Sema; t: Type) =
+  for x in s.prog.jsonTypes:
+    if x.cname == t.cname:
+      return
+  s.prog.jsonTypes.add t
+
+proc validateJsonType(s: Sema; t: Type; where: AstNode): bool =
+  if t == nil:
+    return false
+  case t.kind
+  of tyInt, tyBool, tyString:
+    return true
+  of tyObject:
+    if t.name.startsWith("Option[") and
+       t.ownerModule.endsWith("core/option"):
+      if t.typeArgs.len != 1:
+        return false
+      addJsonType(s, t)
+      return s.validateJsonType(t.typeArgs[0], where)
+    if t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+      if t.typeArgs.len != 1:
+        return false
+      addJsonType(s, t)
+      return s.validateJsonType(t.typeArgs[0], where)
+    if not t.deriveJson:
+      fail("E-JSON-DERIVE-REQUIRED", s.curMod.file, where.line, where.col,
+           "тип '" & typeName(t) & "' не имеет {.derive: json.}")
+    addJsonType(s, t)
+    for f in t.fields:
+      if not s.validateJsonType(f.typ, where):
+        fail("E-JSON-TYPE", s.curMod.file, where.line, where.col,
+             "поле '" & f.name & "' типа " & typeName(f.typ) &
+             " не поддерживается в JSON")
+    return true
+  else:
+    return false
 
 proc makeBuiltins(): Table[string, Type] =
   result = initTable[string, Type]()
@@ -323,7 +364,12 @@ proc declareTypeShell(s: Sema; n: AstNode) =
   if s.curMod.scope.hasOwn(n.declName):
     fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
          "повторное объявление: " & n.declName)
-  s.validatePragmas(n.declPragmas, @["importc", "header"], "типа")
+  s.validatePragmas(n.declPragmas, @["importc", "header", "derive"], "типа")
+  let deriveVal = pragmaVal(n.declPragmas, "derive")
+  if deriveVal.len > 0 and deriveVal != "json":
+    fail("E-DERIVE-JSON", s.curMod.file, n.line, n.col,
+         "неизвестный derive-провайдер: " & deriveVal,
+         "поддерживается json")
   if n.declAlias:
     if n.genericParams.len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
@@ -344,6 +390,10 @@ proc declareTypeShell(s: Sema; n: AstNode) =
   t.declLine = n.line
   t.declCol = n.col
   t.declFile = s.curMod.file
+  t.deriveJson = deriveVal == "json"
+  if t.deriveJson and n.genericParams.len > 0:
+    fail("E-DERIVE-JSON", s.curMod.file, n.line, n.col,
+         "derive json не поддерживается для generic-объектов")
   if isConcept:
     if importC.len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
@@ -1202,6 +1252,69 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.symId = s.builtinPtrCast.id
       n.typ = ptrTo(elem)
       return n.typ
+    if cname == "jsonEncode" and s.lookup(cname).isNil:
+      if n.args.len != 2:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "jsonEncode ожидает (value, allocator)")
+      let vt = s.analExpr(n.args[0])
+      let at = s.analExpr(n.args[1])
+      if not isAllocatorType(at):
+        fail("E-TYPE", s.curMod.file, n.args[1].line, n.args[1].col,
+             "jsonEncode: вторым аргументом должен быть Allocator")
+      if not s.validateJsonType(vt, n):
+        fail("E-JSON-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "тип " & typeName(vt) & " не поддерживается в JSON")
+      n.typeRef = vt
+      n.typ = newType(tyResult)
+      n.typ.elem = s.builtins["string"]
+      n.symId = s.builtinJsonEncode.id
+      return n.typ
+    if cname == "jsonDecode" and s.lookup(cname).isNil:
+      if n.genericArgs.len != 1:
+        fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "jsonDecode требует тип: jsonDecode[T](s, a)")
+      if n.args.len != 2:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "jsonDecode ожидает (string, allocator)")
+      let st = s.analExpr(n.args[0])
+      if st.kind != tyString:
+        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "jsonDecode ожидает string")
+      let at = s.analExpr(n.args[1])
+      if not isAllocatorType(at):
+        fail("E-TYPE", s.curMod.file, n.args[1].line, n.args[1].col,
+             "jsonDecode: вторым аргументом должен быть Allocator")
+      let dt = s.typeFromNode(n.genericArgs[0])
+      if not s.validateJsonType(dt, n):
+        fail("E-JSON-TYPE", s.curMod.file, n.line, n.col,
+             "тип " & typeName(dt) & " не поддерживается в JSON")
+      n.typeRef = dt
+      n.typ = newType(tyResult)
+      n.typ.elem = dt
+      n.symId = s.builtinJsonDecode.id
+      return n.typ
+    if cname == "jsonFree" and s.lookup(cname).isNil:
+      if n.genericArgs.len != 1:
+        fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "jsonFree требует тип: jsonFree[T](value)")
+      if n.args.len != 1:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "jsonFree ожидает одно значение")
+      let dt = s.typeFromNode(n.genericArgs[0])
+      if not s.validateJsonType(dt, n):
+        fail("E-JSON-TYPE", s.curMod.file, n.line, n.col,
+             "тип " & typeName(dt) & " не поддерживается в JSON")
+      let vt = s.analExpr(n.args[0])
+      if not sameType(vt, dt):
+        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "jsonFree: ожидался " & typeName(dt))
+      if not s.isMutableLvalue(n.args[0]):
+        fail("E-NOT-ADDRESSABLE", s.curMod.file, n.args[0].line,
+             n.args[0].col, "jsonFree требует изменяемое значение")
+      n.typeRef = dt
+      n.typ = s.builtins["void"]
+      n.symId = s.builtinJsonFree.id
+      return n.typ
     let sym = s.lookup(cname)
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.callee.line, n.callee.col,
@@ -1767,7 +1880,8 @@ proc computeTypeOrder(s: Sema) =
 
 proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
-                     objectTypes: @[], procTypes: @[], strings: @[])
+                     objectTypes: @[], procTypes: @[], jsonTypes: @[],
+                     strings: @[])
   var s = Sema(prog: prog, builtins: makeBuiltins(),
                builtinSizes: initTable[string, Symbol](),
                typeCache: initTable[string, Type](),
@@ -1838,6 +1952,19 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                           typ: ptrCastType, builtin: "ptrCast")
   s.builtinPtrCast = ptrCastSym
   discard s.addSym(ptrCastSym)
+
+  let jsonEncodeSym = Symbol(kind: skBuiltin, name: "jsonEncode",
+                             builtin: "jsonEncode")
+  s.builtinJsonEncode = jsonEncodeSym
+  discard s.addSym(jsonEncodeSym)
+  let jsonDecodeSym = Symbol(kind: skBuiltin, name: "jsonDecode",
+                             builtin: "jsonDecode")
+  s.builtinJsonDecode = jsonDecodeSym
+  discard s.addSym(jsonDecodeSym)
+  let jsonFreeSym = Symbol(kind: skBuiltin, name: "jsonFree",
+                           builtin: "jsonFree")
+  s.builtinJsonFree = jsonFreeSym
+  discard s.addSym(jsonFreeSym)
 
   for nm in ["sizeof", "alignof", "offsetof"]:
     let ty = newType(tyProc)

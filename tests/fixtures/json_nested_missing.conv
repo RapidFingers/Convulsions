@@ -1,0 +1,15 @@
+{.profile: kernel.}
+import core/json
+import core/mem
+
+type
+  Inner = object
+    x: int
+  Outer = object {.derive: json.}
+    i: Inner
+
+proc main(): !void {.propagate.} =
+  let a = taskAllocator()
+  let o = Outer(i: Inner(x: 1))
+  let s = try toJson(o, a)
+  s.deinit()

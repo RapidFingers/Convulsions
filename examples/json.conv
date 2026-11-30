@@ -1,0 +1,41 @@
+{.profile: kernel.}
+import core/json
+import core/mem
+import core/seq
+import core/option
+import core/string
+import core/io
+
+type
+  Address* = object {.derive: json.}
+    city*: string
+    zip*: int
+
+  Person* = object {.derive: json.}
+    name*: string
+    address*: Address
+    nick*: Option[string]
+    scores*: seq[int]
+
+proc main(): !void {.propagate.} =
+  let a = taskAllocator()
+  var scores = try newSeq[int](a, 0)
+  defer: deinitSeq(scores)
+  try scores.add(10)
+  try scores.add(20)
+
+  let p = Person(name: "Bob",
+                 address: Address(city: "Moscow", zip: 101),
+                 nick: some("bobby"),
+                 scores: scores)
+  let text = try toJson(p, a)
+  defer: text.deinit()
+  println(text)
+
+  var copy = try fromJson[Person](text, a)
+  defer: deinitJson(copy)
+  assert(equal(copy.name, "Bob"))
+  assert(equal(copy.address.city, "Moscow"))
+  assert(copy.nick.has)
+  assert(copy.scores.len == 2)
+  try println("json-ok")

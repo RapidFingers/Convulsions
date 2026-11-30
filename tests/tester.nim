@@ -1140,6 +1140,59 @@ block:
     checkEq r.output, "router-e2e-ok\n", "router e2e: stdout"
 
 block:
+  let b = buildFixture("json_basic.conv", "json_basic")
+  checkEq b.code, 0, "json basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "json basic: exit code"
+    checkEq r.output,
+      "{\"name\":\"Ann\",\"age\":30,\"tags\":[1,2]}\njson-ok\n",
+      "json basic: stdout"
+
+block:
+  let b = buildFixture("json_nested.conv", "json_nested")
+  checkEq b.code, 0, "json nested: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "json nested: exit code"
+    checkEq r.output,
+      "{\"name\":\"Bob\",\"address\":{\"city\":\"Moscow\",\"zip\":101},\"nick\":\"bobby\",\"scores\":[10,20]}\njson-nested-ok\n",
+      "json nested: stdout"
+
+block:
+  let b = buildFixture("json_option.conv", "json_option")
+  checkEq b.code, 0, "json option: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "json option: exit code"
+    checkEq r.output,
+      "{\"value\":42,\"name\":\"x\"}\njson-option-ok\n",
+      "json option: stdout"
+
+block:
+  let b = buildFixture("json_errors.conv", "json_errors")
+  checkEq b.code, 0, "json errors: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "json errors: exit code"
+    checkEq r.output, "json-errors-ok\n", "json errors: stdout"
+
+for item in [("json_bad_field.conv", "E-JSON-TYPE"),
+             ("json_nested_missing.conv", "E-JSON-DERIVE-REQUIRED"),
+             ("json_from_undrived.conv", "E-JSON-DERIVE-REQUIRED"),
+             ("json_generic_derive.conv", "E-DERIVE-JSON")]:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 1, item[0] & ": ошибка сборки"
+  check item[1] in b.output, item[0] & ": код ошибки"
+
+block:
+  let r = run(cvn, @["run", root / "examples" / "json.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "json example: запуск (" & r.output & ")"
+  check "json-ok" in r.output, "json example: stdout"
+
+block:
   let b = buildFixture("http_parser.conv", "http_parser")
   checkEq b.code, 0, "http parser: собирается (" & b.output & ")"
   if b.code == 0:
@@ -1165,7 +1218,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.20.0" in r.output, "version: номер версии"
+  check "0.21.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

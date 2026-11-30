@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/json
+
+type
+  Bad[T] = object {.derive: json.}
+    x: T
+
+proc main(): !void =
+  discard 0
+

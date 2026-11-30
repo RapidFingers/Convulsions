@@ -49,6 +49,7 @@ $ bin/cvn run examples/for_collections.conv
 $ bin/cvn run examples/iterator_for.conv
 $ bin/cvn run examples/iterator_break.conv
 $ bin/cvn run examples/http_server.conv
+$ bin/cvn run examples/json.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
@@ -346,6 +347,30 @@ $ curl -v http://127.0.0.1:8080/hello
 - Нет TLS, HTTP/2, chunked/streaming response, middleware и route groups.
 - Таймауты slowloris пока не реализованы — ставьте сервер за reverse proxy.
 
+## JSON
+
+```conv
+import core/json
+
+type
+  User* = object {.derive: json.}
+    name*: string
+    age*: int
+    tags*: seq[string]
+
+let text = try toJson(user, taskAllocator())
+defer: text.deinit()
+
+var copy = try fromJson[User](text, taskAllocator())
+defer: deinitJson(copy)
+```
+
+- `{.derive: json.}` — встроенный derive-провайдер.
+- `toJson`/`fromJson[User]`/`deinitJson`.
+- `int`, `bool`, `string`, `Option[T]`, `Seq[T]`, вложенные derived objects.
+- Декодированные строки/Seq освобождаются `deinitJson`.
+- Нет float, JSON tree, custom names, map/enum и произвольных макросов.
+
 ## Fibers и producer–consumer
 
 ```conv
@@ -467,6 +492,7 @@ proc main(): !void =
 | `Option[T]`, концепт `Iterator[T]`, `for` | да |
 | HTTP/1.1 primitives, keep-alive, pipelining, chunked | да |
 | HTTP router, `:param`, `*`, 404/405/HEAD | да |
+| `{.derive: json.}`, `toJson`/`fromJson` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |
@@ -489,6 +515,7 @@ cvn version
 - [Дизайн языка](docs/DESIGN.md) — типы, память, ошибки, ABI.
 - [MVP и ограничения](docs/MVP.md) — что реализовано, примеры, тесты.
 - [HTTP/1.1](docs/HTTP.md) — API, лимиты, производительность, безопасность.
+- [JSON](docs/JSON.md) — derive, encode/decode, ownership.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.
 

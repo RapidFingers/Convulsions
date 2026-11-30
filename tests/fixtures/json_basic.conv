@@ -1,0 +1,39 @@
+{.profile: kernel.}
+import core/json
+import core/mem
+import core/seq
+import core/string
+import core/io
+
+type
+  User* = object {.derive: json.}
+    name*: string
+    age*: int
+    tags*: seq[int]
+
+proc main(): !void {.propagate.} =
+  let a = initDebug(taskAllocator())
+  defer: debugDeinit(a)
+
+  var tags = try newSeq[int](a, 0)
+  defer: deinitSeq(tags)
+  try tags.add(1)
+  try tags.add(2)
+
+  let user = User(name: "Ann", age: 30, tags: tags)
+  let text = try toJson(user, a)
+  defer: text.deinit()
+  println(text)
+
+  var copy = try fromJson[User](text, a)
+  defer: deinitJson(copy)
+  assert(equal(copy.name, "Ann"))
+  assert(copy.age == 30)
+  assert(copy.tags.len == 2)
+  assert(copy.tags.get(1) == 2)
+
+  let text2 = try toJson(copy, a)
+  defer: text2.deinit()
+  assert(equal(text, text2))
+  println("json-ok")
+

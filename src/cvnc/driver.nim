@@ -112,11 +112,12 @@ proc build*(opts: BuildOptions): string =
        not fileExists(runtimeDir / "cvnrt_fiber.c") or
        not fileExists(runtimeDir / "cvnrt_net.c") or
        not fileExists(runtimeDir / "cvnrt_channel.c") or
-       not fileExists(runtimeDir / "cvnrt_seq.c"):
+       not fileExists(runtimeDir / "cvnrt_seq.c") or
+       not fileExists(runtimeDir / "cvnrt_json.c"):
       fail("E-IO", opts.entry, 0, 0,
            "рантайм не найден: " & runtimeDir,
            "укажите --runtime-path=<dir>")
-    progress.stageDone("runtime: " & runtimeDir & ", файлов: 6",
+    progress.stageDone("runtime: " & runtimeDir & ", файлов: 7",
                        @["временный каталог: " & tmp,
                          "результат: " & outAbs])
 
@@ -131,7 +132,7 @@ proc build*(opts: BuildOptions): string =
     args.add @["-o", outAbs, absolutePath(cfile), runtimeDir / "cvnrt.c",
                runtimeDir / "cvnrt_alloc.c", runtimeDir / "cvnrt_fiber.c",
                runtimeDir / "cvnrt_net.c", runtimeDir / "cvnrt_channel.c",
-               runtimeDir / "cvnrt_seq.c"]
+               runtimeDir / "cvnrt_seq.c", runtimeDir / "cvnrt_json.c"]
     when defined(windows):
       args.add "-lws2_32"
     else:

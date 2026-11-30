@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.20.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.21.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -184,7 +184,7 @@ defer: deinitBuffer(buf)
 - Внешние типы непрозрачны; поля недоступны.
 - `core/net`, `core/slice`, `core/seq`, `core/mem`, `core/string`,
   `core/concurrency`, `core/option`, `core/iter`, `core/http`,
-  `core/router`, `core/io` — стандартные модули.
+  `core/router`, `core/json`, `core/io` — стандартные модули.
 
 ## HTTP/1.1
 
@@ -214,6 +214,26 @@ defer: deinitBuffer(buf)
 - Routes — registration order; HEAD fallback на GET; `*` method.
 - Handler получает borrowed `Request`/`Response`; ошибки — `!void`.
 
+### Derive JSON
+
+```conv
+type
+  User* = object {.derive: json.}
+    name*: string
+    age*: int
+```
+
+- `{.derive: json.}` — встроенный provider, не произвольная macro-система.
+- Только non-generic objects; поля — `int`/`bool`/`string`, `Option[T]`,
+  `Seq[T]`, вложенные derived objects.
+- `core/json`: `toJson`, `fromJson[T]`, `deinitJson`.
+- Cgen генерирует `cvn_json_type` descriptors (`offsetof`, elem, size/align).
+- `cvnrt_json.c`: compact encode/decode, `\u` escapes, unknown skip,
+  missing zero, recursive cleanup.
+- `\u0000` отклоняется; float/map/pointer не поддержаны.
+- Ownership: строка от `toJson` — `deinit`; результат `fromJson` —
+  `deinitJson`.
+
 ## 9. ABI и рантайм
 
 - `cvn_allocator` — 16 байт (`vtable`, `state`).
@@ -224,7 +244,8 @@ defer: deinitBuffer(buf)
   `pointer + length`.
 - `Channel` — непрозрачное состояние; C-API `cvn_channel_*`.
 - Один `main.c` на программу + `cvnrt.c`, `cvnrt_alloc.c`,
-  `cvnrt_fiber.c`, `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`.
+  `cvnrt_fiber.c`, `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`,
+  `cvnrt_json.c`.
 
 ## 10. Инструменты
 
@@ -240,11 +261,15 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.20
+## 11. Ограничения v0.21
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
-  callback-фреймворка и таймаутов чтения.
+  middleware/route groups и таймаутов чтения.
+- Function values: только top-level non-generic `!void`; closures,
+  bound methods и generic handler values отсутствуют.
+- Derive: только встроенный `json`, non-generic objects; нет custom names,
+  map/enum/float, JSON tree/streaming.
 - Нет `for` по диапазонам, `union`/`enum`/`distinct`, `class`,
   массивов, `nil`, срезов строк, `addr`/`cast`, `p[i]`.
 - Концепты базовые: только zero-arg методы; нет generic-ограничений,
@@ -272,6 +297,5 @@ cvn version
 `nimble test` покрывает: лексер/парсер, типы/объекты, строки/UTF-8,
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
 Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, `Option`,
-концепты/`for`, `for` по seq/Slice/string/Buffer, HTTP/router, function
-pointers, примеры и C-юниты
-рантайма. Подробности — [MVP](MVP.md).
+концепты/`for`, `for` по seq/Slice/string/Buffer, HTTP/router, derive JSON,
+function pointers, примеры и C-юниты рантайма. Подробности — [MVP](MVP.md).

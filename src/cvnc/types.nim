@@ -31,6 +31,7 @@ type
     declLine*: int
     declCol*: int
     declFile*: string
+    deriveJson*: bool
 
 proc newType*(kind: TypeKind; name = ""): Type =
   Type(kind: kind, name: name)

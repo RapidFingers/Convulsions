@@ -1,0 +1,11 @@
+{.profile: kernel.}
+import core/mem
+
+proc toJson*[T](x: T, a: Allocator): !string =
+  return jsonEncode(x, a)
+
+proc fromJson*[T](s: string, a: Allocator): !T =
+  return jsonDecode[T](s, a)
+
+proc deinitJson*[T](x: var T): void =
+  jsonFree[T](x)

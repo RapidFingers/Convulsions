@@ -1,0 +1,13 @@
+{.profile: kernel.}
+import core/json
+import core/mem
+
+type
+  P = object
+    x: int
+
+proc main(): !void {.propagate.} =
+  let a = taskAllocator()
+  var p = try fromJson[P]("{}", a)
+  deinitJson(p)
+

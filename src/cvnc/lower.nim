@@ -361,6 +361,48 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.typeRef = n.args[2].typ
       l.emit(ins)
       return -1
+    if callee.builtin == "jsonEncode":
+      let v = l.lowerExpr(n.args[0])
+      let a = l.lowerExpr(n.args[1])
+      let p = l.newSlot(ptrTo(n.typeRef))
+      var ad = newInstr(hiAddrSlot)
+      ad.dst = p
+      ad.a = v
+      ad.typeRef = ptrTo(n.typeRef)
+      l.emit(ad)
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiJsonEncode)
+      ins.dst = result
+      ins.a = p
+      ins.b = a
+      ins.typeRef = n.typeRef
+      l.emit(ins)
+      return
+    if callee.builtin == "jsonDecode":
+      let s = l.lowerExpr(n.args[0])
+      let a = l.lowerExpr(n.args[1])
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiJsonDecode)
+      ins.dst = result
+      ins.a = s
+      ins.b = a
+      ins.typeRef = n.typeRef
+      l.emit(ins)
+      return
+    if callee.builtin == "jsonFree":
+      let r = l.lowerPath(n.args[0])
+      let p = l.newSlot(ptrTo(n.typeRef))
+      var ad = newInstr(hiPathAddr)
+      ad.dst = p
+      ad.a = r.slot
+      ad.rootPtr = r.rootPtr
+      ad.path = r.path
+      l.emit(ad)
+      var ins = newInstr(hiJsonFree)
+      ins.a = p
+      ins.typeRef = n.typeRef
+      l.emit(ins)
+      return -1
     if callee.builtin == "ptrCast":
       let a = l.lowerExpr(n.args[0])
       result = l.newSlot(n.typ)

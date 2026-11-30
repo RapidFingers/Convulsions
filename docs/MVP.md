@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.20): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.21): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -39,6 +39,9 @@ $ bin/cvn run examples/for_collections.conv
 for-collections-ok
 $ bin/cvn run examples/http_server.conv
 http server on 127.0.0.1:8080
+$ bin/cvn run examples/json.conv
+{"name":"Bob",...}
+json-ok
 $ bin/cvn run examples/producer_consumer.conv
 producer-consumer-ok
 $ bin/cvn run examples/fibers.conv
@@ -70,7 +73,7 @@ cvn:       процедур: 3, инструкций: 120 (0.000s)
 cvn: [4/6] генерация C
 cvn:       C: 12.4 КиБ, строк: 420 (0.000s)
 cvn: [5/6] подготовка
-cvn:       runtime: ...\runtime, файлов: 6 (0.001s)
+cvn:       runtime: ...\runtime, файлов: 7 (0.001s)
 cvn: [6/6] компиляция C
 cvn:       gcc (0.320s)
 cvn: готово: build/hello.exe (0.332s)
@@ -102,6 +105,7 @@ cvn: готово: build/hello.exe (0.332s)
 | `for` collections | `for` по `seq[T]`, `Slice[T]`, `string`, `Buffer`; string/Buffer — байты |
 | HTTP/1.1 | `HttpConn`, `readRequest`, `writeResponse`, keep-alive, pipelining, CL, chunked request, 100-continue |
 | Router | `Handler`, `addRoute`, exact/`:param`/`*`, 404/405, HEAD→GET, function pointers |
+| JSON | `{.derive: json.}`, `toJson`, `fromJson[T]`, `deinitJson`, Option/Seq/nested |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -399,6 +403,28 @@ let status = try router.handle(req, res, params)  # 0/404/405
 - 405 если path есть, method нет; HEAD fallback на GET; `*` method.
 - Routes — порядок регистрации; первый match.
 - Function values только top-level non-generic `!void`; closures нет.
+
+## JSON
+
+```conv
+type
+  User* = object {.derive: json.}
+    name*: string
+    age*: int
+    tags*: seq[string]
+
+let text = try toJson(user, a)
+defer: text.deinit()
+var copy = try fromJson[User](text, a)
+defer: deinitJson(copy)
+```
+
+- `{.derive: json.}` — встроенный provider.
+- `int`, `bool`, `string`, `Option[T]`, `Seq[T]`, nested derived objects.
+- Unknown fields skip; missing → zero/default; duplicate → last.
+- `\u0000` отклоняется; float/map/pointer не поддержаны.
+- `deinitJson` освобождает вложенные string/seq.
+- Cgen metadata (`cvn_json_type`), C-кодек `cvnrt_json.c`.
 
 ## HTTP/1.1
 
@@ -720,6 +746,8 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
   middleware/route groups, таймаутов чтения (slowloris) и graceful shutdown.
 - Function values: только top-level non-generic `!void`-процедуры; нет
   closures, bound methods, generic handler values.
+- JSON: только встроенный `derive json`, non-generic objects; нет custom
+  names, map/enum/float, JSON tree/streaming.
 - `runes`, срезы, `union`/`enum`, `addr`/`p[i]`, `nil`, `{.packed.}`,
   сравнение объектов и строк, debug-аллокатор по умолчанию не реализованы.
 
@@ -759,6 +787,9 @@ $ nimble test
   `for_option.conv` — негатив, `examples/for_collections.conv`),
   HTTP (`http_parser.conv`, `http_e2e.conv`, `examples/http_server.conv`),
   router (`router_basic.conv`, `router_e2e.conv`),
+  JSON (`json_basic.conv`, `json_nested.conv`, `json_option.conv`,
+  `json_errors.conv`, негативы `json_bad_field`, `json_nested_missing`,
+  `json_from_undrived`, `json_generic_derive`, `examples/json.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.
