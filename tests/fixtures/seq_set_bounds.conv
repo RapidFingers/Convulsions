@@ -5,5 +5,5 @@ import core/mem
 proc main(): !void =
   let a = cAllocator()
   var xs = try newSeq[int](a, 2)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   xs.set(2, 7)

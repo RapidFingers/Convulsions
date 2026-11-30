@@ -17,7 +17,7 @@ proc main(): !void =
   defer: text.deinit()
 
   var copy = try fromJson[Maybe](text, a)
-  defer: deinitJson(copy)
+  defer: copy.deinit()
   assert(not copy.value.has)
   assert(not copy.name.has)
 
@@ -26,7 +26,7 @@ proc main(): !void =
   defer: text2.deinit()
   try println(text2)
   var copy2 = try fromJson[Maybe](text2, a)
-  defer: deinitJson(copy2)
+  defer: copy2.deinit()
   assert(copy2.value.has)
   assert(copy2.value.value == 42)
   assert(copy2.name.has)

@@ -20,7 +20,7 @@ type
 proc main(): !void {.propagate.} =
   let a = cAllocator()
   var scores = try newSeq[int](a, 0)
-  defer: deinitSeq(scores)
+  defer: scores.deinit()
   try scores.add(10)
   try scores.add(20)
 
@@ -33,7 +33,7 @@ proc main(): !void {.propagate.} =
   println(text)
 
   var copy = try fromJson[Person](text, a)
-  defer: deinitJson(copy)
+  defer: copy.deinit()
   assert(equal(copy.name, "Bob"))
   assert(equal(copy.address.city, "Moscow"))
   assert(copy.nick.has)

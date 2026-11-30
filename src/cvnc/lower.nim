@@ -466,6 +466,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.a = r.slot
       ins.rootPtr = r.rootPtr
       ins.path = r.path
+      ins.typeRef = n.typeRef
       l.emit(ins)
       return -1
     if callee.builtin == "assert":

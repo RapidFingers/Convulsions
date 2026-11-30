@@ -19,7 +19,7 @@ proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
 
 proc build(a: Allocator): !void =
   var xs = try newSeq[ptr Node](a, 0)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   defer: freeNodes(a, xs)
 
   try xs.add(try make(a, 10))
@@ -41,7 +41,7 @@ proc build(a: Allocator): !void =
 
 proc main(): !void =
   let dbg = initDebug(cAllocator())
-  defer: debugDeinit(dbg)
+  defer: dbg.deinit()
 
   try build(dbg)
   assert(debugReport(dbg) == 0)

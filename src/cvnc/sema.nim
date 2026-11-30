@@ -481,7 +481,9 @@ proc declareProc(s: Sema; n: AstNode) =
     fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
          "повторное объявление: " & n.procName)
   s.validatePragmas(n.procPragmas,
-                    @["importc", "cdecl", "header", "propagate"], "процедуры")
+                    @["importc", "cdecl", "header", "propagate",
+                      "destructor"], "процедуры")
+  let wantDestructor = hasPragma(n.procPragmas, "destructor")
   let wantPropagate = hasPragma(n.procPragmas, "propagate")
   if n.genericParams.len > 0:
     if pragmaVal(n.procPragmas, "importc").len > 0:
@@ -537,7 +539,8 @@ proc declareProc(s: Sema; n: AstNode) =
                    modulePath: s.curMod.path,
                    cname: (if isExternal: importName
                            else: procCName(s.curMod, n.procName)),
-                   propagate: wantPropagate)
+                   propagate: wantPropagate,
+                   destructor: wantDestructor)
   sym.paramNames = pnames
   sym.paramVars = pvars
   sym.typeEnv = initTable[string, Type]()
@@ -561,6 +564,22 @@ proc declareProc(s: Sema; n: AstNode) =
     discard s.addSym(psym)
     p.symId = psym.id
     sym.paramSyms.add psym
+
+  if wantDestructor:
+    if n.genericParams.len > 0:
+      fail("E-DESTRUCTOR", s.curMod.file, n.line, n.col,
+           "destructor не может быть generic")
+    if ptype.params.len == 0 or not pvars[0]:
+      fail("E-DESTRUCTOR", s.curMod.file, n.line, n.col,
+           "destructor требует var-параметр типа object")
+    let dt = ptype.params[0]
+    if dt.kind != tyObject:
+      fail("E-DESTRUCTOR", s.curMod.file, n.line, n.col,
+           "destructor требует var-параметр типа object")
+    if dt.destructorCName.len > 0:
+      fail("E-DESTRUCTOR", s.curMod.file, n.line, n.col,
+           "у типа " & typeName(dt) & " уже есть destructor")
+    dt.destructorCName = sym.cname
 
 proc instantiateProc(s: Sema; tmpl: Symbol; args: seq[Type];
                      bindings: Table[string, Type];
@@ -1020,14 +1039,19 @@ proc analCall(s: Sema; n: AstNode): Type =
         n.args = @[fld.obj, argNode]
         return n.typ
     if fld.fieldName == "deinit":
-      if objType.kind != tyString:
+      let isOwnedObject = objType.kind == tyObject and
+                          (not objType.opaque or
+                           objType.destructorCName.len > 0) and
+                          not (objType.name.startsWith("Slice[") and
+                               objType.ownerModule.endsWith("core/slice"))
+      if objType.kind != tyString and not isOwnedObject:
         fail("E-UNSUPPORTED", s.curMod.file, fld.line, fld.col,
-             "deinit в v0.1 поддерживается только для string",
-             "seq и пользовательские типы — в v0.2")
+             "deinit требует владеющий тип")
       if not addressable(fld.obj):
         fail("E-NOT-ADDRESSABLE", s.curMod.file, fld.line, fld.col,
              "deinit требует адресуемое значение")
       n.args = @[fld.obj]
+      n.typeRef = objType
       n.symId = s.builtinDeinit.id
       n.typ = s.builtins["void"]
       return n.typ

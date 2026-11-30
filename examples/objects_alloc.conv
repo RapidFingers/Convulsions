@@ -32,7 +32,7 @@ proc main(): !void =
   assert(p.next.id == 2)
 
   let ar = arenaAllocator(cAllocator(), 256)
-  defer: arenaDeinit(ar)
+  defer: ar.deinit()
   let n = try ar.create(Node)
   n.id = 7
   assert(n.id == 7)
@@ -41,7 +41,7 @@ proc main(): !void =
   assert(n.id == 3)
 
   let dbg = initDebug(cAllocator())
-  defer: debugDeinit(dbg)
+  defer: dbg.deinit()
   let d = try dbg.create(Node)
   d.id = 9
   dbg.destroy(d)

@@ -18,12 +18,12 @@ let text = try toJson(user, cAllocator())
 defer: text.deinit()
 
 var copy = try fromJson[User](text, cAllocator())
-defer: deinitJson(copy)
+defer: copy.deinit()
 ```
 
 - `toJson(x, a): !string` — владеющая строка.
 - `fromJson[T](s, a): !T` — T обязателен.
-- `deinitJson(x)` — освобождает вложенные string/seq/object.
+- `x.deinit()` — освобождает вложенные string/seq/object.
 - `{.derive: json.}` — встроенный derive-провайдер (не произвольные макросы).
 
 ## Поддерживаемые типы
@@ -67,7 +67,7 @@ Cgen генерирует `cvn_json_type` descriptors:
 - Нет JSON tree/streaming/pretty.
 - Нет map/enum/union/float.
 - Unknown fields игнорируются, а не диагностируются.
-- `deinitJson` обязателен для декодированных string/seq.
+- `x.deinit()` обязателен для декодированных string/seq/object.
 
 ## Ошибки
 

@@ -7,6 +7,9 @@ type
 proc nullAllocator*(): Allocator {.importc: "cvn_null_allocator", cdecl.}
 proc cAllocator*(): Allocator {.importc: "cvn_c_allocator", cdecl.}
 proc pageAllocator*(): Allocator {.importc: "cvn_page_allocator", cdecl.}
+proc allocatorDeinit(a: var Allocator): void
+  {.importc: "cvn_allocator_deinit", cdecl, destructor.}
+
 proc fixedAllocator*(buf: ptr char, size: int): Allocator
   {.importc: "cvn_fixed_allocator", cdecl.}
 
@@ -40,18 +43,12 @@ proc freeBytes*(a: Allocator, p: ptr char, size: int): void
 
 proc fixedReset*(a: Allocator): void
   {.importc: "cvn_fixed_reset", cdecl.}
-proc fixedDeinit*(a: Allocator): void
-  {.importc: "cvn_fixed_deinit", cdecl.}
 proc arenaReset*(a: Allocator): void
   {.importc: "cvn_arena_reset", cdecl.}
-proc arenaDeinit*(a: Allocator): void
-  {.importc: "cvn_arena_deinit", cdecl.}
 proc stackMark*(a: Allocator): int
   {.importc: "cvn_stack_mark", cdecl.}
 proc stackReset*(a: Allocator, mark: int): void
   {.importc: "cvn_stack_reset", cdecl.}
-proc stackDeinit*(a: Allocator): void
-  {.importc: "cvn_stack_deinit", cdecl.}
 
 proc debugCheck*(a: Allocator): bool
   {.importc: "cvn_debug_check", cdecl.}
@@ -59,8 +56,6 @@ proc debugReport*(a: Allocator): int
   {.importc: "cvn_debug_report", cdecl.}
 proc debugFailOnLeak*(a: Allocator): void
   {.importc: "cvn_debug_fail_on_leak", cdecl.}
-proc debugDeinit*(a: Allocator): void
-  {.importc: "cvn_debug_deinit", cdecl.}
 
 proc isAligned*(p: ptr char, align: int): bool
   {.importc: "cvn_is_aligned", cdecl.}
@@ -78,4 +73,5 @@ proc memByte*(p: ptr char, i: int): char
   {.importc: "cvn_mem_byte", cdecl.}
 proc memSetByte*(p: ptr char, i: int, value: char): void
   {.importc: "cvn_mem_set_byte", cdecl.}
+
 

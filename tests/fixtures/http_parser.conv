@@ -9,7 +9,7 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   var hs = try newSeq[Header](a, 0)
-  defer: deinitSeq(hs)
+  defer: hs.deinit()
 
   let raw = "GET /hello HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n"
   let hi = try parseHead(raw.bytes(), hs)
@@ -23,16 +23,16 @@ proc main(): !void =
   let bad = "POST / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n"
   let hi2 = try parseHead(bad.bytes(), hs2)
   assert(hi2.status == 400)
-  deinitSeq(hs2)
+  hs2.deinit()
 
   var hs3 = try newSeq[Header](a, 0)
   let nohost = "GET / HTTP/1.1\r\n\r\n"
   let hi3 = try parseHead(nohost.bytes(), hs3)
   assert(hi3.status == 400)
-  deinitSeq(hs3)
+  hs3.deinit()
 
   var body = try newSeq[byte](a, 0)
-  defer: deinitSeq(body)
+  defer: body.deinit()
   let chunks = "5\r\nhello\r\n0\r\n\r\n"
   let ci = try decodeChunked(chunks.bytes(), body, 1024)
   assert(ci.status == 0)

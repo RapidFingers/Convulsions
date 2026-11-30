@@ -17,12 +17,6 @@ proc seqRealloc(a: Allocator, p: pointer, oldBytes: int, newBytes: int,
                 align: int): !pointer
   {.importc: "cvn_seq_realloc", cdecl.}
 
-proc seqFree(a: Allocator, p: pointer, bytes: int): void
-  {.importc: "cvn_seq_free", cdecl.}
-
-proc nullPtr(): pointer
-  {.importc: "cvn_null_ptr", cdecl.}
-
 proc newSeq*[T](a: Allocator, n: int): !seq[T] =
   assert(n >= 0)
   let p = try seqAlloc(a, n * sizeof(T), alignof(T))
@@ -65,9 +59,4 @@ proc subSlice*[T](s: Seq[T], start: int, count: int): Slice[T] =
     data: ptrOffset(ptrCast[T](s.data), start),
     len: count)
 
-proc deinitSeq*[T](s: var Seq[T]): void =
-  if s.cap > 0:
-    seqFree(s.alloc, s.data, s.cap * sizeof(T))
-  s.data = nullPtr()
-  s.len = 0
-  s.cap = 0
+

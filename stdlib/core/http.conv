@@ -367,12 +367,13 @@ proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn =
                   stop: 0, headers: h, bodyBuf: body, wire: wire,
                   errorStatus: 0)
 
-proc deinitHttpConn*(c: var HttpConn): void =
+proc httpConnDeinit(c: var HttpConn): void {.destructor.} =
   c.sock.close()
-  deinitBuffer(c.buf)
-  deinitSeq(c.headers)
-  deinitSeq(c.bodyBuf)
-  deinitSeq(c.wire)
+  c.buf.deinit()
+  c.headers.deinit()
+  c.bodyBuf.deinit()
+  c.wire.deinit()
+  c = HttpConn()
 
 proc lastStatus*(c: HttpConn): int =
   return c.errorStatus
@@ -746,3 +747,4 @@ proc writeError*(c: var HttpConn, status: int, close: bool): !void {.propagate.}
   let req = Request(method: "GET".bytes(), target: "/".bytes(), version: "HTTP/1.1".bytes(), headers: c.headers, body: body, keepAlive: not close, close: close, contentLength: 0, chunked: false)
   let res = Response(status: status, body: body, contentType: "text/plain".bytes(), close: close)
   try writeResponse(c, req, res)
+

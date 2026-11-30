@@ -6,7 +6,7 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   var buf = try newBuffer(a, 3)
-  defer: deinitBuffer(buf)
+  defer: buf.deinit()
   var count = 0
   for b in buf:
     count = count + 1

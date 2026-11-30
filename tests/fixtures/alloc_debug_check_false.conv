@@ -1,10 +1,10 @@
 {.profile: kernel.}
-from core/mem import cAllocator, initDebug, allocBytes, freeBytes, memSetByte, debugCheck, debugReport, debugDeinit
+from core/mem import cAllocator, initDebug, allocBytes, freeBytes, memSetByte, debugCheck, debugReport
 from core/io import println
 
 proc main(): !void =
   let d = initDebug(cAllocator())
-  defer: debugDeinit(d)
+  defer: d.deinit()
   let p = try allocBytes(d, 16)
   memSetByte(p, 16, '\xAA')
   assert(not debugCheck(d))

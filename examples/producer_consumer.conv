@@ -21,7 +21,7 @@ proc consumer(ch: Channel): !int =
 
 proc main(): !void {.propagate.} =
   let ch = newChannel(cAllocator(), 1)
-  defer: ch.freeChannel()
+  defer: ch.deinit()
   let p = spawn producer(ch)
   let c = spawn consumer(ch)
   discard await p

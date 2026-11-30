@@ -27,19 +27,19 @@ debug-аллокатором, утечки печатаются на exit, ко�
 ```conv
 proc handleConn(c: Socket): !void =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: arenaDeinit(a)
+  defer: a.deinit()
 
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: deinitHttpConn(conn)
+  defer: conn.deinit()
   ...
 ```
 
 - `free` внутри arena игнорируется; память возвращается только
-  `arenaDeinit`/`arenaReset`.
-- `deinitHttpConn` освобождает логически (закрывает сокет, обнуляет поля),
-  но физически память соединения вернёт `arenaDeinit`.
-- `defer` — LIFO: `deinitHttpConn` выполнится раньше `arenaDeinit`.
-- Нельзя использовать `conn` после `arenaDeinit`.
+  `a.deinit()`/`arenaReset`.
+- `conn.deinit()` освобождает логически (закрывает сокет, обнуляет поля),
+  но физически память соединения вернёт `a.deinit()`.
+- `defer` — LIFO: `conn.deinit()` выполнится раньше `a.deinit()`.
+- Нельзя использовать `conn` после `a.deinit()`.
 - Arena не потокобезопасна.
 
 ## fixedAllocator / stackAllocator
@@ -52,24 +52,24 @@ proc handleConn(c: Socket): !void =
 
 ```conv
 let dbg = initDebug(cAllocator())
-defer: debugDeinit(dbg)
+defer: dbg.deinit()
 ```
 
 - redzone, double free, wrong size, утечки;
 - теги type/file:line для объектов;
 - `debugReport`, `debugFailOnLeak`;
-- `debugDeinit` до освобождения backing-аллокатора.
+- `dbg.deinit()` до освобождения backing-аллокатора.
 
 Если debug обёрнут вокруг arena:
 
 ```conv
 let a = arenaAllocator(cAllocator(), 16 * 1024)
-defer: arenaDeinit(a)
+defer: a.deinit()
 let dbg = initDebug(a)
-defer: debugDeinit(dbg)
+defer: dbg.deinit()
 ```
 
-`debugDeinit` должен выполниться раньше `arenaDeinit` (LIFO).
+`dbg.deinit()` должен выполниться раньше `a.deinit()` (LIFO).
 
 ## Миграция
 
@@ -82,7 +82,7 @@ let a = cAllocator()
 
 // соединение / запрос
 let a = arenaAllocator(cAllocator(), 16 * 1024)
-defer: arenaDeinit(a)
+defer: a.deinit()
 ```
 
 `taskAllocator` удалён в 0.22.0: он возвращал `cAllocator`, но создавал

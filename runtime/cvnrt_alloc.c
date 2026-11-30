@@ -876,6 +876,23 @@ void cvn_debug_global_init(void) {
 }
 #endif
 
+void cvn_allocator_deinit(cvn_allocator *ap) {
+  cvn_allocator a;
+  if (ap == NULL)
+    return;
+  a = *ap;
+  if (a.vtable == &fixed_vtable) {
+    cvn_fixed_deinit(a);
+  } else if (a.vtable == &arena_vtable) {
+    cvn_arena_deinit(a);
+  } else if (a.vtable == &stack_vtable) {
+    cvn_stack_deinit(a);
+  } else if (a.vtable == &debug_vtable) {
+    cvn_debug_deinit(a);
+  }
+  *ap = cvn_null_allocator();
+}
+
 /* ------------------------------------------------------------ task --- */
 
 /* --------------------------------------------------------- wrappers --- */

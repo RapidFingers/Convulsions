@@ -13,10 +13,10 @@ type
 
 proc main(): !void {.propagate.} =
   let a = initDebug(cAllocator())
-  defer: debugDeinit(a)
+  defer: a.deinit()
 
   var tags = try newSeq[int](a, 0)
-  defer: deinitSeq(tags)
+  defer: tags.deinit()
   try tags.add(1)
   try tags.add(2)
 
@@ -26,7 +26,7 @@ proc main(): !void {.propagate.} =
   println(text)
 
   var copy = try fromJson[User](text, a)
-  defer: deinitJson(copy)
+  defer: copy.deinit()
   assert(equal(copy.name, "Ann"))
   assert(copy.age == 30)
   assert(copy.tags.len == 2)

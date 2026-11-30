@@ -9,7 +9,7 @@ type
 
 proc main(): !void =
   let d = initDebug(cAllocator())
-  defer: debugDeinit(d)
+  defer: d.deinit()
 
   let keep = try d.create(Node)
   keep.id = 1

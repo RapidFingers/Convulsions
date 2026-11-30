@@ -7,7 +7,7 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   var xs = try newSeq[int](a, 0)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   let all = xs.asSlice()
   let zero = xs.subSlice(0, 0)
   assert(all.len == 0)

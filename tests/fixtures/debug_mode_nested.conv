@@ -5,9 +5,9 @@ import core/io
 
 proc main(): !void =
   let arena = arenaAllocator(cAllocator(), 4096)
-  defer: arenaDeinit(arena)
+  defer: arena.deinit()
   let dbg = initDebug(arena)
-  defer: debugDeinit(dbg)
+  defer: dbg.deinit()
   let s = try concat(dbg, "a", "b")
   defer: s.deinit()
   try println("debug-nested-ok")

@@ -106,10 +106,10 @@ proc openDb*(a: Allocator, path: string): !Db =
     return fail[Db](3)
   return Db(h: h, a: a, rc: 0)
 
-proc deinitDb*(db: var Db): void =
+proc dbDeinit(db: var Db): void {.destructor.} =
   if not isNull(db.h):
     discard sqlite3_close(db.h)
-    db.h = ptrCast[Sqlite](nullPointer())
+  db = Db()
 
 proc errmsg*(db: Db, a: Allocator): !string =
   if isNull(db.h):
@@ -200,7 +200,7 @@ proc busyTimeout*(db: Db, ms: int): !void =
 
 proc exec*(db: Db, sql: string): !void =
   var s = try prepare(db, sql)
-  defer: deinitStatement(s)
+  defer: s.deinit()
   while true:
     let rc = try s.step()
     if rc == sqliteDone():
@@ -208,13 +208,12 @@ proc exec*(db: Db, sql: string): !void =
     if rc != sqliteRow():
       try fail[void](3)
 
-proc deinitStatement*(s: var Statement): void =
+proc statementDeinit(s: var Statement): void {.destructor.} =
   if not isNull(s.h):
     discard sqlite3_finalize(s.h)
-    s.h = ptrCast[Stmt](nullPointer())
-  for item in s.owned:
-    item.deinit()
-  deinitSeq(s.owned)
+  s.owned.deinit()
+  s = Statement()
+
 
 
 

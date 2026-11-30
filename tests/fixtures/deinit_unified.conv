@@ -1,0 +1,49 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/seq
+import core/option
+import core/slice
+import core/concurrency
+import core/router
+import core/io
+
+type
+  User* = object
+    name*: string
+    tags*: seq[string]
+    nick*: Option[string]
+
+proc main(): !void =
+  let a = cAllocator()
+
+  var tags = try newSeq[string](a, 0)
+  try tags.add(try concat(a, "a", "1"))
+  try tags.add(try concat(a, "b", "2"))
+
+  var u = User(name: try concat(a, "user", "1"),
+               tags: tags,
+               nick: some(try concat(a, "nick", "1")))
+  u.deinit()
+
+  var s = try newSeq[string](a, 0)
+  try s.add(try concat(a, "x", "1"))
+  try s.add(try concat(a, "y", "2"))
+  s.deinit()
+
+  var b = try newBuffer(a, 8)
+  b.deinit()
+
+  let opt = some(try concat(a, "o", "1"))
+  var o = opt
+  o.deinit()
+
+  var ch = try newChannel(a, 1)
+  ch.deinit()
+
+  var router = try newRouter(a)
+  router.deinit()
+
+  try println("deinit-unified-ok")
+
+

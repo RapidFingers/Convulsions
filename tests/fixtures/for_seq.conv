@@ -6,7 +6,7 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   var xs = try newSeq[int](a, 0)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   try xs.add(10)
   try xs.add(20)
   try xs.add(30)

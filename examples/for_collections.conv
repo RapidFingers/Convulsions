@@ -7,7 +7,7 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   var xs = try newSeq[int](a, 0)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   try xs.add(10)
   try xs.add(20)
   try xs.add(30)
@@ -29,7 +29,7 @@ proc main(): !void =
   assert(bytes == 294)
 
   var buf = try newBuffer(a, 3)
-  defer: deinitBuffer(buf)
+  defer: buf.deinit()
   var bufBytes = 0
   for b in buf:
     bufBytes = bufBytes + 1

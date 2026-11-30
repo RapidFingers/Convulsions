@@ -1,5 +1,5 @@
 {.profile: kernel.}
-from core/mem import pageAllocator, fixedAllocator, allocBytes, freeBytes, fixedDeinit
+from core/mem import pageAllocator, fixedAllocator, allocBytes, freeBytes
 
 type
   Node* = object
@@ -11,6 +11,6 @@ proc main(): !void =
   let buf = try allocBytes(page, 32)
   defer: freeBytes(page, buf, 32)
   let fx = fixedAllocator(buf, 32)
-  defer: fixedDeinit(fx)
+  defer: fx.deinit()
   let p = try fx.create(Node)
   discard p

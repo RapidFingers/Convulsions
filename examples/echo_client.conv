@@ -9,7 +9,7 @@ proc main(): !void {.propagate.} =
   let s = connect("127.0.0.1", 7700)
   defer: s.close()
   let buf = newBuffer(a, 1024)
-  defer: deinitBuffer(buf)
+  defer: buf.deinit()
   write(s, "hello".bytes())
   let n = readInto(s, buf.slice())
   assert(n == 5)

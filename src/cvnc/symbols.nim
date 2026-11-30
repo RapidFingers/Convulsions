@@ -23,6 +23,7 @@ type
     paramSyms*: seq[Symbol]
     builtin*: string
     propagate*: bool
+    destructor*: bool
     isGeneric*: bool
     genericParams*: seq[string]
     typeArgs*: seq[Type]

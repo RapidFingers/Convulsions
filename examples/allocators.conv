@@ -8,7 +8,7 @@ proc main(): !void =
   defer: freeBytes(page, buf, 1024)
 
   let fx = fixedAllocator(buf, 1024)
-  defer: fixedDeinit(fx)
+  defer: fx.deinit()
   let p1 = try allocBytes(fx, 64)
   assert(not isNilPtr(p1))
   memFill(p1, 'A', 64)
@@ -20,7 +20,7 @@ proc main(): !void =
   assert(memByte(p2, 0) == 'B')
 
   let ar = arenaAllocator(cAllocator(), 256)
-  defer: arenaDeinit(ar)
+  defer: ar.deinit()
   let a1 = try allocBytes(ar, 100)
   memFill(a1, 'C', 100)
   assert(memByte(a1, 99) == 'C')
@@ -29,7 +29,7 @@ proc main(): !void =
   assert(not isNilPtr(a2))
 
   let st = stackAllocator(cAllocator(), 4096)
-  defer: stackDeinit(st)
+  defer: st.deinit()
   let mark = stackMark(st)
   let s1 = try allocBytes(st, 32)
   let s2 = try allocBytes(st, 32)
@@ -45,7 +45,7 @@ proc main(): !void =
   freeBytes(page, big, 10)
 
   let dbg = initDebug(cAllocator())
-  defer: debugDeinit(dbg)
+  defer: dbg.deinit()
   let d1 = try allocZeroedBytes(dbg, 16)
   assert(memByte(d1, 0) == '\0')
   assert(debugCheck(dbg))
@@ -53,7 +53,7 @@ proc main(): !void =
   assert(debugReport(dbg) == 0)
 
   let arena = arenaAllocator(cAllocator(), 4096)
-  defer: arenaDeinit(arena)
+  defer: arena.deinit()
   let t1 = try allocBytes(arena, 8)
   freeBytes(arena, t1, 8)
 

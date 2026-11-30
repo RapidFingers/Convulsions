@@ -26,12 +26,12 @@ import core/string
 proc main(): !void =
   let a = cAllocator()
   var db = try openDb(a, "app.db")
-  defer: deinitDb(db)
+  defer: db.deinit()
 
   try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
 
   var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
-  defer: deinitStatement(ins)
+  defer: ins.deinit()
   try ins.bindInt(1, 1)
   try ins.bindText(2, "Alice")
   let rc = try ins.step()
@@ -39,7 +39,7 @@ proc main(): !void =
   try ins.reset()
 
   var q = try prepare(db, "SELECT id, name FROM users")
-  defer: deinitStatement(q)
+  defer: q.deinit()
   while true:
     let rc = try q.step()
     if rc == sqliteDone():
@@ -53,9 +53,9 @@ proc main(): !void =
 ## Владение
 
 - `openDb`/`prepare` возвращают владеющие `Db`/`Statement`.
-- `deinitDb` закрывает handle; при живых statement-ах SQLite может вернуть
+- `db.deinit()` закрывает handle; при живых statement-ах SQLite может вернуть
   `BUSY`.
-- `deinitStatement` вызывает `sqlite3_finalize` и освобождает owned-копии.
+- `stmt.deinit()` вызывает `sqlite3_finalize` и освобождает owned-копии.
 - `bindText` копирует строку в `Statement.owned`, поэтому SQLite
   (`SQLITE_STATIC`) не держит указатель на вызывающий объект.
 - `reset`/`clearBindings` освобождают owned-копии.

@@ -6,4 +6,4 @@ proc main(): !void =
   var n = 0
   n = n - 1
   var xs = try newSeq[int](cAllocator(), n)
-  deinitSeq(xs)
+  xs.deinit()

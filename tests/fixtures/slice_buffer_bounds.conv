@@ -4,6 +4,6 @@ import core/mem
 
 proc main(): !void =
   let b = try newBuffer(cAllocator(), 4)
-  defer: deinitBuffer(b)
+  defer: b.deinit()
   let v = b.view(5)
   discard v.len

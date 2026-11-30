@@ -1,5 +1,5 @@
 {.profile: kernel.}
-from core/mem import pageAllocator, fixedAllocator, allocBytes, freeBytes, fixedReset, fixedDeinit
+from core/mem import pageAllocator, fixedAllocator, allocBytes, freeBytes, fixedReset
 from core/io import println
 
 type
@@ -12,7 +12,7 @@ proc main(): !void =
   let buf = try allocBytes(page, 256)
   defer: freeBytes(page, buf, 256)
   let fx = fixedAllocator(buf, 256)
-  defer: fixedDeinit(fx)
+  defer: fx.deinit()
   let p = try fx.create(Node)
   p.id = 4
   assert(p.id == 4)

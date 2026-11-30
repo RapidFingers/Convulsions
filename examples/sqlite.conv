@@ -7,11 +7,11 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   var db = try openDb(a, ":memory:")
-  defer: deinitDb(db)
+  defer: db.deinit()
 
   try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
   var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
-  defer: deinitStatement(ins)
+  defer: ins.deinit()
   try ins.bindInt(1, 1)
   try ins.bindText(2, "Alice")
   let insRc = try ins.step()
@@ -19,7 +19,7 @@ proc main(): !void =
   try ins.reset()
 
   var q = try prepare(db, "SELECT id, name FROM users")
-  defer: deinitStatement(q)
+  defer: q.deinit()
   while true:
     let rc = try q.step()
     if rc == sqliteDone():

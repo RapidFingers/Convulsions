@@ -22,12 +22,12 @@ proc hUser(req: Request, res: var Response): !void =
 proc main(): !void =
   let a = cAllocator()
   var router = try newRouter(a)
-  defer: deinitRouter(router)
+  defer: router.deinit()
   try router.addRoute("GET", "/hello", hHello)
   try router.addRoute("GET", "/users/:id", hUser)
 
   var params = try newSeq[Param](a, 0)
-  defer: deinitSeq(params)
+  defer: params.deinit()
 
   var req = Request(method: "GET".bytes(), target: "/hello".bytes(),
                     version: "HTTP/1.1".bytes(), keepAlive: true,

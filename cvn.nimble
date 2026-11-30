@@ -1,4 +1,4 @@
-version       = "0.24.0"
+version       = "0.26.0"
 author        = "Convulsions contributors"
 description   = "Convulsions compiler (kernel MVP: hello world via C11)"
 license       = "MIT"

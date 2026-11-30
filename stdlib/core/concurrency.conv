@@ -36,5 +36,7 @@ proc recv*(c: Channel): !string =
 proc closeChannel*(c: Channel): void =
   cvnChannelClose(c.state)
 
-proc freeChannel*(c: Channel): void =
+proc channelDeinit(c: var Channel): void {.destructor.} =
   cvnChannelFree(c.state)
+  c = Channel()
+

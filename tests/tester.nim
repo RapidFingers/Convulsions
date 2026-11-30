@@ -1160,6 +1160,18 @@ for item in [("ffi_cstring.conv", "ffi-cstring-ok"),
     checkEq r.output, item[1] & "\n", item[0] & ": stdout"
 
 block:
+  let exe = tmp / ("deinit_unified" & ExeSuffix)
+  let b = runRaw(cvn, @["build", fixtures / "deinit_unified.conv",
+                        "-o", exe, "--path=" & fixtures,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--debug", "--quiet"])
+  checkEq b.code, 0, "deinit unified: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runRaw(exe, @[])
+    checkEq r.code, 0, "deinit unified: exit code"
+    checkEq r.output, "deinit-unified-ok\n", "deinit unified: stdout"
+
+block:
   let exe = tmp / ("debug_clean" & ExeSuffix)
   let b = runRaw(cvn, @["build", fixtures / "debug_mode_clean.conv",
                         "-o", exe, "--path=" & fixtures,
@@ -1286,7 +1298,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.24.0" in r.output, "version: номер версии"
+  check "0.26.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

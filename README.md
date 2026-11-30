@@ -158,7 +158,7 @@ proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
 
 proc build(a: Allocator): !void =
   var xs = try newSeq[ptr Node](a, 0)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   defer: freeNodes(a, xs)       # LIFO: сначала узлы, затем backing
 
   try xs.add(try make(a, 10))
@@ -175,7 +175,7 @@ proc build(a: Allocator): !void =
 
 proc main(): !void =
   let dbg = initDebug(cAllocator())
-  defer: debugDeinit(dbg)
+  defer: dbg.deinit()
 
   try build(dbg)
   assert(debugReport(dbg) == 0)
@@ -183,7 +183,7 @@ proc main(): !void =
 ```
 
 `seq[ptr Node]` хранит указатели на объекты, созданные `create`. `freeNodes`
-вызывает `destroy` для каждого элемента, `deinitSeq` освобождает backing.
+вызывает `destroy` для каждого элемента, `.deinit()` освобождает backing.
 `defer` идут LIFO, поэтому узлы освобождаются раньше массива. Debug-аллокатор
 проверяет, что утечек нет (`debugReport == 0`).
 
@@ -203,7 +203,7 @@ while i < middle.len:
 
 `asSlice`/`subSlice` возвращают `Slice[T]`, который смотрит в backing seq.
 Для `Slice` и `.at` нужен `import core/slice`.
-`add`/`reserve`/`deinitSeq` инвалидируют срез; владелец seq должен жить
+`add`/`reserve`/`.deinit()` инвалидируют срез; владелец seq должен жить
 дольше. Изменение элемента — через `Seq.set`; срез отражает изменение, пока
 backing не переаллоцирован. Полный пример:
 [examples/seq_slice.conv](examples/seq_slice.conv).
@@ -292,10 +292,10 @@ import core/io
 
 proc handleConn(c: Socket): !void {.propagate.} =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: arenaDeinit(a)
+  defer: a.deinit()
 
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: deinitHttpConn(conn)
+  defer: conn.deinit()
   while true:
     let req = readRequest(conn) catch:
       error.Closed => break
@@ -376,13 +376,13 @@ let text = try toJson(user, cAllocator())
 defer: text.deinit()
 
 var copy = try fromJson[User](text, cAllocator())
-defer: deinitJson(copy)
+defer: copy.deinit()
 ```
 
 - `{.derive: json.}` — встроенный derive-провайдер.
-- `toJson`/`fromJson[User]`/`deinitJson`.
+- `toJson`/`fromJson[User]`/`.deinit()`.
 - `int`, `bool`, `string`, `Option[T]`, `Seq[T]`, вложенные derived objects.
-- Декодированные строки/Seq освобождаются `deinitJson`.
+- Декодированные строки/Seq освобождаются `.deinit()`.
 - Нет float, JSON tree, custom names, map/enum и произвольных макросов.
 
 ## SQLite
@@ -391,11 +391,11 @@ defer: deinitJson(copy)
 import core/sqlite
 
 var db = try openDb(cAllocator(), "app.db")
-defer: deinitDb(db)
+defer: db.deinit()
 
 try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
 var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
-defer: deinitStatement(ins)
+defer: ins.deinit()
 try ins.bindInt(1, 1)
 try ins.bindText(2, "Alice")
 discard try ins.step()
@@ -406,6 +406,21 @@ discard try ins.step()
 - `bindText` копирует строку в statement.
 - `exec` — один statement; callbacks не поддержаны.
 - Сборка: `--cflags=-I<sqlite>` и `--ldflags=-lsqlite3`.
+
+## Унифицированный deinit
+
+```conv
+type
+  User = object
+    name: string
+    tags: seq[string]
+
+var u = User(...)
+u.deinit()          # string, seq, option, object — рекурсивно
+```
+
+- Для custom cleanup — `{.destructor.}` на `proc deinitX(x: var T)`.
+- `Slice`/`ptr` невладеющие; `.deinit()` запрещён.
 
 ## Fibers и producer–consumer
 
@@ -432,7 +447,7 @@ proc consumer(ch: Channel): !int =
 
 proc main(): !void {.propagate.} =
   let ch = newChannel(cAllocator(), 1)
-  defer: ch.freeChannel()
+  defer: ch.deinit()
 
   let p = spawn producer(ch)
   let c = spawn consumer(ch)
@@ -456,7 +471,7 @@ import core/io
 proc handle(c: Socket): !void {.propagate.} =
   defer: c.close()
   let buf = newBuffer(cAllocator(), 4096)
-  defer: deinitBuffer(buf)
+  defer: buf.deinit()
 
   while true:
     let n = readInto(c, buf.slice()) catch:
@@ -531,6 +546,7 @@ proc main(): !void =
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
 | FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}`, SQLite | да |
 | debug по умолчанию, `--release` | да |
+| unified `x.deinit()` для string/Seq/Option/Buffer/object | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |
@@ -556,6 +572,7 @@ cvn version
 - [JSON](docs/JSON.md) — derive, encode/decode, ownership.
 - [FFI](docs/FFI.md) — importc, var-параметры, C-строки, link.
 - [SQLite](docs/SQLITE.md) — binding, prepared statements.
+- [Deinit](docs/DEINIT.md) — унифицированное освобождение.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.

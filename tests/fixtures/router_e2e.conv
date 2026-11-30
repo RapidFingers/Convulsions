@@ -41,13 +41,13 @@ proc contains(hay: Slice[byte], needle: string): bool =
 
 proc serve(l: Socket, router: Router): !void {.propagate.} =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: arenaDeinit(a)
+  defer: a.deinit()
 
   let c = l.accept()
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: deinitHttpConn(conn)
+  defer: conn.deinit()
   var params = try newSeq[Param](a, 0)
-  defer: deinitSeq(params)
+  defer: params.deinit()
 
   while true:
     let req = try readRequest(conn)
@@ -65,7 +65,7 @@ proc serve(l: Socket, router: Router): !void {.propagate.} =
 proc main(): !void {.propagate.} =
   let a = cAllocator()
   var router = try newRouter(a)
-  defer: deinitRouter(router)
+  defer: router.deinit()
   try router.addRoute("GET", "/hello", hHello)
   try router.addRoute("GET", "/users/:id", hUser)
 
@@ -80,9 +80,9 @@ proc main(): !void {.propagate.} =
   try write(c, req.bytes())
 
   let buf = try newBuffer(a, 4096)
-  defer: deinitBuffer(buf)
+  defer: buf.deinit()
   var out = try newSeq[byte](a, 0)
-  defer: deinitSeq(out)
+  defer: out.deinit()
   while true:
     let n = readInto(c, buf.slice()) catch:
       error.Closed => break

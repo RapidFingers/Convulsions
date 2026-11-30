@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.24): kernel, UTF-8, объекты, аллокаторы, debug/release, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.26): kernel, UTF-8, объекты, аллокаторы, debug/release, unified deinit, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -98,14 +98,14 @@ cvn: готово: build/hello.exe (0.332s)
 | Отладка утечек | тип и `file:line` для `create`, `debugReport`, автоотчёт на exit, `CVN_DEBUG_FAIL_ON_LEAK=1` |
 | Дженерики | `[T]` у типов/процедур, `Box[int]`, вывод и явная конкретизация, вложенность, `create(Box[int])` |
 | Fibers | `spawn f(args)`, `await t`, `sleep(ms)`, пул воркеров, event loop, `--workers`, `--stack-size` |
-| Channel | `newChannel(a, capacity)`, `send`, `recv`, `closeChannel`, `freeChannel`; bounded строковый канал на fibers |
-| Slice | `Slice[T]`, `Slice[byte]`, `sub`, `at`, `bytes`, `Buffer`, `newBuffer`, `slice`, `view`, `deinitBuffer` |
-| Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `deinitSeq`, `asSlice`, `subSlice` |
+| Channel | `newChannel(a, capacity)`, `send`, `recv`, `closeChannel`, `.deinit()`; bounded строковый канал на fibers |
+| Slice | `Slice[T]`, `Slice[byte]`, `sub`, `at`, `bytes`, `Buffer`, `newBuffer`, `slice`, `view`, `.deinit()` |
+| Seq | `seq[T]`/`Seq[T]`, `newSeq`, `reserve`, `add`, `get`, `set`, `len`/`cap`, `.deinit()`, `asSlice`, `subSlice` |
 | Option/concepts | `Option[T]`, `some`, `none`, `isSome`, `concept`, `Iterator[T]`, `for` по iterator |
 | `for` collections | `for` по `seq[T]`, `Slice[T]`, `string`, `Buffer`; string/Buffer — байты |
 | HTTP/1.1 | `HttpConn`, `readRequest`, `writeResponse`, keep-alive, pipelining, CL, chunked request, 100-continue |
 | Router | `Handler`, `addRoute`, exact/`:param`/`*`, 404/405, HEAD→GET, function pointers |
-| JSON | `{.derive: json.}`, `toJson`, `fromJson[T]`, `deinitJson`, Option/Seq/nested |
+| JSON | `{.derive: json.}`, `toJson`, `fromJson[T]`, `.deinit()`, Option/Seq/nested |
 | Control flow | `if/elif/else`, `while`, `break`, `continue`, `true/false` |
 | Ошибки | `try expr`, `try:`-блок, `{.propagate.}`, частичный `catch:` с `error.<Code>`, `errdefer:`, `panic` |
 | Сокеты | `core/net`: `Socket`, `listen/accept/connect/readInto(Slice[byte])/write(Slice[byte])/close/shutdownWrite/localPort`, TCP IPv4 |
@@ -154,12 +154,12 @@ defer: freeBytes(page, buf, 1024)
 let fx = fixedAllocator(buf, 1024)
 let p = try allocBytes(fx, 64)
 fixedReset(fx)
-fixedDeinit(fx)
+fx.deinit()
 
 let ar = arenaAllocator(cAllocator(), 256)
 let a = try allocBytes(ar, 100)
 arenaReset(ar)                              # все чанки освобождены
-arenaDeinit(ar)
+ar.deinit()
 
 let st = stackAllocator(cAllocator(), 4096)
 let mark = stackMark(st)
@@ -167,14 +167,14 @@ let s1 = try allocBytes(st, 32)
 let s2 = try allocBytes(st, 32)
 freeBytes(st, s2, 32)                       # только LIFO
 freeBytes(st, s1, 32)
-stackDeinit(st)
+st.deinit()
 
 let dbg = initDebug(cAllocator())
 let d = try allocZeroedBytes(dbg, 16)
 assert(debugCheck(dbg))
 freeBytes(dbg, d, 16)
 assert(debugReport(dbg) == 0)
-debugDeinit(dbg)
+dbg.deinit()
 ```
 
 Свойства: `alloc*` возвращают `!ptr char` (`outOfMemory`, `badAlignment`,
@@ -252,7 +252,7 @@ leak-debug ok
 - `debugReport(a)` печатает детали и сводку по типам, возвращает число блоков.
 - `debugCheck(a)` проверяет заголовки и tail-redzone.
 - `debugFailOnLeak(a)` печатает отчёт и завершает процесс с кодом 3.
-- Без `debugDeinit`/освобождения блоков отчёт печатается автоматически на
+- Без `.deinit()`/освобождения блоков отчёт печатается автоматически на
   выходе (atexit). `CVN_DEBUG_FAIL_ON_LEAK=1` в окружении делает это exit 3 —
   удобно для CI.
 - Double free, неверный размер и повреждение redzone сообщают тип и исходное
@@ -426,15 +426,30 @@ type
 let text = try toJson(user, a)
 defer: text.deinit()
 var copy = try fromJson[User](text, a)
-defer: deinitJson(copy)
+defer: copy.deinit()
 ```
 
 - `{.derive: json.}` — встроенный provider.
 - `int`, `bool`, `string`, `Option[T]`, `Seq[T]`, nested derived objects.
 - Unknown fields skip; missing → zero/default; duplicate → last.
 - `\u0000` отклоняется; float/map/pointer не поддержаны.
-- `deinitJson` освобождает вложенные string/seq.
+- `.deinit()` освобождает вложенные string/seq.
 - Cgen metadata (`cvn_json_type`), C-кодек `cvnrt_json.c`.
+
+## Унифицированный deinit
+
+```conv
+var u = User(name: try concat(a, "Ann", ""), tags: tags)
+u.deinit()
+```
+
+- `string`, `Buffer`, `Seq[T]`, `Option[T]`, object.
+- `Seq`/`Option`/object обходятся рекурсивно.
+- `{.destructor.}` для custom cleanup (`HttpConn`, `Router`, `Db`,
+  `Statement`, `Channel`).
+- `Slice`/`ptr` невладеющие; `.deinit()` запрещён.
+- Публичный API освобождения — только `.deinit()`.
+- Ownership статически не проверяется.
 
 ## SQLite
 
@@ -442,10 +457,10 @@ defer: deinitJson(copy)
 import core/sqlite
 let a = cAllocator()
 var db = try openDb(a, "app.db")
-defer: deinitDb(db)
+defer: db.deinit()
 try exec(db, "CREATE TABLE t(x)")
 var s = try prepare(db, "INSERT INTO t VALUES(?)")
-defer: deinitStatement(s)
+defer: s.deinit()
 try s.bindInt(1, 1)
 discard try s.step()
 ```
@@ -462,7 +477,7 @@ discard try s.step()
 
 ```conv
 var conn = try newHttpConn(a, c, defaultHttpConfig())
-defer: deinitHttpConn(conn)
+defer: conn.deinit()
 
 let req = try readRequest(conn)
 if req.status != 0:
@@ -504,7 +519,7 @@ proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
 
 proc build(a: Allocator): !void =
   var xs = try newSeq[ptr Node](a, 0)
-  defer: deinitSeq(xs)
+  defer: xs.deinit()
   defer: freeNodes(a, xs)
   try xs.add(try make(a, 10))
   try xs.add(try make(a, 20))
@@ -519,7 +534,7 @@ proc build(a: Allocator): !void =
 
 proc main(): !void =
   let dbg = initDebug(cAllocator())
-  defer: debugDeinit(dbg)
+  defer: dbg.deinit()
   try build(dbg)
   assert(debugReport(dbg) == 0)
   try println("seq-objects-ok")
@@ -528,7 +543,7 @@ proc main(): !void =
 - `newSeq(a,n)` создаёт `n` zero-инициализированных элементов.
 - `reserve`/`add` растут геометрически; `len`/`cap` — поля.
 - `get`/`set` проверяют границы через `assert`.
-- `deinitSeq` освобождает backing; копия `Seq` делит данные, владелец один.
+- `.deinit()` освобождает backing; копия `Seq` делит данные, владелец один.
 - Элементы не деинициализируются автоматически: для `seq[ptr Node]` нужен
   `freeNodes`/`destroy`; `defer` LIFO освобождает узлы раньше массива.
 - `s[i]` пока нет; `for x in xs` работает по seq; изменение — `get`/`set`.
@@ -542,7 +557,7 @@ let p = mid.at(0)
 ```
 
   `asSlice`/`subSlice` — zero-copy read-only view. `Slice` не владеет
-  backing; `add`/`reserve`/`deinitSeq` инвалидируют срез. Для объявления
+  backing; `add`/`reserve`/`.deinit()` инвалидируют срез. Для объявления
   `Slice[T]` нужен `import core/slice`. Изменение элемента — через
   `Seq.set`, пока backing не переаллоцирован.
 
@@ -566,12 +581,12 @@ backing storage.
 
 ```conv
 let buf = try newBuffer(cAllocator(), 4096)
-defer: deinitBuffer(buf)
+defer: buf.deinit()
 let all = buf.slice()
 let part = buf.view(100)
 ```
 
-`Buffer` освобождает память в `deinitBuffer`; копирование владеющего буфера
+`Buffer` освобождает память в `.deinit()`; копирование владеющего буфера
 запрещено соглашением (иначе double free). Для чтения из сокета используется
 `readInto(s, buf.slice())`, затем `buf.view(n)`.
 
@@ -587,7 +602,7 @@ TCP IPv4 поверх `fiber`: все ожидания (`accept`, `connect`, `re
 proc handle(c: Socket): !void {.propagate.} =
   defer: c.close()
   let buf = newBuffer(cAllocator(), 4096)
-  defer: deinitBuffer(buf)
+  defer: buf.deinit()
   while true:
     let n = readInto(c, buf.slice()) catch:
       error.Closed => break
@@ -601,7 +616,7 @@ while true:
 
 # клиент
 let buf = try newBuffer(cAllocator(), 4096)
-defer: deinitBuffer(buf)
+defer: buf.deinit()
 let s = try connect("127.0.0.1", 7700)
 defer: s.close()
 try write(s, "hello".bytes())
@@ -640,7 +655,7 @@ proc consumer(ch: Channel): !int =
 
 proc main(): !void {.propagate.} =
   let ch = newChannel(cAllocator(), 1)
-  defer: ch.freeChannel()
+  defer: ch.deinit()
   let p = spawn producer(ch)
   let c = spawn consumer(ch)
   discard await p
@@ -653,7 +668,7 @@ proc main(): !void {.propagate.} =
   обязан `deinit`.
 - `closeChannel` запрещает новые `send`, но позволяет дочитать очередь;
   после опустошения `recv` даёт `error.Closed`.
-- `freeChannel` — только после завершения всех задач; пример делает это в
+- `.deinit()` — только после завершения всех задач; пример делает это в
   `defer` после `await`.
 - MVP: строковый payload и фиксированная ёмкость; generic `Channel[T]`,
   unbounded, `select`/fan-in — позже. Ожидание — cooperative yield, не
@@ -751,7 +766,7 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
   освобождаются только на shutdown.
 - Channel: только строковый payload и фиксированная ёмкость; нет generic
   `Channel[T]`, unbounded, `select`/fan-in, отмены; ожидание — cooperative
-  yield (busy-переключения), а не wait queue; `freeChannel` только после
+  yield (busy-переключения), а не wait queue; `.deinit()` только после
   завершения всех задач.
 - Slice/Buffer: `Slice[T]` невладеющий и без lifetime-проверок; `byte` — алиас
   `char`; `Buffer` только байтовый и передаётся по значению (копия = два
@@ -760,7 +775,7 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
 - Seq: `seq[T]` — shallow-копия backing; нет индексации/`for`,
   автоматического deinit элементов, COW/move; `get`/`set` — assert.
   Срезы seq (`asSlice`/`subSlice`) read-only и инвалидируются при
-  `add`/`reserve`/`deinitSeq`; mutable `Slice`/range-синтаксиса нет.
+  `add`/`reserve`/`.deinit()`; mutable `Slice`/range-синтаксиса нет.
 - Сокеты: только TCP IPv4 (numeric/`localhost`), без DNS/IPv6/UDP/TLS; одна
   незавершённая операция на сокет; `close` во время ожидания не поддержан;
   EOF — `error.Closed`. `defer`/`errdefer` внутри `if`/`while` запрещены
@@ -822,7 +837,7 @@ $ nimble test
   `json_from_undrived`, `json_generic_derive`, `examples/json.conv`),
   FFI (`ffi_cstring.conv`, `ffi_outparam.conv`, `ffi_fail.conv`),
   debug/release (`debug_mode_clean.conv`, `debug_mode_nested.conv`,
-  `debug_mode_leak.conv`),
+  `debug_mode_leak.conv`), unified deinit (`deinit_unified.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.
