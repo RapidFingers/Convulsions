@@ -1,0 +1,12 @@
+{.profile: kernel.}
+import core/io
+
+proc bad(): !int =
+  return fail[int](3)
+
+proc main(): !void =
+  let x = bad() catch:
+    error.Invalid => 7
+    else => propagate
+  assert(x == 7)
+  try println("ffi-fail-ok")

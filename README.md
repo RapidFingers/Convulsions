@@ -50,6 +50,7 @@ $ bin/cvn run examples/iterator_for.conv
 $ bin/cvn run examples/iterator_break.conv
 $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/json.conv
+$ bin/cvn build examples/sqlite.conv --ldflags="-lsqlite3"
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
@@ -374,6 +375,28 @@ defer: deinitJson(copy)
 - Декодированные строки/Seq освобождаются `deinitJson`.
 - Нет float, JSON tree, custom names, map/enum и произвольных макросов.
 
+## SQLite
+
+```conv
+import core/sqlite
+
+var db = try openDb(cAllocator(), "app.db")
+defer: deinitDb(db)
+
+try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
+var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
+defer: deinitStatement(ins)
+try ins.bindInt(1, 1)
+try ins.bindText(2, "Alice")
+discard try ins.step()
+```
+
+- Opaque `sqlite3`/`sqlite3_stmt`, `Db`/`Statement`.
+- `prepare`/`bind*`/`step`/`column*`.
+- `bindText` копирует строку в statement.
+- `exec` — один statement; callbacks не поддержаны.
+- Сборка: `--cflags=-I<sqlite>` и `--ldflags=-lsqlite3`.
+
 ## Fibers и producer–consumer
 
 ```conv
@@ -496,6 +519,7 @@ proc main(): !void =
 | HTTP/1.1 primitives, keep-alive, pipelining, chunked | да |
 | HTTP router, `:param`, `*`, 404/405/HEAD | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
+| FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}`, SQLite | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |
@@ -519,6 +543,8 @@ cvn version
 - [MVP и ограничения](docs/MVP.md) — что реализовано, примеры, тесты.
 - [HTTP/1.1](docs/HTTP.md) — API, лимиты, производительность, безопасность.
 - [JSON](docs/JSON.md) — derive, encode/decode, ownership.
+- [FFI](docs/FFI.md) — importc, var-параметры, C-строки, link.
+- [SQLite](docs/SQLITE.md) — binding, prepared statements.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.

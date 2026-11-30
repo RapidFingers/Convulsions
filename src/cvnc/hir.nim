@@ -11,7 +11,7 @@ type
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,
     hiPathDeinit, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
     hiObjDestroy, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,
-    hiJsonEncode, hiJsonDecode, hiJsonFree,
+    hiJsonEncode, hiJsonDecode, hiJsonFree, hiIsNull, hiFail,
     hiStrPtr, hiPtrOffset, hiPtrCast, hiPtrLoad, hiPtrStore, hiAddrSlot,
     hiResultErrCode, hiNop
 

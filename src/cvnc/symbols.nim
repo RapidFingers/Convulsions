@@ -41,6 +41,7 @@ type
     file*: string
     profile*: string
     headers*: seq[string]
+    links*: seq[string]
     ast*: AstNode
     scope*: Scope
     exports*: Table[string, Symbol]

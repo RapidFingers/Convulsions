@@ -66,6 +66,8 @@ proc isAligned*(p: ptr char, align: int): bool
   {.importc: "cvn_is_aligned", cdecl.}
 proc isNilPtr*(p: ptr char): bool
   {.importc: "cvn_is_null_ptr", cdecl.}
+proc nullPointer*(): pointer
+  {.importc: "cvn_null_pointer", cdecl.}
 proc ptrAddr*(p: ptr char): int
   {.importc: "cvn_ptr_addr", cdecl.}
 proc memFill*(p: ptr char, value: char, n: int): void
@@ -76,3 +78,4 @@ proc memByte*(p: ptr char, i: int): char
   {.importc: "cvn_mem_byte", cdecl.}
 proc memSetByte*(p: ptr char, i: int, value: char): void
   {.importc: "cvn_mem_set_byte", cdecl.}
+

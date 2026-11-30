@@ -184,6 +184,11 @@ int       cvn_task_wait_fd(int fd, uint32_t events);
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
 
 cvn_result_string cvn_str_concat(cvn_allocator a, cvn_string x, cvn_string y);
+cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p);
+cvn_result_string cvn_str_from_bytes_len(cvn_allocator a, const char *p,
+                                         int64_t n);
+void *            cvn_str_cstr(cvn_string s);
+void *            cvn_null_pointer(void);
 void              cvn_str_deinit(cvn_string *s);
 bool              cvn_str_equal(cvn_string x, cvn_string y);
 cvn_error         cvn_io_println(cvn_string s);

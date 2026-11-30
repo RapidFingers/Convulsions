@@ -1,0 +1,222 @@
+{.profile: kernel.}
+{.header: "<sqlite3.h>".}
+{.link: "sqlite3".}
+
+import core/mem
+import core/string
+import core/seq
+
+type
+  Sqlite* {.importc: "sqlite3".} = object
+  Stmt* {.importc: "sqlite3_stmt".} = object
+
+  Db* = object
+    h*: ptr Sqlite
+    a*: Allocator
+    rc*: int
+
+  Statement* = object
+    h*: ptr Stmt
+    a*: Allocator
+    owned*: Seq[string]
+    rc*: int
+
+proc sqlite3_open(filename: pointer, db: var ptr Sqlite): int
+  {.importc: "sqlite3_open", cdecl.}
+
+proc sqlite3_close(db: ptr Sqlite): int
+  {.importc: "sqlite3_close", cdecl.}
+
+proc sqlite3_prepare_v2(db: ptr Sqlite, sql: pointer, n: int,
+                        stmt: var ptr Stmt, tail: pointer): int
+  {.importc: "sqlite3_prepare_v2", cdecl.}
+
+proc sqlite3_step(stmt: ptr Stmt): int
+  {.importc: "sqlite3_step", cdecl.}
+
+proc sqlite3_finalize(stmt: ptr Stmt): int
+  {.importc: "sqlite3_finalize", cdecl.}
+
+proc sqlite3_reset(stmt: ptr Stmt): int
+  {.importc: "sqlite3_reset", cdecl.}
+
+proc sqlite3_clear_bindings(stmt: ptr Stmt): int
+  {.importc: "sqlite3_clear_bindings", cdecl.}
+
+proc sqlite3_bind_int64(stmt: ptr Stmt, i: int, v: int): int
+  {.importc: "sqlite3_bind_int64", cdecl.}
+
+proc sqlite3_bind_null(stmt: ptr Stmt, i: int): int
+  {.importc: "sqlite3_bind_null", cdecl.}
+
+proc sqlite3_bind_text(stmt: ptr Stmt, i: int, v: pointer, n: int,
+                       destructor: pointer): int
+  {.importc: "sqlite3_bind_text", cdecl.}
+
+proc sqlite3_column_int64(stmt: ptr Stmt, i: int): int
+  {.importc: "sqlite3_column_int64", cdecl.}
+
+proc sqlite3_column_text(stmt: ptr Stmt, i: int): pointer
+  {.importc: "sqlite3_column_text", cdecl.}
+
+proc sqlite3_column_bytes(stmt: ptr Stmt, i: int): int
+  {.importc: "sqlite3_column_bytes", cdecl.}
+
+proc sqlite3_column_type(stmt: ptr Stmt, i: int): int
+  {.importc: "sqlite3_column_type", cdecl.}
+
+proc sqlite3_column_count(stmt: ptr Stmt): int
+  {.importc: "sqlite3_column_count", cdecl.}
+
+proc sqlite3_errmsg(db: ptr Sqlite): pointer
+  {.importc: "sqlite3_errmsg", cdecl.}
+
+proc sqlite3_changes(db: ptr Sqlite): int
+  {.importc: "sqlite3_changes", cdecl.}
+
+proc sqlite3_last_insert_rowid(db: ptr Sqlite): int
+  {.importc: "sqlite3_last_insert_rowid", cdecl.}
+
+proc sqlite3_busy_timeout(db: ptr Sqlite, ms: int): int
+  {.importc: "sqlite3_busy_timeout", cdecl.}
+
+proc sqliteOk*(): int =
+  return 0
+proc sqliteRow*(): int =
+  return 100
+proc sqliteDone*(): int =
+  return 101
+proc sqliteNull*(): int =
+  return 5
+proc sqliteInteger*(): int =
+  return 1
+proc sqliteFloat*(): int =
+  return 2
+proc sqliteText*(): int =
+  return 3
+proc sqliteBlob*(): int =
+  return 4
+
+proc openDb*(a: Allocator, path: string): !Db =
+  var h: ptr Sqlite = ptrCast[Sqlite](nullPointer())
+  let rc = sqlite3_open(toCString(path), h)
+  if rc != sqliteOk():
+    if not isNull(h):
+      discard sqlite3_close(h)
+    return fail[Db](3)
+  return Db(h: h, a: a, rc: 0)
+
+proc deinitDb*(db: var Db): void =
+  if not isNull(db.h):
+    discard sqlite3_close(db.h)
+    db.h = ptrCast[Sqlite](nullPointer())
+
+proc errmsg*(db: Db, a: Allocator): !string =
+  if isNull(db.h):
+    return fail[string](3)
+  let p = sqlite3_errmsg(db.h)
+  if isNull(p):
+    return ""
+  return fromCString(a, p)
+
+proc prepare*(db: Db, sql: string): !Statement =
+  var h: ptr Stmt = ptrCast[Stmt](nullPointer())
+  let rc = sqlite3_prepare_v2(db.h, toCString(sql), 0 - 1, h, nullPointer())
+  if rc != sqliteOk():
+    return fail[Statement](3)
+  if isNull(h):
+    return fail[Statement](3)
+  let owned = try newSeq[string](db.a, 0)
+  return Statement(h: h, a: db.a, owned: owned, rc: 0)
+
+proc bindInt*(s: var Statement, i: int, v: int): !void =
+  let rc = sqlite3_bind_int64(s.h, i, v)
+  if rc != sqliteOk():
+    try fail[void](3)
+
+proc bindNull*(s: var Statement, i: int): !void =
+  let rc = sqlite3_bind_null(s.h, i)
+  if rc != sqliteOk():
+    try fail[void](3)
+
+proc bindText*(s: var Statement, i: int, v: string): !void =
+  let copy = try concat(s.a, v, "")
+  try s.owned.add(copy)
+  let p = toCString(s.owned.get(s.owned.len - 1))
+  let rc = sqlite3_bind_text(s.h, i, p, v.len, nullPointer())
+  if rc != sqliteOk():
+    try fail[void](3)
+
+proc step*(s: var Statement): !int =
+  let rc = sqlite3_step(s.h)
+  if rc == sqliteRow() or rc == sqliteDone():
+    return rc
+  return fail[int](3)
+
+proc reset*(s: var Statement): !void =
+  let rc = sqlite3_reset(s.h)
+  if rc != sqliteOk():
+    try fail[void](3)
+  for item in s.owned:
+    item.deinit()
+  s.owned.clear()
+
+proc clearBindings*(s: var Statement): !void =
+  let rc = sqlite3_clear_bindings(s.h)
+  if rc != sqliteOk():
+    try fail[void](3)
+  for item in s.owned:
+    item.deinit()
+  s.owned.clear()
+
+proc columnInt*(s: Statement, i: int): int =
+  return sqlite3_column_int64(s.h, i)
+
+proc columnText*(s: Statement, i: int): !string =
+  let p = sqlite3_column_text(s.h, i)
+  if isNull(p):
+    return ""
+  let n = sqlite3_column_bytes(s.h, i)
+  if n < 0:
+    return fail[string](3)
+  return fromCStringLen(s.a, p, n)
+
+proc columnType*(s: Statement, i: int): int =
+  return sqlite3_column_type(s.h, i)
+
+proc columnCount*(s: Statement): int =
+  return sqlite3_column_count(s.h)
+
+proc changes*(db: Db): int =
+  return sqlite3_changes(db.h)
+
+proc lastInsertRowid*(db: Db): int =
+  return sqlite3_last_insert_rowid(db.h)
+
+proc busyTimeout*(db: Db, ms: int): !void =
+  let rc = sqlite3_busy_timeout(db.h, ms)
+  if rc != sqliteOk():
+    try fail[void](3)
+
+proc exec*(db: Db, sql: string): !void =
+  var s = try prepare(db, sql)
+  defer: deinitStatement(s)
+  while true:
+    let rc = try s.step()
+    if rc == sqliteDone():
+      break
+    if rc != sqliteRow():
+      try fail[void](3)
+
+proc deinitStatement*(s: var Statement): void =
+  if not isNull(s.h):
+    discard sqlite3_finalize(s.h)
+    s.h = ptrCast[Stmt](nullPointer())
+  for item in s.owned:
+    item.deinit()
+  deinitSeq(s.owned)
+
+
+
+
+

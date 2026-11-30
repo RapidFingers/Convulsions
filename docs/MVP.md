@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.22): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.23): kernel, UTF-8, объекты, аллокаторы, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -113,7 +113,8 @@ cvn: готово: build/hello.exe (0.332s)
 | Выражения | имена, вызовы, UFCS, `try`, `-`, `not`, арифметика, сравнения скаляров, `s.len`, `sizeof/alignof/offsetof`, `T(x)` |
 | Операторы | `let`, `var`, `return`, `discard`, `defer:`, `try`, `assert(cond[, "msg"])`, присваивание `lhs = expr` |
 | UTF-8 | `runeAt`, `runeOffset`, `runeLen`, `validate`, `rune(x)`, `fromRune`, `Rune(char)`, `int(char/Rune)` |
-| FFI | `{.importc, cdecl.}`, `{.header.}`, возврат `!T` |
+| FFI | `{.importc, cdecl.}`, `{.header.}`, `{.link.}`, `var ptr T`, `pointer`, `nullPointer`, `toCString`/`fromCString`, `--cflags`/`--ldflags` |
+| SQLite | opaque `sqlite3`/`sqlite3_stmt`, `openDb`, `prepare`, `bind*`, `step`, `column*`, `exec` |
 
 `import core/mem` вносит все `*`-экспорты модуля; `from core/mem import a, b` —
 только перечисленные. Конфликт имени с уже импортированным/объявленным —
@@ -430,6 +431,26 @@ defer: deinitJson(copy)
 - `\u0000` отклоняется; float/map/pointer не поддержаны.
 - `deinitJson` освобождает вложенные string/seq.
 - Cgen metadata (`cvn_json_type`), C-кодек `cvnrt_json.c`.
+
+## SQLite
+
+```conv
+import core/sqlite
+let a = cAllocator()
+var db = try openDb(a, "app.db")
+defer: deinitDb(db)
+try exec(db, "CREATE TABLE t(x)")
+var s = try prepare(db, "INSERT INTO t VALUES(?)")
+defer: deinitStatement(s)
+try s.bindInt(1, 1)
+discard try s.step()
+```
+
+- `{.link: "sqlite3".}`, header `<sqlite3.h>`.
+- `--cflags`/`--ldflags` для include/lib.
+- `bindText` копирует строку в `Statement`.
+- `exec` — один statement; callbacks не поддержаны.
+- `columnText` копирует в allocator.
 
 ## HTTP/1.1
 
@@ -795,6 +816,7 @@ $ nimble test
   JSON (`json_basic.conv`, `json_nested.conv`, `json_option.conv`,
   `json_errors.conv`, негативы `json_bad_field`, `json_nested_missing`,
   `json_from_undrived`, `json_generic_derive`, `examples/json.conv`),
+  FFI (`ffi_cstring.conv`, `ffi_outparam.conv`, `ffi_fail.conv`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

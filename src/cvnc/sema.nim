@@ -34,6 +34,8 @@ type
     builtinJsonEncode: Symbol
     builtinJsonDecode: Symbol
     builtinJsonFree: Symbol
+    builtinIsNull: Symbol
+    builtinFail: Symbol
     builtinSizes: Table[string, Symbol]
     builtinCreate: Symbol
     builtinDestroy: Symbol
@@ -507,10 +509,6 @@ proc declareProc(s: Sema; n: AstNode) =
   var pvars: seq[bool]
   for p in n.params:
     let pt = s.typeFromNode(p.paramTypeNode)
-    if p.paramVar and pt.kind == tyPtr:
-      fail("E-UNSUPPORTED", s.curMod.file, p.line, p.col,
-           "var-параметр типа ptr T не поддерживается в v0.5",
-           "передавайте ptr T по значению")
     params.add pt
     pnames.add p.paramName
     pvars.add p.paramVar
@@ -1315,6 +1313,34 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.typ = s.builtins["void"]
       n.symId = s.builtinJsonFree.id
       return n.typ
+    if cname == "isNull" and s.lookup(cname).isNil:
+      if n.args.len != 1:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "isNull ожидает один указатель")
+      let pt = s.analExpr(n.args[0])
+      if pt.kind notin {tyPtr, tyPointer}:
+        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "isNull требует указатель")
+      n.typ = s.builtins["bool"]
+      n.symId = s.builtinIsNull.id
+      return n.typ
+    if cname == "fail" and s.lookup(cname).isNil:
+      if n.genericArgs.len != 1:
+        fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "fail требует тип: fail[T](code)")
+      if n.args.len != 1:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "fail ожидает код ошибки")
+      let ct = s.analExpr(n.args[0])
+      if ct.kind != tyInt:
+        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "fail ожидает int-код")
+      let dt = s.typeFromNode(n.genericArgs[0])
+      n.typeRef = dt
+      n.typ = newType(tyResult)
+      n.typ.elem = dt
+      n.symId = s.builtinFail.id
+      return n.typ
     let sym = s.lookup(cname)
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.callee.line, n.callee.col,
@@ -1965,6 +1991,13 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                            builtin: "jsonFree")
   s.builtinJsonFree = jsonFreeSym
   discard s.addSym(jsonFreeSym)
+  let isNullSym = Symbol(kind: skBuiltin, name: "isNull",
+                         builtin: "isNull")
+  s.builtinIsNull = isNullSym
+  discard s.addSym(isNullSym)
+  let failSym = Symbol(kind: skBuiltin, name: "fail", builtin: "fail")
+  s.builtinFail = failSym
+  discard s.addSym(failSym)
 
   for nm in ["sizeof", "alignof", "offsetof"]:
     let ty = newType(tyProc)

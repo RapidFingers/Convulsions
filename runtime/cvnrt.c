@@ -70,6 +70,41 @@ cvn_result_string cvn_str_concat(cvn_allocator a, cvn_string x, cvn_string y) {
   return r;
 }
 
+cvn_result_string cvn_str_from_bytes_len(cvn_allocator a, const char *p,
+                                         int64_t n) {
+  cvn_result_string r;
+  char *out;
+  if (n < 0 || (n > 0 && p == NULL))
+    return error_result(make_error(CVN_ERR_INVALID, 0));
+  if (a.vtable == NULL || a.vtable->alloc == NULL)
+    return error_result(make_error(CVN_ERR_NO_ALLOC, 0));
+  if (n > INT64_MAX - 1)
+    return error_result(make_error(CVN_ERR_INVALID, 0));
+  out = (char *)a.vtable->alloc(a.state, (size_t)(n + 1), 1);
+  if (out == NULL)
+    return error_result(make_error(CVN_ERR_OOM, 0));
+  if (n > 0)
+    memcpy(out, p, (size_t)n);
+  out[n] = '\0';
+  memset(&r, 0, sizeof r);
+  r.tag = 0u;
+  r.u.ok.ptr = out;
+  r.u.ok.len = n;
+  r.u.ok.cap = n + 1;
+  r.u.ok.alloc = a;
+  return r;
+}
+
+cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p) {
+  if (p == NULL)
+    return error_result(make_error(CVN_ERR_INVALID, 0));
+  return cvn_str_from_bytes_len(a, p, (int64_t)strlen(p));
+}
+
+void *cvn_str_cstr(cvn_string s) {
+  return (void *)s.ptr;
+}
+
 void cvn_str_deinit(cvn_string *s) {
   if (s == NULL)
     return;

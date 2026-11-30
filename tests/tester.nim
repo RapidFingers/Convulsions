@@ -1139,6 +1139,16 @@ block:
     checkEq r.code, 0, "router e2e: exit code"
     checkEq r.output, "router-e2e-ok\n", "router e2e: stdout"
 
+for item in [("ffi_cstring.conv", "ffi-cstring-ok"),
+             ("ffi_outparam.conv", "ffi-outparam-ok"),
+             ("ffi_fail.conv", "ffi-fail-ok")]:
+  let b = buildFixture(item[0], item[0])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    checkEq r.output, item[1] & "\n", item[0] & ": stdout"
+
 block:
   let b = buildFixture("json_basic.conv", "json_basic")
   checkEq b.code, 0, "json basic: собирается (" & b.output & ")"
@@ -1218,7 +1228,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.22.0" in r.output, "version: номер версии"
+  check "0.23.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

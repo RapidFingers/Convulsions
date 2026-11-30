@@ -12,6 +12,7 @@ type
     emitCDir*: string
     cc*: string
     cflags*: string
+    ldflags*: string
     runtimePath*: string
     profile*: string
     searchPaths*: seq[string]

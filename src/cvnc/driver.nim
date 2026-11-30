@@ -124,6 +124,7 @@ proc build*(opts: BuildOptions): string =
     progress.stage("компиляция C")
     let cc = findCC(opts.cc)
     var args = @["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                 "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
                  "-I", runtimeDir]
     if opts.cflags.len > 0:
       for f in opts.cflags.splitWhitespace():
@@ -137,6 +138,14 @@ proc build*(opts: BuildOptions): string =
       args.add "-lws2_32"
     else:
       args.add "-pthread"
+    for m in prog.modules:
+      for lib in m.links:
+        if lib.len > 0:
+          args.add "-l" & lib
+    if opts.ldflags.len > 0:
+      for f in opts.ldflags.splitWhitespace():
+        if f.len > 0:
+          args.add f
     progress.verbose("команда cc: " & cc & " " & args.join(" "))
 
     let r = runCC(cc, args)

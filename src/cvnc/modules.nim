@@ -44,7 +44,7 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
 
   l.state[file] = 1
   var m = ModuleInfo(path: moduleName, file: file, profile: "kernel",
-                     headers: @[], exports: initTable[string, Symbol](),
+                     headers: @[], links: @[], exports: initTable[string, Symbol](),
                      importNodes: @[], imported: initTable[string, ModuleInfo]())
   let src = readFile(file)
   let toks = lex(src, file)
@@ -65,10 +65,13 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
         m.profile = stmt.pragmaValue
       of "header":
         m.headers.add stmt.pragmaValue
+      of "link":
+        if stmt.pragmaValue notin m.links:
+          m.links.add stmt.pragmaValue
       else:
         fail("E-PRAGMA-UNSUPPORTED", file, stmt.line, stmt.col,
              "прагма модуля '{" & stmt.pragmaName & ".}' не поддерживается в v0.1",
-             "в v0.1 допустимы только {.profile.} и {.header.}")
+             "допустимы {.profile.}, {.header.}, {.link.}")
     of nkFromImport:
       let childFile = resolveModuleFile(stmt.modulePath, file, l.opts.searchPaths)
       if childFile.len == 0:

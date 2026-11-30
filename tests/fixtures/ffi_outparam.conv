@@ -1,0 +1,18 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+proc strtol(s: pointer, end: var pointer, base: int): int
+  {.importc: "strtol", header: "<stdlib.h>", cdecl.}
+
+proc main(): !void =
+  var end: pointer = nullPointer()
+  let n = strtol(toCString("42x"), end, 10)
+  assert(n == 42)
+  assert(not isNull(end))
+  try println("ffi-outparam-ok")
+
+
+
+

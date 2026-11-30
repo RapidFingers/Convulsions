@@ -1,0 +1,35 @@
+{.profile: kernel.}
+import core/sqlite
+import core/mem
+import core/string
+import core/io
+
+proc main(): !void =
+  let a = cAllocator()
+  var db = try openDb(a, ":memory:")
+  defer: deinitDb(db)
+
+  try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
+  var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
+  defer: deinitStatement(ins)
+  try ins.bindInt(1, 1)
+  try ins.bindText(2, "Alice")
+  let insRc = try ins.step()
+  assert(insRc == sqliteDone())
+  try ins.reset()
+
+  var q = try prepare(db, "SELECT id, name FROM users")
+  defer: deinitStatement(q)
+  while true:
+    let rc = try q.step()
+    if rc == sqliteDone():
+      break
+    if rc != sqliteRow():
+      try fail[void](3)
+    let name = try q.columnText(1)
+    try println(name)
+    name.deinit()
+
+  try println("sqlite-ok")
+
+

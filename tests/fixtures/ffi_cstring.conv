@@ -1,0 +1,18 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+proc strlen(s: pointer): int
+  {.importc: "strlen", header: "<string.h>", cdecl.}
+
+proc main(): !void =
+  let p = toCString("hello")
+  assert(strlen(p) == 5)
+  let a = cAllocator()
+  let s = try fromCString(a, p)
+  defer: s.deinit()
+  assert(equal(s, "hello"))
+  assert(isNull(nullPointer()))
+  try println("ffi-cstring-ok")
+

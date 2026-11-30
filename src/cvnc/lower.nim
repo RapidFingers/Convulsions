@@ -257,8 +257,18 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       for i, a in n.args:
         let isVar = i < ft.paramVars.len and ft.paramVars[i]
         if isVar:
-          if a.kind == nkIdent and l.prog.syms[a.symId].byRef:
-            argSlots.add l.symSlots[a.symId]
+          if a.kind == nkIdent:
+            let sym = l.prog.syms[a.symId]
+            if sym.byRef:
+              argSlots.add l.symSlots[a.symId]
+            else:
+              let ps = l.newSlot(ptrTo(a.typ))
+              var ad = newInstr(hiAddrSlot)
+              ad.dst = ps
+              ad.a = l.symSlots[a.symId]
+              ad.typeRef = ptrTo(a.typ)
+              l.emit(ad)
+              argSlots.add ps
           elif a.kind == nkDeref:
             argSlots.add l.lowerExpr(a.derefObj)
           else:
@@ -403,6 +413,23 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.typeRef = n.typeRef
       l.emit(ins)
       return -1
+    if callee.builtin == "isNull":
+      let v = l.lowerExpr(n.args[0])
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiIsNull)
+      ins.dst = result
+      ins.a = v
+      l.emit(ins)
+      return
+    if callee.builtin == "fail":
+      let c = l.lowerExpr(n.args[0])
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiFail)
+      ins.dst = result
+      ins.a = c
+      ins.typeRef = n.typeRef
+      l.emit(ins)
+      return
     if callee.builtin == "ptrCast":
       let a = l.lowerExpr(n.args[0])
       result = l.newSlot(n.typ)
@@ -454,8 +481,18 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     for i, a in n.args:
       let isVar = i < callee.paramVars.len and callee.paramVars[i]
       if isVar:
-        if a.kind == nkIdent and l.prog.syms[a.symId].byRef:
-          argSlots.add l.symSlots[a.symId]
+        if a.kind == nkIdent:
+          let sym = l.prog.syms[a.symId]
+          if sym.byRef:
+            argSlots.add l.symSlots[a.symId]
+          else:
+            let ps = l.newSlot(ptrTo(a.typ))
+            var ad = newInstr(hiAddrSlot)
+            ad.dst = ps
+            ad.a = l.symSlots[a.symId]
+            ad.typeRef = ptrTo(a.typ)
+            l.emit(ad)
+            argSlots.add ps
         elif a.kind == nkDeref:
           argSlots.add l.lowerExpr(a.derefObj)
         else:

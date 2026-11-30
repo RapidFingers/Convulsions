@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.22.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.23.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -185,6 +185,12 @@ defer: deinitBuffer(buf)
 - `import core/io` — все экспорты; `from core/mem import Allocator` — выборочно.
 - `*` — экспорт; конфликт имён — `E-DUP-SYMBOL`.
 - `{.importc: "name", header: "<h.h>", cdecl.}` — C-функция/тип.
+- `var ptr T` — C out-параметр `T**`; `var pointer` — `void**`.
+- `nullPointer`, `isNull`, `toCString`/`fromCString`.
+- `{.link: "sqlite3".}` и `--ldflags` для линковки.
+- `core/sqlite` — opaque `sqlite3`/`sqlite3_stmt`, `Db`/`Statement`,
+  prepare/bind/step/column; `exec` одним statement.
+- C-callback-и, variadic и C-структуры не поддержаны.
 - Внешние типы непрозрачны; поля недоступны.
 - `core/net`, `core/slice`, `core/seq`, `core/mem`, `core/string`,
   `core/concurrency`, `core/option`, `core/iter`, `core/http`,
@@ -265,7 +271,7 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.22
+## 11. Ограничения v0.23
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
@@ -287,6 +293,8 @@ cvn version
 - Сокеты: только TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
 - Нет preemption, миграции задач, отмены, `select`, per-task арен.
 - Debug-аллокатор не потокобезопасен.
+- FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.
+- SQLite: `exec` одним statement, без callbacks/custom functions/blob API.
 
 ## 12. Дальше
 

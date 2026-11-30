@@ -885,6 +885,8 @@ void cvn_free_bytes(cvn_allocator a, void *p, int64_t n) {
 
 /* ---------------------------------------------------------- helpers --- */
 
+void *cvn_null_pointer(void) { return NULL; }
+
 bool cvn_is_aligned(void *p, int64_t align) {
   if (p == NULL || align <= 0)
     return false;
