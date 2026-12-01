@@ -593,7 +593,12 @@ proc parseCatchArms(p: var Parser): seq[AstNode] =
       p.failTok("E-PARSE", "ожидался '=>' в catch")
     discard p.advance()
     var action: AstNode
-    if p.atKw(kwBreak) or p.atKw(kwContinue):
+    var blockAction = false
+    if p.at(tkNewline):
+      # Обработчик блоком: ветка занимает несколько строк.
+      action = p.parseBlock()
+      blockAction = true
+    elif p.atKw(kwBreak) or p.atKw(kwContinue) or p.atKw(kwReturn):
       action = p.parseStmt()
     elif p.at(tkIdent) and p.cur.text == "propagate":
       let pt = p.cur
@@ -606,7 +611,7 @@ proc parseCatchArms(p: var Parser): seq[AstNode] =
     arm.isElse = isElse
     arm.action = action
     result.add arm
-    if p.cur.kind notin {tkNewline, tkDedent, tkEof}:
+    if not blockAction and p.cur.kind notin {tkNewline, tkDedent, tkEof}:
       p.failTok("E-PARSE", "ожидался конец строки в catch")
     p.skipNewlines()
   discard p.expect(tkDedent, "конец catch")

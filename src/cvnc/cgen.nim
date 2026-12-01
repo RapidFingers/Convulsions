@@ -205,6 +205,16 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     else:
       acc.add "  if (" & localName(ins.a) & ".tag != 0) goto L" &
               $ins.label & ";\n"
+  of hiCheckResultRegion:
+    let st = hp.slotTypes[ins.a]
+    if st.elem.kind == tyVoid:
+      acc.add "  if (" & localName(ins.a) & ".code != 0) { " &
+              localName(ins.dst) & " = " & localName(ins.a) & "; goto L" &
+              $ins.label & "; }\n"
+    else:
+      acc.add "  if (" & localName(ins.a) & ".tag != 0) { " &
+              localName(ins.dst) & " = " & localName(ins.a) &
+              ".u.err; goto L" & $ins.label & "; }\n"
   of hiExtractOk:
     acc.add "  " & localName(ins.dst) & " = " & localName(ins.a) &
             ".u.ok;\n"

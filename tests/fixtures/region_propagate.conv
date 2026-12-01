@@ -1,0 +1,22 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# Регион без else в !T-процедуре: непокрытый код уходит наверх.
+
+proc noElse(d: Allocator): !void {.propagate.} =
+  try:
+    discard try fail[void](7)
+  catch:
+    error.Invalid => try println("nope")
+  try println("never")
+
+proc main(): !void {.propagate.} =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  noElse(d) catch:
+    error.Eof => try println("propagated-eof")
+    else => propagate
+  assert(debugReport(d) == 0)
+  try println("region-propagate-ok")

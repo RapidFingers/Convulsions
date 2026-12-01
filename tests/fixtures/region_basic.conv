@@ -1,0 +1,49 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# try: ... catch: — регион: проверки внутри блока ведут в обработчик.
+
+proc lenOf(d: Allocator, ok: bool): !int =
+  let s = try concat(d, "x", "y")
+  let n = s.len
+  s.destroy()
+  if ok:
+    return n
+  return fail[int](3)
+
+proc demo(d: Allocator, mode: int): !void {.propagate.} =
+  try:
+    let a = try concat(d, "a", "b")
+    assert(a.len == 2)
+    a.destroy()
+    let b = lenOf(d, mode != 1)
+    assert(b == 2)
+    if mode == 2:
+      discard try fail[int](5)
+  catch:
+    error.Invalid => try println("invalid")
+    error.Bounds => try println("bounds")
+    else => propagate
+  try println("after-region")
+
+# Процедура без !T: регион обязан покрыть все коды.
+proc vregion(d: Allocator): void =
+  try:
+    let s = concat(d, "c", "d")
+    assert(s.len == 2)
+    s.destroy()
+    discard lenOf(d, true)
+  catch:
+    else => panic("vregion failed")
+
+proc main(): !void {.propagate.} =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  try demo(d, 0)
+  try demo(d, 1)
+  try demo(d, 2)
+  vregion(d)
+  assert(debugReport(d) == 0)
+  try println("region-basic-ok")

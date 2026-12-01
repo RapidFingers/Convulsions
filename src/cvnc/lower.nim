@@ -8,6 +8,11 @@ type
     instrs: seq[HirInstr]
     onError: bool
 
+  RegionCtx = object
+    ## Регион `try: ... catch:`: метка обработчика и слот с ошибкой.
+    errLabel: int
+    errSlot: int
+
   Lower = ref object
     prog: Program
     procSym: Symbol
@@ -15,11 +20,18 @@ type
     symSlots: Table[int, int]
     instrs: seq[HirInstr]
     cleanups: seq[seq[Cleanup]]
+    regions: seq[RegionCtx]
+    errVoidT: Type
     labelSeq: int
     curFile: string
     spawnSeq: int
     breakLabels: seq[int]
     continueLabels: seq[int]
+
+proc newErrVoidType(): Type =
+  ## Тип `!void`: используется как слот ошибки региона.
+  result = newType(tyResult)
+  result.elem = newType(tyVoid, "void")
 
 proc newSlot(l: Lower; t: Type): int =
   result = l.slots.len
@@ -64,6 +76,7 @@ proc lowerExpr(l: Lower; n: AstNode): int
 proc lowerStmt(l: Lower; n: AstNode)
 proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
                       endL: int)
+proc lowerRegion(l: Lower; n: AstNode): int
 proc lowerPath(l: Lower; n: AstNode): tuple[slot: int, rootPtr: bool,
                                             path: seq[string]]
 
@@ -96,6 +109,23 @@ proc isValueExprKind(k: NodeKind): bool =
         nkDeref}
 
 proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
+  if l.regions.len > 0:
+    # Внутри региона `try: ... catch:` ошибка уходит не из процедуры,
+    # а на метку обработчика.
+    let ctx = l.regions[^1]
+    var chk = newInstr(hiCheckResultRegion)
+    chk.a = src
+    chk.dst = ctx.errSlot
+    chk.label = ctx.errLabel
+    l.emit(chk)
+    var dst = -1
+    if okType.kind != tyVoid:
+      dst = l.newSlot(okType)
+      var ext = newInstr(hiExtractOk)
+      ext.dst = dst
+      ext.a = src
+      l.emit(ext)
+    return dst
   let errL = l.newLabel()
   let contL = l.newLabel()
   var chk = newInstr(hiCheckResult)
@@ -563,6 +593,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
           l.lowerStmt(st)
       result = last
   of nkCatch:
+    if n.catchOperand.kind == nkTryBlock:
+      result = l.lowerRegion(n)
+      return
     let src = l.lowerExpr(n.catchOperand)
     let errL = l.newLabel()
     let endL = l.newLabel()
@@ -639,13 +672,18 @@ proc lowerExpr(l: Lower; n: AstNode): int =
 
 proc capture(l: Lower; body: AstNode): seq[HirInstr] =
   let saved = l.instrs
+  let savedRegions = l.regions
   l.instrs = @[]
+  # Тело очистки выполняется на выходе из процедуры, а не в регионе:
+  # иначе `try` внутри defer прыгал бы в обработчик региона.
+  l.regions = @[]
   var empty: seq[Cleanup] = @[]
   l.cleanups.add empty
   l.lowerStmt(body)
   l.cleanups.setLen(l.cleanups.len - 1)
   result = l.instrs
   l.instrs = saved
+  l.regions = savedRegions
 
 proc lowerStmt(l: Lower; n: AstNode) =
   case n.kind
@@ -961,9 +999,16 @@ proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
     var re = newInstr(hiRetErrFrom)
     re.a = src
     l.emit(re)
-  of nkBreak, nkContinue:
+  of nkBreak, nkContinue, nkReturn:
     l.lowerStmt(action)
   else:
+    if action.kind == nkBlock:
+      l.lowerStmt(action)
+      if not action.diverges:
+        var j = newInstr(hiJmp)
+        j.label = endL
+        l.emit(j)
+      return
     let v = l.lowerExpr(action)
     if not action.diverges:
       if dst >= 0 and v >= 0:
@@ -974,6 +1019,60 @@ proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
       var j = newInstr(hiJmp)
       j.label = endL
       l.emit(j)
+
+proc lowerRegion(l: Lower; n: AstNode): int =
+  ## Регион `try: ... catch:`: проверки внутри блока прыгают на обработчик.
+  let errL = l.newLabel()
+  let endL = l.newLabel()
+  let errSlot = l.newSlot(l.errVoidT)
+  l.regions.add RegionCtx(errLabel: errL, errSlot: errSlot)
+  let body = n.catchOperand.tryBody
+  if body != nil:
+    l.lowerStmt(body)
+  discard l.regions.pop()
+  var j = newInstr(hiJmp)
+  j.label = endL
+  l.emit(j)
+  l.emit(newInstr(hiLabel).withLabel(errL))
+  let intTy = newType(tyInt, "int")
+  let cs = l.newSlot(intTy)
+  var ge = newInstr(hiResultErrCode)
+  ge.dst = cs
+  ge.a = errSlot
+  ge.typeRef = l.errVoidT
+  l.emit(ge)
+  var hasElse = false
+  for arm in n.catchArms:
+    if arm.isElse:
+      hasElse = true
+      l.lowerCatchAction(arm.action, errSlot, -1, endL)
+    else:
+      let nextL = l.newLabel()
+      let code = l.newSlot(intTy)
+      var ci = newInstr(hiConstInt)
+      ci.dst = code
+      ci.imm = int64(arm.errorCode)
+      l.emit(ci)
+      let cmp = l.newSlot(newType(tyBool, "bool"))
+      var be = newInstr(hiBinary)
+      be.dst = cmp
+      be.text = "=="
+      be.a = cs
+      be.b = code
+      l.emit(be)
+      var jf = newInstr(hiJmpIfFalse)
+      jf.a = cmp
+      jf.label = nextL
+      l.emit(jf)
+      l.lowerCatchAction(arm.action, errSlot, -1, endL)
+      l.emit(newInstr(hiLabel).withLabel(nextL))
+  if not hasElse:
+    l.emitCleanups(true)
+    var re = newInstr(hiRetErrFrom)
+    re.a = errSlot
+    l.emit(re)
+  l.emit(newInstr(hiLabel).withLabel(endL))
+  result = -1
 
 proc lowerProc(l: Lower; sym: Symbol): HirProc =
   l.procSym = sym
@@ -986,6 +1085,8 @@ proc lowerProc(l: Lower; sym: Symbol): HirProc =
   l.instrs = @[]
   var empty: seq[Cleanup] = @[]
   l.cleanups = @[empty]
+  l.regions = @[]
+  l.errVoidT = newErrVoidType()
   l.labelSeq = 0
   l.breakLabels = @[]
   l.continueLabels = @[]

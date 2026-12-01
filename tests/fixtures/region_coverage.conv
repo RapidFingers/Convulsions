@@ -1,0 +1,9 @@
+{.profile: kernel.}
+import core/io
+
+# Ожидается E-CATCH-COVERAGE: регион в процедуре без !T требует else.
+proc f(): void =
+  try:
+    println("body")
+  catch:
+    error.Invalid => panic("invalid")

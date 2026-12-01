@@ -1,0 +1,37 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# Вложенные регионы и defer внутри региона.
+
+proc nested(d: Allocator): !void {.propagate.} =
+  try:
+    try:
+      discard try fail[int](3)
+    catch:
+      error.Invalid => try println("inner")
+      else => propagate
+    try println("after-inner")
+  catch:
+    else => panic("outer should not fire")
+  try println("after-outer")
+
+proc deferInRegion(d: Allocator): !void {.propagate.} =
+  try:
+    let s = try concat(d, "d", "r")
+    defer: s.destroy()
+    assert(s.len == 2)
+    discard try fail[int](3)
+  catch:
+    error.Invalid => try println("defer-caught")
+    else => propagate
+  try println("defer-after")
+
+proc main(): !void {.propagate.} =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  try nested(d)
+  try deferInRegion(d)
+  assert(debugReport(d) == 0)
+  try println("region-nested-ok")

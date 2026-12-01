@@ -1825,14 +1825,8 @@ proc isPanicCall(s: Sema; n: AstNode): bool =
   n.kind == nkCall and n.symId >= 0 and n.symId < s.prog.syms.len and
     s.prog.syms[n.symId].builtin == "panic"
 
-proc analCatch(s: Sema; n: AstNode): Type =
-  inc s.preserveResult
-  let t = s.analExpr(n.catchOperand)
-  dec s.preserveResult
-  if t.kind != tyResult:
-    fail("E-TYPE", s.curMod.file, n.catchOperand.line, n.catchOperand.col,
-         "catch применяется только к !T, получен " & typeName(t))
-  let elem = t.elem
+proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
+  ## Ветки `catch:`: и для постфиксной формы, и для региона.
   var seen: seq[int32]
   var hasElse = false
   for i, arm in n.catchArms:
@@ -1858,9 +1852,16 @@ proc analCatch(s: Sema; n: AstNode): Type =
              "else => propagate допустим только в функции, возвращающей !T")
       act.typ = s.builtins["void"]
       act.diverges = true
-    elif act.kind in {nkBreak, nkContinue}:
+    elif act.kind in {nkBreak, nkContinue, nkReturn}:
       s.analStmt(act)
       act.diverges = true
+    elif act.kind == nkBlock:
+      if elem.kind != tyVoid:
+        fail("E-TYPE", s.curMod.file, act.line, act.col,
+             "ветка catch со значением не может быть блоком",
+             "используйте try: ... catch: как оператор")
+      s.analStmt(act)
+      act.typ = s.builtins["void"]
     else:
       let at = s.analExpr(act)
       if isPanicCall(s, act):
@@ -1879,6 +1880,36 @@ proc analCatch(s: Sema; n: AstNode): Type =
     fail("E-CATCH-COVERAGE", s.curMod.file, n.line, n.col,
          "catch без else в функции без !T не покрывает все ошибки",
          "добавьте else => panic(...) или верните !T")
+
+proc analCatchRegion(s: Sema; n: AstNode): Type =
+  ## `try: ... catch:` — регион: проверки внутри блока ведут в обработчик.
+  let body = n.catchOperand.tryBody
+  s.push()
+  inc s.autoTryDepth
+  if body != nil:
+    if body.kind == nkBlock:
+      for st in body.stmts:
+        s.analStmt(st)
+    else:
+      s.analStmt(body)
+  dec s.autoTryDepth
+  s.pop()
+  n.catchOperand.typ = s.builtins["void"]
+  s.analyzeCatchArms(n, s.builtins["void"])
+  n.typ = s.builtins["void"]
+  result = n.typ
+
+proc analCatch(s: Sema; n: AstNode): Type =
+  if n.catchOperand.kind == nkTryBlock:
+    return s.analCatchRegion(n)
+  inc s.preserveResult
+  let t = s.analExpr(n.catchOperand)
+  dec s.preserveResult
+  if t.kind != tyResult:
+    fail("E-TYPE", s.curMod.file, n.catchOperand.line, n.catchOperand.col,
+         "catch применяется только к !T, получен " & typeName(t))
+  let elem = t.elem
+  s.analyzeCatchArms(n, elem)
   n.typ = elem
   result = elem
 

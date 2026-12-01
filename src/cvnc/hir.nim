@@ -6,7 +6,7 @@ type
   HirOp* = enum
     hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstStr, hiCall,
     hiCallPtr, hiFuncRef, hiDestroy,
-    hiCheckResult,
+    hiCheckResult, hiCheckResultRegion,
     hiExtractOk, hiMov, hiBinary, hiStrEqual, hiHash, hiUnary, hiRet,
     hiRetVal, hiRetErrFrom,
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,

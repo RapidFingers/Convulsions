@@ -1,0 +1,51 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# Ветки catch в регионе: continue, break, return; обработчик блоком.
+
+proc boom(d: Allocator): !void =
+  let s = try concat(d, "b", "m")
+  s.destroy()
+
+proc loopRegion(d: Allocator): !int {.propagate.} =
+  var tries = 0
+  var i = 0
+  while i < 3:
+    i = i + 1
+    try:
+      if i == 1:
+        discard try fail[int](11)
+      if i == 2:
+        discard try fail[int](10)
+      boom(d)
+    catch:
+      error.WouldBlock =>
+        tries = tries + 1
+        try println("continue-arm")
+        continue
+      error.Closed =>
+        try println("break-arm")
+        break
+      else => propagate
+    tries = tries + 10
+  return tries
+
+proc retArm(d: Allocator): !int {.autodestroy.} =
+  let guard = try concat(d, "g", "d")
+  try:
+    boom(d)
+    discard try fail[int](3)
+  catch:
+    error.Invalid => return 7
+    else => panic("unexpected")
+  return guard.len
+
+proc main(): !void {.propagate.} =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  assert(try loopRegion(d) == 1)
+  assert(try retArm(d) == 7)
+  assert(debugReport(d) == 0)
+  try println("region-control-ok")

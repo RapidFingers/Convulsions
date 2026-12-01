@@ -1284,6 +1284,34 @@ for item in [("autodestroy_escape.conv", "auto_escape",
   checkEq b.code, 1, item[0] & ": ошибка сборки"
   check item[2] in b.output, item[0] & ": код ошибки"
 
+# ---------------------------------------------------------------- регионы
+let regionPositives = [
+  ("region_basic.conv", "region_basic",
+   "after-region\ninvalid\nafter-region\nbounds\nafter-region\n" &
+   "region-basic-ok\n"),
+  ("region_control.conv", "region_control",
+   "continue-arm\nbreak-arm\nregion-control-ok\n"),
+  ("region_propagate.conv", "region_propagate",
+   "propagated-eof\nregion-propagate-ok\n"),
+  ("region_nested.conv", "region_nested",
+   "inner\nafter-inner\nafter-outer\ndefer-caught\ndefer-after\n" &
+   "region-nested-ok\n"),
+]
+
+for item in regionPositives:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+for item in [("region_coverage.conv", "region_coverage", "E-CATCH-COVERAGE"),
+             ("region_value.conv", "region_value", "E-TYPE")]:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 1, item[0] & ": ошибка сборки"
+  check item[2] in b.output, item[0] & ": код ошибки"
+
 # ---------------------------------------------------------------- e2e: seq
 let seqPositives = [
   ("seq_basic.conv", "seq_basic", "seq-ok\n"),

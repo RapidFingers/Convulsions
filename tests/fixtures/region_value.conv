@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/io
+
+# Ожидается E-TYPE: регион — оператор, значения не даёт.
+proc f(): !int =
+  let n = try:
+    println("body")
+  catch:
+    else => panic("handler")
+  return 1
