@@ -28,8 +28,8 @@ hello, convulsions
 - **Итераторы и коллекции в `for`.** `Iterator[T]` описывает
   `next(): Option[T]`, а `seq`, `Slice`, `string` и `Buffer` итерируются
   напрямую.
-- **Один C11-файл.** Прозрачный бэкенд, простой дебаг, линковка с C и
-  `{.importc.}` без FFI-магии.
+- **Плоский C11-бэкенд.** Один C-файл на модуль, общий заголовок,
+  инкрементальная сборка объектов и линковка с C/`{.importc.}` без FFI-магии.
 - **Данные без копий.** `Slice[T]`/`Slice[byte]` и `Buffer` заменяют
   `string`/`ptr char` в бинарных API.
 - **UTF-8 и generics.** Строки с NUL-инвариантом, `Rune`; дженерики
@@ -524,7 +524,8 @@ proc main(): !void =
 
 | Возможность | Статус |
 |---|---|
-| `kernel`, C11, gcc, один translation unit | да |
+| `kernel`, C11, gcc, плоский набор C-единиц по модулям | да |
+| Инкрементальная сборка: кэш объектов, выборочный runtime | да |
 | Объекты, `ptr T`, `create`/`free` | да |
 | Аллокаторы и debug-утечки | да |
 | Дженерики | да |
@@ -557,8 +558,23 @@ cvn version
 ```
 
 Полезные флаги: `--emit-c=DIR`, `--cc`, `--cflags`, `--path`, `--runtime-path`,
-`--workers`, `--stack-size`, `--dump-ast`, `--dump-hir`, `--keep-temp`,
-`--quiet`, `--verbose`.
+`--cache-dir=DIR`, `--no-cache`, `--workers`, `--stack-size`, `--dump-ast`,
+`--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
+
+### Инкрементальная сборка
+
+Компилятор генерирует по одному C-файлу на модуль и компилирует только
+достижимые процедуры. Runtime-файлы выбираются по фактически вызванным
+`cvn_*`-символам, а не по фиксированному списку. Объектные файлы кэшируются: повторная сборка без изменений не вызывает `cc -c`, только линковку.
+
+```console
+$ bin/cvn build examples/hello.conv --verbose
+$ bin/cvn build examples/hello.conv --verbose   # cache hit для всех объектов
+```
+
+По умолчанию кэш лежит в `%LOCALAPPDATA%\cvn\cache` (Windows) или
+`~/.cache/cvn` (Unix); каталог задаётся `--cache-dir` или `CVN_CACHE_DIR`,
+отключается `--no-cache`. Подробности — [BUILD](docs/BUILD.md).
 
 ## Документация
 
@@ -569,6 +585,7 @@ cvn version
 - [FFI](docs/FFI.md) — importc, var-параметры, C-строки, link.
 - [SQLite](docs/SQLITE.md) — binding, prepared statements.
 - [Destroy](docs/DESTROY.md) — унифицированное освобождение.
+- [Сборка](docs/BUILD.md) — единицы C, кэш объектов, выборочный runtime.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.

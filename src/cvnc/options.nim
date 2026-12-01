@@ -2,6 +2,8 @@
 
 import std/[os, strutils]
 
+const CvnVersion* = "0.28.0"
+
 type
   Verbosity* = enum
     vQuiet, vNormal, vVerbose
@@ -20,6 +22,8 @@ type
     dumpAst*: bool
     dumpHir*: bool
     keepTemp*: bool
+    cacheDir*: string
+    noCache*: bool
     workers*: int
     stackKb*: int
     verbosity*: Verbosity
@@ -38,6 +42,21 @@ proc defaultRuntimePath*(): string =
     if fileExists(cand / "cvnrt.h"):
       return cand
   "runtime"
+
+proc defaultCacheDir*(): string =
+  let envDir = getEnv("CVN_CACHE_DIR")
+  if envDir.len > 0:
+    return envDir
+  when defined(windows):
+    let local = getEnv("LOCALAPPDATA")
+    if local.len > 0:
+      return local / "cvn" / "cache"
+    return getTempDir() / "cvn-cache"
+  else:
+    let xdg = getEnv("XDG_CACHE_HOME")
+    if xdg.len > 0:
+      return xdg / "cvn"
+    return getHomeDir() / ".cache" / "cvn"
 
 proc splitPaths*(s: string): seq[string] =
   for p in s.split(PathSep):

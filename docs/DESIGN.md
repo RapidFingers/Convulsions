@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.27.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.28.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -8,7 +8,8 @@
 
 - Статическая типизация, значения и явное владение памятью; GC нет.
 - `kernel`-профиль: ошибки — значения `!T`, без исключений и раскрутки стека.
-- Один C11-файл на программу, линковка с `cvnrt`.
+- Плоский набор C11-единиц (по одной на модуль) + общий заголовок;
+  инкрементальный кэш объектов, линковка с `cvnrt`.
 - Исполнение — `fiber` с пулом воркеров и event loop.
 - Бинарные данные — `Slice[byte]`/`Buffer`, без `string` и `ptr char` в API.
 - `user`-профиль, VM, `thread`-исполнитель и GC в этой версии не реализованы.
@@ -286,9 +287,12 @@ type
 - `cvn_socket` — value-структура (`fd`, `kind`); C-API принимает
   `pointer + length`.
 - `Channel` — непрозрачное состояние; C-API `cvn_channel_*`.
-- Один `main.c` на программу + `cvnrt.c`, `cvnrt_alloc.c`,
-  `cvnrt_fiber.c`, `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`,
-  `cvnrt_json.c`.
+- Один `main.c`-обёртка + `cvn_program.h`, `cvn_program.c`, `cvn_types.c`,
+  `cvn_json.c`, по одному `cvn_mod_*.c` на модуль.
+- Runtime выбирается по фактически вызванным `cvn_*`-символам; компилируются
+  только нужные из `cvnrt.c`, `cvnrt_alloc.c`, `cvnrt_fiber.c`,
+  `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_json.c`.
+- Объектные файлы кэшируются по содержимому; `--cache-dir`, `--no-cache`.
 
 ## 10. Инструменты
 
@@ -299,12 +303,13 @@ cvn version
 ```
 
 - `--cc`, `--cflags`, `--path`, `--runtime-path`, `--workers`, `--stack-size`.
+- `--cache-dir=DIR`, `--no-cache`.
 - `--dump-ast`, `--dump-hir`, `--keep-temp`.
 - `-q`/`--quiet` — без прогресса; `--verbose` — подробно; `-v` — версия.
 - Прогресс идёт в stderr; stdout — программа и дампы.
-- Стадии: импорт → семантика → HIR → C → подготовка → cc.
+- Стадии: импорт → семантика → HIR → C → подготовка → компиляция C/линковка.
 
-## 11. Ограничения v0.27
+## 11. Ограничения v0.28
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
@@ -328,6 +333,9 @@ cvn version
 - Debug-аллокатор не потокобезопасен.
 - FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.
 - SQLite: `exec` одним statement, без callbacks/custom functions/blob API.
+- Инкрементальность: фронтенд (parse/sema/lower/cgen) перезапускается целиком;
+  кэшируются C-объекты. Общий `cvn_program.h` при смене типа/сигнатуры
+  перекомпилирует все generated-единицы. Гранулярность runtime — файловая.
 
 ## 12. Дальше
 

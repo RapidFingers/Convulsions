@@ -11,7 +11,7 @@ proc strlen(s: pointer): int
 ```
 
 - `importc` — имя C-символа;
-- `header` — C-header, который попадёт в `main.c`;
+- `header` — C-header, который попадёт в общий `cvn_program.h`;
 - `cdecl` — C ABI;
 - тело запрещено.
 

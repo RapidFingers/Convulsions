@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.27): kernel, UTF-8, объекты, аллокаторы, debug/release, unified destroy, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice
+# Convulsions MVP (v0.28): kernel, UTF-8, объекты, аллокаторы, debug/release, unified destroy, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice, инкрементальная сборка
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -65,21 +65,23 @@ echo-client-ok
 ```text
 cvn: сборка examples/hello.conv
 cvn: [1/6] импорт модулей
-cvn:       модулей: 1 (0.001s)
+cvn:       модулей: 4 (0.001s)
 cvn: [2/6] семантический анализ
-cvn:       процедур: 3, типов: 0 (0.000s)
+cvn:       процедур: 42, типов: 0 (0.000s)
 cvn: [3/6] понижение в HIR
-cvn:       процедур: 3, инструкций: 120 (0.000s)
+cvn:       процедур: 1 из 42, инструкций: 21 (0.000s)
 cvn: [4/6] генерация C
-cvn:       C: 12.4 КиБ, строк: 420 (0.000s)
+cvn:       файлов: 4, C: 4.2 КиБ (0.000s)
 cvn: [5/6] подготовка
-cvn:       runtime: ...\runtime, файлов: 7 (0.001s)
+cvn:       сгенерировано: 4, runtime-файлов: 7 (0.001s)
 cvn: [6/6] компиляция C
-cvn:       gcc (0.320s)
+cvn:       gcc, объектов: 5, кэш: 5 hit / 0 miss (0.180s)
 cvn: готово: build/hello.exe (0.332s)
 ```
 
-- `--verbose` — пути, список модулей, HIR-счётчики, точная команда cc.
+- `--verbose` — пути, список модулей, HIR-счётчики, точная команда cc,
+  `compile:`/`cache hit:`, список выбранных runtime-файлов.
+- `--cache-dir=DIR`, `--no-cache` — управление объектным кэшем.
 - `-q`/`--quiet` — без прогресса; ошибки остаются.
 - `-v` — по-прежнему версия; подробный режим — `--verbose`.
 - `--quiet --verbose` — `E-CLI`.
@@ -748,7 +750,9 @@ runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
 ### Отличия MVP от полной спецификации
 
 - Stdlib — не реализация на Convulsions, а `importc`-объявления над `cvnrt`.
-- Одна единица трансляции (`main.c`), без инкрементальной сборки.
+- C-бэкенд выпускает плоский набор единиц по модулям; объекты кэшируются.
+  Фронтенд (parse/sema/lower/cgen) не инкрементален; общий заголовок при смене
+  типа/сигнатуры перекомпилирует все generated-единицы.
 - HIR без оптимизаций; `defer`-очистки дублируются на каждом выходе.
 - `destroy` и `assert` встроены в компилятор.
 - Нет классов/методов: аллокаторы и `destroy` — функции/встроенные операции.
@@ -812,8 +816,9 @@ $ nimble test
   control flow (`flow_*.conv`), сокеты (`sockets_*.conv`,
   `examples/echo_server.conv`, `examples/echo_client.conv`),
   ошибки (`err_*.conv`, `examples/error_levels.conv`), `--emit-c`
-  (детерминизм), Slice/Buffer (`slice_basic.conv`, `slice_bounds.conv`,
-  `slice_buffer_bounds.conv`, `--workers=1` для producer/consumer),
+  (детерминизм, все generated-файлы), Slice/Buffer (`slice_basic.conv`,
+  `slice_bounds.conv`, `slice_buffer_bounds.conv`, `--workers=1` для
+  producer/consumer),
   seq (`seq_basic.conv`, `seq_initial.conv`, `seq_grow.conv`,
   `seq_bounds.conv`, `seq_negative.conv`, `seq_slice.conv`,
   `seq_slice_empty.conv`, `seq_slice_bounds.conv`,
@@ -835,7 +840,8 @@ $ nimble test
   FFI (`ffi_cstring.conv`, `ffi_outparam.conv`, `ffi_fail.conv`),
   debug/release (`debug_mode_clean.conv`, `debug_mode_nested.conv`,
   `debug_mode_leak.conv`), unified destroy (`destroy_unified.conv`,
-  негатив `bad_deinit.conv`),
+  негатив `bad_deinit.conv`), выборочный runtime (hello/fibers), инкрементальный
+  кэш (повторная сборка — cache hit, `--no-cache`),
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

@@ -1,24 +1,35 @@
-## Драйвер: пайплайн, вызов cc, временный каталог.
+## Драйвер: пайплайн, вызов cc, кэш объектов, временный каталог.
 
-import std/[os, osproc, streams, strutils, tempfiles]
-import diag, options, modules, sema, lower, cgen, hir, ast, progress
+import std/[os, osproc, streams, strutils, tempfiles, sets, algorithm,
+            sequtils]
+{.push warning[Deprecated]: off.}
+import std/sha1
+{.pop.}
+import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 
-proc probeCC(cand: string): bool =
+type
+  BuildCache = object
+    enabled: bool
+    root: string
+    namespaceHash: string
+    hits: int
+    misses: int
+
+proc probeCC(cand: string): tuple[ok: bool, version: string] =
   progress.verbose("проверка cc: " & cand)
   try:
     let p = startProcess(cand, args = @["--version"],
                          options = {poUsePath, poStdErrToStdOut})
-    discard p.outputStream.readAll()
-    let code = p.waitForExit()
+    result.version = p.outputStream.readAll()
+    result.ok = p.waitForExit() == 0
     p.close()
-    result = code == 0
   except OSError:
-    result = false
-  progress.verbose("cc " & cand & ": " & (if result: "ok" else: "не найден"))
+    result.ok = false
+  progress.verbose("cc " & cand & ": " & (if result.ok: "ok" else: "не найден"))
 
-proc findCC(explicit: string): string =
+proc findCC(explicit: string): tuple[path: string, version: string] =
   var cands: seq[string]
   if explicit.len > 0:
     cands = @[explicit]
@@ -27,9 +38,10 @@ proc findCC(explicit: string): string =
   else:
     cands = @["gcc", "clang", "cc"]
   for c in cands:
-    if probeCC(c):
+    let info = probeCC(c)
+    if info.ok:
       progress.verbose("cc найден: " & c)
-      return c
+      return (path: c, version: info.version)
   fail("E-CC-NOT-FOUND", "", 0, 0, "C-компилятор не найден",
        "укажите --cc=<cmd> или установите gcc в PATH")
 
@@ -42,6 +54,229 @@ proc runCC(cc: string; args: seq[string]): tuple[code: int, output: string] =
     p.close()
   except OSError:
     fail("E-CC-NOT-FOUND", "", 0, 0, "не удалось запустить C-компилятор: " & cc)
+
+proc hashText(s: string): string =
+  $secureHash(s)
+
+proc addFlags(args: var seq[string]; text: string) =
+  for f in text.splitWhitespace():
+    if f.len > 0:
+      args.add f
+
+proc runtimeHeadersHash(runtimeDir: string): string =
+  var names: seq[string]
+  for f in walkFiles(runtimeDir / "*.h"):
+    names.add extractFilename(f)
+  names.sort()
+  var acc: string
+  for n in names:
+    acc.add n
+    acc.add "\0"
+    acc.add readFile(runtimeDir / n)
+    acc.add "\0"
+  result = hashText(acc)
+
+proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCache =
+  if opts.noCache:
+    return
+  let root = absolutePath(if opts.cacheDir.len > 0: opts.cacheDir
+                          else: defaultCacheDir())
+  let ns = CvnVersion & "\0" & hostOS & "\0" & hostCPU & "\0" &
+           absolutePath(runtimeDir) & "\0" & cc & "\0" & ccVersion & "\0" &
+           (if opts.release: "release" else: "debug") & "\0" &
+           opts.cflags & "\0" & runtimeHeadersHash(runtimeDir)
+  result.namespaceHash = hashText(ns)
+  try:
+    createDir(root)
+    result.root = root
+    result.enabled = true
+    progress.verbose("cache: " & root)
+  except OSError:
+    progress.info("cache недоступен: " & root & "; сборка без кэша")
+    result.enabled = false
+
+proc cacheObjectPath(cache: BuildCache; unitName, content,
+                     depsHash: string): string =
+  let key = hashText(cache.namespaceHash & "\0" & unitName & "\0" &
+                     depsHash & "\0" & content)
+  cache.root / cache.namespaceHash / (key & ".o")
+
+proc compileUnit(cache: var BuildCache; cc: string; compileArgs: seq[string];
+                 sourcePath, unitName, content, depsHash,
+                 tempDir: string): string =
+  let tag = hashText(unitName)[0 ..< 12]
+  if cache.enabled:
+    let obj = cacheObjectPath(cache, unitName, content, depsHash)
+    var hit = false
+    if fileExists(obj):
+      try:
+        hit = getFileSize(obj) > 0
+      except OSError:
+        hit = false
+    if hit:
+      inc cache.hits
+      progress.verbose("cache hit: " & extractFilename(sourcePath))
+      return obj
+    createDir(parentDir(obj))
+    let tmpObj = tempDir / (tag & ".tmp.o")
+    let cargs = compileArgs & @["-c", sourcePath, "-o", tmpObj]
+    progress.verbose("команда cc: " & cc & " " & cargs.join(" "))
+    let r = runCC(cc, cargs)
+    if r.code != 0:
+      let shown = if r.output.len > 4000: r.output[0 ..< 4000] else: r.output
+      fail("E-CC-FAILED", sourcePath, 0, 0,
+           "cc завершился с кодом " & $r.code & " при компиляции " &
+           extractFilename(sourcePath), shown)
+    if fileExists(obj):
+      removeFile(tmpObj)
+    else:
+      try:
+        moveFile(tmpObj, obj)
+      except OSError:
+        if fileExists(tmpObj):
+          removeFile(tmpObj)
+        if not fileExists(obj):
+          fail("E-CC-FAILED", sourcePath, 0, 0,
+               "не удалось записать объект в кэш: " & obj)
+    inc cache.misses
+    progress.verbose("compile: " & extractFilename(sourcePath))
+    result = obj
+  else:
+    let obj = tempDir / (tag & ".o")
+    let r = runCC(cc, compileArgs & @["-c", sourcePath, "-o", obj])
+    if r.code != 0:
+      let shown = if r.output.len > 4000: r.output[0 ..< 4000] else: r.output
+      fail("E-CC-FAILED", sourcePath, 0, 0,
+           "cc завершился с кодом " & $r.code & " при компиляции " &
+           extractFilename(sourcePath), shown)
+    inc cache.misses
+    progress.verbose("compile: " & extractFilename(sourcePath))
+    result = obj
+
+proc generatedHash(files: seq[GeneratedFile]): string =
+  var acc: string
+  for f in files:
+    acc.add f.name
+    acc.add "\0"
+    acc.add f.content
+    acc.add "\0"
+  result = hashText(acc)
+
+proc writeGenerated(dir: string; files: seq[GeneratedFile]) =
+  createDir(dir)
+  for f in files:
+    writeFile(dir / f.name, f.content)
+
+proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
+  result = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+             "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
+             "-I", absolutePath(runtimeDir), "-I", absolutePath(genDir)]
+  if opts.release:
+    result.add @["-O2", "-DNDEBUG"]
+  else:
+    result.add @["-O0", "-g3", "-fno-omit-frame-pointer",
+                 "-DCVN_DEBUG_ALLOC=1"]
+  result.addFlags(opts.cflags)
+
+proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
+              objects: seq[string]): seq[string] =
+  result = @["-o", outAbs]
+  for obj in objects:
+    result.add obj
+  when defined(windows):
+    result.add "-lws2_32"
+  else:
+    result.add "-pthread"
+  for m in prog.modules:
+    for lib in m.links:
+      if lib.len > 0:
+        result.add "-l" & lib
+  result.addFlags(opts.ldflags)
+
+proc cvnIdentifiers(text: string): seq[string] =
+  var seen = initHashSet[string]()
+  var i = 0
+  while i + 3 < text.len:
+    if text[i] == 'c' and text[i + 1] == 'v' and text[i + 2] == 'n' and
+       text[i + 3] == '_':
+      let start = i
+      i += 4
+      while i < text.len and (text[i].isAlphaNumeric or text[i] == '_'):
+        inc i
+      let ident = text[start ..< i]
+      if ident notin seen:
+        seen.incl ident
+        result.add ident
+    else:
+      inc i
+  result.sort()
+
+proc providesSymbolIn(src, sym: string): bool =
+  var start = 0
+  while true:
+    let pos = src.find(sym, start)
+    if pos < 0:
+      return false
+    start = pos + sym.len
+    let before = if pos > 0: src[pos - 1] else: '\0'
+    let after = if pos + sym.len < src.len: src[pos + sym.len] else: '\0'
+    if (before.isAlphaNumeric or before == '_') or
+       (after.isAlphaNumeric or after == '_'):
+      continue
+    var i = pos + sym.len
+    while i < src.len and src[i] in {' ', '\t', '\r', '\n'}:
+      inc i
+    if i < src.len and src[i] == '(':
+      var depth = 0
+      while i < src.len:
+        if src[i] == '(':
+          inc depth
+        elif src[i] == ')':
+          dec depth
+          if depth == 0:
+            inc i
+            break
+        inc i
+      while i < src.len and src[i] in {' ', '\t', '\r', '\n'}:
+        inc i
+      if i < src.len and src[i] == '{':
+        var p = pos
+        while p > 0 and src[p - 1] != '\n':
+          dec p
+        let prefix = src[p ..< pos]
+        if "static" notin prefix:
+          return true
+    elif i < src.len and src[i] == '=':
+      var p = pos
+      while p > 0 and src[p - 1] != '\n':
+        dec p
+      let prefix = src[p ..< pos]
+      if "static" notin prefix and "extern" notin prefix:
+        return true
+
+proc providesSymbol(file, sym: string): bool =
+  providesSymbolIn(readFile(file), sym)
+
+proc undefinedSymbols(output: string): seq[string] =
+  var seen = initHashSet[string]()
+  for line in output.splitLines():
+    for marker in ["undefined reference to ", "undefined symbol: ",
+                   "unresolved external symbol "]:
+      let pos = line.find(marker)
+      if pos < 0:
+        continue
+      var s = line[pos + marker.len .. ^1].strip()
+      s = s.strip(chars = {'\'', '`', '"', ' '})
+      var ident = ""
+      for c in s:
+        if c.isAlphaNumeric or c == '_':
+          ident.add c
+        else:
+          break
+      if ident.startsWith("cvn_") and ident notin seen:
+        seen.incl ident
+        result.add ident
+  result.sort()
 
 proc build*(opts: BuildOptions): string =
   progress.header("сборка " & opts.entry)
@@ -70,31 +305,49 @@ proc build*(opts: BuildOptions): string =
   progress.verbose("символов: " & $prog.syms.len)
 
   progress.stage("понижение в HIR")
-  let hirs = lowerProgram(prog)
+  let allHirs = lowerProgram(prog)
+  let hirs = pruneProgram(prog, allHirs)
   var instrCount = 0
   for hp in hirs:
     instrCount += hp.instrs.len
-  progress.stageDone("процедур: " & $hirs.len & ", инструкций: " &
-                     $instrCount)
+  progress.stageDone("процедур: " & $hirs.len & " из " & $allHirs.len &
+                     ", инструкций: " & $instrCount)
   if opts.dumpHir:
     for hp in hirs:
       echo dumpHir(hp)
 
   progress.stage("генерация C")
-  let csrc = emitC(prog, hirs)
-  progress.stageDone("C: " & formatFloat(float(csrc.len) / 1024.0,
-                                         ffDecimal, 1) & " КиБ, строк: " &
-                     $csrc.splitLines.len)
+  let generated = emitProgram(prog, hirs)
+  var csize = 0
+  for f in generated:
+    csize += f.content.len
+  progress.stageDone("файлов: " & $generated.len & ", C: " &
+                     formatFloat(float(csize) / 1024.0, ffDecimal, 1) &
+                     " КиБ")
+
+  let runtimeDir = absolutePath(opts.runtimePath)
+  if not fileExists(runtimeDir / "cvnrt.h"):
+    fail("E-IO", opts.entry, 0, 0,
+         "рантайм не найден: " & runtimeDir,
+         "укажите --runtime-path=<dir>")
+
+  let ccInfo = findCC(opts.cc)
+  let cc = ccInfo.path
+  var cache = openCache(opts, cc, ccInfo.version, runtimeDir)
 
   progress.stage("подготовка")
   let tmp = createTempDir("cvn-", "")
   try:
-    let cfile = tmp / "main.c"
-    writeFile(cfile, csrc)
+    let buildHash = generatedHash(generated)
+    let genDir =
+      if cache.enabled: cache.root / "src" / buildHash
+      else: tmp / "generated"
+    writeGenerated(genDir, generated)
+
     if opts.emitCDir.len > 0:
-      createDir(opts.emitCDir)
-      writeFile(opts.emitCDir / "main.c", csrc)
-      progress.verbose("emit-c: " & absolutePath(opts.emitCDir / "main.c"))
+      let emitDir = absolutePath(opts.emitCDir)
+      writeGenerated(emitDir, generated)
+      progress.verbose("emit-c: " & emitDir)
 
     var outPath = opts.outFile
     if outPath.len == 0:
@@ -107,59 +360,98 @@ proc build*(opts: BuildOptions): string =
     if outDir.len > 0 and not dirExists(outDir):
       createDir(outDir)
 
-    let runtimeDir = absolutePath(opts.runtimePath)
-    if not fileExists(runtimeDir / "cvnrt.c") or
-       not fileExists(runtimeDir / "cvnrt_alloc.c") or
-       not fileExists(runtimeDir / "cvnrt_fiber.c") or
-       not fileExists(runtimeDir / "cvnrt_net.c") or
-       not fileExists(runtimeDir / "cvnrt_channel.c") or
-       not fileExists(runtimeDir / "cvnrt_seq.c") or
-       not fileExists(runtimeDir / "cvnrt_json.c"):
-      fail("E-IO", opts.entry, 0, 0,
-           "рантайм не найден: " & runtimeDir,
-           "укажите --runtime-path=<dir>")
-    progress.stageDone("runtime: " & runtimeDir & ", файлов: 7",
+    var headerHash = ""
+    for f in generated:
+      if f.name == "cvn_program.h":
+        headerHash = hashText(f.content)
+
+    var runtimeSources = toSeq(walkFiles(runtimeDir / "*.c"))
+    runtimeSources.sort()
+    let runtimeHeaders = runtimeHeadersHash(runtimeDir)
+    progress.stageDone("сгенерировано: " & $generated.len &
+                       ", runtime-файлов: " & $runtimeSources.len,
                        @["временный каталог: " & tmp,
                          "результат: " & outAbs])
 
     progress.stage("компиляция C")
-    let cc = findCC(opts.cc)
-    var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
-                 "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
-                 "-I", runtimeDir]
-    if opts.release:
-      args.add @["-O2", "-DNDEBUG"]
-    else:
-      args.add @["-O0", "-g3", "-fno-omit-frame-pointer",
-                 "-DCVN_DEBUG_ALLOC=1"]
-    if opts.cflags.len > 0:
-      for f in opts.cflags.splitWhitespace():
-        if f.len > 0:
-          args.add f
-    args.add @["-o", outAbs, absolutePath(cfile), runtimeDir / "cvnrt.c",
-               runtimeDir / "cvnrt_alloc.c", runtimeDir / "cvnrt_fiber.c",
-               runtimeDir / "cvnrt_net.c", runtimeDir / "cvnrt_channel.c",
-               runtimeDir / "cvnrt_seq.c", runtimeDir / "cvnrt_json.c"]
-    when defined(windows):
-      args.add "-lws2_32"
-    else:
-      args.add "-pthread"
-    for m in prog.modules:
-      for lib in m.links:
-        if lib.len > 0:
-          args.add "-l" & lib
-    if opts.ldflags.len > 0:
-      for f in opts.ldflags.splitWhitespace():
-        if f.len > 0:
-          args.add f
-    progress.verbose("команда cc: " & cc & " " & args.join(" "))
+    let cargs = compileArgs(opts, runtimeDir, genDir)
+    var objects: seq[string]
+    for f in generated:
+      if f.name.endsWith(".c"):
+        let src = genDir / f.name
+        objects.add compileUnit(cache, cc, cargs, src, f.name, f.content,
+                                headerHash, tmp)
 
-    let r = runCC(cc, args)
-    if r.code != 0:
-      let shown = if r.output.len > 4000: r.output[0 ..< 4000] else: r.output
+    var selected = initHashSet[string]()
+    var needed = initHashSet[string]()
+    for f in generated:
+      for s in cvnIdentifiers(f.content):
+        needed.incl s
+    var changed = true
+    while changed:
+      changed = false
+      for f in runtimeSources:
+        if f in selected:
+          continue
+        let content = readFile(f)
+        var hit = false
+        for s in needed:
+          if providesSymbolIn(content, s):
+            hit = true
+            break
+        if hit:
+          selected.incl f
+          changed = true
+          for s in cvnIdentifiers(content):
+            needed.incl s
+
+    var runtimeObjects: seq[string]
+    for f in runtimeSources:
+      if f in selected:
+        let src = absolutePath(f)
+        let obj = compileUnit(cache, cc, cargs, src,
+                              "runtime_" & extractFilename(f),
+                              readFile(src), runtimeHeaders, tmp)
+        runtimeObjects.add obj
+        progress.verbose("runtime: " & extractFilename(f))
+
+    var linkOutput = ""
+    var linked = false
+    let maxAttempts = runtimeSources.len + 2
+    for attempt in 0 ..< maxAttempts:
+      let allObjects = objects & runtimeObjects
+      let largs = linkArgs(opts, prog, outAbs, allObjects)
+      progress.verbose("команда cc: " & cc & " " & largs.join(" "))
+      let r = runCC(cc, largs)
+      if r.code == 0:
+        linked = true
+        break
+      linkOutput = r.output
+      let undef = undefinedSymbols(r.output)
+      var added = false
+      for sym in undef:
+        for f in runtimeSources:
+          if f notin selected and providesSymbol(f, sym):
+            selected.incl f
+            let src = absolutePath(f)
+            let obj = compileUnit(cache, cc, cargs, src,
+                                  "runtime_" & extractFilename(f),
+                                  readFile(src), runtimeHeaders, tmp)
+            runtimeObjects.add obj
+            progress.verbose("runtime: +" & extractFilename(f) &
+                             " (для " & sym & ")")
+            added = true
+      if not added:
+        break
+    if not linked:
+      let shown = if linkOutput.len > 4000: linkOutput[0 ..< 4000]
+                  else: linkOutput
       fail("E-CC-FAILED", opts.entry, 0, 0,
-           "cc завершился с кодом " & $r.code, shown)
-    progress.stageDone(cc)
+           "cc завершился с кодом линковки", shown)
+
+    progress.stageDone(cc & ", объектов: " & $(objects.len + runtimeObjects.len) &
+                       ", кэш: " & $cache.hits & " hit / " &
+                       $cache.misses & " miss")
     progress.success("готово: " & outPath)
     result = outPath
   finally:
@@ -179,4 +471,3 @@ proc runMain*(opts: BuildOptions; progArgs: seq[string]): int =
   result = p.waitForExit()
   p.close()
   progress.verbose("код возврата: " & $result)
-

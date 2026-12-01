@@ -2,7 +2,7 @@
 
 import std/[os, osproc, streams, strutils]
 import cvnc/[diag, token, lexer, parser, ast, options, modules, sema, lower,
-             cgen, hir, types]
+             cgen, hir, types, usage]
 
 var failures = 0
 
@@ -61,6 +61,7 @@ if not fileExists(cvn):
   echo "FAIL: нет ", cvn, "; сначала соберите компилятор (nimble build)"
   quit 1
 createDir(tmp)
+putEnv("CVN_CACHE_DIR", tmp / "cache")
 
 # ---------------------------------------------------------- e2e: --profile=user
 block:
@@ -244,6 +245,27 @@ block:
   check "cvn_exec_run" notin csrc, "cgen: hello без executor"
 
 block:
+  let opts = helloOpts()
+  let mods = loadProgram(opts.entry, opts)
+  let prog = analyze(mods, opts)
+  let allHirs = lowerProgram(prog)
+  let hirs = pruneProgram(prog, allHirs)
+  checkEq hirs.len, 1, "usage: hello — только main"
+  let files = emitProgram(prog, hirs)
+  var names: seq[string]
+  for f in files:
+    names.add f.name
+  check "cvn_program.h" in names, "emitProgram: заголовок"
+  check "main.c" in names, "emitProgram: main.c"
+  check "cvn_program.c" in names, "emitProgram: литералы"
+  check "cvn_types.c" notin names, "emitProgram: нет пустых типов"
+  var hasModule = false
+  for n in names:
+    if n.startsWith("cvn_mod_"):
+      hasModule = true
+  check hasModule, "emitProgram: модульная единица"
+
+block:
   let entry = root / "examples" / "fibers.conv"
   let opts = BuildOptions(entry: entry, profile: "kernel",
                           searchPaths: @[stdlib], runtimePath: runtime)
@@ -307,6 +329,12 @@ block:
   check "HIR" in r.output, "progress verbose: HIR"
   check "временный каталог:" in r.output,
         "progress verbose: temp"
+  check "cvnrt_alloc.c" in r.output, "runtime: alloc выбран"
+  check "cvnrt_fiber.c" notin r.output, "runtime: fiber не выбран"
+  check "cvnrt_net.c" notin r.output, "runtime: net не выбран"
+  check "cvnrt_channel.c" notin r.output, "runtime: channel не выбран"
+  check "cvnrt_seq.c" notin r.output, "runtime: seq не выбран"
+  check "cvnrt_json.c" notin r.output, "runtime: json не выбран"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -350,9 +378,57 @@ block:
   checkEq r1.code, 0, "emit-c: первая сборка"
   checkEq r2.code, 0, "emit-c: вторая сборка"
   check fileExists(c1 / "main.c"), "emit-c: main.c создан"
+  check fileExists(c1 / "cvn_program.h"), "emit-c: заголовок создан"
+  var moduleFiles = 0
+  for f in walkFiles(c1 / "cvn_mod_*.c"):
+    inc moduleFiles
+  check moduleFiles >= 1, "emit-c: модульный C создан"
   if fileExists(c1 / "main.c") and fileExists(c2 / "main.c"):
     checkEq readFile(c1 / "main.c"), readFile(c2 / "main.c"),
             "emit-c: детерминизм"
+
+# ------------------------------------------------- e2e: инкрементальный кэш
+block:
+  let cache = tmp / "cache-incremental"
+  if dirExists(cache):
+    removeDir(cache)
+  let first = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                            "-o", tmp / "inc1",
+                            "--path=" & stdlib, "--runtime-path=" & runtime,
+                            "--cache-dir=" & cache, "--verbose"])
+  checkEq first.code, 0, "cache: первая сборка"
+  let second = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                             "-o", tmp / "inc2",
+                             "--path=" & stdlib, "--runtime-path=" & runtime,
+                             "--cache-dir=" & cache, "--verbose"])
+  checkEq second.code, 0, "cache: вторая сборка"
+  check "cache hit:" in second.output, "cache: попадания"
+  check "compile: cvnrt.c" notin second.output,
+        "cache: runtime не перекомпилируется"
+  check "compile: main.c" notin second.output,
+        "cache: main не перекомпилируется"
+
+block:
+  let cache = tmp / "cache-nocache"
+  if dirExists(cache):
+    removeDir(cache)
+  let r = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                        "-o", tmp / "nocache",
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--cache-dir=" & cache, "--no-cache"])
+  checkEq r.code, 0, "no-cache: сборка"
+  check not dirExists(cache), "no-cache: cache-dir не создан"
+
+block:
+  let exe = tmp / "sel_fibers"
+  let r = runRaw(cvn, @["build", root / "examples" / "fibers.conv",
+                        "-o", exe,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--no-cache", "--verbose"])
+  checkEq r.code, 0, "runtime fibers: сборка"
+  check "cvnrt_fiber.c" in r.output, "runtime fibers: fiber выбран"
+  check "cvnrt_channel.c" notin r.output,
+        "runtime fibers: channel не выбран"
 
 # ------------------------------------------------------------- e2e: отрицательные
 let negatives = [
@@ -1304,7 +1380,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.27.0" in r.output, "version: номер версии"
+  check "0.28.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

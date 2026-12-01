@@ -3,7 +3,7 @@
 import std/[os, strutils]
 import cvnc/[diag, options, driver, progress]
 
-const Version = "0.27.0"
+const Version = CvnVersion
 
 proc usage() =
   echo """cvn """ & Version & """ — Convulsions compiler (kernel MVP)
@@ -11,7 +11,7 @@ proc usage() =
 Usage:
   cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
-    [--debug|--release]
+    [--debug|--release] [--cache-dir=DIR] [--no-cache]
     [--workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
                          [--dump-ast] [--dump-hir] [--keep-temp]
@@ -70,6 +70,12 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.release = true
     elif a == "--debug":
       result.opts.release = false
+    elif a.startsWith("--cache-dir="):
+      result.opts.cacheDir = a["--cache-dir=".len .. ^1]
+    elif a == "--cache-dir":
+      result.opts.cacheDir = needValue(argv, i, a)
+    elif a == "--no-cache":
+      result.opts.noCache = true
     elif a.startsWith("--workers="):
       result.opts.workers = parseInt(a["--workers=".len .. ^1])
     elif a.startsWith("--stack-size="):
