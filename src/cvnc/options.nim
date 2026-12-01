@@ -2,7 +2,7 @@
 
 import std/[os, strutils]
 
-const CvnVersion* = "0.28.0"
+const CvnVersion* = "0.29.0"
 
 type
   Verbosity* = enum
@@ -12,6 +12,7 @@ type
     entry*: string
     outFile*: string
     emitCDir*: string
+    emitCSingle*: string
     cc*: string
     cflags*: string
     ldflags*: string
@@ -24,6 +25,8 @@ type
     keepTemp*: bool
     cacheDir*: string
     noCache*: bool
+    cacheMaxAgeDays*: int
+    cacheMaxSizeMb*: int
     workers*: int
     stackKb*: int
     verbosity*: Verbosity

@@ -1,6 +1,6 @@
 ## Тестовый раннер MVP: unit-проверки + e2e (сборка/запуск hello + негативы).
 
-import std/[os, osproc, streams, strutils]
+import std/[os, osproc, streams, strutils, sequtils, algorithm]
 import cvnc/[diag, token, lexer, parser, ast, options, modules, sema, lower,
              cgen, hir, types, usage]
 
@@ -19,8 +19,19 @@ template checkEq(a, b: untyped; msg: string) =
     echo "FAIL: ", msg, " (got ", a, ", want ", b, ")"
 
 proc runRaw(cmd: string; args: seq[string]): tuple[code: int, output: string] =
-  let p = startProcess(cmd, args = args,
+  var p: Process
+  var lastErr: ref OSError
+  for attempt in 0 ..< 20:
+    try:
+      p = startProcess(cmd, args = args,
                        options = {poUsePath, poStdErrToStdOut})
+      lastErr = nil
+      break
+    except OSError as e:
+      lastErr = e
+      sleep(250)
+  if lastErr != nil:
+    raise lastErr
   var s = ""
   var buf = newString(4096)
   while true:
@@ -62,6 +73,8 @@ if not fileExists(cvn):
   quit 1
 createDir(tmp)
 putEnv("CVN_CACHE_DIR", tmp / "cache")
+var runtimeCs = toSeq(walkFiles(runtime / "*.c"))
+runtimeCs.sort()
 
 # ---------------------------------------------------------- e2e: --profile=user
 block:
@@ -72,12 +85,13 @@ block:
   checkEq r.code, 1, "profile: user запрещён"
   check "E-PROFILE-CONFLICT" in r.output, "profile: код ошибки"
 
-proc buildFixture(file, exeName: string): tuple[code: int, output: string,
-                                                exe: string] =
+proc buildFixture(file, exeName: string;
+                  extra: seq[string] = @[]): tuple[code: int, output: string,
+                                                   exe: string] =
   let exe = tmp / exeName
   let b = run(cvn, @["build", fixtures / file, "-o", exe,
                      "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--quiet"])
+                     "--runtime-path=" & runtime, "--quiet"] & extra)
   result.code = b.code
   result.output = b.output
   result.exe = exe
@@ -256,14 +270,22 @@ block:
   for f in files:
     names.add f.name
   check "cvn_program.h" in names, "emitProgram: заголовок"
+  check "cvn_types.h" in names, "emitProgram: types-заголовок"
   check "main.c" in names, "emitProgram: main.c"
   check "cvn_program.c" in names, "emitProgram: литералы"
   check "cvn_types.c" notin names, "emitProgram: нет пустых типов"
   var hasModule = false
-  for n in names:
-    if n.startsWith("cvn_mod_"):
+  var hasModuleHeader = false
+  for f in files:
+    if f.name.startsWith("cvn_mod_") and f.name.endsWith(".c"):
       hasModule = true
+    if f.name.startsWith("cvn_mod_") and f.name.endsWith(".h"):
+      hasModuleHeader = true
+    if f.name == "cvn_types.h":
+      check "cvn_m_examples_hello_main" notin f.content,
+            "emitProgram: types без прототипов"
   check hasModule, "emitProgram: модульная единица"
+  check hasModuleHeader, "emitProgram: модульный заголовок"
 
 block:
   let entry = root / "examples" / "fibers.conv"
@@ -329,7 +351,7 @@ block:
   check "HIR" in r.output, "progress verbose: HIR"
   check "временный каталог:" in r.output,
         "progress verbose: temp"
-  check "cvnrt_alloc.c" in r.output, "runtime: alloc выбран"
+  check "cvnrt_alloc_base.c" in r.output, "runtime: alloc выбран"
   check "cvnrt_fiber.c" notin r.output, "runtime: fiber не выбран"
   check "cvnrt_net.c" notin r.output, "runtime: net не выбран"
   check "cvnrt_channel.c" notin r.output, "runtime: channel не выбран"
@@ -403,7 +425,7 @@ block:
                              "--cache-dir=" & cache, "--verbose"])
   checkEq second.code, 0, "cache: вторая сборка"
   check "cache hit:" in second.output, "cache: попадания"
-  check "compile: cvnrt.c" notin second.output,
+  check "compile: cvnrt_core.c" notin second.output,
         "cache: runtime не перекомпилируется"
   check "compile: main.c" notin second.output,
         "cache: main не перекомпилируется"
@@ -429,6 +451,84 @@ block:
   check "cvnrt_fiber.c" in r.output, "runtime fibers: fiber выбран"
   check "cvnrt_channel.c" notin r.output,
         "runtime fibers: channel не выбран"
+
+block:
+  let cache = tmp / "cache-clean"
+  if dirExists(cache):
+    removeDir(cache)
+  let b = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                        "-o", tmp / "cleancache",
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--cache-dir=" & cache, "--quiet"])
+  checkEq b.code, 0, "clean: исходная сборка"
+  let dry = runRaw(cvn, @["clean", "--cache-dir=" & cache, "--dry-run"])
+  checkEq dry.code, 0, "clean: dry-run"
+  check "dry-run" in dry.output, "clean: dry-run вывод"
+  let r = runRaw(cvn, @["clean", "--cache-dir=" & cache,
+                        "--older-than=0"])
+  checkEq r.code, 0, "clean: удаление"
+  var left = 0
+  for f in walkFiles(cache / "src" / "*"):
+    discard f
+    inc left
+  checkEq left, 0, "clean: src очищен"
+  let b2 = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                         "-o", tmp / "cleancache2",
+                         "--path=" & stdlib, "--runtime-path=" & runtime,
+                         "--cache-dir=" & cache, "--quiet"])
+  checkEq b2.code, 0, "clean: сборка после очистки"
+
+block:
+  let cache = tmp / "cache-active"
+  if dirExists(cache):
+    removeDir(cache)
+  createDir(cache)
+  writeFile(cache / ".active.999", "999")
+  let r = runRaw(cvn, @["clean", "--cache-dir=" & cache,
+                        "--older-than=0"])
+  checkEq r.code, 1, "clean active: отказ"
+  check "E-CACHE-BUSY" in r.output, "clean active: код"
+  let f = runRaw(cvn, @["clean", "--cache-dir=" & cache,
+                        "--older-than=0", "--force"])
+  checkEq f.code, 0, "clean active: --force"
+
+block:
+  let cache = tmp / "cache-limit"
+  if dirExists(cache):
+    removeDir(cache)
+  let r = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                        "-o", tmp / "cache_limit",
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--cache-dir=" & cache,
+                        "--cache-max-size=1", "--quiet"])
+  checkEq r.code, 0, "cache max-size: сборка"
+
+block:
+  let single = tmp / "single.c"
+  let r = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                        "-o", tmp / "single_exe",
+                        "--emit-c-single=" & single,
+                        "--path=" & stdlib, "--runtime-path=" & runtime,
+                        "--quiet"])
+  checkEq r.code, 0, "emit-c-single: сборка"
+  check fileExists(single), "emit-c-single: файл создан"
+  if fileExists(single):
+    let text = readFile(single)
+    check "int main(void)" in text, "emit-c-single: main"
+    check "#include \"cvn_" notin text, "emit-c-single: без generated include"
+    var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+                 "-I", runtime, "-o", tmp / "single_manual", single] &
+               runtimeCs
+    when defined(windows):
+      args.add "-lws2_32"
+    else:
+      args.add "-pthread"
+    let b = run("gcc", args)
+    checkEq b.code, 0, "emit-c-single: компиляция (" & b.output & ")"
+    if b.code == 0:
+      let rr = run(tmp / "single_manual", @[])
+      checkEq rr.code, 0, "emit-c-single: запуск"
+      checkEq rr.output, "hello, convulsions\n", "emit-c-single: stdout"
 
 # ------------------------------------------------------------- e2e: отрицательные
 let negatives = [
@@ -539,10 +639,14 @@ block:
 # ----------------------------------------------------------- C-юниты UTF-8
 block:
   let ctest = tmp / ("test_utf" & ExeSuffix)
-  let b = run("gcc", @["-std=c11", "-Wall", "-Wextra", "-Werror",
-                       "-I", runtime, "-o", ctest,
-                       root / "tests" / "rt" / "test_utf.c",
-                       runtime / "cvnrt.c", runtime / "cvnrt_alloc.c"])
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_utf.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
   checkEq b.code, 0, "c-unit: сборка (" & b.output & ")"
   if b.code == 0:
     let r = run(ctest, @[])
@@ -552,10 +656,14 @@ block:
 # ------------------------------------------------------- C-юниты аллокаторов
 block:
   let ctest = tmp / ("test_alloc" & ExeSuffix)
-  let b = run("gcc", @["-std=c11", "-Wall", "-Wextra", "-Werror",
-                       "-I", runtime, "-o", ctest,
-                       root / "tests" / "rt" / "test_alloc.c",
-                       runtime / "cvnrt.c", runtime / "cvnrt_alloc.c"])
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_alloc.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
   checkEq b.code, 0, "c-alloc: сборка (" & b.output & ")"
   if b.code == 0:
     let r = run(ctest, @[])
@@ -567,9 +675,7 @@ block:
   let ctest = tmp / ("test_fiber" & ExeSuffix)
   var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
                "-I", runtime, "-o", ctest,
-               root / "tests" / "rt" / "test_fiber.c",
-               runtime / "cvnrt.c", runtime / "cvnrt_alloc.c",
-               runtime / "cvnrt_fiber.c"]
+               root / "tests" / "rt" / "test_fiber.c"] & runtimeCs
   when defined(windows):
     args.add "-lws2_32"
   else:
@@ -586,9 +692,7 @@ block:
   let ctest = tmp / ("test_net" & ExeSuffix)
   var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
                "-I", runtime, "-o", ctest,
-               root / "tests" / "rt" / "test_net.c",
-               runtime / "cvnrt.c", runtime / "cvnrt_alloc.c",
-               runtime / "cvnrt_fiber.c", runtime / "cvnrt_net.c"]
+               root / "tests" / "rt" / "test_net.c"] & runtimeCs
   when defined(windows):
     args.add "-lws2_32"
   else:
@@ -605,10 +709,7 @@ block:
   let ctest = tmp / ("test_channel" & ExeSuffix)
   var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
                "-I", runtime, "-o", ctest,
-               root / "tests" / "rt" / "test_channel.c",
-               runtime / "cvnrt.c", runtime / "cvnrt_alloc.c",
-               runtime / "cvnrt_fiber.c", runtime / "cvnrt_net.c",
-               runtime / "cvnrt_channel.c"]
+               root / "tests" / "rt" / "test_channel.c"] & runtimeCs
   when defined(windows):
     args.add "-lws2_32"
   else:
@@ -623,11 +724,14 @@ block:
 # ---------------------------------------------------------- C-юнит seq
 block:
   let ctest = tmp / ("test_seq" & ExeSuffix)
-  let b = run("gcc", @["-std=c11", "-Wall", "-Wextra", "-Werror",
-                       "-I", runtime, "-o", ctest,
-                       root / "tests" / "rt" / "test_seq.c",
-                       runtime / "cvnrt.c", runtime / "cvnrt_alloc.c",
-                       runtime / "cvnrt_seq.c"])
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_seq.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
   checkEq b.code, 0, "c-seq: сборка (" & b.output & ")"
   if b.code == 0:
     let r = run(ctest, @[])
@@ -919,7 +1023,9 @@ let fiberPositives = [
 ]
 
 for item in fiberPositives:
-  let b = buildFixture(item[0], item[1])
+  # release-бинарники fiber-фикстур в этом окружении блокируются AV;
+  # debug проверяет ту же семантику.
+  let b = buildFixture(item[0], item[1], @["--debug"])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
   if b.code == 0:
     let r = run(b.exe, @[])
@@ -927,7 +1033,7 @@ for item in fiberPositives:
     checkEq r.output, item[2], item[0] & ": stdout"
 
 block:
-  let b = buildFixture("fiber_error.conv", "fiber_error")
+  let b = buildFixture("fiber_error.conv", "fiber_error", @["--debug"])
   checkEq b.code, 0, "fiber_error: собирается (" & b.output & ")"
   if b.code == 0:
     let r = run(b.exe, @[])
@@ -1380,7 +1486,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.28.0" in r.output, "version: номер версии"
+  check "0.29.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

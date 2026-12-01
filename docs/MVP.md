@@ -1,4 +1,4 @@
-# Convulsions MVP (v0.28): kernel, UTF-8, объекты, аллокаторы, debug/release, unified destroy, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice, инкрементальная сборка
+# Convulsions MVP (v0.29): kernel, UTF-8, объекты, аллокаторы, debug/release, unified destroy, generics, seq, Option, concepts, for, HTTP/1.1, router, JSON derive, FFI/SQLite, fibers, sockets, ошибки, Channel, Slice, инкрементальная сборка
 
 Минимальный компилятор языка Convulsions: профиль `kernel`, бэкенд `native`
 (HIR → C11 → gcc). Реализует hello world, UTF-8-модель `string`,
@@ -71,17 +71,18 @@ cvn:       процедур: 42, типов: 0 (0.000s)
 cvn: [3/6] понижение в HIR
 cvn:       процедур: 1 из 42, инструкций: 21 (0.000s)
 cvn: [4/6] генерация C
-cvn:       файлов: 4, C: 4.2 КиБ (0.000s)
+cvn:       файлов: 6, C: 2.0 КиБ (0.000s)
 cvn: [5/6] подготовка
-cvn:       сгенерировано: 4, runtime-файлов: 7 (0.001s)
+cvn:       сгенерировано: 6, runtime-файлов: 15 (0.001s)
 cvn: [6/6] компиляция C
-cvn:       gcc, объектов: 5, кэш: 5 hit / 0 miss (0.180s)
+cvn:       gcc, объектов: 8, кэш: 8 hit / 0 miss (0.180s)
 cvn: готово: build/hello.exe (0.332s)
 ```
 
 - `--verbose` — пути, список модулей, HIR-счётчики, точная команда cc,
   `compile:`/`cache hit:`, список выбранных runtime-файлов.
-- `--cache-dir=DIR`, `--no-cache` — управление объектным кэшем.
+- `--cache-dir=DIR`, `--no-cache`, `--cache-max-age=DAYS`,
+  `--cache-max-size=MB` — управление объектным кэшем; `cvn clean` — очистка.
 - `-q`/`--quiet` — без прогресса; ошибки остаются.
 - `-v` — по-прежнему версия; подробный режим — `--verbose`.
 - `--quiet --verbose` — `E-CLI`.
@@ -740,19 +741,35 @@ src/cvnc/parser.nim     рекурсивный спуск по подмноже�
 src/cvnc/sema.nim       типы/поля/видимость, Rune, конструкторы, мутабельность
 src/cvnc/lower.nim      AST -> HIR (try, defer, объекты, пути, by-ref)
 src/cvnc/cgen.nim       HIR -> C11 (структуры, zero/new, путёвая запись)
-src/cvnc/driver.nim     пайплайн, поиск cc, временный каталог
+src/cvnc/usage.nim      отсечение процедур/типов/строк по reachable HIR
+src/cvnc/cacheclean.nim очистка кэша (возраст/размер/active markers)
+src/cvnc/driver.nim     пайплайн, поиск cc, временный каталог, кэш
 stdlib/core/*.conv      importc-объявления поверх cvnrt
 runtime/cvnrt.h         ABI: allocator/string/error/result
-runtime/cvnrt.c         string, UTF-8, I/O, assert
-runtime/cvnrt_alloc.c   аллокаторы, byte-API, debug, память
+runtime/cvnrt_core.c    ошибки, init/report, assert/panic
+runtime/cvnrt_string.c  строки
+runtime/cvnrt_utf8.c    UTF-8/Rune
+runtime/cvnrt_io.c      println
+runtime/cvnrt_http.c    HTTP Date
+runtime/cvnrt_alloc_base.c  null/c/page, byte-API, память
+runtime/cvnrt_fixed.c   fixedAllocator
+runtime/cvnrt_arena.c   arenaAllocator
+runtime/cvnrt_stack.c   stackAllocator
+runtime/cvnrt_debug.c   debugAllocator
+runtime/cvnrt_fiber.c   задачи/executor
+runtime/cvnrt_net.c     сокеты
+runtime/cvnrt_channel.c Channel
+runtime/cvnrt_seq.c     seq alloc/free
+runtime/cvnrt_json.c    JSON
 ```
 
 ### Отличия MVP от полной спецификации
 
 - Stdlib — не реализация на Convulsions, а `importc`-объявления над `cvnrt`.
-- C-бэкенд выпускает плоский набор единиц по модулям; объекты кэшируются.
-  Фронтенд (parse/sema/lower/cgen) не инкрементален; общий заголовок при смене
-  типа/сигнатуры перекомпилирует все generated-единицы.
+- C-бэкенд выпускает плоский набор единиц по модулям и отдельные модульные
+  заголовки; объекты кэшируются, runtime выбирается по символам. Фронтенд
+  (parse/sema/lower/cgen) не инкрементален; общий `cvn_types.h` при смене типа
+  перекомпилирует все generated-единицы, смена сигнатуры — только вызывающих.
 - HIR без оптимизаций; `defer`-очистки дублируются на каждом выходе.
 - `destroy` и `assert` встроены в компилятор.
 - Нет классов/методов: аллокаторы и `destroy` — функции/встроенные операции.
@@ -840,8 +857,10 @@ $ nimble test
   FFI (`ffi_cstring.conv`, `ffi_outparam.conv`, `ffi_fail.conv`),
   debug/release (`debug_mode_clean.conv`, `debug_mode_nested.conv`,
   `debug_mode_leak.conv`), unified destroy (`destroy_unified.conv`,
-  негатив `bad_deinit.conv`), выборочный runtime (hello/fibers), инкрементальный
-  кэш (повторная сборка — cache hit, `--no-cache`),
+  негатив `bad_deinit.conv`), выборочный runtime (hello/fibers/json/channel),
+  инкрементальный кэш (повторная сборка — cache hit, `--no-cache`),
+  очистка кэша (`cvn clean --dry-run/--older-than/--max-size/--force`),
+  single-file `--emit-c-single`, per-module заголовки,
   progress (`--quiet`/`--verbose`/конфликт флагов/стадия ошибки);
 - C-fiber: барьер автораспределения, вложенный await, таймеры, fd-readiness.
 - C-net: listen/accept/connect/read/write, EOF, invalid host/port/kind.

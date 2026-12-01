@@ -1,7 +1,7 @@
 ## cvn — компилятор Convulsions (kernel MVP).
 
 import std/[os, strutils]
-import cvnc/[diag, options, driver, progress]
+import cvnc/[diag, options, driver, progress, cacheclean]
 
 const Version = CvnVersion
 
@@ -9,17 +9,20 @@ proc usage() =
   echo """cvn """ & Version & """ — Convulsions compiler (kernel MVP)
 
 Usage:
-  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--cc=CMD]
+  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
     [--debug|--release] [--cache-dir=DIR] [--no-cache]
+    [--cache-max-age=DAYS] [--cache-max-size=MB]
     [--workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
                          [--dump-ast] [--dump-hir] [--keep-temp]
                          [-q|--quiet] [--verbose]
   cvn run <entry.conv> [-- <args>]
+  cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
+            [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
   cvn version
 
-Only the kernel profile and the native (C11) backend are implemented in v0.1.
+Only the kernel profile and the native (C11) backend are implemented.
 """
 
 proc needValue(argv: seq[string]; i: var int; flag: string): string =
@@ -54,6 +57,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.emitCDir = a["--emit-c=".len .. ^1]
     elif a == "--emit-c":
       result.opts.emitCDir = needValue(argv, i, a)
+    elif a.startsWith("--emit-c-single="):
+      result.opts.emitCSingle = a["--emit-c-single=".len .. ^1]
+    elif a == "--emit-c-single":
+      result.opts.emitCSingle = needValue(argv, i, a)
     elif a.startsWith("--cc="):
       result.opts.cc = a["--cc=".len .. ^1]
     elif a == "--cc":
@@ -76,6 +83,14 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.cacheDir = needValue(argv, i, a)
     elif a == "--no-cache":
       result.opts.noCache = true
+    elif a.startsWith("--cache-max-age="):
+      result.opts.cacheMaxAgeDays = parseInt(a["--cache-max-age=".len .. ^1])
+    elif a == "--cache-max-age":
+      result.opts.cacheMaxAgeDays = parseInt(needValue(argv, i, a))
+    elif a.startsWith("--cache-max-size="):
+      result.opts.cacheMaxSizeMb = parseInt(a["--cache-max-size=".len .. ^1])
+    elif a == "--cache-max-size":
+      result.opts.cacheMaxSizeMb = parseInt(needValue(argv, i, a))
     elif a.startsWith("--workers="):
       result.opts.workers = parseInt(a["--workers=".len .. ^1])
     elif a.startsWith("--stack-size="):
@@ -116,6 +131,49 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
     fail("E-CLI", "", 0, 0,
          "флаги --quiet и --verbose взаимоисключающие")
 
+proc parseClean(argv: seq[string]): CleanOptions =
+  result.cacheDir = ""
+  result.all = false
+  var hasSelector = false
+  var i = 1
+  while i < argv.len:
+    let a = argv[i]
+    if a == "--cache-dir":
+      result.cacheDir = needValue(argv, i, a)
+    elif a.startsWith("--cache-dir="):
+      result.cacheDir = a["--cache-dir=".len .. ^1]
+    elif a == "--all":
+      result.all = true
+      hasSelector = true
+    elif a == "--older-than":
+      result.olderThanDays = parseInt(needValue(argv, i, a))
+      hasSelector = true
+    elif a.startsWith("--older-than="):
+      result.olderThanDays = parseInt(a["--older-than=".len .. ^1])
+      hasSelector = true
+    elif a == "--max-size":
+      result.maxSizeMb = parseInt(needValue(argv, i, a))
+      hasSelector = true
+    elif a.startsWith("--max-size="):
+      result.maxSizeMb = parseInt(a["--max-size=".len .. ^1])
+      hasSelector = true
+    elif a == "--dry-run":
+      result.dryRun = true
+    elif a in ["-h", "--help"]:
+      usage()
+      quit(0)
+    elif a == "--force":
+      result.force = true
+    elif a == "-q" or a == "--quiet":
+      result.quiet = true
+    elif a == "--verbose":
+      result.verbose = true
+    else:
+      fail("E-CLI", "", 0, 0, "неизвестный флаг clean: " & a)
+    inc i
+  if not hasSelector:
+    result.all = true
+
 proc realMain(argv: seq[string]): int =
   let cmd = if argv.len > 0: argv[0] else: ""
   if cmd in ["version", "--version", "-v"]:
@@ -123,6 +181,9 @@ proc realMain(argv: seq[string]): int =
     return 0
   if cmd in ["help", "--help", "-h"] or argv.len == 0:
     usage()
+    return 0
+  if cmd == "clean":
+    discard cleanCache(parseClean(argv))
     return 0
   if cmd notin ["build", "run"]:
     stderr.writeLine "cvn: неизвестная команда: " & cmd

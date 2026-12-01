@@ -11,7 +11,8 @@ proc strlen(s: pointer): int
 ```
 
 - `importc` — имя C-символа;
-- `header` — C-header, который попадёт в общий `cvn_program.h`;
+- `header` — C-header, который попадёт в общий `cvn_types.h`
+  (`cvn_program.h` его агрегирует);
 - `cdecl` — C ABI;
 - тело запрещено.
 

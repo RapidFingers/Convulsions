@@ -28,7 +28,7 @@ hello, convulsions
 - **Итераторы и коллекции в `for`.** `Iterator[T]` описывает
   `next(): Option[T]`, а `seq`, `Slice`, `string` и `Buffer` итерируются
   напрямую.
-- **Плоский C11-бэкенд.** Один C-файл на модуль, общий заголовок,
+- **Плоский C11-бэкенд.** Один C-файл на модуль, отдельные модульные заголовки,
   инкрементальная сборка объектов и линковка с C/`{.importc.}` без FFI-магии.
 - **Данные без копий.** `Slice[T]`/`Slice[byte]` и `Buffer` заменяют
   `string`/`ptr char` в бинарных API.
@@ -554,27 +554,36 @@ proc main(): !void =
 ```text
 cvn build <entry.conv> [-o <bin>]
 cvn run <entry.conv> [-- args]
+cvn clean [--cache-dir=DIR] [--older-than=DAYS] [--max-size=MB] [--dry-run]
 cvn version
 ```
 
-Полезные флаги: `--emit-c=DIR`, `--cc`, `--cflags`, `--path`, `--runtime-path`,
-`--cache-dir=DIR`, `--no-cache`, `--workers`, `--stack-size`, `--dump-ast`,
-`--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
+Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--cc`, `--cflags`,
+`--path`, `--runtime-path`, `--cache-dir=DIR`, `--no-cache`,
+`--cache-max-age=DAYS`, `--cache-max-size=MB`, `--workers`, `--stack-size`,
+`--dump-ast`, `--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
 
 ### Инкрементальная сборка
 
-Компилятор генерирует по одному C-файлу на модуль и компилирует только
-достижимые процедуры. Runtime-файлы выбираются по фактически вызванным
-`cvn_*`-символам, а не по фиксированному списку. Объектные файлы кэшируются: повторная сборка без изменений не вызывает `cc -c`, только линковку.
+Компилятор генерирует отдельный C-файл и заголовок на модуль и компилирует
+только достижимые процедуры. Runtime разбит на мелкие единицы (core, string,
+utf8, io, http, alloc/fixed/arena/stack/debug, fiber, net, channel, seq, json);
+они выбираются по фактически вызванным `cvn_*`-символам, а не по фиксированному
+списку. Неиспользуемые функции выбранных файлов удаляются
+`-ffunction-sections`/`--gc-sections`. Объектные файлы кэшируются: повторная
+сборка без изменений не вызывает `cc -c`, только линковку. Фронтенд
+(`sema`/`lower`/кодогенерация) остаётся whole-program.
 
 ```console
 $ bin/cvn build examples/hello.conv --verbose
 $ bin/cvn build examples/hello.conv --verbose   # cache hit для всех объектов
+$ bin/cvn clean --older-than=7 --max-size=512
 ```
 
 По умолчанию кэш лежит в `%LOCALAPPDATA%\cvn\cache` (Windows) или
 `~/.cache/cvn` (Unix); каталог задаётся `--cache-dir` или `CVN_CACHE_DIR`,
-отключается `--no-cache`. Подробности — [BUILD](docs/BUILD.md).
+отключается `--no-cache`. `cvn clean` удаляет весь кэш или чистит по возрасту
+и размеру. Подробности — [BUILD](docs/BUILD.md).
 
 ## Документация
 

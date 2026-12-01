@@ -49,6 +49,9 @@ struct cvn_allocator_vtable {
   void *(*realloc)(void *state, void *oldp, size_t old_size,
                    size_t new_size, size_t align);
   void  (*free)(void *state, void *p, size_t size);
+  /* abi_version >= 2: освобождение состояния и отладочные теги. */
+  void  (*destroy)(void *state);
+  void  (*tag)(void *state, const char *tag, const char *where);
 };
 
 /* NUL-инвариант: ptr[len] == '\0', cap >= len + 1. */

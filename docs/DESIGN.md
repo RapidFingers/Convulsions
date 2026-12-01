@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.28.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.29.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -8,8 +8,8 @@
 
 - Статическая типизация, значения и явное владение памятью; GC нет.
 - `kernel`-профиль: ошибки — значения `!T`, без исключений и раскрутки стека.
-- Плоский набор C11-единиц (по одной на модуль) + общий заголовок;
-  инкрементальный кэш объектов, линковка с `cvnrt`.
+- Плоский набор C11-единиц (по одной на модуль) с отдельными модульными
+  заголовками; инкрементальный кэш объектов, линковка с `cvnrt`.
 - Исполнение — `fiber` с пулом воркеров и event loop.
 - Бинарные данные — `Slice[byte]`/`Buffer`, без `string` и `ptr char` в API.
 - `user`-профиль, VM, `thread`-исполнитель и GC в этой версии не реализованы.
@@ -280,36 +280,44 @@ type
 
 ## 9. ABI и рантайм
 
-- `cvn_allocator` — 16 байт (`vtable`, `state`).
+- `cvn_allocator_vtable` — ABI 2: `alloc`/`realloc`/`free` + `destroy`/`tag`
+  callbacks; `cvn_allocator` остаётся 16 байт.
 - `cvn_string` — 40 байт (`ptr`, `len`, `cap`, `alloc`), NUL-инвариант.
 - `cvn_error` — 24 байта (`code`, `payload`, `ctx`).
 - `!T` — тегированный union (`tag 0/1`); `!void` — `cvn_error`.
 - `cvn_socket` — value-структура (`fd`, `kind`); C-API принимает
   `pointer + length`.
 - `Channel` — непрозрачное состояние; C-API `cvn_channel_*`.
-- Один `main.c`-обёртка + `cvn_program.h`, `cvn_program.c`, `cvn_types.c`,
-  `cvn_json.c`, по одному `cvn_mod_*.c` на модуль.
-- Runtime выбирается по фактически вызванным `cvn_*`-символам; компилируются
-  только нужные из `cvnrt.c`, `cvnrt_alloc.c`, `cvnrt_fiber.c`,
-  `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_json.c`.
-- Объектные файлы кэшируются по содержимому; `--cache-dir`, `--no-cache`.
+- `main.c` + `cvn_types.h` + `cvn_mod_*.h` + `cvn_program.h`-агрегатор;
+  `cvn_program.c`, `cvn_types.c`, `cvn_json.c`, по одному `cvn_mod_*.c` на
+  модуль.
+- Runtime разбит на `cvnrt_core.c`, `cvnrt_string.c`, `cvnrt_utf8.c`,
+  `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
+  `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
+  `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_json.c`;
+  выбираются по фактически вызванным `cvn_*`-символам с учётом препроцессора.
+- `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
+  убирают неиспользуемые функции/данные выбранных единиц.
+- Объектные файлы кэшируются по содержимому и deps заголовков;
+  `--cache-dir`, `--no-cache`, `--cache-max-age`, `--cache-max-size`.
 
 ## 10. Инструменты
 
 ```text
-cvn build <entry.conv> [-o <bin>] [--emit-c=DIR]
+cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE]
 cvn run <entry.conv> [-- args]
+cvn clean [--cache-dir=DIR] [--older-than=DAYS] [--max-size=MB] [--dry-run]
 cvn version
 ```
 
 - `--cc`, `--cflags`, `--path`, `--runtime-path`, `--workers`, `--stack-size`.
-- `--cache-dir=DIR`, `--no-cache`.
+- `--cache-dir=DIR`, `--no-cache`, `--cache-max-age=DAYS`, `--cache-max-size=MB`.
 - `--dump-ast`, `--dump-hir`, `--keep-temp`.
 - `-q`/`--quiet` — без прогресса; `--verbose` — подробно; `-v` — версия.
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → компиляция C/линковка.
 
-## 11. Ограничения v0.28
+## 11. Ограничения v0.29
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
@@ -334,8 +342,11 @@ cvn version
 - FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.
 - SQLite: `exec` одним statement, без callbacks/custom functions/blob API.
 - Инкрементальность: фронтенд (parse/sema/lower/cgen) перезапускается целиком;
-  кэшируются C-объекты. Общий `cvn_program.h` при смене типа/сигнатуры
-  перекомпилирует все generated-единицы. Гранулярность runtime — файловая.
+  кэшируются C-объекты и линковка. Кэш AST/HIR/symbol id по модулям — отдельный
+  проект. Общий `cvn_types.h` при смене типа перекомпилирует все generated-единицы;
+  смена сигнатуры — только модуль и вызывающих.
+- Runtime-гранулярность — по файлам; внутри `cvnrt_fiber.c`/`net`/`json`/`channel`
+  остаются function sections/GC, без дробления static state.
 
 ## 12. Дальше
 

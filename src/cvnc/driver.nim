@@ -1,11 +1,12 @@
 ## Драйвер: пайплайн, вызов cc, кэш объектов, временный каталог.
 
-import std/[os, osproc, streams, strutils, tempfiles, sets, algorithm,
-            sequtils]
+import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
+            sequtils, times]
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage
+import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage,
+       cacheclean
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 
@@ -14,6 +15,7 @@ type
     enabled: bool
     root: string
     namespaceHash: string
+    activePath: string
     hits: int
     misses: int
 
@@ -81,25 +83,143 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
     return
   let root = absolutePath(if opts.cacheDir.len > 0: opts.cacheDir
                           else: defaultCacheDir())
+  let lock = root / ".clean.lock"
+  if fileExists(lock):
+    try:
+      if getLastModificationTime(lock) >=
+         getTime() - initDuration(hours = 2):
+        fail("E-CACHE-BUSY", root, 0, 0,
+             "кэш сейчас очищается", "повторите позже")
+      else:
+        removeFile(lock)
+    except OSError:
+      discard
   let ns = CvnVersion & "\0" & hostOS & "\0" & hostCPU & "\0" &
            absolutePath(runtimeDir) & "\0" & cc & "\0" & ccVersion & "\0" &
            (if opts.release: "release" else: "debug") & "\0" &
-           opts.cflags & "\0" & runtimeHeadersHash(runtimeDir)
+           opts.cflags & "\0" & runtimeHeadersHash(runtimeDir) &
+           "\0sections-gc-v1"
   result.namespaceHash = hashText(ns)
   try:
     createDir(root)
     result.root = root
     result.enabled = true
+    createDir(root / result.namespaceHash)
+    touchPath(root / result.namespaceHash / ".last-used")
+    result.activePath = root / (".active." & $getCurrentProcessId())
+    writeFile(result.activePath, $getCurrentProcessId())
     progress.verbose("cache: " & root)
   except OSError:
     progress.info("cache недоступен: " & root & "; сборка без кэша")
     result.enabled = false
+
+proc closeCache(cache: var BuildCache) =
+  if cache.enabled and cache.activePath.len > 0:
+    try:
+      if fileExists(cache.activePath):
+        removeFile(cache.activePath)
+    except OSError:
+      discard
 
 proc cacheObjectPath(cache: BuildCache; unitName, content,
                      depsHash: string): string =
   let key = hashText(cache.namespaceHash & "\0" & unitName & "\0" &
                      depsHash & "\0" & content)
   cache.root / cache.namespaceHash / (key & ".o")
+
+proc normPath(p: string): string =
+  when defined(windows):
+    return p.replace('\\', '/').toLowerAscii()
+  else:
+    return p.replace('\\', '/')
+
+proc extractSourceBody(preprocessed, sourcePath: string): string =
+  ## Берём из `cc -E` только строки исходного .c, без содержимого заголовков.
+  let want = normPath(sourcePath)
+  var current = ""
+  var sawMarker = false
+  for line in preprocessed.splitLines():
+    let trimmed = line.strip()
+    if trimmed.startsWith("#") and
+       (trimmed.startsWith("# ") or trimmed.startsWith("#line ")):
+      sawMarker = true
+      let firstQuote = trimmed.find('"')
+      let secondQuote = if firstQuote >= 0: trimmed.find('"', firstQuote + 1) else: -1
+      if firstQuote >= 0 and secondQuote > firstQuote:
+        var path = trimmed[firstQuote + 1 ..< secondQuote]
+        path = path.replace("\\\\", "\\").replace("\\\"", "\"")
+        current = normPath(path)
+      continue
+    if sawMarker:
+      if current == want:
+        result.add line
+        result.add "\n"
+    else:
+      # Без line-markers (нестандартный cc) — безопасный fallback.
+      result.add line
+      result.add "\n"
+
+proc preprocessRuntime(cache: var BuildCache; cc: string;
+                       compileArgs: seq[string]; sourcePath, content,
+                       tempDir: string): string =
+  let key = hashText(cache.namespaceHash & "\0" & sourcePath & "\0" & content)
+  let path =
+    if cache.enabled: cache.root / "pre" / (key & ".i")
+    else: tempDir / (key & ".i")
+  if cache.enabled and fileExists(path):
+    try:
+      touchPath(path)
+      return readFile(path)
+    except OSError:
+      discard
+  let tmp = tempDir / (key & ".raw.i")
+  let r = runCC(cc, compileArgs & @["-E", "-w", "-o", tmp, sourcePath])
+  if r.code != 0:
+    progress.verbose("preprocess failed: " & extractFilename(sourcePath))
+    return content
+  var body = ""
+  try:
+    body = extractSourceBody(readFile(tmp), sourcePath)
+  except OSError:
+    body = content
+  try:
+    removeFile(tmp)
+  except OSError:
+    discard
+  if body.len == 0:
+    body = content
+  try:
+    if cache.enabled:
+      createDir(parentDir(path))
+      let outTmp = path & ".tmp"
+      writeFile(outTmp, body)
+      if fileExists(path):
+        removeFile(outTmp)
+      else:
+        moveFile(outTmp, path)
+  except OSError:
+    discard
+  result = body
+
+proc unitDepsHash(content: string; headers: Table[string, string]): string =
+  var deps: seq[string]
+  for line in content.splitLines():
+    let t = line.strip()
+    if t.startsWith("#include \""):
+      let a = t.find('"')
+      let b = t.find('"', a + 1)
+      if a >= 0 and b > a:
+        let name = t[a + 1 ..< b]
+        if headers.hasKey(name) and name notin deps:
+          deps.add name
+  deps.sort()
+  var acc: string
+  for name in deps:
+    acc.add name
+    acc.add "\0"
+    acc.add headers[name]
+    acc.add "\0"
+  result = hashText(acc)
 
 proc compileUnit(cache: var BuildCache; cc: string; compileArgs: seq[string];
                  sourcePath, unitName, content, depsHash,
@@ -170,6 +290,7 @@ proc writeGenerated(dir: string; files: seq[GeneratedFile]) =
 proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
   result = @["-std=c11", "-Wall", "-Wextra", "-Werror",
              "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
+             "-ffunction-sections", "-fdata-sections",
              "-I", absolutePath(runtimeDir), "-I", absolutePath(genDir)]
   if opts.release:
     result.add @["-O2", "-DNDEBUG"]
@@ -183,6 +304,10 @@ proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
   result = @["-o", outAbs]
   for obj in objects:
     result.add obj
+  when defined(windows) or defined(linux):
+    result.add "-Wl,--gc-sections"
+  elif defined(macosx):
+    result.add "-Wl,-dead_strip"
   when defined(windows):
     result.add "-lws2_32"
   else:
@@ -253,9 +378,6 @@ proc providesSymbolIn(src, sym: string): bool =
       let prefix = src[p ..< pos]
       if "static" notin prefix and "extern" notin prefix:
         return true
-
-proc providesSymbol(file, sym: string): bool =
-  providesSymbolIn(readFile(file), sym)
 
 proc undefinedSymbols(output: string): seq[string] =
   var seen = initHashSet[string]()
@@ -343,11 +465,18 @@ proc build*(opts: BuildOptions): string =
       if cache.enabled: cache.root / "src" / buildHash
       else: tmp / "generated"
     writeGenerated(genDir, generated)
+    if cache.enabled:
+      touchPath(genDir / ".last-used")
 
     if opts.emitCDir.len > 0:
       let emitDir = absolutePath(opts.emitCDir)
       writeGenerated(emitDir, generated)
       progress.verbose("emit-c: " & emitDir)
+    if opts.emitCSingle.len > 0:
+      let single = absolutePath(opts.emitCSingle)
+      createDir(parentDir(single))
+      writeFile(single, emitSingle(generated))
+      progress.verbose("emit-c-single: " & single)
 
     var outPath = opts.outFile
     if outPath.len == 0:
@@ -360,10 +489,10 @@ proc build*(opts: BuildOptions): string =
     if outDir.len > 0 and not dirExists(outDir):
       createDir(outDir)
 
-    var headerHash = ""
+    var headers = initTable[string, string]()
     for f in generated:
-      if f.name == "cvn_program.h":
-        headerHash = hashText(f.content)
+      if f.name.endsWith(".h"):
+        headers[f.name] = f.content
 
     var runtimeSources = toSeq(walkFiles(runtimeDir / "*.c"))
     runtimeSources.sort()
@@ -380,10 +509,14 @@ proc build*(opts: BuildOptions): string =
       if f.name.endsWith(".c"):
         let src = genDir / f.name
         objects.add compileUnit(cache, cc, cargs, src, f.name, f.content,
-                                headerHash, tmp)
+                                unitDepsHash(f.content, headers), tmp)
 
     var selected = initHashSet[string]()
     var needed = initHashSet[string]()
+    var runtimeText = initTable[string, string]()
+    for f in runtimeSources:
+      let raw = readFile(f)
+      runtimeText[f] = preprocessRuntime(cache, cc, cargs, f, raw, tmp)
     for f in generated:
       for s in cvnIdentifiers(f.content):
         needed.incl s
@@ -393,7 +526,7 @@ proc build*(opts: BuildOptions): string =
       for f in runtimeSources:
         if f in selected:
           continue
-        let content = readFile(f)
+        let content = runtimeText[f]
         var hit = false
         for s in needed:
           if providesSymbolIn(content, s):
@@ -431,7 +564,7 @@ proc build*(opts: BuildOptions): string =
       var added = false
       for sym in undef:
         for f in runtimeSources:
-          if f notin selected and providesSymbol(f, sym):
+          if f notin selected and providesSymbolIn(runtimeText[f], sym):
             selected.incl f
             let src = absolutePath(f)
             let obj = compileUnit(cache, cc, cargs, src,
@@ -452,9 +585,17 @@ proc build*(opts: BuildOptions): string =
     progress.stageDone(cc & ", объектов: " & $(objects.len + runtimeObjects.len) &
                        ", кэш: " & $cache.hits & " hit / " &
                        $cache.misses & " miss")
+    if cache.enabled and
+       (opts.cacheMaxAgeDays > 0 or opts.cacheMaxSizeMb > 0):
+      try:
+        discard pruneCache(cache.root, opts.cacheMaxAgeDays,
+                           opts.cacheMaxSizeMb)
+      except CatchableError as e:
+        progress.verbose("cache prune: " & e.msg)
     progress.success("готово: " & outPath)
     result = outPath
   finally:
+    closeCache(cache)
     if opts.keepTemp:
       progress.info("временный каталог сохранён: " & tmp)
     else:

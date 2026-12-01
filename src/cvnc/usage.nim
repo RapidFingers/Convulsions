@@ -98,3 +98,23 @@ proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
     if typeKey(t) in seenTypes:
       jsonTypes.add t
   prog.jsonTypes = jsonTypes
+
+  # Строковые литералы: оставить только индексы, используемые reachable HIR.
+  var usedIdx = initHashSet[int]()
+  for hp in result:
+    for ins in hp.instrs:
+      if ins.op == hiConstStr and ins.strIdx >= 0:
+        usedIdx.incl ins.strIdx
+  var newIdx = initTable[int, int]()
+  var newStrings: seq[string]
+  for i, s in prog.strings:
+    if i in usedIdx:
+      newIdx[i] = newStrings.len
+      newStrings.add s
+  for i in 0 ..< result.len:
+    for j in 0 ..< result[i].instrs.len:
+      let ins = result[i].instrs[j]
+      if ins.op == hiConstStr and ins.strIdx >= 0:
+        if newIdx.hasKey(ins.strIdx):
+          result[i].instrs[j].strIdx = newIdx[ins.strIdx]
+  prog.strings = newStrings
