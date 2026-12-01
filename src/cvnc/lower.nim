@@ -1,4 +1,4 @@
-## Понижение AST -> HIR: try, defer, builtin deinit, литералы.
+## Понижение AST -> HIR: try, defer, builtin destroy/free, литералы.
 
 import std/tables
 import diag, ast, types, symbols, sema, hir
@@ -451,18 +451,18 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         ins.b = l.lowerExpr(n.args[1])
       l.emit(ins)
       return
-    if callee.builtin == "destroy":
+    if callee.builtin == "free":
       let a = l.lowerExpr(n.args[0])
       let p = l.lowerExpr(n.args[1])
-      var ins = newInstr(hiObjDestroy)
+      var ins = newInstr(hiObjFree)
       ins.a = a
       ins.b = p
       ins.typeRef = n.typeRef
       l.emit(ins)
       return -1
-    if callee.builtin == "deinit":
+    if callee.builtin == "destroy":
       let r = l.lowerPath(n.args[0])
-      var ins = newInstr(hiPathDeinit)
+      var ins = newInstr(hiPathDestroy)
       ins.a = r.slot
       ins.rootPtr = r.rootPtr
       ins.path = r.path

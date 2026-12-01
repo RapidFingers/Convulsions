@@ -17,6 +17,6 @@ proc main(): !void =
   assert(1 == 1, "ok")
   let a = cAllocator()
   let t = try fromRune(a, try rune(0x1F600))
-  defer: t.deinit()
+  defer: t.destroy()
   try println(s)
   try println(t)

@@ -12,4 +12,4 @@ proc main(): !void {.propagate.} =
   let a = cAllocator()
   let o = Outer(i: Inner(x: 1))
   let s = try toJson(o, a)
-  s.deinit()
+  s.destroy()

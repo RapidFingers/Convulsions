@@ -128,18 +128,18 @@ cvn_result_ptr    cvn_realloc_aligned(cvn_allocator a, void *p, int64_t oldn,
 void              cvn_free_bytes(cvn_allocator a, void *p, int64_t n);
 
 void              cvn_fixed_reset(cvn_allocator a);
-void              cvn_fixed_deinit(cvn_allocator a);
+void              cvn_fixed_destroy(cvn_allocator a);
 void              cvn_arena_reset(cvn_allocator a);
-void              cvn_arena_deinit(cvn_allocator a);
+void              cvn_arena_destroy(cvn_allocator a);
 int64_t           cvn_stack_mark(cvn_allocator a);
 void              cvn_stack_reset(cvn_allocator a, int64_t mark);
-void              cvn_stack_deinit(cvn_allocator a);
+void              cvn_stack_destroy(cvn_allocator a);
 bool              cvn_debug_check(cvn_allocator a);
 int64_t           cvn_debug_report(cvn_allocator a);
 void              cvn_debug_fail_on_leak(cvn_allocator a);
-void              cvn_debug_deinit(cvn_allocator a);
+void              cvn_debug_destroy(cvn_allocator a);
 void              cvn_debug_global_init(void);
-void              cvn_allocator_deinit(cvn_allocator *a);
+void              cvn_allocator_destroy(cvn_allocator *a);
 
 bool              cvn_is_aligned(void *p, int64_t align);
 bool              cvn_is_null_ptr(void *p);
@@ -191,7 +191,7 @@ cvn_result_string cvn_str_from_bytes_len(cvn_allocator a, const char *p,
                                          int64_t n);
 void *            cvn_str_cstr(cvn_string s);
 void *            cvn_null_pointer(void);
-void              cvn_str_deinit(cvn_string *s);
+void              cvn_str_destroy(cvn_string *s);
 bool              cvn_str_equal(cvn_string x, cvn_string y);
 cvn_error         cvn_io_println(cvn_string s);
 

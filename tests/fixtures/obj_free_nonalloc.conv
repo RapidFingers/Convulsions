@@ -9,5 +9,5 @@ proc main(): !void =
   let a = pageAllocator()
   let n = Node(id: 1)
   let p = try a.create(Node)
-  defer: a.destroy(p)
-  n.destroy(p)
+  defer: a.free(p)
+  n.free(p)

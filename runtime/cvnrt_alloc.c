@@ -260,7 +260,7 @@ void cvn_fixed_reset(cvn_allocator a) {
     s->used = 0;
 }
 
-void cvn_fixed_deinit(cvn_allocator a) {
+void cvn_fixed_destroy(cvn_allocator a) {
   fixed_state *s = (fixed_state *)a.state;
   if (s != NULL && s->magic == CVN_FIXED_MAGIC) {
     s->magic = 0;
@@ -376,7 +376,7 @@ void cvn_arena_reset(cvn_allocator a) {
     arena_free_chunks(s);
 }
 
-void cvn_arena_deinit(cvn_allocator a) {
+void cvn_arena_destroy(cvn_allocator a) {
   arena_state *s = (arena_state *)a.state;
   if (s != NULL && s->magic == CVN_ARENA_MAGIC) {
     arena_free_chunks(s);
@@ -480,7 +480,7 @@ void cvn_stack_reset(cvn_allocator a, int64_t mark) {
   }
 }
 
-void cvn_stack_deinit(cvn_allocator a) {
+void cvn_stack_destroy(cvn_allocator a) {
   stack_state *s = (stack_state *)a.state;
   if (s != NULL && s->magic == CVN_STACK_MAGIC) {
     if (s->buf != NULL && s->backing.vtable != NULL &&
@@ -821,7 +821,7 @@ void cvn_debug_fail_on_leak(cvn_allocator a) {
   }
 }
 
-void cvn_debug_deinit(cvn_allocator a) {
+void cvn_debug_destroy(cvn_allocator a) {
   dbg_state *s = (dbg_state *)a.state;
   dbg_node *cur;
   dbg_state **link;
@@ -876,19 +876,19 @@ void cvn_debug_global_init(void) {
 }
 #endif
 
-void cvn_allocator_deinit(cvn_allocator *ap) {
+void cvn_allocator_destroy(cvn_allocator *ap) {
   cvn_allocator a;
   if (ap == NULL)
     return;
   a = *ap;
   if (a.vtable == &fixed_vtable) {
-    cvn_fixed_deinit(a);
+    cvn_fixed_destroy(a);
   } else if (a.vtable == &arena_vtable) {
-    cvn_arena_deinit(a);
+    cvn_arena_destroy(a);
   } else if (a.vtable == &stack_vtable) {
-    cvn_stack_deinit(a);
+    cvn_stack_destroy(a);
   } else if (a.vtable == &debug_vtable) {
-    cvn_debug_deinit(a);
+    cvn_debug_destroy(a);
   }
   *ap = cvn_null_allocator();
 }

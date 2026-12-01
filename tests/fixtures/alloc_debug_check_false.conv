@@ -4,7 +4,7 @@ from core/io import println
 
 proc main(): !void =
   let d = initDebug(cAllocator())
-  defer: d.deinit()
+  defer: d.destroy()
   let p = try allocBytes(d, 16)
   memSetByte(p, 16, '\xAA')
   assert(not debugCheck(d))

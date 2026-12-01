@@ -185,7 +185,7 @@ void cvn_channel_free(void *state) {
   if (c->slots != NULL) {
     for (i = 0; i < c->count; i++) {
       int64_t idx = (c->head + i) % c->capacity;
-      cvn_str_deinit(&c->slots[idx]);
+      cvn_str_destroy(&c->slots[idx]);
     }
     cvn_free_bytes(c->alloc, c->slots, c->slot_bytes);
   }

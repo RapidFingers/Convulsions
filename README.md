@@ -18,7 +18,7 @@ hello, convulsions
 ## Почему Convulsions
 
 - **Память видна.** Нет сборщика мусора и скрытых аллокаций в пользовательском
-  коде: `Allocator` передаётся как значение, `create`/`destroy`,
+  коде: `Allocator` передаётся как значение, `create`/`free`,
   `defer`/`errdefer` — явные.
 - **Ошибки — значения.** `!T` нельзя молча проигнорировать; `try`,
   `try:`-блок, `{.propagate.}` и частичный `catch:` убирают шум, не скрывая
@@ -95,7 +95,7 @@ type
 proc main(): !void =
   let a = cAllocator()
   let p = try a.create(Point)
-  defer: a.destroy(p)
+  defer: a.free(p)
 
   p.x = 3
   p.y = 4
@@ -150,16 +150,9 @@ proc make(a: Allocator, value: int): !ptr Node =
   p.value = value
   return p
 
-proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
-  var i = 0
-  while i < xs.len:
-    a.destroy(xs.get(i))
-    i = i + 1
-
 proc build(a: Allocator): !void =
   var xs = try newSeq[ptr Node](a, 0)
-  defer: xs.deinit()
-  defer: freeNodes(a, xs)       # LIFO: сначала узлы, затем backing
+  defer: xs.destroy()
 
   try xs.add(try make(a, 10))
   try xs.add(try make(a, 20))
@@ -175,17 +168,18 @@ proc build(a: Allocator): !void =
 
 proc main(): !void =
   let dbg = initDebug(cAllocator())
-  defer: dbg.deinit()
+  defer: dbg.destroy()
 
   try build(dbg)
   assert(debugReport(dbg) == 0)
   try println("seq-objects-ok")
 ```
 
-`seq[ptr Node]` хранит указатели на объекты, созданные `create`. `freeNodes`
-вызывает `destroy` для каждого элемента, `.deinit()` освобождает backing.
-`defer` идут LIFO, поэтому узлы освобождаются раньше массива. Debug-аллокатор
-проверяет, что утечек нет (`debugReport == 0`).
+`seq[ptr Node]` владеет элементами: `xs.destroy()` вызывает деструктор
+каждого узла, затем освобождает backing. Сам по себе `ptr` невладеющий;
+владение появляется у `Seq[ptr T]`, где `T` — object. Для заимствованных
+указателей используйте `Slice[ptr T]` или обычное поле `ptr` внутри object.
+Debug-аллокатор проверяет, что утечек нет (`debugReport == 0`).
 
 Срезы seq — zero-copy и read-only:
 
@@ -203,7 +197,7 @@ while i < middle.len:
 
 `asSlice`/`subSlice` возвращают `Slice[T]`, который смотрит в backing seq.
 Для `Slice` и `.at` нужен `import core/slice`.
-`add`/`reserve`/`.deinit()` инвалидируют срез; владелец seq должен жить
+`add`/`reserve`/`.destroy()` инвалидируют срез; владелец seq должен жить
 дольше. Изменение элемента — через `Seq.set`; срез отражает изменение, пока
 backing не переаллоцирован. Полный пример:
 [examples/seq_slice.conv](examples/seq_slice.conv).
@@ -292,10 +286,10 @@ import core/io
 
 proc handleConn(c: Socket): !void {.propagate.} =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: a.deinit()
+  defer: a.destroy()
 
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: conn.deinit()
+  defer: conn.destroy()
   while true:
     let req = readRequest(conn) catch:
       error.Closed => break
@@ -373,16 +367,16 @@ type
     tags*: seq[string]
 
 let text = try toJson(user, cAllocator())
-defer: text.deinit()
+defer: text.destroy()
 
 var copy = try fromJson[User](text, cAllocator())
-defer: copy.deinit()
+defer: copy.destroy()
 ```
 
 - `{.derive: json.}` — встроенный derive-провайдер.
-- `toJson`/`fromJson[User]`/`.deinit()`.
+- `toJson`/`fromJson[User]`/`.destroy()`.
 - `int`, `bool`, `string`, `Option[T]`, `Seq[T]`, вложенные derived objects.
-- Декодированные строки/Seq освобождаются `.deinit()`.
+- Декодированные строки/Seq освобождаются `.destroy()`.
 - Нет float, JSON tree, custom names, map/enum и произвольных макросов.
 
 ## SQLite
@@ -391,11 +385,11 @@ defer: copy.deinit()
 import core/sqlite
 
 var db = try openDb(cAllocator(), "app.db")
-defer: db.deinit()
+defer: db.destroy()
 
 try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
 var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
-defer: ins.deinit()
+defer: ins.destroy()
 try ins.bindInt(1, 1)
 try ins.bindText(2, "Alice")
 discard try ins.step()
@@ -407,7 +401,7 @@ discard try ins.step()
 - `exec` — один statement; callbacks не поддержаны.
 - Сборка: `--cflags=-I<sqlite>` и `--ldflags=-lsqlite3`.
 
-## Унифицированный deinit
+## Унифицированный destroy
 
 ```conv
 type
@@ -416,11 +410,13 @@ type
     tags: seq[string]
 
 var u = User(...)
-u.deinit()          # string, seq, option, object — рекурсивно
+u.destroy()          # string, seq, option, object — рекурсивно
 ```
 
-- Для custom cleanup — `{.destructor.}` на `proc deinitX(x: var T)`.
-- `Slice`/`ptr` невладеющие; `.deinit()` запрещён.
+- Для custom cleanup — `{.destructor.}` на `proc destroyX(x: var T)`.
+- `Slice`/`ptr` невладеющие; `.destroy()` для них запрещён.
+- `Seq[ptr T]` владеет pointee-элементами; `a.free(p)` освобождает только
+  выделение, поля — через `p[].destroy()`.
 
 ## Fibers и producer–consumer
 
@@ -442,12 +438,12 @@ proc consumer(ch: Channel): !int =
       error.Closed => break
       else => propagate
     total = total + item.len
-    item.deinit()
+    item.destroy()
   return total
 
 proc main(): !void {.propagate.} =
   let ch = newChannel(cAllocator(), 1)
-  defer: ch.deinit()
+  defer: ch.destroy()
 
   let p = spawn producer(ch)
   let c = spawn consumer(ch)
@@ -471,7 +467,7 @@ import core/io
 proc handle(c: Socket): !void {.propagate.} =
   defer: c.close()
   let buf = newBuffer(cAllocator(), 4096)
-  defer: buf.deinit()
+  defer: buf.destroy()
 
   while true:
     let n = readInto(c, buf.slice()) catch:
@@ -529,7 +525,7 @@ proc main(): !void =
 | Возможность | Статус |
 |---|---|
 | `kernel`, C11, gcc, один translation unit | да |
-| Объекты, `ptr T`, `create`/`destroy` | да |
+| Объекты, `ptr T`, `create`/`free` | да |
 | Аллокаторы и debug-утечки | да |
 | Дженерики | да |
 | UTF-8-строки | да |
@@ -546,7 +542,7 @@ proc main(): !void =
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
 | FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}`, SQLite | да |
 | debug по умолчанию, `--release` | да |
-| unified `x.deinit()` для string/Seq/Option/Buffer/object | да |
+| unified `x.destroy()` + `a.free(p)` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union`/`enum` | нет |
@@ -572,7 +568,7 @@ cvn version
 - [JSON](docs/JSON.md) — derive, encode/decode, ownership.
 - [FFI](docs/FFI.md) — importc, var-параметры, C-строки, link.
 - [SQLite](docs/SQLITE.md) — binding, prepared statements.
-- [Deinit](docs/DEINIT.md) — унифицированное освобождение.
+- [Destroy](docs/DESTROY.md) — унифицированное освобождение.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
   producer–consumer, сокеты, ошибки, Slice.

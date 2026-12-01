@@ -106,7 +106,7 @@ proc openDb*(a: Allocator, path: string): !Db =
     return fail[Db](3)
   return Db(h: h, a: a, rc: 0)
 
-proc dbDeinit(db: var Db): void {.destructor.} =
+proc dbDestroy(db: var Db): void {.destructor.} =
   if not isNull(db.h):
     discard sqlite3_close(db.h)
   db = Db()
@@ -158,7 +158,7 @@ proc reset*(s: var Statement): !void =
   if rc != sqliteOk():
     try fail[void](3)
   for item in s.owned:
-    item.deinit()
+    item.destroy()
   s.owned.clear()
 
 proc clearBindings*(s: var Statement): !void =
@@ -166,7 +166,7 @@ proc clearBindings*(s: var Statement): !void =
   if rc != sqliteOk():
     try fail[void](3)
   for item in s.owned:
-    item.deinit()
+    item.destroy()
   s.owned.clear()
 
 proc columnInt*(s: Statement, i: int): int =
@@ -200,7 +200,7 @@ proc busyTimeout*(db: Db, ms: int): !void =
 
 proc exec*(db: Db, sql: string): !void =
   var s = try prepare(db, sql)
-  defer: s.deinit()
+  defer: s.destroy()
   while true:
     let rc = try s.step()
     if rc == sqliteDone():
@@ -208,10 +208,10 @@ proc exec*(db: Db, sql: string): !void =
     if rc != sqliteRow():
       try fail[void](3)
 
-proc statementDeinit(s: var Statement): void {.destructor.} =
+proc statementDestroy(s: var Statement): void {.destructor.} =
   if not isNull(s.h):
     discard sqlite3_finalize(s.h)
-  s.owned.deinit()
+  s.owned.destroy()
   s = Statement()
 
 

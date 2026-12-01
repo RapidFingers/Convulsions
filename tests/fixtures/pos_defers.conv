@@ -12,6 +12,6 @@ proc main(): !void =
   let y = try concat(a, "y", "")
   defer:
     note()
-    x.deinit()
-  defer: y.deinit()
+    x.destroy()
+  defer: y.destroy()
   try println(x)

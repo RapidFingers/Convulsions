@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+
+proc main(): !void =
+  let a = cAllocator()
+  let s = try concat(a, "x", "")
+  defer: s.deinit()

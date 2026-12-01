@@ -6,6 +6,6 @@ import core/mem
 proc main(): !void =
   let a = cAllocator()
   var xs = try newSeq[int](a, 3)
-  defer: xs.deinit()
+  defer: xs.destroy()
   let bad = xs.subSlice(1, 3)
   discard bad.len

@@ -7,8 +7,8 @@ type
 proc nullAllocator*(): Allocator {.importc: "cvn_null_allocator", cdecl.}
 proc cAllocator*(): Allocator {.importc: "cvn_c_allocator", cdecl.}
 proc pageAllocator*(): Allocator {.importc: "cvn_page_allocator", cdecl.}
-proc allocatorDeinit(a: var Allocator): void
-  {.importc: "cvn_allocator_deinit", cdecl, destructor.}
+proc allocatorDestroy(a: var Allocator): void
+  {.importc: "cvn_allocator_destroy", cdecl, destructor.}
 
 proc fixedAllocator*(buf: ptr char, size: int): Allocator
   {.importc: "cvn_fixed_allocator", cdecl.}

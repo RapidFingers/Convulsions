@@ -9,5 +9,5 @@ type
 proc main(): !void =
   let d = initDebug(cAllocator())
   let p = try d.create(Node)
-  d.destroy(p)
-  d.destroy(p)
+  d.free(p)
+  d.free(p)

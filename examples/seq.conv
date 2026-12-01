@@ -13,14 +13,9 @@ proc make(a: Allocator, value: int): !ptr Node =
   p.value = value
   return p
 
-proc freeNodes(a: Allocator, xs: seq[ptr Node]): void =
-  for p in xs:
-    a.destroy(p)
-
 proc build(a: Allocator): !void =
   var xs = try newSeq[ptr Node](a, 0)
-  defer: xs.deinit()
-  defer: freeNodes(a, xs)
+  defer: xs.destroy()
 
   try xs.add(try make(a, 10))
   try xs.add(try make(a, 20))
@@ -41,7 +36,7 @@ proc build(a: Allocator): !void =
 
 proc main(): !void =
   let dbg = initDebug(cAllocator())
-  defer: dbg.deinit()
+  defer: dbg.destroy()
 
   try build(dbg)
   assert(debugReport(dbg) == 0)

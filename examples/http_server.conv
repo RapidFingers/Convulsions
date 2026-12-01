@@ -34,12 +34,12 @@ proc handleEcho(req: Request, res: var Response): !void =
 
 proc handleConn(c: Socket, router: Router): !void {.propagate.} =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: a.deinit()
+  defer: a.destroy()
 
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: conn.deinit()
+  defer: conn.destroy()
   var params = try newSeq[Param](a, 0)
-  defer: params.deinit()
+  defer: params.destroy()
 
   while true:
     let req = readRequest(conn) catch:
@@ -61,7 +61,7 @@ proc handleConn(c: Socket, router: Router): !void {.propagate.} =
 proc main(): !void {.propagate.} =
   let a = cAllocator()
   var router = try newRouter(a)
-  defer: router.deinit()
+  defer: router.destroy()
   try router.addRoute("GET", "/", handleRoot)
   try router.addRoute("GET", "/hello", handleHello)
   try router.addRoute("GET", "/users/:id", handleUser)

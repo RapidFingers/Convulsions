@@ -14,7 +14,7 @@ proc make(a: Allocator, n: string): !Cfg =
 proc main(): !void =
   let a = cAllocator()
   var c = try make(a, "svc")
-  defer: c.name.deinit()
+  defer: c.name.destroy()
   assert(c.port == 80)
   assert(c.name.len == 4)
   assert(validate(c.name))
@@ -23,5 +23,5 @@ proc main(): !void =
   assert(z.port == 0)
   assert(z.name.len == 0)
   assert(validate(z.name))
-  defer: z.name.deinit()
+  defer: z.name.destroy()
   try println(c.name)

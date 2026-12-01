@@ -35,7 +35,7 @@ proc view*(b: Buffer, n: int): Slice[byte] =
   assert(n >= 0 and n <= b.len)
   return Slice[byte](data: b.data, len: n)
 
-proc bufferDeinit(b: var Buffer): void {.destructor.} =
+proc bufferDestroy(b: var Buffer): void {.destructor.} =
   freeBytes(b.alloc, b.data, b.len)
   b = Buffer()
 

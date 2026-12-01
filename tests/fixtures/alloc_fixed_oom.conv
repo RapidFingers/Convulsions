@@ -6,7 +6,7 @@ proc main(): !void =
   let buf = try allocBytes(page, 64)
   defer: freeBytes(page, buf, 64)
   let fx = fixedAllocator(buf, 64)
-  defer: fx.deinit()
+  defer: fx.destroy()
   let p1 = try allocBytes(fx, 48)
   freeBytes(fx, p1, 48)
   let p2 = try allocBytes(fx, 48)

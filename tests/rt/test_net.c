@@ -96,7 +96,7 @@ static int test_echo(void) {
   CHECK(rr.tag == 0u, "read echo");
   if (rr.tag == 0u) {
     CHECK(cvn_str_equal(rr.u.ok, lit("ping")), "echo payload");
-    cvn_str_deinit(&rr.u.ok);
+    cvn_str_destroy(&rr.u.ok);
   }
   cvn_net_close(client);
   ok = (int *)cvn_task_await(srv);
@@ -143,12 +143,12 @@ static int test_eof(void) {
   CHECK(first.tag == 0u && cvn_str_equal(first.u.ok, lit("bye")),
         "read bye");
   if (first.tag == 0u)
-    cvn_str_deinit(&first.u.ok);
+    cvn_str_destroy(&first.u.ok);
   second = cvn_net_read(client, cvn_c_allocator(), 64);
   CHECK(second.tag == 1u && second.u.err.code == CVN_ERR_CLOSED,
         "eof closed error");
   if (second.tag == 0u)
-    cvn_str_deinit(&second.u.ok);
+    cvn_str_destroy(&second.u.ok);
   CHECK(cvn_task_await(srv) != NULL, "eof server await");
   cvn_net_close(client);
   cvn_net_close(listener);

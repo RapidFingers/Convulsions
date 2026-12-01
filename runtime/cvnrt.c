@@ -105,7 +105,7 @@ void *cvn_str_cstr(cvn_string s) {
   return (void *)s.ptr;
 }
 
-void cvn_str_deinit(cvn_string *s) {
+void cvn_str_destroy(cvn_string *s) {
   if (s == NULL)
     return;
   if (s->ptr != NULL && s->alloc.vtable != NULL && s->alloc.vtable->free != NULL)

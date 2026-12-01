@@ -24,26 +24,26 @@ proc main(): !void =
   var u = User(name: try concat(a, "user", "1"),
                tags: tags,
                nick: some(try concat(a, "nick", "1")))
-  u.deinit()
+  u.destroy()
 
   var s = try newSeq[string](a, 0)
   try s.add(try concat(a, "x", "1"))
   try s.add(try concat(a, "y", "2"))
-  s.deinit()
+  s.destroy()
 
   var b = try newBuffer(a, 8)
-  b.deinit()
+  b.destroy()
 
   let opt = some(try concat(a, "o", "1"))
   var o = opt
-  o.deinit()
+  o.destroy()
 
   var ch = try newChannel(a, 1)
-  ch.deinit()
+  ch.destroy()
 
   var router = try newRouter(a)
-  router.deinit()
+  router.destroy()
 
-  try println("deinit-unified-ok")
+  try println("destroy-unified-ok")
 
 

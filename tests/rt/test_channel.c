@@ -56,7 +56,7 @@ static void consumer(void *p) {
       break;
     }
     total += (int)r.u.ok.len;
-    cvn_str_deinit(&r.u.ok);
+    cvn_str_destroy(&r.u.ok);
   }
   e->total = total;
   cvn_task_finish_current(&total, (int64_t)sizeof total);

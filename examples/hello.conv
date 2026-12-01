@@ -7,5 +7,5 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   let s = try concat(a, "hello, ", "convulsions")
-  defer: s.deinit()
+  defer: s.destroy()
   try println(s)

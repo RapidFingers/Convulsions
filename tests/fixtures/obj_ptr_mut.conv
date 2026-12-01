@@ -10,9 +10,9 @@ type
 proc main(): !void =
   let a = pageAllocator()
   let p = try a.create(Node)
-  defer: a.destroy(p)
+  defer: a.free(p)
   let q = try a.create(Node, Node(id: 2))
-  defer: a.destroy(q)
+  defer: a.free(q)
   assert(p.id == 0)
   p.id = 1
   assert(p.id == 1)

@@ -25,6 +25,6 @@ proc main(): !void =
   let n = try a.create(Node[int])
   n.value = 5
   assert(n.value == 5)
-  a.destroy(n)
+  a.free(n)
 
   try println("gen-nested-ok")

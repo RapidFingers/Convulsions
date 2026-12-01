@@ -1,4 +1,4 @@
-## Семантический анализ: имена, типы, импорты, профиль, builtin deinit.
+## Семантический анализ: имена, типы, импорты, профиль, builtin destroy/free.
 
 import std/[tables, strutils, algorithm]
 import diag, ast, types, symbols, options
@@ -23,7 +23,7 @@ type
     scopes: seq[Scope]
     inDefer: int
     builtins: Table[string, Type]
-    builtinDeinit: Symbol
+    builtinDestroy: Symbol
     builtinAssert: Symbol
     builtinPanic: Symbol
     builtinStrData: Symbol
@@ -38,7 +38,7 @@ type
     builtinFail: Symbol
     builtinSizes: Table[string, Symbol]
     builtinCreate: Symbol
-    builtinDestroy: Symbol
+    builtinFree: Symbol
     typeCache: Table[string, Type]
     procCache: Table[string, Symbol]
     pending: seq[Symbol]
@@ -996,7 +996,7 @@ proc analCall(s: Sema; n: AstNode): Type =
   if n.callee.kind == nkField:
     let fld = n.callee
     let objType = s.analExpr(fld.obj)
-    if isAllocatorType(objType) and fld.fieldName in ["create", "destroy"]:
+    if isAllocatorType(objType) and fld.fieldName in ["create", "free"]:
       if fld.fieldName == "create":
         if n.args.len notin {1, 2}:
           fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
@@ -1027,18 +1027,22 @@ proc analCall(s: Sema; n: AstNode): Type =
       else:
         if n.args.len != 1:
           fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
-               "destroy ожидает ровно один аргумент")
+               "free ожидает ровно один аргумент")
         let argNode = n.args[0]
         let at = s.analExpr(argNode)
         if at.kind != tyPtr or at.elem.kind != tyObject or at.elem.opaque:
           fail("E-TYPE", s.curMod.file, argNode.line, argNode.col,
-               "destroy принимает ptr T, где T — object с полями")
+               "free принимает ptr T, где T — object с полями")
         n.typeRef = at.elem
-        n.symId = s.builtinDestroy.id
+        n.symId = s.builtinFree.id
         n.typ = s.builtins["void"]
         n.args = @[fld.obj, argNode]
         return n.typ
-    if fld.fieldName == "deinit":
+    if fld.fieldName == "destroy":
+      if n.args.len != 0:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "destroy не принимает аргументы",
+             "для освобождения выделения используйте a.free(p)")
       let isOwnedObject = objType.kind == tyObject and
                           (not objType.opaque or
                            objType.destructorCName.len > 0) and
@@ -1046,13 +1050,13 @@ proc analCall(s: Sema; n: AstNode): Type =
                                objType.ownerModule.endsWith("core/slice"))
       if objType.kind != tyString and not isOwnedObject:
         fail("E-UNSUPPORTED", s.curMod.file, fld.line, fld.col,
-             "deinit требует владеющий тип")
+             "destroy требует владеющий тип")
       if not addressable(fld.obj):
         fail("E-NOT-ADDRESSABLE", s.curMod.file, fld.line, fld.col,
-             "deinit требует адресуемое значение")
+             "destroy требует адресуемое значение")
       n.args = @[fld.obj]
       n.typeRef = objType
-      n.symId = s.builtinDeinit.id
+      n.symId = s.builtinDestroy.id
       n.typ = s.builtins["void"]
       return n.typ
     if objType.kind == tyObject and fieldIndex(objType, fld.fieldName) >= 0:
@@ -1371,7 +1375,7 @@ proc analCall(s: Sema; n: AstNode): Type =
            "неизвестная процедура: " & cname)
     if sym.kind == skBuiltin:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-           "builtin можно вызывать только методом (x.deinit())")
+           "builtin можно вызывать только методом (x.destroy(), a.free(p))")
     if sym.kind != skProc:
       fail("E-TYPE", s.curMod.file, n.callee.line, n.callee.col,
            "'" & n.callee.name & "' не является процедурой")
@@ -1938,13 +1942,14 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                procCache: initTable[string, Symbol](),
                pending: @[],
                typeEnv: initTable[string, Type](), monoDepth: 0)
-  let deinitType = newType(tyProc)
-  deinitType.params = @[s.builtins["string"]]
-  deinitType.ret = s.builtins["void"]
-  let deinitSym = Symbol(kind: skBuiltin, name: "deinit", cname: "cvn_str_deinit",
-                         typ: deinitType, builtin: "deinit")
-  s.builtinDeinit = deinitSym
-  discard s.addSym(deinitSym)
+  let destroyType = newType(tyProc)
+  destroyType.params = @[s.builtins["string"]]
+  destroyType.ret = s.builtins["void"]
+  let destroySym = Symbol(kind: skBuiltin, name: "destroy",
+                          cname: "cvn_str_destroy",
+                          typ: destroyType, builtin: "destroy")
+  s.builtinDestroy = destroySym
+  discard s.addSym(destroySym)
 
   let assertType = newType(tyProc)
   assertType.params = @[s.builtins["bool"]]
@@ -2031,7 +2036,7 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
     discard s.addSym(sym)
     s.builtinSizes[nm] = sym
 
-  for nm in ["create", "destroy"]:
+  for nm in ["create", "free"]:
     let ty = newType(tyProc)
     ty.ret = s.builtins["void"]
     let sym = Symbol(kind: skBuiltin, name: nm, typ: ty, builtin: nm)
@@ -2039,7 +2044,7 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
     if nm == "create":
       s.builtinCreate = sym
     else:
-      s.builtinDestroy = sym
+      s.builtinFree = sym
 
   for m in modules:
     if m.isEntry:

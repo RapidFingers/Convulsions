@@ -27,11 +27,11 @@ proc contains(hay: Slice[byte], needle: string): bool =
 
 proc serve(l: Socket): !void {.propagate.} =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: a.deinit()
+  defer: a.destroy()
 
   let c = l.accept()
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: conn.deinit()
+  defer: conn.destroy()
 
   let r1 = try readRequest(conn)
   if r1.status != 0:
@@ -60,9 +60,9 @@ proc main(): !void {.propagate.} =
   try write(c, req.bytes())
 
   let buf = try newBuffer(a, 4096)
-  defer: buf.deinit()
+  defer: buf.destroy()
   var out = try newSeq[byte](a, 0)
-  defer: out.deinit()
+  defer: out.destroy()
   while true:
     let n = readInto(c, buf.slice()) catch:
       error.Closed => break

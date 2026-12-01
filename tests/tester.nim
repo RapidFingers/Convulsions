@@ -157,7 +157,7 @@ block:
 # --------------------------------------------------------------- unit: parser
 block:
   let src = "{.profile: kernel.}\nfrom core/mem import cAllocator\n\n" &
-            "proc main(): !void =\n  let a = cAllocator()\n  defer: a.deinit()\n"
+            "proc main(): !void =\n  let a = cAllocator()\n  defer: a.destroy()\n"
   let m = parseModule(lex(src, "t.conv"), "t.conv")
   check m.kind == nkModule, "parser: модуль"
   var procs = 0
@@ -230,16 +230,16 @@ block:
   check prog.procs.len >= 4, "sema: stdlib-процедуры собраны"
   let hirs = lowerProgram(prog)
   check hirs.len == 1, "lower: одна не-external процедура"
-  var hasDeinit = false
+  var hasDestroy = false
   for ins in hirs[0].instrs:
-    if ins.op in {hiDeinit, hiPathDeinit}:
-      hasDeinit = true
-  check hasDeinit, "lower: deinit понижен"
+    if ins.op in {hiDestroy, hiPathDestroy}:
+      hasDestroy = true
+  check hasDestroy, "lower: destroy понижен"
   checkEq prog.strings.len, 2, "lower: два строковых литерала"
   let csrc = emitC(prog, hirs)
   check "cvn_str_concat" in csrc, "cgen: вызов concat"
   check "cvn_io_println" in csrc, "cgen: вызов println"
-  check "cvn_str_deinit" in csrc, "cgen: deinit"
+  check "cvn_str_destroy" in csrc, "cgen: destroy"
   check "int main(void)" in csrc, "cgen: wrapper main"
   check "cvn_exec_run" notin csrc, "cgen: hello без executor"
 
@@ -396,8 +396,8 @@ let negatives = [
   ("obj_ufcs_field_call.conv", "E-TYPE"),
   ("obj_create_int.conv", "E-UNSUPPORTED"),
   ("obj_create_value_type.conv", "E-TYPE"),
-  ("obj_destroy_value.conv", "E-TYPE"),
-  ("obj_destroy_nonalloc.conv", "E-UNDEF"),
+  ("obj_free_value.conv", "E-TYPE"),
+  ("obj_free_nonalloc.conv", "E-UNDEF"),
   ("obj_ptr_rebind_let.conv", "E-IMMUTABLE"),
   ("obj_deref_nonptr.conv", "E-TYPE"),
   ("obj_index_unsupported.conv", "E-UNSUPPORTED"),
@@ -706,7 +706,7 @@ for item in objAllocPositives:
 
 let objAllocNegatives = [
   ("obj_fixed_create_oom.conv", "obj_fixed_create_oom", 1, "error[1]"),
-  ("obj_destroy_twice.conv", "obj_destroy_twice", 3, "double free"),
+  ("obj_free_twice.conv", "obj_free_twice", 3, "double free"),
   ("obj_create_leak.conv", "obj_create_leak", 3, "leaked"),
 ]
 
@@ -1007,6 +1007,7 @@ let seqPositives = [
   ("seq_grow.conv", "seq_grow", "seq-grow-ok\n"),
   ("seq_slice.conv", "seq_slice", "seq-slice-ok\n"),
   ("seq_slice_empty.conv", "seq_slice_empty", "seq-slice-empty-ok\n"),
+  ("seq_ptr_destroy.conv", "seq_ptr_destroy", "seq-destroy-ok\n"),
 ]
 
 for item in seqPositives:
@@ -1036,6 +1037,11 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 1, "seq null alloc: exit code"
     check "error[2]" in r.output, "seq null alloc: ошибка"
+
+block:
+  let b = buildFixture("bad_deinit.conv", "bad_deinit")
+  checkEq b.code, 1, "bad_deinit: ошибка сборки"
+  check "E-UNDEF" in b.output, "bad_deinit: код ошибки"
 
 block:
   let r = run(cvn, @["run", root / "examples" / "seq.conv",
@@ -1160,16 +1166,16 @@ for item in [("ffi_cstring.conv", "ffi-cstring-ok"),
     checkEq r.output, item[1] & "\n", item[0] & ": stdout"
 
 block:
-  let exe = tmp / ("deinit_unified" & ExeSuffix)
-  let b = runRaw(cvn, @["build", fixtures / "deinit_unified.conv",
+  let exe = tmp / ("destroy_unified" & ExeSuffix)
+  let b = runRaw(cvn, @["build", fixtures / "destroy_unified.conv",
                         "-o", exe, "--path=" & fixtures,
                         "--path=" & stdlib, "--runtime-path=" & runtime,
                         "--debug", "--quiet"])
-  checkEq b.code, 0, "deinit unified: собирается (" & b.output & ")"
+  checkEq b.code, 0, "destroy unified: собирается (" & b.output & ")"
   if b.code == 0:
     let r = runRaw(exe, @[])
-    checkEq r.code, 0, "deinit unified: exit code"
-    checkEq r.output, "deinit-unified-ok\n", "deinit unified: stdout"
+    checkEq r.code, 0, "destroy unified: exit code"
+    checkEq r.output, "destroy-unified-ok\n", "destroy unified: stdout"
 
 block:
   let exe = tmp / ("debug_clean" & ExeSuffix)
@@ -1298,7 +1304,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.26.0" in r.output, "version: номер версии"
+  check "0.27.0" in r.output, "version: номер версии"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

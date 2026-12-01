@@ -10,18 +10,18 @@ type
 
 proc main(): !void =
   let a = initDebug(cAllocator())
-  defer: a.deinit()
+  defer: a.destroy()
 
   let unknown = "{\"x\":7,\"name\":\"a\",\"extra\":[1,2]}"
   var p = try fromJson[Point](unknown, a)
   assert(p.x == 7)
-  p.deinit()
+  p.destroy()
 
   let missing = "{}"
   var q = try fromJson[Point](missing, a)
   assert(q.x == 0)
   assert(q.name.len == 0)
-  q.deinit()
+  q.destroy()
 
   let bad = "{\"x\":}"
   let r = fromJson[Point](bad, a) catch:

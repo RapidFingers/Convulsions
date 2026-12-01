@@ -14,19 +14,19 @@ proc main(): !void =
 
   let noneVal = Maybe(value: none[int](), name: none[string]())
   let text = try toJson(noneVal, a)
-  defer: text.deinit()
+  defer: text.destroy()
 
   var copy = try fromJson[Maybe](text, a)
-  defer: copy.deinit()
+  defer: copy.destroy()
   assert(not copy.value.has)
   assert(not copy.name.has)
 
   let someVal = Maybe(value: some(42), name: some("x"))
   let text2 = try toJson(someVal, a)
-  defer: text2.deinit()
+  defer: text2.destroy()
   try println(text2)
   var copy2 = try fromJson[Maybe](text2, a)
-  defer: copy2.deinit()
+  defer: copy2.destroy()
   assert(copy2.value.has)
   assert(copy2.value.value == 42)
   assert(copy2.name.has)

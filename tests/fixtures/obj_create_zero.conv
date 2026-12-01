@@ -11,8 +11,8 @@ type
 proc main(): !void =
   let a = pageAllocator()
   let p = try a.create(Node)
-  defer: a.destroy(p)
-  defer: p.name.deinit()
+  defer: a.free(p)
+  defer: p.name.destroy()
   assert(p.id == 0)
   assert(p.name.len == 0)
   assert(validate(p.name))

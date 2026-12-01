@@ -417,7 +417,7 @@ static cvn_error parse_object(json_cur *c, const cvn_json_type *t,
       return e;
     skip_ws(c);
     if (c->pos >= c->len || c->p[c->pos] != ':') {
-      cvn_str_deinit(&key);
+      cvn_str_destroy(&key);
       return je(CVN_ERR_INVALID);
     }
     c->pos++;
@@ -429,7 +429,7 @@ static cvn_error parse_object(json_cur *c, const cvn_json_type *t,
         break;
       }
     }
-    cvn_str_deinit(&key);
+    cvn_str_destroy(&key);
     if (fld != NULL) {
       cvn_json_free(fld->type, base + fld->offset);
       e = parse_value(c, fld->type, base + fld->offset);
@@ -553,7 +553,7 @@ static cvn_error skip_value(json_cur *c) {
     memset(&tmp, 0, sizeof tmp);
     e = parse_string(c, &tmp);
     if (e.code == 0)
-      cvn_str_deinit(&tmp);
+      cvn_str_destroy(&tmp);
     return e;
   }
   if (c->p[c->pos] == '{' || c->p[c->pos] == '[') {
@@ -569,7 +569,7 @@ static cvn_error skip_value(json_cur *c) {
         memset(&tmp, 0, sizeof tmp);
         e = parse_string(c, &tmp);
         if (e.code == 0)
-          cvn_str_deinit(&tmp);
+          cvn_str_destroy(&tmp);
         if (e.code != 0)
           return e;
         continue;
@@ -596,7 +596,7 @@ static cvn_error skip_value(json_cur *c) {
 
 static void free_value(const cvn_json_type *t, void *v) {
   if (t->kind == CVN_JSON_STRING) {
-    cvn_str_deinit((cvn_string *)v);
+    cvn_str_destroy((cvn_string *)v);
     return;
   }
   if (t->kind == CVN_JSON_OPTION) {

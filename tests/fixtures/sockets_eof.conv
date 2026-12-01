@@ -19,7 +19,7 @@ proc main(): !void =
   defer: s.close()
   let a = cAllocator()
   let buf = try newBuffer(a, 64)
-  defer: buf.deinit()
+  defer: buf.destroy()
   let n = try readInto(s, buf.slice())
   assert(n == 3)
   let got = buf.view(n)

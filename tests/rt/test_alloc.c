@@ -50,7 +50,7 @@ static void test_fixed(void) {
   cvn_fixed_reset(fx);
   r = cvn_alloc_bytes(fx, 64);
   assert(r.tag == 0u);
-  cvn_fixed_deinit(fx);
+  cvn_fixed_destroy(fx);
 }
 
 static void test_page(void) {
@@ -72,7 +72,7 @@ static void test_arena(void) {
   cvn_arena_reset(a);
   r1 = cvn_alloc_bytes(a, 10);
   assert(r1.tag == 0u);
-  cvn_arena_deinit(a);
+  cvn_arena_destroy(a);
 }
 
 static void test_stack(void) {
@@ -85,7 +85,7 @@ static void test_stack(void) {
   cvn_stack_reset(a, mark);
   p = cvn_alloc_bytes(a, 32);
   assert(p.tag == 0u);
-  cvn_stack_deinit(a);
+  cvn_stack_destroy(a);
 }
 
 static void test_debug(void) {
@@ -106,7 +106,7 @@ static void test_debug(void) {
   assert(cvn_debug_report(d) == 1);
   cvn_free_bytes(d, p.u.ok, 32);
   assert(cvn_debug_report(d) == 0);
-  cvn_debug_deinit(d);
+  cvn_debug_destroy(d);
 }
 
 static void test_tagged(void) {
@@ -116,7 +116,7 @@ static void test_tagged(void) {
   assert(cvn_debug_report(d) == 1);
   cvn_free_bytes(d, p.u.ok, 16);
   assert(cvn_debug_report(d) == 0);
-  cvn_debug_deinit(d);
+  cvn_debug_destroy(d);
 }
 
 static void test_helpers(void) {

@@ -5,12 +5,12 @@ import types
 type
   HirOp* = enum
     hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstStr, hiCall,
-    hiCallPtr, hiFuncRef, hiDeinit,
+    hiCallPtr, hiFuncRef, hiDestroy,
     hiCheckResult,
     hiExtractOk, hiMov, hiBinary, hiUnary, hiRet, hiRetVal, hiRetErrFrom,
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,
-    hiPathDeinit, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
-    hiObjDestroy, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,
+    hiPathDestroy, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
+    hiObjFree, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,
     hiJsonEncode, hiJsonDecode, hiJsonFree, hiIsNull, hiFail,
     hiStrPtr, hiPtrOffset, hiPtrCast, hiPtrLoad, hiPtrStore, hiAddrSlot,
     hiResultErrCode, hiNop

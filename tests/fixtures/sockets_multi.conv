@@ -10,7 +10,7 @@ proc handle(c: Socket): !void =
   defer: c.close()
   let a = cAllocator()
   let buf = try newBuffer(a, 256)
-  defer: buf.deinit()
+  defer: buf.destroy()
   let n = try readInto(c, buf.slice())
   if n > 0:
     try write(c, buf.view(n))
@@ -28,7 +28,7 @@ proc client(port: int): !void =
   try write(s, "ping".bytes())
   let a = cAllocator()
   let buf = try newBuffer(a, 256)
-  defer: buf.deinit()
+  defer: buf.destroy()
   let n = try readInto(s, buf.slice())
   assert(n == 4)
   let got = buf.view(n)

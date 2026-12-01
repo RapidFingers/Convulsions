@@ -8,4 +8,4 @@ type
 proc main(): !void =
   let a = pageAllocator()
   let n = Node(id: 1)
-  a.destroy(n)
+  a.free(n)

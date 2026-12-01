@@ -4,10 +4,10 @@ from core/io import println
 
 proc main(): !void =
   let d = initDebug(cAllocator())
-  defer: d.deinit()
+  defer: d.destroy()
   let ar = arenaAllocator(d, 64)
   let p = try allocBytes(ar, 100)
   discard p
-  ar.deinit()
+  ar.destroy()
   assert(debugReport(d) == 0)
   try println("arena-debug-ok")

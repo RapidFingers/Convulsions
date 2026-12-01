@@ -11,7 +11,7 @@ proc main(): !void =
   assert(strlen(p) == 5)
   let a = cAllocator()
   let s = try fromCString(a, p)
-  defer: s.deinit()
+  defer: s.destroy()
   assert(equal(s, "hello"))
   assert(isNull(nullPointer()))
   try println("ffi-cstring-ok")

@@ -1,0 +1,38 @@
+{.profile: kernel.}
+import core/seq
+import core/mem
+import core/string
+import core/io
+
+type
+  Node = object
+    value: int
+    name: string
+
+proc make(a: Allocator, value: int): !ptr Node =
+  let p = try a.create(Node)
+  p.value = value
+  p.name = try concat(a, "node", "")
+  return p
+
+proc build(a: Allocator): !int =
+  var xs = try newSeq[ptr Node](a, 0)
+  defer: xs.destroy()
+
+  try xs.add(try make(a, 10))
+  try xs.add(try make(a, 20))
+  try xs.add(try make(a, 30))
+
+  var sum = 0
+  for p in xs:
+    sum = sum + p.value
+  return sum
+
+proc main(): !void =
+  let dbg = initDebug(cAllocator())
+  defer: dbg.destroy()
+
+  let sum = try build(dbg)
+  assert(sum == 60)
+  assert(debugReport(dbg) == 0)
+  try println("seq-destroy-ok")

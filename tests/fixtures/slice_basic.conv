@@ -12,7 +12,7 @@ proc main(): !void =
   assert(t.at(0) == 'e')
   assert(t.at(2) == 'l')
   let b = try newBuffer(cAllocator(), 8)
-  defer: b.deinit()
+  defer: b.destroy()
   let full = b.slice()
   assert(full.len == 8)
   let part = b.view(3)

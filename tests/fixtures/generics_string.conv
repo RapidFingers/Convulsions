@@ -7,6 +7,6 @@ type
 
 proc main(): !void =
   let b = Box[string](value: "hi")
-  defer: b.value.deinit()
+  defer: b.value.destroy()
   assert(b.value.len == 2)
   try println("gen-string-ok")

@@ -367,12 +367,12 @@ proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn =
                   stop: 0, headers: h, bodyBuf: body, wire: wire,
                   errorStatus: 0)
 
-proc httpConnDeinit(c: var HttpConn): void {.destructor.} =
+proc httpConnDestroy(c: var HttpConn): void {.destructor.} =
   c.sock.close()
-  c.buf.deinit()
-  c.headers.deinit()
-  c.bodyBuf.deinit()
-  c.wire.deinit()
+  c.buf.destroy()
+  c.headers.destroy()
+  c.bodyBuf.destroy()
+  c.wire.destroy()
   c = HttpConn()
 
 proc lastStatus*(c: HttpConn): int =

@@ -6,5 +6,5 @@ import core/io
 proc main(): !void =
   let a = cAllocator()
   let s = try concat(a, "x", "y")
-  defer: s.deinit()
+  defer: s.destroy()
   try println("debug-clean-ok")

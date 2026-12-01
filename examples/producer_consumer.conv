@@ -16,12 +16,12 @@ proc consumer(ch: Channel): !int =
       error.Closed => break
       else => propagate
     total = total + item.len
-    item.deinit()
+    item.destroy()
   return total
 
 proc main(): !void {.propagate.} =
   let ch = newChannel(cAllocator(), 1)
-  defer: ch.deinit()
+  defer: ch.destroy()
   let p = spawn producer(ch)
   let c = spawn consumer(ch)
   discard await p

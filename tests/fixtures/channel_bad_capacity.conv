@@ -4,4 +4,4 @@ import core/mem
 
 proc main(): !void =
   let ch = try newChannel(cAllocator(), 0)
-  ch.deinit()
+  ch.destroy()

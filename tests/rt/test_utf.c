@@ -111,20 +111,20 @@ static void test_from_rune(void) {
   r = cvn_str_from_rune(a, 0x41);
   assert(r.tag == 0 && r.u.ok.len == 1 && r.u.ok.ptr[0] == 'A');
   s = r.u.ok;
-  cvn_str_deinit(&s);
+  cvn_str_destroy(&s);
 
   r = cvn_str_from_rune(a, 0x20AC);
   assert(r.tag == 0 && r.u.ok.len == 3);
   s = r.u.ok;
   assert(cvn_utf8_validate(s));
   assert(cvn_str_rune_len(s) == 1);
-  cvn_str_deinit(&s);
+  cvn_str_destroy(&s);
 
   r = cvn_str_from_rune(a, 0x1F600);
   assert(r.tag == 0 && r.u.ok.len == 4);
   s = r.u.ok;
   assert((unsigned char)s.ptr[0] == 0xF0u);
-  cvn_str_deinit(&s);
+  cvn_str_destroy(&s);
 
   r = cvn_str_from_rune(a, 0xD800);
   assert(r.tag == 1 && r.u.err.code == CVN_ERR_INVALID);

@@ -1,6 +1,6 @@
 # Convulsions — дизайн языка
 
-Статус: **v0.26.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
+Статус: **v0.27.0, kernel MVP**. Реализация — компилятор на Nim, бэкенд
 `native`: HIR → C11 → gcc. Спецификация ниже описывает то, что действительно
 поддерживается в этой версии; подробности и тесты — в [MVP](MVP.md).
 
@@ -62,7 +62,7 @@ proc main(): !void =
 | `concept` | compile-time набор требований к методам |
 | `ErrorCode` | compile-time коды ошибок |
 
-- Объекты: поля, `T(f: v)` (именованные поля), `a.create(T)`, `a.destroy(p)`,
+- Объекты: поля, `T(f: v)` (именованные поля), `a.create(T)`, `a.free(p)`,
   `p[]`.
 - Дженерики: `Box[T]`, `proc f[T](x: T): T`; инстанцирование
   мономорфизируется, глубина — 64.
@@ -107,26 +107,28 @@ type
 
 - `defer` — LIFO при выходе из функции; `errdefer` — только при ошибке.
 - `defer`/`errdefer` внутри `if`/`while` запрещены; внутри `try:` — function-level.
-- Строка владеет памятью, `deinit()` освобождает; копия строки поверхностная.
-- `Slice[T]` не владеет; `Buffer` владеет и освобождается `.deinit()`.
-- `create` только выделяет объект; `destroy` не вызывает `deinit` полей.
+- Строка владеет памятью, `destroy()` освобождает; копия строки поверхностная.
+- `Slice[T]` не владеет; `Buffer` владеет и освобождается `.destroy()`.
+- `create` только выделяет объект; `free` не вызывает `destroy` полей.
 - Debug-аллокатор не потокобезопасен.
 - Аллокатор выбирается по времени жизни: `cAllocator` — глобальные/
   межзадачные данные; `arenaAllocator` — соединение/запрос; `stack` —
   LIFO; `fixed` — ограниченный буфер.
 - Неявного per-task аллокатора нет; `taskAllocator` удалён в 0.22.
 
-### Unified deinit
+### Unified destroy
 
-- `x.deinit()` — единая точка освобождения владеющих значений.
+- `x.destroy()` — единая точка освобождения владеющих значений.
 - `string`, `Buffer`, `Seq[T]`, `Option[T]`, object.
-- Cgen генерирует `cvn_deinit_<type>` для не-opaque objects без
+- Cgen генерирует `cvn_destroy_<type>` для не-opaque objects без
   пользовательского destructor-а.
 - `{.destructor.}` на `var T`-процедуре регистрирует custom destructor
   (`HttpConn`, `Router`, `Buffer`, `Channel`, `Db`, `Statement`).
-- `Seq`/`Option` обходятся рекурсивно; объект обнуляется.
-- `Slice`/`ptr` — невладеющие; `.deinit()` запрещён.
-- Публичный API освобождения — только `.deinit()`.
+- `Seq`/`Option` обходятся рекурсивно; `Seq[ptr T]` владеет pointee-элементами,
+  если `T` — object; объект обнуляется.
+- `Slice`/`ptr` — невладеющие; `.destroy()` для них запрещён.
+- Публичная модель: `.destroy()` для владеющих значений, `a.free(p)` для
+  освобождения выделения.
 - Ownership статически не проверяется.
 
 ### Debug/release
@@ -150,10 +152,10 @@ type
 ```conv
 let a = cAllocator()
 let p = try a.create(Point)
-defer: a.destroy(p)
+defer: a.free(p)
 
 let buf = try newBuffer(a, 4096)
-defer: buf.deinit()
+defer: buf.destroy()
 ```
 
 ## 5. Ошибки
@@ -187,15 +189,15 @@ defer: buf.deinit()
   `runeLen`, `validate`, `fromRune`.
 - `"text".bytes()` — невладеющий `Slice[byte]` без копирования.
 - `Slice[T].sub(start,count)`, `.at(i)` проверяют границы через `assert`.
-- `Buffer`: `newBuffer(a, capacity)`, `.slice()`, `.view(n)`, `.deinit()`.
+- `Buffer`: `newBuffer(a, capacity)`, `.slice()`, `.view(n)`, `.destroy()`.
 - `Slice` не продлевает жизнь backing storage; `Buffer` нельзя копировать
   как владельца.
-- `seq[T]`: `newSeq(a,n)`, `reserve`, `add`, `get`, `set`, `.deinit()`;
+- `seq[T]`: `newSeq(a,n)`, `reserve`, `add`, `get`, `set`, `.destroy()`;
   `len`/`cap` — поля. `asSlice()`/`subSlice(start,count)` возвращают
   read-only `Slice[T]` без копирования. Copy разделяет backing, владелец
-  один; `add`/`reserve`/`.deinit()` инвалидируют срезы; индексации `s[i]`
-  нет. `seq[ptr T]` хранит указатели; элементы освобождаются
-  вручную через `destroy` до `.deinit()`.
+  один; `add`/`reserve`/`.destroy()` инвалидируют срезы; индексации `s[i]`
+  нет. `seq[ptr T]` хранит указатели; если `T` — object, seq владеет
+  элементами и `.destroy()` разрушает их вместе с backing.
 
 ## 7. Конкурентность
 
@@ -203,7 +205,7 @@ defer: buf.deinit()
 - Пул воркеров, event loop; задача привязана к воркеру, миграции нет.
 - Аргументы/результат задачи копируются поверхностно; захвата замыканий нет.
 - `Channel` — bounded, строковый: `newChannel(a, cap)`, `send`, `recv`,
-  `closeChannel`, `.deinit()`. При заполнении/опустошении фибра уступает
+  `closeChannel`, `.destroy()`. При заполнении/опустошении фибра уступает
   планировщику; EOF/закрытие — `error.Closed`.
 - Сокеты — TCP IPv4, nonblocking, `readInto(Slice[byte])`,
   `write(Slice[byte])`, `close`, `shutdownWrite`, `localPort`.
@@ -267,13 +269,13 @@ type
 - `{.derive: json.}` — встроенный provider, не произвольная macro-система.
 - Только non-generic objects; поля — `int`/`bool`/`string`, `Option[T]`,
   `Seq[T]`, вложенные derived objects.
-- `core/json`: `toJson`, `fromJson[T]`, `.deinit()`.
+- `core/json`: `toJson`, `fromJson[T]`, `.destroy()`.
 - Cgen генерирует `cvn_json_type` descriptors (`offsetof`, elem, size/align).
 - `cvnrt_json.c`: compact encode/decode, `\u` escapes, unknown skip,
   missing zero, recursive cleanup.
 - `\u0000` отклоняется; float/map/pointer не поддержаны.
-- Ownership: строка от `toJson` — `deinit`; результат `fromJson` —
-  `.deinit()`.
+- Ownership: строка от `toJson` — `destroy`; результат `fromJson` —
+  `.destroy()`.
 
 ## 9. ABI и рантайм
 
@@ -302,7 +304,7 @@ cvn version
 - Прогресс идёт в stderr; stdout — программа и дампы.
 - Стадии: импорт → семантика → HIR → C → подготовка → cc.
 
-## 11. Ограничения v0.26
+## 11. Ограничения v0.27
 
 - Только `kernel`; `user`, VM, GC нет.
 - HTTP/1.1: нет TLS/HTTP2/WebSocket, chunked/streaming responses,
@@ -317,9 +319,9 @@ cvn version
   композиции и параметров методов.
 - Нет `catch e:`-формы из старой спецификации; используется `catch:` с кодами.
 - `Slice[T]` невладеющий и без lifetime-проверок; `Buffer` только байтовый.
-- `seq[T]`: нет `s[i]`, нет автоматического `deinit` элементов,
+- `seq[T]`: нет `s[i]`; `Seq[ptr T]` владеет элементами при `T` — object;
   shallow-копия разделяет backing; срезы seq read-only и инвалидируются
-  при `add`/`reserve`/`.deinit()`.
+  при `add`/`reserve`/`.destroy()`.
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
 - Сокеты: только TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
 - Нет preemption, миграции задач, отмены, `select`, per-task арен.
@@ -341,5 +343,5 @@ cvn version
 аллокаторы/утечки, generics, модули/FFI, ошибки, control flow, fibers,
 Channel, сокеты, Slice/Buffer, `seq[T]`/`asSlice`/`subSlice`, `Option`,
 концепты/`for`, `for` по seq/Slice/string/Buffer, HTTP/router, derive JSON,
-FFI/SQLite, function pointers, debug/release+leak, unified deinit, примеры
+FFI/SQLite, function pointers, debug/release+leak, unified destroy, примеры
 и C-юниты рантайма. Подробности — [MVP](MVP.md).

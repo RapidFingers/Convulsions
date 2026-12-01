@@ -11,6 +11,6 @@ proc main(): !void =
   let buf = try allocBytes(page, 32)
   defer: freeBytes(page, buf, 32)
   let fx = fixedAllocator(buf, 32)
-  defer: fx.deinit()
+  defer: fx.destroy()
   let p = try fx.create(Node)
   discard p

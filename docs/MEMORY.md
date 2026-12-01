@@ -19,27 +19,43 @@ debug-аллокатором, утечки печатаются на exit, ко�
 
 ## cAllocator
 
-Обычный heap. Освобождение — `deinit`/`free`/`destroy`. Подходит для данных,
+Обычный heap. Освобождение значений — `destroy()`, выделений — `a.free(p)`,
+сырых байтов — `freeBytes`. Подходит для данных,
 которые переживают fiber/task или передаются между ними.
+
+## seq[ptr T]
+
+`ptr` сам по себе невладеющий. `Seq[ptr T]`, где `T` — object, владеет
+элементами: `xs.destroy()` вызывает `p[].destroy()` для каждого элемента,
+затем освобождает элементы и backing. Элементы должны быть созданы тем же
+аллокатором, который хранится в seq; для заимствованных указателей
+используйте `Slice[ptr T]` или обычное поле `ptr`.
+
+```conv
+var xs = try newSeq[ptr Node](a, 0)
+defer: xs.destroy()
+```
+
+`a.free(p)` освобождает только выделение и не вызывает `p[].destroy()`.
 
 ## arenaAllocator
 
 ```conv
 proc handleConn(c: Socket): !void =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
-  defer: a.deinit()
+  defer: a.destroy()
 
   var conn = try newHttpConn(a, c, defaultHttpConfig())
-  defer: conn.deinit()
+  defer: conn.destroy()
   ...
 ```
 
 - `free` внутри arena игнорируется; память возвращается только
-  `a.deinit()`/`arenaReset`.
-- `conn.deinit()` освобождает логически (закрывает сокет, обнуляет поля),
-  но физически память соединения вернёт `a.deinit()`.
-- `defer` — LIFO: `conn.deinit()` выполнится раньше `a.deinit()`.
-- Нельзя использовать `conn` после `a.deinit()`.
+  `a.destroy()`/`arenaReset`.
+- `conn.destroy()` освобождает логически (закрывает сокет, обнуляет поля),
+  но физически память соединения вернёт `a.destroy()`.
+- `defer` — LIFO: `conn.destroy()` выполнится раньше `a.destroy()`.
+- Нельзя использовать `conn` после `a.destroy()`.
 - Arena не потокобезопасна.
 
 ## fixedAllocator / stackAllocator
@@ -52,24 +68,24 @@ proc handleConn(c: Socket): !void =
 
 ```conv
 let dbg = initDebug(cAllocator())
-defer: dbg.deinit()
+defer: dbg.destroy()
 ```
 
 - redzone, double free, wrong size, утечки;
 - теги type/file:line для объектов;
 - `debugReport`, `debugFailOnLeak`;
-- `dbg.deinit()` до освобождения backing-аллокатора.
+- `dbg.destroy()` до освобождения backing-аллокатора.
 
 Если debug обёрнут вокруг arena:
 
 ```conv
 let a = arenaAllocator(cAllocator(), 16 * 1024)
-defer: a.deinit()
+defer: a.destroy()
 let dbg = initDebug(a)
-defer: dbg.deinit()
+defer: dbg.destroy()
 ```
 
-`dbg.deinit()` должен выполниться раньше `a.deinit()` (LIFO).
+`dbg.destroy()` должен выполниться раньше `a.destroy()` (LIFO).
 
 ## Миграция
 
@@ -82,7 +98,7 @@ let a = cAllocator()
 
 // соединение / запрос
 let a = arenaAllocator(cAllocator(), 16 * 1024)
-defer: a.deinit()
+defer: a.destroy()
 ```
 
 `taskAllocator` удалён в 0.22.0: он возвращал `cAllocator`, но создавал

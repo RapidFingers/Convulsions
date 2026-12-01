@@ -107,8 +107,8 @@ proc newRouter*(a: Allocator): !Router =
   let routes = try newSeq[Route](a, 0)
   return Router(a: a, routes: routes)
 
-proc routerDeinit(r: var Router): void {.destructor.} =
-  r.routes.deinit()
+proc routerDestroy(r: var Router): void {.destructor.} =
+  r.routes.destroy()
   r = Router()
 
 proc addRoute*(r: var Router, method: string, path: string,

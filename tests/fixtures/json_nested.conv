@@ -19,7 +19,7 @@ type
 
 proc roundtrip(a: Allocator): !void {.propagate.} =
   var scores = try newSeq[int](a, 0)
-  defer: scores.deinit()
+  defer: scores.destroy()
   try scores.add(10)
   try scores.add(20)
 
@@ -28,11 +28,11 @@ proc roundtrip(a: Allocator): !void {.propagate.} =
                  nick: some("bobby"),
                  scores: scores)
   let text = try toJson(p, a)
-  defer: text.deinit()
+  defer: text.destroy()
   println(text)
 
   var copy = try fromJson[Person](text, a)
-  defer: copy.deinit()
+  defer: copy.destroy()
   assert(equal(copy.name, "Bob"))
   assert(equal(copy.address.city, "Moscow"))
   assert(copy.address.zip == 101)
@@ -42,12 +42,12 @@ proc roundtrip(a: Allocator): !void {.propagate.} =
   assert(copy.scores.get(0) == 10)
 
   let text2 = try toJson(copy, a)
-  defer: text2.deinit()
+  defer: text2.destroy()
   assert(equal(text, text2))
 
 proc main(): !void =
   let a = initDebug(cAllocator())
-  defer: a.deinit()
+  defer: a.destroy()
   try roundtrip(a)
   assert(debugReport(a) == 0)
   try println("json-nested-ok")

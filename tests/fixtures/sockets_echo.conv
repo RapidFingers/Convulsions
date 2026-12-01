@@ -10,7 +10,7 @@ proc serve(l: Socket): !void =
   defer: c.close()
   let a = cAllocator()
   let buf = try newBuffer(a, 256)
-  defer: buf.deinit()
+  defer: buf.destroy()
   let n = try readInto(c, buf.slice())
   if n > 0:
     try write(c, buf.view(n))
@@ -23,7 +23,7 @@ proc main(): !void =
   defer: s.close()
   let a = cAllocator()
   let buf = try newBuffer(a, 256)
-  defer: buf.deinit()
+  defer: buf.destroy()
   try write(s, "echo!".bytes())
   let n = try readInto(s, buf.slice())
   assert(n == 5)
