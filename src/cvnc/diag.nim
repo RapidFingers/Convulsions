@@ -1,5 +1,7 @@
 ## Диагностика компилятора: единый тип ошибки и рендер.
 
+import style
+
 type
   CvnError* = object of CatchableError
     code*: string
@@ -25,12 +27,13 @@ proc fail*(code, file: string; line, col: int; msg: string;
 proc render*(e: ref CvnError): string =
   result = ""
   if e.file.len > 0:
-    result.add e.file
+    result.add paint(e.file, bold & brightCyan)
     result.add ":"
-    result.add $e.line
-    result.add ":"
-    result.add $e.col
+    result.add paint($e.line & ":" & $e.col, yellow)
     result.add ": "
-  result.add "error[" & e.code & "]: " & e.msg
+  result.add paint("error[" & e.code & "]", bold & red)
+  result.add ": " & e.msg
   if e.hint.len > 0:
-    result.add "\n  help: " & e.hint
+    result.add "\n"
+    result.add paint("  help: ", brightYellow)
+    result.add paint(e.hint, gray)

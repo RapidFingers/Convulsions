@@ -1,14 +1,14 @@
 ## cvn — компилятор Convulsions (kernel MVP).
 
 import std/[os, strutils]
-import cvnc/[diag, options, driver, progress, cacheclean]
+import cvnc/[diag, options, driver, progress, cacheclean, style]
 
 const Version = CvnVersion
 
 proc usage() =
-  echo """cvn """ & Version & """ — Convulsions compiler (kernel MVP)
-
-Usage:
+  stdout.writeLine paint("cvn " & Version & " — Convulsions compiler (kernel MVP)",
+                         bold & brightCyan, stdout)
+  echo """Usage:
   cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
     [--debug|--release] [--cache-dir=DIR] [--no-cache]
@@ -177,7 +177,7 @@ proc parseClean(argv: seq[string]): CleanOptions =
 proc realMain(argv: seq[string]): int =
   let cmd = if argv.len > 0: argv[0] else: ""
   if cmd in ["version", "--version", "-v"]:
-    echo "cvn " & Version
+    stdout.writeLine paint("cvn " & Version, bold & brightGreen, stdout)
     return 0
   if cmd in ["help", "--help", "-h"] or argv.len == 0:
     usage()
@@ -186,7 +186,7 @@ proc realMain(argv: seq[string]): int =
     discard cleanCache(parseClean(argv))
     return 0
   if cmd notin ["build", "run"]:
-    stderr.writeLine "cvn: неизвестная команда: " & cmd
+    emit(stderr, kFailure, "cvn: неизвестная команда: " & cmd)
     usage()
     return 2
 
@@ -207,6 +207,7 @@ proc realMain(argv: seq[string]): int =
     return runMain(opts, parsed.progArgs)
 
 proc main() =
+  style.init()
   try:
     quit(realMain(commandLineParams()))
   except CvnError as e:
@@ -215,7 +216,7 @@ proc main() =
     quit(1)
   except CatchableError as e:
     progress.failStage()
-    stderr.writeLine "error[E-INTERNAL]: " & e.msg
+    stderr.writeLine paint("error[E-INTERNAL]", bold & red) & ": " & e.msg
     quit(2)
 
 main()

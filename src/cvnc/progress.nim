@@ -1,6 +1,6 @@
 ## Прогресс компилятора: стадии, счётчики, тайминги. Весь вывод — stderr.
 import std/[monotimes, strutils, times]
-import options
+import options, style
 
 type
   Progress = object
@@ -33,41 +33,41 @@ proc quiet*(): bool =
 
 proc header*(text: string) =
   if enabled():
-    stderr.writeLine "cvn: " & text
+    emit(stderr, kHeader, "cvn: " & text)
 
 proc stage*(title: string) =
   g.currentTitle = title
   inc g.stageNo
   g.stageStart = getMonoTime()
   if enabled():
-    stderr.writeLine "cvn: [" & $g.stageNo & "/" & $g.stageTotal & "] " &
-                     title
+    emit(stderr, kStage, "cvn: [" & $g.stageNo & "/" & $g.stageTotal & "] " &
+         title)
 
 proc stageDone*(detail = ""; extra: seq[string] = @[]) =
   if not enabled():
     return
   let t = fmtTime(elapsedMs(g.stageStart))
   if detail.len > 0:
-    stderr.writeLine "cvn:       " & detail & " (" & t & ")"
+    emit(stderr, kDetail, "cvn:       " & detail & " (" & t & ")")
   else:
-    stderr.writeLine "cvn:       (" & t & ")"
+    emit(stderr, kDetail, "cvn:       (" & t & ")")
   if g.verbosity == vVerbose:
     for e in extra:
-      stderr.writeLine "cvn:   " & e
+      emit(stderr, kVerbose, "cvn:   " & e)
 
 proc verbose*(msg: string) =
   if g.active and g.verbosity == vVerbose:
-    stderr.writeLine "cvn:   " & msg
+    emit(stderr, kVerbose, "cvn:   " & msg)
 
 proc info*(msg: string) =
   if enabled():
-    stderr.writeLine "cvn: " & msg
+    emit(stderr, kInfo, "cvn: " & msg)
 
 proc success*(msg: string) =
   if enabled():
-    stderr.writeLine "cvn: " & msg & " (" &
-                     fmtTime(elapsedMs(g.totalStart)) & ")"
+    emit(stderr, kSuccess, "cvn: " & msg & " (" &
+         fmtTime(elapsedMs(g.totalStart)) & ")")
 
 proc failStage*() =
   if enabled() and g.currentTitle.len > 0:
-    stderr.writeLine "cvn: ошибка на этапе: " & g.currentTitle
+    emit(stderr, kFailure, "cvn: ошибка на этапе: " & g.currentTitle)
