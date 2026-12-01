@@ -1,7 +1,7 @@
 ## Очистка объектного кэша: возраст, размер, active-build markers.
 
 import std/[os, times, strutils, algorithm, sequtils]
-import diag, options
+import diag, options, style
 
 const
   CacheLockName = ".clean.lock"
@@ -125,7 +125,7 @@ proc cleanCache*(opts: CleanOptions): int =
   let root = cacheRoot(opts.cacheDir)
   if not dirExists(root):
     if not opts.quiet:
-      echo "cache: ", root, " (пусто)"
+      emit(stdout, kInfo, "cache: " & root & " (пусто)")
     return 0
   if not opts.dryRun:
     let lock = cleanLockPath(root)
@@ -147,11 +147,12 @@ proc cleanCache*(opts: CleanOptions): int =
   else:
     result = doClean(root, opts)
   if not opts.quiet:
-    echo "cache: ", root
+    emit(stdout, kInfo, "cache: " & root)
     if opts.dryRun:
-      echo "dry-run: удалено бы ", $result, " байт"
+      emit(stdout, kInfo, "dry-run: удалено бы " & $result & " байт")
     else:
-      echo "удалено: ", $result, " байт (", fmtMb(result), " MiB)"
+      emit(stdout, kSuccess, "удалено: " & $result & " байт (" &
+           fmtMb(result) & " MiB)")
 
 proc doClean(root: string; opts: CleanOptions): int =
   var entries = collectEntries(root)
@@ -162,7 +163,8 @@ proc doClean(root: string; opts: CleanOptions): int =
   if all:
     if opts.verbose and not opts.quiet:
       for e in entries:
-        echo (if opts.dryRun: "would remove " else: "remove "), e.path
+        emit(stdout, kVerbose,
+             (if opts.dryRun: "would remove " else: "remove ") & e.path)
     if not opts.dryRun:
       for e in entries:
         removeEntry(e)
@@ -176,7 +178,8 @@ proc doClean(root: string; opts: CleanOptions): int =
     for e in entries:
       if e.used < cutoff:
         if opts.verbose and not opts.quiet:
-          echo (if opts.dryRun: "would remove " else: "remove "), e.path
+          emit(stdout, kVerbose,
+               (if opts.dryRun: "would remove " else: "remove ") & e.path)
         removed += e.size
         if not opts.dryRun:
           removeEntry(e)
@@ -191,7 +194,8 @@ proc doClean(root: string; opts: CleanOptions): int =
       if total <= limit:
         break
       if opts.verbose and not opts.quiet:
-        echo (if opts.dryRun: "would remove " else: "remove "), e.path
+        emit(stdout, kVerbose,
+             (if opts.dryRun: "would remove " else: "remove ") & e.path)
       removed += e.size
       total -= e.size
       if not opts.dryRun:

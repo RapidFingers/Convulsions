@@ -6,10 +6,10 @@ import cvnc/[diag, options, driver, progress, cacheclean, style]
 const Version = CvnVersion
 
 proc usage() =
-  stdout.writeLine paint("cvn " & Version & " — Convulsions compiler (kernel MVP)",
-                         bold & brightCyan, stdout)
-  echo """Usage:
-  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
+  emit(stdout, kHeader,
+       "cvn " & Version & " — Convulsions compiler (kernel MVP)")
+  stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
+  echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
     [--debug|--release] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]

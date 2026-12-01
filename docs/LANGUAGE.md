@@ -1,0 +1,451 @@
+# Convulsions — описание языка
+
+Статус: **v0.29.0, профиль `kernel`, MVP**. Это сводный документ по всем
+разделам `docs/`; подробности и примеры — в исходных файлах, ссылки в конце.
+
+Convulsions — статически типизированный язык со значениями, явным владением
+памятью и без GC. Бэкенд `native`: HIR → C11 → gcc. Исполнение — `fiber` с
+пулом воркеров и event loop; бинарные данные — `Slice[byte]`/`Buffer`.
+`user`-профиль, VM, `thread`-исполнитель и GC не реализованы.
+
+## 1. Быстрый старт
+
+```console
+$ nimble build
+$ bin/cvn run examples/hello.conv
+hello, convulsions
+
+$ bin/cvn build examples/hello.conv -o build/hello
+$ bin/cvn build --release examples/hello.conv
+$ bin/cvn build app.conv --cflags="-IC:/lib" --ldflags="-LC:/lib -lmylib"
+```
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc add(a: int, b: int): int =
+  return a + b
+
+proc main(): !void =
+  let x = add(2, 3)
+  assert(x == 5)
+  try println("ok")
+```
+
+CLI:
+
+```text
+cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE]
+cvn run <entry.conv> [-- args]
+cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
+          [--max-size=MB] [--dry-run] [--force]
+cvn version
+```
+
+Полезные флаги: `--debug` (по умолчанию), `--release`, `--cc`, `--cflags`,
+`--ldflags`, `--path`, `--runtime-path`, `--workers`, `--stack-size`,
+`--cache-dir`, `--no-cache`, `--cache-max-age`, `--cache-max-size`,
+`--dump-ast`, `--dump-hir`, `--keep-temp`, `-q`/`--verbose`.
+
+## 2. Лексика и структура программы
+
+- Исходник — UTF-8; отступы пробелами, табы запрещены; `;` запрещена;
+  комментарии `#`.
+- Блоки — отступом; `proc`/`type`/`if`/`while`/`for`/`try` — двоеточием.
+- Ключевые слова: `proc`, `type`, `let`, `var`, `return`, `discard`, `defer`,
+  `errdefer`, `try`, `catch`, `spawn`, `await`, `if`, `elif`, `else`, `while`,
+  `for`, `break`, `continue`, `import`, `from`, `object`, `ptr`, `concept`,
+  `true`, `false`, `not`, `and`, `or`.
+- Прагмы: `{.profile: kernel.}`, `{.header: "...".}`, `{.importc: "...".}`,
+  `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`, `{.derive: json.}`,
+  `{.link: "...".}`.
+- Модуль — файл с `{.profile: kernel.}`; циклические импорты запрещены.
+- `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
+  только перечисленные. Приватные имена не импортируются; конфликт —
+  `E-DUP-SYMBOL`.
+- `*` после имени — экспорт.
+- Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
+  `core/seq`, `core/option`, `core/iter`, `core/concurrency`, `core/net`,
+  `core/http`, `core/router`, `core/json`, `core/sqlite`.
+
+## 3. Типы
+
+| Тип | Смысл |
+|---|---|
+| `int` | `int64_t` |
+| `bool` | `bool` |
+| `char`, `byte` | `uint8_t`; `byte` — алиас `char` |
+| `string` | UTF-8, NUL в конце, длина в байтах; 40 байт |
+| `Rune` | `uint32_t`, скаляр Unicode |
+| `pointer` | `void *` |
+| `ptr T` | `T *`; `p.x`, `p.x = v`, `p[]` |
+| `object` | значение; копия поверхностная |
+| `proc` | функция/импорт; возможны function values |
+| `!T` | `T` или `cvn_error` |
+| `Task[T]` | задача `fiber` |
+| `Slice[T]` | `{ data: ptr T, len: int }`, невладеющий, 16 байт |
+| `seq[T]` / `Seq[T]` | динамический массив, владеет backing |
+| `Buffer` | владеющий байтовый буфер |
+| `Channel` | ограниченный канал строк |
+| `Option[T]` | `{ has: bool, value: T }` |
+| `concept` | compile-time требования к методам |
+| `ErrorCode` | compile-time коды ошибок |
+
+- Объекты: поля, `T(f: v, ...)`, `T()`, `p.x`, `p.a.b`, `p[]`.
+- `nil`/`null`-литерала нет; нулевой `ptr` — zero-инициализация.
+- Приведения только явные для скаляров: `int(x)`, `Rune(c)`, `char(x)`.
+- `sizeof`, `alignof`, `offsetof` вычисляются C-компилятором.
+- `let` и value-параметры неизменяемы; `var`-параметры — мутабельные ссылки.
+- Циклы по значению запрещены; через `ptr T` разрешены.
+
+## 4. Выражения, операторы и поток управления
+
+- Литералы: целые, `"..."`, байтовые `b"..."`, `'a'`/`'\xFF'`, `true/false`.
+- Вызовы, UFCS (`x.f(y)`), `try`, `not`, арифметика, сравнения скаляров,
+  `and`/`or`, `s.len`, `sizeof/alignof/offsetof`, `T(x)`.
+- `let`/`var`, присваивание `lhs = expr`, `return`, `discard`.
+- `if`/`elif`/`else`, `while`, `break`, `continue`.
+- `assert(cond[, "msg"])`; `panic("msg")`.
+- `for x in xs:` — по `seq[T]`, `Slice[T]`, `string`, `Buffer` или
+  пользовательскому итератору. Для коллекций длина фиксируется на входе;
+  `string`/`Buffer` дают байты. `for` по диапазонам не поддержан.
+- `defer:` — LIFO при выходе из функции; `errdefer:` — только при ошибке.
+  Внутри `if`/`while` они запрещены; внутри `try:` действуют на функцию.
+
+## 5. Процедуры, дженерики, концепты
+
+```conv
+proc swap[T](p: Pair[T]): Pair[T] =
+  return Pair[T](first: p.second, second: p.first)
+
+proc handle(req: Request, res: var Response): !void =
+  res.status = 200
+```
+
+- Параметры: `name: T`, `name: var T`; возврат `: T` или `: !T`.
+- Дженерики: `Box[T]`, `proc f[T](x: T): T`; мономорфизация, глубина 64
+  (`E-MONO-DEPTH`). Работают `Box[Pair[int]]`, `ptr Node[T]`, `a.create(Node[int])`.
+- Нет constraints, `static`-параметров, частичного вывода и generic-процедур
+  как значений.
+- Function values — только top-level non-generic `!void`-процедуры
+  (C function pointers); closures/захвата нет.
+- `type Handler = proc(req: Request, res: var Response): !void` — алиас
+  non-generic proc-типа.
+
+Концепт — compile-time набор требований, runtime-представления нет:
+
+```conv
+type
+  Iterator*[T] = concept it
+    it.next(): Option[T]
+```
+
+- Matcher: zero-arg методы, self value/`var`, возврат `Option[T]` или
+  именованный тип.
+- `for x in it:` требует видимый `Iterator` и `next(): Option[U]`.
+- `Option[T]`: `has`/`value`, `some`, `none`, `isSome`.
+- Композиция, параметры методов и generic-ограничения не поддержаны.
+
+## 6. Ошибки
+
+`!T` — значение; ошибка не покидает программу сама.
+
+```conv
+# один вызов
+let x = try call()
+
+# регион-выражение: все !T внутри разворачиваются
+let cfg = try:
+  let raw = readFile(a, path)
+  parseConfig(a, raw)
+
+# вся функция
+proc main(): !void {.propagate.} =
+  let l = listen("0.0.0.0", 7700)
+```
+
+- `try expr` разворачивает один `!T`.
+- `try:` — блок-выражение, требует `!T`-функцию.
+- `{.propagate.}` — всё тело функции как `try:`.
+- Auto-try не разворачивает операнды `try`/`catch`, `return` и цель `spawn`.
+
+Частичный `catch:`:
+
+```conv
+let n = readInto(c, buf.slice()) catch:
+  error.Closed => break
+  error.WouldBlock => continue
+  else => propagate
+```
+
+- В `!T`-функции непокрытые коды уходят наверх; `else` необязателен.
+- В `void`-функции `else` обязателен и должен быть `panic(...)`/дивергентным.
+- `else => propagate` допустим только в `!T`-функции.
+- Коды: `OutOfMemory`, `NoAllocator`, `Invalid`, `BadAlignment`, `Bounds`,
+  `Io`, `Eof`, `Cancelled`, `Task`, `Closed`, `WouldBlock`.
+  Принимаются написания `error.Closed` и `error.closed`.
+- `errdefer:` выполняется при ошибочном выходе, LIFO вместе с `defer`.
+- `panic(msg)` завершает процесс с кодом 2.
+
+## 7. Память и владение
+
+Владение не проверяется статически. Аллокатор — значение 16 байт
+(`vtable + state`):
+
+| Данные | Аллокатор |
+|---|---|
+| глобальные, межзадачные, результат `spawn` | `cAllocator()` |
+| соединение, запрос, пакет | `arenaAllocator(cAllocator(), chunk)` |
+| временные LIFO | `stackAllocator(backing, size)` |
+| ограниченный буфер | `fixedAllocator(buf, size)` |
+| отладка утечек | `initDebug(backing)` |
+
+- `nullAllocator`, `cAllocator`, `pageAllocator`, `fixedAllocator`,
+  `arenaAllocator`, `stackAllocator`, `initDebug`.
+- `allocBytes`, `allocAligned`, `allocZeroedBytes`, `reallocBytes`,
+  `freeBytes`, `memCopy`, `memFill`, `memByte`.
+- `a.create(T)` / `a.create(T, value)` выделяют объект; `a.free(p)` освобождает
+  только выделение и **не** вызывает деструктор полей.
+- `x.destroy()` — единая точка освобождения владеющих значений:
+  `string`, `Buffer`, `Seq[T]`, `Option[T]`, object, `Allocator`
+  (arena/fixed/stack/debug освобождают state; c/page — no-op).
+- `Seq`/`Option`/object обходятся рекурсивно; `Seq[ptr T]` владеет
+  pointee-элементами, если `T` — object.
+- `Slice[T]` и `ptr T` невладеющие; `.destroy()` для них запрещён. Для
+  выделения `ptr T` используйте `a.free(p)`, для полей — `p[].destroy()`.
+- `{.destructor.}` на `proc f(x: var T)` регистрирует custom destructor;
+  он должен обнулять/помечать объект, чтобы повторный `destroy()` был безопасен.
+- `defer`/`errdefer` — LIFO. Для `a.create` объявляйте `defer: a.free(p)`,
+  затем `defer: p[].destroy()` — при выходе LIFO сначала разрушит поля.
+- `arena/fixed` игнорируют индивидуальный `free`; `stack` требует LIFO
+  (нарушение — fatal). `arena/fixed/stack` не потокобезопасны.
+- `cAllocator` — общий heap; `pageAllocator` выравнивает на 64 КиБ.
+- `taskAllocator` удалён: неявного per-task аллокатора нет.
+
+По умолчанию `cvn build`/`run` — **debug**: `-O0 -g3`,
+`-DCVN_DEBUG_ALLOC=1`, глобальный debug-аллокатор, redzone/double-free/leak
+tracking, отчёт на exit и код 3. `--release` — `-O2 -DNDEBUG`, без tracking.
+`CVN_DEBUG_FAIL_ON_LEAK=1` включает fail для явных `initDebug`-обёрток.
+`debugCheck`, `debugReport`, `debugFailOnLeak` доступны в debug.
+
+## 8. Строки, UTF-8, Slice, Buffer, Seq, Option
+
+- `string`: UTF-8, NUL-инвариант, `len` — байты; `"text".bytes()` —
+  невладеющий `Slice[byte]` без копирования.
+- UTF-8 API: `runeAt`, `runeOffset`, `runeLen`, `validate`, `fromRune`,
+  `Rune(char)`, `int(char/Rune)`. Невалидный байт/границы — `error.Invalid`/
+  `error.Bounds`; `runeOffset(s, runeLen(s)) == s.len`.
+- `Slice[T].sub(start,count)`, `.at(i)` проверяют границы через `assert`.
+  Срез не продлевает жизнь backing storage.
+- `Buffer`: `newBuffer(a, capacity)`, `.slice()`, `.view(n)`, `.destroy()`.
+  Владеющий; копирование как владельца запрещено соглашением.
+- `seq[T]`: `newSeq(a,n)`, `reserve`, `add`, `get`, `set`, `asSlice`,
+  `subSlice`; `len`/`cap` — поля; `.destroy()`. `get`/`set` проверяют границы.
+  `s[i]` нет. Копия делит backing, владелец один; `add`/`reserve`/`destroy`
+  инвалидируют срезы. `Seq[ptr T]` владеет pointee при `T` — object.
+- `Option[T]`: `some(value)`, `none()`, `isSome`; поля `has`/`value`.
+
+## 9. Конкурентность и сеть
+
+```conv
+let t = spawn work(1)
+let v = try await t
+sleep(20)
+```
+
+- `spawn f(args)` создаёт `Task[U]` для `f: !U`; аргументы копируются в env.
+- `await` паркует текущую фибру; `sleep(ms)` — таймер event loop.
+- Пул воркеров (`--workers=N`, 0 = auto), стек фибры (`--stack-size=KB`,
+  по умолчанию 256). Задача привязана к воркеру; миграции нет.
+- Замыканий/захвата локальных нет; `var`-параметры в `spawn` запрещены;
+  строки/объекты копируются поверхностно.
+- `Channel` — bounded, строковый: `newChannel(a, cap)`, `send`, `recv`,
+  `closeChannel`, `.destroy()`. `send` передаёт владение, `recv` возвращает;
+  закрытие/EOF — `error.Closed`. Ожидание — cooperative yield.
+- Сокеты — TCP IPv4, nonblocking: `listen(host,port)`, `accept`, `connect`,
+  `readInto(s, Slice[byte])`, `write(s, Slice[byte])`, `close`,
+  `shutdownWrite`, `localPort`. Одна незавершённая операция на сокет;
+  `close` во время ожидания не поддержан.
+- Нет DNS/IPv6/UDP/TLS, отмены, `select`, fan-in, миграции задач.
+
+## 10. FFI и SQLite
+
+```conv
+proc strlen(s: pointer): int
+  {.importc: "strlen", header: "<string.h>", cdecl.}
+
+type
+  Sqlite* {.importc: "sqlite3", header: "<sqlite3.h>".} = object
+
+{.link: "sqlite3".}
+```
+
+- `importc` — C-символ; `header` попадает в `cvn_types.h`; `cdecl` — C ABI;
+  тело запрещено.
+- `int` ↔ C `int`/`long long` по прототипу; `bool`, `char`, `ptr T`, `pointer`.
+- `var ptr T` — C `T**` для out-параметров; `var pointer` — `void**`.
+- `nullPointer()`, `isNull(p)`, `ptrCast[T](nullPointer())`.
+- `fail[T](code)` создаёт `!T`; для `!void` — `try fail[void](code)`.
+- `toCString(s)` — zero-copy, строка должна жить до конца C-вызова;
+  `fromCString(a,p)`, `fromCStringLen(a,p,n)` копируют.
+- `{.link: "name".}` добавляет `-lname`; `--cflags`/`--ldflags` — include/lib.
+- Нет C-callback-ов, variadic, `const`-типов, C-структур с layout; opaque-типы
+  и указатели поддерживаются.
+
+`core/sqlite`:
+
+```conv
+var db = try openDb(a, "app.db")
+defer: db.destroy()
+var s = try prepare(db, "INSERT INTO users VALUES(?, ?)")
+defer: s.destroy()
+try s.bindInt(1, 1)
+try s.bindText(2, "Alice")
+try s.step()
+```
+
+- `Db`/`Statement` владеющие; `destroy()` закрывает/finalize; `Statement`
+  нельзя копировать. При живых statement-ах `db.destroy()` может вернуть BUSY.
+- `bindText` копирует строку в `Statement.owned`; `reset`/`clearBindings`
+  освобождают.
+- `columnText` копирует в allocator statement-а; вызывающий делает `destroy`;
+  для NULL возвращается пустая строка (используйте `columnType`).
+- `exec` — один statement; callbacks/custom functions/blob API/async/ORM нет.
+- Ошибки `openDb`/`prepare`/`step`/`bind*` — `!T` с `error.Invalid`.
+
+## 11. HTTP/1.1, router, JSON
+
+`core/http` — parser/writer поверх `core/net` и fibers.
+
+```conv
+var conn = try newHttpConn(a, sock, defaultHttpConfig())
+defer: conn.destroy()
+
+let req = try readRequest(conn)
+if req.status != 0:
+  return
+let res = Response(status: 200, body: "hello\n".bytes(),
+                   contentType: "text/plain".bytes())
+try writeResponse(conn, req, res)
+```
+
+- `HttpConn` владеет сокетом/буферами; `Request`/`Response` — значения.
+- Headers/body — borrowed `Slice[byte]`; живут до следующего `readRequest`
+  или `conn.destroy()`.
+- `header(req,"host")`, `headerInt`, `methodIs`, `targetIs`, `writeError`.
+- Keep-alive, pipelining, `Content-Length`, chunked request body,
+  `100-continue`; HEAD/204/304 без тела. Chunked request body должен помещаться
+  в connection buffer (16 KiB), иначе 413. TE+CL и duplicate CL → 400.
+- Лимиты: head 16 KiB, body 8 MiB, headers 100. Ошибки 400/413/417/431/
+  501/505.
+- Chunked/streaming responses нет: response body всегда с `Content-Length`.
+- `write2` — два write-вызова с `TCP_NODELAY`; `Date` кэшируется.
+- Таймаутов чтения/slowloris нет — ставьте за reverse proxy.
+
+Router:
+
+```conv
+type Handler = proc(req: Request, res: var Response): !void
+
+var router = try newRouter(a)
+try router.addRoute("GET", "/users/:id", user)
+let status = try router.handle(req, res, params)  # 0/404/405
+```
+
+- Exact, `:param` (один сегмент), `*` (остаток); query отрезается,
+  percent-decoding нет.
+- Routes — порядок регистрации, первый match; HEAD fallback на GET; `*` method.
+- `Request.params`/`param(req,"id")` — borrowed slices.
+- 405, если path совпал, method — нет. Middleware/групп/regex нет.
+
+JSON:
+
+```conv
+type
+  User* = object {.derive: json.}
+    name*: string
+    age*: int
+    tags*: seq[string]
+
+let text = try toJson(user, a)
+defer: text.destroy()
+var copy = try fromJson[User](text, a)
+defer: copy.destroy()
+```
+
+- `{.derive: json.}` — встроенный provider; только non-generic objects.
+- Поддержаны `int`, `bool`, `string`, `Option[T]`, `Seq[T]`, вложенные
+  derived objects; float/map/ptr/Slice/Buffer/Channel/Task/proc нет.
+- Компактный UTF-8 JSON; поля в порядке объявления; `\uXXXX`/surrogate pairs;
+  `\u0000` отклоняется; overflow → `error.Invalid`.
+- Unknown fields skip; missing → zero (`Option` none, seq empty, string empty);
+  duplicate — last; trailing nonspace — ошибка.
+- `toJson` возвращает владеющую строку; `fromJson[T]` — владеющее значение;
+  `.destroy()` обязателен для декодированных string/seq/object.
+
+## 12. ABI, кодогенерация и сборка
+
+- `cvn_allocator` — 16 байт; vtable ABI 2: `alloc`/`realloc`/`free` +
+  `destroy`/`tag`.
+- `cvn_string` — 40 байт (`ptr`, `len`, `cap`, `alloc`), NUL-инвариант.
+- `cvn_error` — 24 байта (`code`, `payload`, `ctx`).
+- `!T` — тегированный union (`tag 0/1`); `!void` — `cvn_error`.
+- `cvn_socket` — value-структура (`fd`, `kind`); `Channel` — opaque state.
+- Generated C: `main.c`, `cvn_types.h`, `cvn_mod_*.h`, агрегатор
+  `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`, по одному
+  `cvn_mod_*.c` на модуль.
+- Runtime разбит на `cvnrt_core.c`, `cvnrt_string.c`, `cvnrt_utf8.c`,
+  `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
+  `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
+  `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_json.c`; выбираются
+  по вызванным `cvn_*`-символам с учётом препроцессора.
+- `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
+  убирают неиспользуемые функции/данные.
+- Объектные файлы кэшируются по содержимому и deps заголовков. `cvn clean`
+  удаляет кэш по возрасту/размеру; `--cache-max-age`, `--cache-max-size`.
+- **Инкрементален только backend**: C-единицы, объекты, линковка. Фронтенд
+  (`parse`/`sema`/`lower`/`cgen`) перезапускается целиком; кэш AST/HIR по
+  модулям — отдельный проект. Смена типа в `cvn_types.h` перекомпилирует все
+  generated-единицы; смена сигнатуры — только модуль и вызывающих.
+- Проверка: `nimble test` (unit, C-юниты runtime, e2e всех примеров).
+- Вывод в TTY стилизован (`➜`/`✓`/`✗`, цвета диагностик); `NO_COLOR=1`
+  отключает, `CVN_COLOR=1`/`CLICOLOR_FORCE=1` включает принудительно и
+  переопределяет `NO_COLOR`; перенаправленный вывод — чистый текст. На Windows
+  VT и UTF-8 code page включаются автоматически.
+
+## 13. Ограничения v0.29
+
+- Только `kernel`; `user`, VM, GC, `thread`-исполнитель — нет.
+- Нет `for` по диапазонам, `union`/`enum`/`distinct`, `class`/`interface`,
+  массивов, `nil`, срезов строк, `addr`, `p[i]`, `cast`.
+- Нет `catch e:`-формы; используется `catch:` с кодами.
+- Нет constraints/`static`-параметров, частичного вывода, generic procedure
+  values, closures, bound methods.
+- `Slice[T]` невладеющий и без lifetime-проверок; `Buffer` только байтовый.
+- `seq[T]`: нет `s[i]`; shallow-копия делит backing; срезы read-only и
+  инвалидируются при `add`/`reserve`/`.destroy()`.
+- `Channel` только строковый, bounded; busy-yield вместо wait queue.
+- Сокеты: TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
+- HTTP: нет TLS/HTTP2/WebSocket, chunked/streaming responses, middleware/
+  route groups, таймаутов чтения.
+- JSON: нет float/map/enum/union, custom names/skip/default/rename,
+  JSON tree/streaming/pretty.
+- FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.
+- SQLite: `exec` одним statement; нет callbacks/custom functions/blob API.
+- Debug-аллокатор использует lock для live/freed, но общая конкурентная
+  дисциплина владения не проверяется; `arena/fixed/stack` не потокобезопасны.
+- Runtime-гранулярность — файловая; внутри `cvnrt_fiber.c`/`net`/`json`/
+  `channel` остаются function sections/GC, без дробления static state.
+
+## 14. Исходные документы
+
+- [DESIGN.md](DESIGN.md) — дизайн, типы, ABI, ограничения.
+- [MVP.md](MVP.md) — поддерживаемое подмножество и примеры.
+- [BUILD.md](BUILD.md) — C-единицы, runtime, кэш, очистка, `--emit-c`.
+- [MEMORY.md](MEMORY.md) — аллокаторы и время жизни.
+- [DESTROY.md](DESTROY.md) — unified destroy и custom destructor.
+- [FFI.md](FFI.md) — importc, var-параметры, C-строки, link.
+- [JSON.md](JSON.md) — derive/encode/decode.
+- [HTTP.md](HTTP.md) — HTTP/1.1, router, лимиты.
+- [SQLITE.md](SQLITE.md) — SQLite binding.

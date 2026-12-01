@@ -60,6 +60,21 @@ proc expectCvnError(code: string; body: proc () {.closure.}) =
   except CvnError as e:
     checkEq e.code, code, "код ошибки"
 
+template withEnv(name, value: string; body: untyped) =
+  block:
+    let oldEnv = getEnv(name)
+    putEnv(name, value)
+    try:
+      body
+    finally:
+      try:
+        if oldEnv.len == 0:
+          delEnv(name)
+        else:
+          putEnv(name, oldEnv)
+      except OSError:
+        discard
+
 let root = parentDir(parentDir(currentSourcePath()))
 let stdlib = root / "stdlib"
 let runtime = root / "runtime"
@@ -1487,6 +1502,44 @@ block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
   check "0.29.0" in r.output, "version: номер версии"
+
+# ------------------------------------------------------------ e2e: стиль ANSI
+block:
+  let plain = run(cvn, @["version"])
+  check "\x1b[" notin plain.output, "style: plain без ANSI"
+  check "➜" notin plain.output, "style: plain без иконки"
+
+block:
+  withEnv("CVN_COLOR", "1"):
+    let r = run(cvn, @["version"])
+    check "\x1b[1m92mcvn 0.29.0\x1b[0m" in r.output,
+          "style: точная SGR-последовательность"
+    check "0.29.0" in r.output, "style: версия сохранена"
+
+block:
+  withEnv("CVN_COLOR", "1"):
+    let cache = tmp / "style-clean-empty"
+    if dirExists(cache):
+      removeDir(cache)
+    createDir(cache)
+    let r = run(cvn, @["clean", "--cache-dir=" & cache, "--older-than=0"])
+    checkEq r.code, 0, "style clean: exit code"
+    check "ℹ" in r.output, "style clean: info icon"
+    check "✓" in r.output, "style clean: success icon"
+    check "\x1b[" in r.output, "style clean: ANSI"
+
+block:
+  withEnv("NO_COLOR", "1"):
+    withEnv("CVN_COLOR", ""):
+      let r = run(cvn, @["version"])
+      check "\x1b[" notin r.output, "style NO_COLOR: без ANSI"
+
+block:
+  withEnv("TERM", "dumb"):
+    withEnv("NO_COLOR", ""):
+      withEnv("CVN_COLOR", ""):
+        let r = run(cvn, @["version"])
+        check "\x1b[" notin r.output, "style TERM=dumb: без ANSI"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"
