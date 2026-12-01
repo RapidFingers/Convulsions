@@ -1,6 +1,6 @@
 # Convulsions — описание языка
 
-Статус: **v0.29.0, профиль `kernel`, MVP**. Это сводный документ по всем
+Статус: **v0.30.0, профиль `kernel`, MVP**. Это сводный документ по всем
 разделам `docs/`; подробности и примеры — в исходных файлах, ссылки в конце.
 
 Convulsions — статически типизированный язык со значениями, явным владением
@@ -66,8 +66,8 @@ cvn version
   `E-DUP-SYMBOL`.
 - `*` после имени — экспорт.
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
-  `core/seq`, `core/option`, `core/iter`, `core/concurrency`, `core/net`,
-  `core/http`, `core/router`, `core/json`, `core/sqlite`.
+  `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
+  `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`.
 
 ## 3. Типы
 
@@ -89,6 +89,7 @@ cvn version
 | `Buffer` | владеющий байтовый буфер |
 | `Channel` | ограниченный канал строк |
 | `Option[T]` | `{ has: bool, value: T }` |
+| `Table[K, V]` | хеш-таблица с цепочками |
 | `concept` | compile-time требования к методам |
 | `ErrorCode` | compile-time коды ошибок |
 
@@ -102,8 +103,13 @@ cvn version
 ## 4. Выражения, операторы и поток управления
 
 - Литералы: целые, `"..."`, байтовые `b"..."`, `'a'`/`'\xFF'`, `true/false`.
-- Вызовы, UFCS (`x.f(y)`), `try`, `not`, арифметика, сравнения скаляров,
+- Вызовы, UFCS (`x.f(y)`), `try`, `not`, арифметика, сравнения,
   `and`/`or`, `s.len`, `sizeof/alignof/offsetof`, `T(x)`.
+- `==`/`!=` работают для `int`, `bool`, `char`, `Rune`, `ptr`, `pointer` и
+  `string` (по содержимому). `<`/`<=`/`>`/`>=` для `string` не поддержаны.
+- `hash(x)` — встроенный неотрицательный `int` для ключей `Table`:
+  `int`, `bool`, `char`/`byte`, `Rune`, `string` (по содержимому),
+  `ptr`/`pointer` (по адресу).
 - `let`/`var`, присваивание `lhs = expr`, `return`, `discard`.
 - `if`/`elif`/`else`, `while`, `break`, `continue`.
 - `assert(cond[, "msg"])`; `panic("msg")`.
@@ -210,8 +216,10 @@ let n = readInto(c, buf.slice()) catch:
 - `x.destroy()` — единая точка освобождения владеющих значений:
   `string`, `Buffer`, `Seq[T]`, `Option[T]`, object, `Allocator`
   (arena/fixed/stack/debug освобождают state; c/page — no-op).
-- `Seq`/`Option`/object обходятся рекурсивно; `Seq[ptr T]` владеет
+- `Seq`/`Option`/object/`Table` обходятся рекурсивно; `Seq[ptr T]` владеет
   pointee-элементами, если `T` — object.
+- `Table[K,V]` владеет ключами и значениями: замена, `remove` и `clearAll`
+  освобождают старые пары; `destroy()` освобождает бакеты, слоты и данные.
 - `Slice[T]` и `ptr T` невладеющие; `.destroy()` для них запрещён. Для
   выделения `ptr T` используйте `a.free(p)`, для полей — `p[].destroy()`.
 - `{.destructor.}` на `proc f(x: var T)` регистрирует custom destructor;
@@ -229,7 +237,7 @@ tracking, отчёт на exit и код 3. `--release` — `-O2 -DNDEBUG`, бе
 `CVN_DEBUG_FAIL_ON_LEAK=1` включает fail для явных `initDebug`-обёрток.
 `debugCheck`, `debugReport`, `debugFailOnLeak` доступны в debug.
 
-## 8. Строки, UTF-8, Slice, Buffer, Seq, Option
+## 8. Строки, UTF-8, Slice, Buffer, Seq, Option, Table
 
 - `string`: UTF-8, NUL-инвариант, `len` — байты; `"text".bytes()` —
   невладеющий `Slice[byte]` без копирования.
@@ -245,6 +253,14 @@ tracking, отчёт на exit и код 3. `--release` — `-O2 -DNDEBUG`, бе
   `s[i]` нет. Копия делит backing, владелец один; `add`/`reserve`/`destroy`
   инвалидируют срезы. `Seq[ptr T]` владеет pointee при `T` — object.
 - `Option[T]`: `some(value)`, `none()`, `isSome`; поля `has`/`value`.
+- `Table[K,V]`: `newTable[K,V](a)`, `len()`, `isEmpty()`, `hasKey(key)`,
+  `lookup(key)` → `Option[V]`, `put(key, value)`, `remove(key)`, `clearAll()`,
+  `.destroy()`. Хеш-таблица с цепочками: старт с 8 бакетов, рост при load
+  factor > 1, средняя O(1), худшая O(n). Ключи — типы с `==` и `hash`
+  (`int`, `bool`, `char`, `Rune`, `string`, `ptr`, `pointer`). `put` передаёт
+  владение key/value; `lookup` возвращает заимствованную поверхностную копию,
+  которую нельзя уничтожать или передавать обратно в `put`. Копия `Table` —
+  поверхностная и делит хранилище; владелец один.
 
 ## 9. Конкурентность и сеть
 
@@ -398,8 +414,9 @@ defer: copy.destroy()
 - Runtime разбит на `cvnrt_core.c`, `cvnrt_string.c`, `cvnrt_utf8.c`,
   `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
   `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
-  `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_json.c`; выбираются
-  по вызванным `cvn_*`-символам с учётом препроцессора.
+  `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_hash.c`,
+  `cvnrt_json.c`; выбираются по вызванным `cvn_*`-символам с учётом
+  препроцессора.
 - `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
   убирают неиспользуемые функции/данные.
 - Объектные файлы кэшируются по содержимому и deps заголовков. `cvn clean`
@@ -414,11 +431,15 @@ defer: copy.destroy()
   переопределяет `NO_COLOR`; перенаправленный вывод — чистый текст. На Windows
   VT и UTF-8 code page включаются автоматически.
 
-## 13. Ограничения v0.29
+## 13. Ограничения v0.30
 
 - Только `kernel`; `user`, VM, GC, `thread`-исполнитель — нет.
 - Нет `for` по диапазонам, `union`/`enum`/`distinct`, `class`/`interface`,
   массивов, `nil`, срезов строк, `addr`, `p[i]`, `cast`.
+- `==`/`!=` есть только у скаляров и `string`; `<`/`>` для строк и сравнение
+  объектов/`Slice`/`Buffer` не поддержаны.
+- `Table[K,V]` — хеш-таблица с цепочками без рандомизации; ключи ограничены
+  типами с `==`/`hash`, итерации по таблице нет.
 - Нет `catch e:`-формы; используется `catch:` с кодами.
 - Нет constraints/`static`-параметров, частичного вывода, generic procedure
   values, closures, bound methods.

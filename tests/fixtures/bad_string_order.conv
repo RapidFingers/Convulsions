@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/io
+
+proc main(): !void =
+  let a = "a"
+  let b = "b"
+  assert(a < b)
+  try println("never")

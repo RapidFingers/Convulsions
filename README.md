@@ -55,6 +55,7 @@ $ bin/cvn run examples/allocators.conv
 $ bin/cvn run examples/generics.conv
 $ bin/cvn run examples/seq.conv
 $ bin/cvn run examples/seq_slice.conv
+$ bin/cvn run examples/table.conv
 $ bin/cvn run examples/for_collections.conv
 $ bin/cvn run examples/iterator_for.conv
 $ bin/cvn run examples/iterator_break.conv
@@ -274,6 +275,52 @@ for b in buf:             # Buffer -> byte
 - `for` по коллекциям не требует `import core/iter`; кастомный `Iterator` —
   требует.
 - `break`, `continue` и вложенные `for` работают.
+
+## `Table[K, V]` — хеш-таблица
+
+```conv
+import core/table
+import core/mem
+import core/io
+
+proc main(): !void =
+  var roles = try newTable[string, string](cAllocator())
+  defer: roles.destroy()
+
+  try roles.put("alice", "admin")
+  try roles.put("bob", "user")
+
+  let bob = roles.lookup("bob")      # Option[string], заимствованная копия
+  if bob.has:
+    try println(bob.value)
+
+  try roles.put("bob", "editor")     # замена: старая пара освобождена
+  assert(roles.len() == 2)
+  assert(roles.remove("alice"))
+  assert(not roles.hasKey("alice"))
+  roles.clearAll()
+  assert(roles.isEmpty())
+```
+
+- `Table[K, V]` — ассоциативный массив на хеш-таблице с цепочками:
+  старт с 8 бакетов, рост при load factor > 1, средняя сложность O(1),
+  худшая — O(n) при коллизиях.
+- `hash(x)` — встроенная функция для ключей: `int`, `bool`, `char`/`byte`,
+  `Rune`, `string`, `ptr`/`pointer`; для `string` хеш считается по содержимому.
+  Хеш детерминированный (без рандомизации) и неотрицательный.
+- Ключи должны поддерживать `==` и `hash`. `string` сравнивается по
+  содержимому (`==`/`!=`); `<`/`>` для строк нет. Объекты, `Slice` и `Buffer`
+  ключами быть не могут.
+- `put` передаёт владение `key` и `value`; при замене, `remove` и `clearAll`
+  старые пары освобождаются. `lookup` возвращает `Option[V]` с заимствованной
+  поверхностной копией: её нельзя уничтожать и передавать обратно в `put`
+  (замена сначала освобождает старую пару).
+- Имена `lookup`/`clearAll` выбраны, чтобы не конфликтовать с `get`/`clear`
+  из `core/seq`: в языке нет перегрузок, а `import` вносит все экспорты.
+- `newTable[int, string](a)` требует явных аргументов типа; `len()` и
+  `isEmpty()` — методы, вызываются со скобками.
+- Копия `Table` — поверхностная и делит хранилище (как `Seq`); владелец один.
+- `t.destroy()` освобождает бакеты, слоты, ключи и значения.
 
 ## HTTP/1.1
 
@@ -537,6 +584,8 @@ proc main(): !void =
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `newSeq`, `add`, `get`/`set` | да |
 | `seq.asSlice`/`subSlice` → `Slice[T]` | да |
+| `Table[K,V]` — хеш-таблица (chaining, рост) | да |
+| `==`/`!=` для `string` по содержимому, `hash(x)` | да |
 | `Option[T]`, концепт `Iterator[T]`, `for` | да |
 | HTTP/1.1 primitives, keep-alive, pipelining, chunked | да |
 | HTTP router, `:param`, `*`, 404/405/HEAD | да |
@@ -584,9 +633,9 @@ stdout/stderr и UTF-8 code page; на старых консолях без VT �
 
 Компилятор генерирует отдельный C-файл и заголовок на модуль и компилирует
 только достижимые процедуры. Runtime разбит на мелкие единицы (core, string,
-utf8, io, http, alloc/fixed/arena/stack/debug, fiber, net, channel, seq, json);
-они выбираются по фактически вызванным `cvn_*`-символам, а не по фиксированному
-списку. Неиспользуемые функции выбранных файлов удаляются
+utf8, io, http, alloc/fixed/arena/stack/debug, fiber, net, channel, seq, hash,
+json); они выбираются по фактически вызванным `cvn_*`-символам, а не по
+фиксированному списку. Неиспользуемые функции выбранных файлов удаляются
 `-ffunction-sections`/`--gc-sections`. Объектные файлы кэшируются: повторная
 сборка без изменений не вызывает `cc -c`, только линковку. Фронтенд
 (`sema`/`lower`/кодогенерация) остаётся whole-program.
@@ -615,8 +664,8 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - [Destroy](docs/DESTROY.md) — унифицированное освобождение.
 - [Сборка](docs/BUILD.md) — единицы C, кэш объектов, выборочный runtime.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
-- [Примеры](examples) — hello, объекты, аллокаторы, generics, fibers,
-  producer–consumer, сокеты, ошибки, Slice.
+- [Примеры](examples) — hello, объекты, аллокаторы, generics, seq, table,
+  fibers, producer–consumer, сокеты, ошибки, Slice.
 
 ## Лицензия
 

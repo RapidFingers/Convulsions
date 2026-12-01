@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/table
+import core/mem
+
+proc main(): !void =
+  var t = try newTable[int, int](nullAllocator())
+  defer: t.destroy()
+  assert(t.isEmpty())

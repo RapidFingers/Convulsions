@@ -233,6 +233,19 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     let a = l.lowerExpr(n.a)
     let b = l.lowerExpr(n.b)
     result = l.newSlot(n.typ)
+    if n.a.typ.kind == tyString and n.op in ["==", "!="]:
+      var eq = newInstr(hiStrEqual)
+      eq.dst = result
+      eq.a = a
+      eq.b = b
+      l.emit(eq)
+      if n.op == "!=":
+        var neg = newInstr(hiUnary)
+        neg.dst = result
+        neg.a = result
+        neg.imm = 1
+        l.emit(neg)
+      return
     var ins = newInstr(hiBinary)
     ins.dst = result
     ins.a = a
@@ -336,6 +349,15 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       var ins = newInstr(hiStrPtr)
       ins.dst = result
       ins.a = a
+      l.emit(ins)
+      return
+    if callee.builtin == "hash":
+      let a = l.lowerExpr(n.args[0])
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiHash)
+      ins.dst = result
+      ins.a = a
+      ins.typeRef = n.typeRef
       l.emit(ins)
       return
     if callee.builtin == "ptrOffset":

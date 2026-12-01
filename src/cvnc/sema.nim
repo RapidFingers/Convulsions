@@ -27,6 +27,7 @@ type
     builtinAssert: Symbol
     builtinPanic: Symbol
     builtinStrData: Symbol
+    builtinHash: Symbol
     builtinPtrOffset: Symbol
     builtinPtrAt: Symbol
     builtinPtrSet: Symbol
@@ -1220,6 +1221,21 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.symId = s.builtinStrData.id
       n.typ = ptrTo(s.builtins["byte"])
       return n.typ
+    if cname == "hash" and s.lookup(cname).isNil:
+      if n.args.len != 1:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "hash ожидает один аргумент")
+      let at = s.analExpr(n.args[0])
+      if at.kind notin {tyInt, tyBool, tyChar, tyRune, tyString, tyPtr,
+                        tyPointer}:
+        fail("E-UNSUPPORTED", s.curMod.file, n.args[0].line,
+             n.args[0].col,
+             "hash не поддерживает тип " & typeName(at),
+             "ключи Table: int, bool, char, Rune, string, ptr, pointer")
+      n.typeRef = at
+      n.symId = s.builtinHash.id
+      n.typ = s.builtins["int"]
+      return n.typ
     if cname == "ptrOffset" and s.lookup(cname).isNil:
       if n.args.len != 2:
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
@@ -1500,9 +1516,10 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "сравнение разных типов: " & typeName(ta) & " и " & typeName(tb))
       if ta.kind notin {tyInt, tyBool, tyChar, tyRune, tyPtr, tyPointer}:
-        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-             "сравнение типа " & typeName(ta) & " не поддерживается в v0.3",
-             "строки и объекты — в v0.4")
+        if not (ta.kind == tyString and n.op in ["==", "!="]):
+          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+               "сравнение типа " & typeName(ta) & " не поддерживается в v0.30",
+               "для string поддержаны только == и !=; объекты — позже")
       n.typ = s.builtins["bool"]
     of "and", "or":
       if ta.kind != tyBool or tb.kind != tyBool:
@@ -1976,6 +1993,14 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                           typ: strDataType, builtin: "stringData")
   s.builtinStrData = strDataSym
   discard s.addSym(strDataSym)
+
+  let hashType = newType(tyProc)
+  hashType.params = @[s.builtins["pointer"]]
+  hashType.ret = s.builtins["int"]
+  let hashSym = Symbol(kind: skBuiltin, name: "hash",
+                       typ: hashType, builtin: "hash")
+  s.builtinHash = hashSym
+  discard s.addSym(hashSym)
 
   let ptrOffsetType = newType(tyProc)
   ptrOffsetType.params = @[s.builtins["pointer"], s.builtins["int"]]

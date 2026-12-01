@@ -2,7 +2,7 @@
 
 import std/[os, strutils]
 
-const CvnVersion* = "0.29.0"
+const CvnVersion* = "0.30.0"
 
 type
   Verbosity* = enum

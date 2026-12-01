@@ -1,0 +1,27 @@
+{.profile: kernel.}
+import core/string
+import core/mem
+import core/io
+
+proc main(): !void =
+  let a = "abc"
+  let b = "abc"
+  let c = "abd"
+  assert(a == b)
+  assert(a != c)
+  assert(not (a == c))
+  assert("" == "")
+  assert(a != "")
+
+  let a2 = try concat(cAllocator(), "a", "bc")
+  defer: a2.destroy()
+  assert(a == a2)
+  assert(a2 == a)
+  assert(a2 != c)
+
+  var flag = false
+  if a == b:
+    flag = true
+  assert(flag)
+
+  try println("string-equal-ok")

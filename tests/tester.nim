@@ -802,6 +802,61 @@ block:
   checkEq r.code, 1, "utf-source: exit code"
   check "E-LEX-UTF8" in r.output, "utf-source: код ошибки"
 
+# ------------------------------------------------- e2e: сравнение строк и hash
+block:
+  let b = buildFixture("string_equal.conv", "string_equal")
+  checkEq b.code, 0, "string ==: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "string ==: exit code"
+    checkEq r.output, "string-equal-ok\n", "string ==: stdout"
+
+block:
+  let b = buildFixture("hash_basic.conv", "hash_basic")
+  checkEq b.code, 0, "hash: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "hash: exit code"
+    checkEq r.output, "hash-ok\n", "hash: stdout"
+
+block:
+  let b = buildFixture("bad_string_order.conv", "bad_string_order")
+  checkEq b.code, 1, "string order: ошибка сборки"
+  check "E-UNSUPPORTED" in b.output, "string order: код ошибки"
+
+block:
+  let entry = fixtures / "string_equal.conv"
+  let opts = BuildOptions(entry: entry, profile: "kernel",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  let hirs = lowerProgram(prog)
+  var hasStrEq = false
+  for hp in hirs:
+    for ins in hp.instrs:
+      if ins.op == hiStrEqual:
+        hasStrEq = true
+  check hasStrEq, "lower: string == понижен в hiStrEqual"
+  let csrc = emitC(prog, hirs)
+  check "cvn_str_equal" in csrc, "cgen: вызов cvn_str_equal"
+
+block:
+  let entry = fixtures / "hash_basic.conv"
+  let opts = BuildOptions(entry: entry, profile: "kernel",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  let hirs = lowerProgram(prog)
+  var hasHash = false
+  for hp in hirs:
+    for ins in hp.instrs:
+      if ins.op == hiHash:
+        hasHash = true
+  check hasHash, "lower: hash понижен в hiHash"
+  let csrc = emitC(prog, hirs)
+  check "cvn_hash_string" in csrc, "cgen: cvn_hash_string"
+  check "cvn_hash_i64" in csrc, "cgen: cvn_hash_i64"
+
 # ---------------------------------------------------------------- e2e: объекты
 let objPositives = [
   ("obj_basic.conv", "obj_basic", "obj-ok\n"),
@@ -1254,6 +1309,35 @@ block:
   checkEq r.code, 0, "seq_slice example: запуск (" & r.output & ")"
   checkEq r.output, "seq-slice-ok\n", "seq_slice example: stdout"
 
+# ---------------------------------------------------------------- e2e: Table
+let tablePositives = [
+  ("table_basic.conv", "table_basic", "table-basic-ok\n"),
+  ("table_string_key.conv", "table_string_key", "table-string-key-ok\n"),
+]
+
+for item in tablePositives:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let r = run(cvn, @["run", root / "examples" / "table.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "table example: запуск (" & r.output & ")"
+  checkEq r.output, "table-ok\n", "table example: stdout"
+
+block:
+  let b = buildFixture("table_null_alloc.conv", "table_null_alloc")
+  checkEq b.code, 0, "table null alloc: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 1, "table null alloc: exit code"
+    check "error[2]" in r.output, "table null alloc: ошибка"
+
 # ---------------------------------------------------------------- concepts/for
 let iterPositives = [
   ("option_basic.conv", "option_basic", "option-ok\n"),
@@ -1501,7 +1585,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.29.0" in r.output, "version: номер версии"
+  check "0.30.0" in r.output, "version: номер версии"
 
 # ------------------------------------------------------------ e2e: стиль ANSI
 block:
@@ -1512,9 +1596,9 @@ block:
 block:
   withEnv("CVN_COLOR", "1"):
     let r = run(cvn, @["version"])
-    check "\x1b[1m92mcvn 0.29.0\x1b[0m" in r.output,
+    check "\x1b[1m92mcvn 0.30.0\x1b[0m" in r.output,
           "style: точная SGR-последовательность"
-    check "0.29.0" in r.output, "style: версия сохранена"
+    check "0.30.0" in r.output, "style: версия сохранена"
 
 block:
   withEnv("CVN_COLOR", "1"):

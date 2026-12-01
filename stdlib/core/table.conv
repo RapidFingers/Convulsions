@@ -1,0 +1,172 @@
+{.profile: kernel.}
+import core/mem
+import core/option
+import core/seq
+
+# Table[K, V] — ассоциативный массив на хеш-таблице с цепочками.
+#
+# Ключи ограничены типами, для которых есть `==` и `hash`:
+# int, bool, char/byte, Rune, string, ptr/pointer.
+#
+# Владение: put при успехе забирает key и value; замена, remove и clearAll
+# освобождают старые пары; lookup возвращает заимствованную копию значения.
+
+type
+  TableEntry[K, V] = object
+    key: K
+    value: V
+    used: bool
+    next: int
+
+  Table*[K, V] = object
+    buckets: Seq[int]
+    entries: Seq[TableEntry[K, V]]
+    count: int
+    freeHead: int
+
+proc bucketFor(h: int, n: int): int =
+  assert(n > 0)
+  let m = h % n
+  if m < 0:
+    return m + n
+  return m
+
+proc entrySlot[K, V](s: Seq[TableEntry[K, V]],
+                     i: int): ptr TableEntry[K, V] =
+  assert(i >= 0 and i < s.len)
+  let sl = s.asSlice()
+  return ptrOffset(sl.data, i)
+
+proc findEntry[K, V](t: Table[K, V], key: K): int =
+  if t.buckets.len == 0:
+    return (0 - 1)
+  let b = bucketFor(hash(key), t.buckets.len)
+  var idx = t.buckets.get(b)
+  while idx >= 0:
+    let e = t.entries.get(idx)
+    if e.used and e.key == key:
+      return idx
+    idx = e.next
+  return (0 - 1)
+
+proc grow[K, V](t: var Table[K, V]): !void =
+  let newCount = t.buckets.len * 2
+  try t.buckets.reserve(newCount)
+  t.buckets.len = newCount
+
+  var i = 0
+  while i < newCount:
+    t.buckets.set(i, (0 - 1))
+    i = i + 1
+
+  let data = t.entries.asSlice()
+  i = 0
+  while i < t.entries.len:
+    let slot = ptrOffset(data.data, i)
+    if slot[].used:
+      let b = bucketFor(hash(slot[].key), newCount)
+      slot[].next = t.buckets.get(b)
+      t.buckets.set(b, i)
+    i = i + 1
+
+proc newTable*[K, V](a: Allocator): !Table[K, V] =
+  var buckets = try newSeq[int](a, 8)
+  errdefer: buckets.destroy()
+
+  var i = 0
+  while i < 8:
+    buckets.set(i, (0 - 1))
+    i = i + 1
+
+  let entries = try newSeq[TableEntry[K, V]](a, 0)
+  return Table[K, V](buckets: buckets, entries: entries, count: 0,
+                     freeHead: (0 - 1))
+
+proc len*[K, V](t: Table[K, V]): int =
+  return t.count
+
+proc isEmpty*[K, V](t: Table[K, V]): bool =
+  return t.count == 0
+
+proc hasKey*[K, V](t: Table[K, V], key: K): bool =
+  return findEntry[K, V](t, key) >= 0
+
+proc lookup*[K, V](t: Table[K, V], key: K): Option[V] =
+  let idx = findEntry[K, V](t, key)
+  if idx < 0:
+    return none[V]()
+  let e = t.entries.get(idx)
+  return some(e.value)
+
+proc put*[K, V](t: var Table[K, V], key: K, value: V): !void =
+  assert(t.buckets.len > 0, "table is not initialized; use newTable")
+
+  let idx = findEntry[K, V](t, key)
+  if idx >= 0:
+    let slot = entrySlot[K, V](t.entries, idx)
+    let next = slot[].next
+    slot[].destroy()
+    slot[] = TableEntry[K, V](key: key, value: value, used: true,
+                              next: next)
+    return
+
+  if t.count + 1 > t.buckets.len:
+    try grow[K, V](t)
+
+  let b = bucketFor(hash(key), t.buckets.len)
+  let head = t.buckets.get(b)
+  if t.freeHead >= 0:
+    let idx2 = t.freeHead
+    let slot = entrySlot[K, V](t.entries, idx2)
+    t.freeHead = slot[].next
+    slot[] = TableEntry[K, V](key: key, value: value, used: true,
+                              next: head)
+    t.buckets.set(b, idx2)
+  else:
+    try t.entries.add(TableEntry[K, V](key: key, value: value, used: true,
+                                       next: head))
+    t.buckets.set(b, t.entries.len - 1)
+  t.count = t.count + 1
+
+proc remove*[K, V](t: var Table[K, V], key: K): bool =
+  if t.buckets.len == 0:
+    return false
+
+  let b = bucketFor(hash(key), t.buckets.len)
+  var idx = t.buckets.get(b)
+  var prev = (0 - 1)
+  while idx >= 0:
+    let e = t.entries.get(idx)
+    if e.used and e.key == key:
+      if prev < 0:
+        t.buckets.set(b, e.next)
+      else:
+        let p = entrySlot[K, V](t.entries, prev)
+        p[].next = e.next
+      let slot = entrySlot[K, V](t.entries, idx)
+      slot[].destroy()
+      slot[].next = t.freeHead
+      t.freeHead = idx
+      t.count = t.count - 1
+      return true
+    prev = idx
+    idx = e.next
+  return false
+
+proc clearAll*[K, V](t: var Table[K, V]): void =
+  let data = t.entries.asSlice()
+  var i = 0
+  while i < t.entries.len:
+    let slot = ptrOffset(data.data, i)
+    if slot[].used:
+      slot[].destroy()
+    i = i + 1
+  t.entries.clear()
+
+  i = 0
+  while i < t.buckets.len:
+    t.buckets.set(i, (0 - 1))
+    i = i + 1
+
+  t.count = 0
+  t.freeHead = (0 - 1)

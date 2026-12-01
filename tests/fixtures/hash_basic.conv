@@ -1,0 +1,32 @@
+{.profile: kernel.}
+import core/string
+import core/mem
+import core/io
+
+type
+  Node = object
+    value: int
+
+proc main(): !void =
+  let probe = try concat(cAllocator(), "a", "bc")
+  defer: probe.destroy()
+
+  assert(hash("abc") == hash(probe))
+  assert(hash(42) == hash(42))
+  assert(hash(true) == hash(true))
+  assert(hash('a') == hash('a'))
+  let r = try rune(65)
+  assert(hash(r) == hash(r))
+  assert(hash("") >= 0)
+  assert(hash("abc") >= 0)
+  assert(hash(0 - 1) >= 0)
+
+  let a = cAllocator()
+  let p = try a.create(Node)
+  assert(hash(p) == hash(p))
+  a.free(p)
+
+  let np = nullPointer()
+  assert(hash(np) == hash(np))
+
+  try println("hash-ok")

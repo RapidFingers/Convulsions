@@ -1,0 +1,87 @@
+{.profile: kernel.}
+import core/table
+import core/seq
+import core/option
+import core/string
+import core/mem
+import core/io
+
+proc build(a: Allocator): !void =
+  var t = try newTable[int, int](a)
+  defer: t.destroy()
+
+  assert(t.isEmpty())
+  assert(t.len() == 0)
+  assert(not t.hasKey(0))
+  let none0 = t.lookup(0)
+  assert(not none0.has)
+
+  var i = 0
+  while i < 100:
+    try t.put(i, i * 10)
+    i = i + 1
+  assert(t.len() == 100)
+
+  i = 0
+  while i < 100:
+    assert(t.hasKey(i))
+    let v = t.lookup(i)
+    assert(v.has and v.value == i * 10)
+    i = i + 1
+
+  try t.put(50, 5000)
+  let v50 = t.lookup(50)
+  assert(v50.has and v50.value == 5000)
+
+  i = 0
+  while i < 100:
+    if i % 3 == 0:
+      assert(t.remove(i))
+    i = i + 1
+  assert(t.len() == 66)
+
+  i = 0
+  while i < 100:
+    if i % 3 == 0:
+      try t.put(i, i * 10)
+    i = i + 1
+  assert(t.len() == 100)
+  let v99 = t.lookup(99)
+  assert(v99.has and v99.value == 990)
+
+  var ch = try newTable[char, int](a)
+  defer: ch.destroy()
+  try ch.put('a', 1)
+  try ch.put('b', 2)
+  let ca = ch.lookup('a')
+  assert(ca.has and ca.value == 1)
+
+  var flags = try newTable[bool, int](a)
+  defer: flags.destroy()
+  try flags.put(true, 1)
+  try flags.put(false, 0)
+  let ft = flags.lookup(true)
+  assert(ft.has and ft.value == 1)
+
+  var runes = try newTable[Rune, int](a)
+  defer: runes.destroy()
+  let r = try rune(65)
+  try runes.put(r, 65)
+  let rv = runes.lookup(r)
+  assert(rv.has and rv.value == 65)
+
+  t.clearAll()
+  assert(t.isEmpty())
+  t.clearAll()
+  try t.put(7, 7)
+  assert(t.len() == 1)
+  let v7 = t.lookup(7)
+  assert(v7.has and v7.value == 7)
+
+proc main(): !void =
+  let dbg = initDebug(cAllocator())
+  defer: dbg.destroy()
+
+  try build(dbg)
+  assert(debugReport(dbg) == 0)
+  try println("table-basic-ok")

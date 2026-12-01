@@ -196,6 +196,9 @@ void *            cvn_str_cstr(cvn_string s);
 void *            cvn_null_pointer(void);
 void              cvn_str_destroy(cvn_string *s);
 bool              cvn_str_equal(cvn_string x, cvn_string y);
+int64_t           cvn_hash_i64(int64_t v);
+int64_t           cvn_hash_ptr(void *p);
+int64_t           cvn_hash_string(cvn_string s);
 cvn_error         cvn_io_println(cvn_string s);
 
 /* UTF-8: декодирование, проверка, обратное кодирование. */

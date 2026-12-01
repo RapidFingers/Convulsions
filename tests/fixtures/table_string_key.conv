@@ -1,0 +1,61 @@
+{.profile: kernel.}
+import core/table
+import core/option
+import core/string
+import core/mem
+import core/io
+
+proc build(a: Allocator): !void =
+  var t = try newTable[string, string](a)
+  defer: t.destroy()
+
+  # Владеемые ключ и значение; попадут в rehash при росте таблицы.
+  try t.put(try concat(a, "o", "wned"), try concat(a, "val", "ue"))
+
+  try t.put("k0", "v0")
+  try t.put("k1", "v1")
+  try t.put("k2", "v2")
+  try t.put("k3", "v3")
+  try t.put("k4", "v4")
+  try t.put("k5", "v5")
+  try t.put("k6", "v6")
+  try t.put("k7", "v7")
+  try t.put("k8", "v8")
+  try t.put("k9", "v9")
+  assert(t.len() == 11)
+
+  # Равенство по содержимому, а не по адресу.
+  let probe = try concat(a, "o", "wned")
+  let owned = t.lookup(probe)
+  probe.destroy()
+  assert(owned.has and owned.value == "value")
+
+  # Замена владеемого значения.
+  try t.put("k5", try concat(a, "V", "5"))
+  let v5 = t.lookup("k5")
+  assert(v5.has and v5.value == "V5")
+
+  # Замена владеемой пары целиком.
+  try t.put(try concat(a, "o", "wned"), try concat(a, "neo", ""))
+  let owned2 = t.lookup("owned")
+  assert(owned2.has and owned2.value == "neo")
+
+  assert(t.remove("k3"))
+  assert(not t.remove("k3"))
+  assert(t.len() == 10)
+
+  t.clearAll()
+  assert(t.isEmpty())
+
+  try t.put(try concat(a, "x", ""), try concat(a, "y", ""))
+  assert(t.len() == 1)
+  let x = t.lookup("x")
+  assert(x.has and x.value == "y")
+
+proc main(): !void =
+  let dbg = initDebug(cAllocator())
+  defer: dbg.destroy()
+
+  try build(dbg)
+  assert(debugReport(dbg) == 0)
+  try println("table-string-key-ok")
