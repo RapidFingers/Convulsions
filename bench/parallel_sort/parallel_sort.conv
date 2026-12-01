@@ -1,0 +1,232 @@
+# Параллельная сортировка слиянием: реализация на Convulsions.
+#
+# Сравнительный бенчмарк с Nim (parallel_sort.nim). Алгоритм, генератор данных
+# и контрольная сумма совпадают с Nim один в один, поэтому результаты и
+# `sum` должны совпадать между языками.
+#
+# Параметры (argv в языке нет, поэтому через окружение):
+#   BENCH_N      — число элементов (по умолчанию 16777216)
+#   BENCH_DEPTH  — глубина дерева задач (0 = последовательно, по умолчанию 4)
+#
+# Вывод — строки key=value: lang, n, depth, gen_us, sort_us, verify_us, sum,
+# sorted=ok. Замеряется только фаза сортировки.
+
+{.profile: kernel.}
+import core/mem
+import core/seq
+import core/slice
+import core/string
+import core/io
+
+# --- FFI: высокоточный таймер и переменные окружения -------------------------
+# Прототипы не генерируются: используются объявления из <windows.h>/<stdlib.h>.
+proc qpc(p: pointer): int {.importc: "QueryPerformanceCounter", header: "<windows.h>", cdecl.}
+proc qpf(p: pointer): int {.importc: "QueryPerformanceFrequency", header: "<windows.h>", cdecl.}
+proc cmalloc(n: int): pointer {.importc: "malloc", header: "<stdlib.h>", cdecl.}
+proc cfree(p: pointer): void {.importc: "free", header: "<stdlib.h>", cdecl.}
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int, minValue: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < minValue:
+    return def
+  return v
+
+# --- Таймер на QPC -----------------------------------------------------------
+# Время хранится в 8-байтовой ячейке, выделенной через malloc: так на вход
+# FFI идёт `pointer`, и не возникает несовместимости типов под -Werror.
+
+proc clockNew(): pointer =
+  return cmalloc(8)
+
+proc clockRelease(cell: pointer): void =
+  cfree(cell)
+
+proc clockFreq(cell: pointer): int =
+  discard qpf(cell)
+  return ptrAt[int](cell, 0)
+
+proc ticksNow(cell: pointer): int =
+  discard qpc(cell)
+  return ptrAt[int](cell, 0)
+
+proc ticksToUs(ticks: int, freq: int): int =
+  return ticks * 1000000 / freq
+
+# --- Печать целых: форматирования в stdlib нет -------------------------------
+
+proc intToStr(a: Allocator, v: int): !string {.propagate.} =
+  if v < 10:
+    let d = try rune(48 + v)
+    return try fromRune(a, d)
+  var head = intToStr(a, v / 10)
+  defer: head.destroy()
+  let d = try rune(48 + v % 10)
+  var tail = try fromRune(a, d)
+  defer: tail.destroy()
+  return try concat(a, head, tail)
+
+proc emitNum(a: Allocator, key: string, v: int): !void {.propagate.} =
+  var num = intToStr(a, v)
+  defer: num.destroy()
+  var line = concat(a, key, num)
+  defer: line.destroy()
+  println(line)
+
+# --- Данные: minstd LCG, только неотрицательные значения ---------------------
+
+proc fillData(dat: Slice[int], seed: int): void =
+  var state = seed
+  var i = 0
+  while i < dat.len:
+    state = state * 48271 % 2147483647
+    ptrOffset(dat.data, i)[] = state
+    i = i + 1
+
+proc checksum(dat: Slice[int]): int =
+  var h = 0
+  var i = 0
+  while i < dat.len:
+    h = (h * 1000003 + ptrOffset(dat.data, i)[]) % 2147483647
+    i = i + 1
+  return h
+
+proc isSorted(dat: Slice[int]): bool =
+  var i = 1
+  while i < dat.len:
+    if ptrOffset(dat.data, i - 1)[] > ptrOffset(dat.data, i)[]:
+      return false
+    i = i + 1
+  return true
+
+# --- Сортировка слиянием ----------------------------------------------------
+
+proc copyRange(dst: Slice[int], src: Slice[int], lo: int, hi: int): void =
+  var k = lo
+  while k < hi:
+    ptrOffset(dst.data, k)[] = ptrOffset(src.data, k)[]
+    k = k + 1
+
+proc mergeRuns(dst: Slice[int], src: Slice[int], lo: int, mid: int,
+               hi: int): void =
+  var i = lo
+  var j = mid
+  var k = lo
+  while i < mid and j < hi:
+    if ptrOffset(src.data, i)[] <= ptrOffset(src.data, j)[]:
+      ptrOffset(dst.data, k)[] = ptrOffset(src.data, i)[]
+      i = i + 1
+    else:
+      ptrOffset(dst.data, k)[] = ptrOffset(src.data, j)[]
+      j = j + 1
+    k = k + 1
+  while i < mid:
+    ptrOffset(dst.data, k)[] = ptrOffset(src.data, i)[]
+    i = i + 1
+    k = k + 1
+  while j < hi:
+    ptrOffset(dst.data, k)[] = ptrOffset(src.data, j)[]
+    j = j + 1
+    k = k + 1
+
+# Bottom-up сортировка слиянием с ping-pong буферами: чётный проход пишет
+# a -> scratch, нечётный scratch -> a. `scratch` того же размера, что `a`.
+proc mergeSortInPlace(a: Slice[int], scratch: Slice[int]): void =
+  let n = a.len
+  var width = 1
+  var srcIsA = true
+  while width < n:
+    var lo = 0
+    while lo < n:
+      var mid = lo + width
+      if mid > n:
+        mid = n
+      var hi = lo + width * 2
+      if hi > n:
+        hi = n
+      if mid < hi:
+        if srcIsA:
+          mergeRuns(scratch, a, lo, mid, hi)
+        else:
+          mergeRuns(a, scratch, lo, mid, hi)
+      elif lo < hi:
+        # Непарный хвост уровня: переносим как есть, иначе следующий уровень
+        # прочитает устаревшие данные из второго буфера.
+        if srcIsA:
+          copyRange(scratch, a, lo, hi)
+        else:
+          copyRange(a, scratch, lo, hi)
+      lo = lo + width * 2
+    width = width * 2
+    srcIsA = not srcIsA
+  if not srcIsA:
+    copyRange(a, scratch, 0, n)
+
+# Рекурсивное дерево задач. Контракт: на входе данные читаются из src, на
+# выходе отсортированный результат гарантированно лежит в dst (содержимое src
+# после вызова не определено). Дети сортируют половины в dst, затем узел сливает
+# их через src и возвращает результат в dst.
+proc msortNode(dst: Slice[int], src: Slice[int], depth: int): !void {.propagate.} =
+  if depth <= 0 or dst.len <= 1:
+    copyRange(dst, src, 0, dst.len)
+    mergeSortInPlace(dst, src)
+    return
+  let mid = dst.len / 2
+  let rightLen = dst.len - mid
+  let leftDst = dst.sub(0, mid)
+  let leftSrc = src.sub(0, mid)
+  let rightDst = dst.sub(mid, rightLen)
+  let rightSrc = src.sub(mid, rightLen)
+  let tl = spawn msortNode(leftDst, leftSrc, depth - 1)
+  let tr = spawn msortNode(rightDst, rightSrc, depth - 1)
+  try await tl
+  try await tr
+  mergeRuns(src, dst, 0, mid, dst.len)
+  copyRange(dst, src, 0, dst.len)
+
+proc main(): !void =
+  let a = cAllocator()
+  let n = envInt("BENCH_N", 16777216, 1)
+  let depth = envInt("BENCH_DEPTH", 4, 0)
+
+  let cell = clockNew()
+  let freq = clockFreq(cell)
+
+  var dat = try newSeq[int](a, n)
+  defer: dat.destroy()
+  var tmp = try newSeq[int](a, n)
+  defer: tmp.destroy()
+
+  let datView = dat.asSlice()
+  let tmpView = tmp.asSlice()
+
+  # Входные данные лежат в src (tmp): контракт msortNode — читать src, писать
+  # dst. Поэтому результат сортировки появляется в dat.
+  let g0 = ticksNow(cell)
+  fillData(tmpView, 12345)
+  let g1 = ticksNow(cell)
+
+  let s0 = ticksNow(cell)
+  try msortNode(datView, tmpView, depth)
+  let s1 = ticksNow(cell)
+
+  let v0 = ticksNow(cell)
+  let sum = checksum(datView)
+  let ok = isSorted(datView)
+  let v1 = ticksNow(cell)
+
+  try println("lang=conv")
+  try emitNum(a, "n=", n)
+  try emitNum(a, "depth=", depth)
+  try emitNum(a, "gen_us=", ticksToUs(g1 - g0, freq))
+  try emitNum(a, "sort_us=", ticksToUs(s1 - s0, freq))
+  try emitNum(a, "verify_us=", ticksToUs(v1 - v0, freq))
+  try emitNum(a, "sum=", sum)
+  if not ok:
+    panic("sort failed: data is not sorted")
+  try println("sorted=ok")
+  clockRelease(cell)
