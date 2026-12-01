@@ -24,6 +24,7 @@ type
     builtin*: string
     propagate*: bool
     destructor*: bool
+    autoDestroy*: bool
     isGeneric*: bool
     genericParams*: seq[string]
     typeArgs*: seq[Type]
@@ -49,6 +50,7 @@ type
     importNodes*: seq[AstNode]
     imported*: Table[string, ModuleInfo]
     isEntry*: bool
+    autodestroy*: bool
 
 proc newScope*(parent: Scope = nil): Scope =
   Scope(parent: parent, syms: initTable[string, Symbol]())

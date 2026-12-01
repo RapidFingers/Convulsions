@@ -483,9 +483,21 @@ proc declareProc(s: Sema; n: AstNode) =
          "повторное объявление: " & n.procName)
   s.validatePragmas(n.procPragmas,
                     @["importc", "cdecl", "header", "propagate",
-                      "destructor"], "процедуры")
+                      "destructor", "autodestroy", "noautodestroy"],
+                    "процедуры")
   let wantDestructor = hasPragma(n.procPragmas, "destructor")
   let wantPropagate = hasPragma(n.procPragmas, "propagate")
+  let wantAuto = hasPragma(n.procPragmas, "autodestroy")
+  let noAuto = hasPragma(n.procPragmas, "noautodestroy")
+  if wantAuto and noAuto:
+    fail("E-AUTODESTROY", s.curMod.file, n.line, n.col,
+         "{.autodestroy.} и {.noautodestroy.} несовместимы",
+         "оставьте одну из прагм")
+  # {.autodestroy.} на процедуре сильнее политики модуля;
+  # {.noautodestroy.} снимает политику модуля для этой процедуры.
+  let autoDestroy = if wantAuto: true
+                    elif noAuto: false
+                    else: s.curMod.autodestroy
   if n.genericParams.len > 0:
     if pragmaVal(n.procPragmas, "importc").len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
@@ -497,7 +509,7 @@ proc declareProc(s: Sema; n: AstNode) =
     let sym = Symbol(kind: skProc, name: n.procName, typ: ptype, node: n,
                      exported: n.exportedProc, modulePath: s.curMod.path,
                      isGeneric: true, genericParams: n.genericParams,
-                     propagate: wantPropagate)
+                     propagate: wantPropagate, autoDestroy: autoDestroy)
     for p in n.params:
       sym.paramNames.add p.paramName
       sym.paramVars.add p.paramVar
@@ -530,6 +542,10 @@ proc declareProc(s: Sema; n: AstNode) =
   if isExternal and n.body != nil:
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
          "importc-процедура не может иметь тело")
+  if isExternal and wantAuto:
+    fail("E-AUTODESTROY", s.curMod.file, n.line, n.col,
+         "{.autodestroy.} несовместима с {.importc.}",
+         "у importc-процедуры нет тела и нет локальных значений")
   if not isExternal and n.body == nil:
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
          "процедура без тела требует {.importc.}",
@@ -541,7 +557,8 @@ proc declareProc(s: Sema; n: AstNode) =
                    cname: (if isExternal: importName
                            else: procCName(s.curMod, n.procName)),
                    propagate: wantPropagate,
-                   destructor: wantDestructor)
+                   destructor: wantDestructor,
+                   autoDestroy: autoDestroy)
   sym.paramNames = pnames
   sym.paramVars = pvars
   sym.typeEnv = initTable[string, Type]()
@@ -619,7 +636,8 @@ proc instantiateProc(s: Sema; tmpl: Symbol; args: seq[Type];
                     paramNames: tmpl.paramNames, paramVars: tmpl.paramVars,
                     templateId: tmpl.id, typeArgs: args,
                     monoDepth: s.monoDepth + 1, typeEnv: bindings,
-                    propagate: tmpl.propagate)
+                    propagate: tmpl.propagate,
+                    autoDestroy: tmpl.autoDestroy)
   discard s.addSym(inst)
   for i, p in clone.params:
     let psym = Symbol(kind: skParam, name: p.paramName,
@@ -1864,6 +1882,178 @@ proc analCatch(s: Sema; n: AstNode): Type =
   n.typ = elem
   result = elem
 
+proc ownsResources(t: Type; depth = 0): bool =
+  ## True, если для значения типа t допустим `destroy` и тип способен
+  ## чем-то владеть: string, Seq, Buffer, object с владеющими полями или
+  ## пользовательский {.destructor.}. Slice/ptr/pointer и importc-типы без
+  ## деструктора владения не дают.
+  if t == nil or depth > 32:
+    return false
+  if t.kind == tyString:
+    return true
+  if t.kind != tyObject:
+    return false
+  if t.destructorCName.len > 0:
+    return true
+  if t.opaque:
+    return false
+  if t.name.startsWith("Slice[") and t.ownerModule.endsWith("core/slice"):
+    return false
+  if t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+    return true
+  if t.name == "Buffer" and t.ownerModule.endsWith("core/slice"):
+    return true
+  for f in t.fields:
+    if ownsResources(f.typ, depth + 1):
+      return true
+  false
+
+proc isViewType(t: Type): bool =
+  ## Тип-«взгляд» без владения: срез или указатель.
+  if t == nil:
+    return false
+  if t.kind in {tyPtr, tyPointer}:
+    return true
+  t.kind == tyObject and t.name.startsWith("Slice[") and
+    t.ownerModule.endsWith("core/slice")
+
+proc rootIdentOf(n: AstNode): AstNode =
+  ## Корневой nkIdent пути x, x.f, p[]; nil для произвольного выражения.
+  var cur = n
+  while cur != nil:
+    case cur.kind
+    of nkField:
+      cur = cur.obj
+    of nkDeref:
+      cur = cur.derefObj
+    of nkTry:
+      cur = cur.operand
+    of nkIdent:
+      return cur
+    else:
+      return nil
+  nil
+
+proc mentionsSym(n: AstNode; ids: Table[int, AstNode]): bool =
+  if n == nil:
+    return false
+  if n.kind == nkIdent and ids.hasKey(n.symId):
+    return true
+  for c in children(n):
+    if mentionsSym(c, ids):
+      return true
+  false
+
+proc autodestroyEscape(s: Sema; n, root: AstNode; ids: Table[int, AstNode];
+                       place: string) =
+  ## Диагностика случая, когда автоуничтожаемое значение покидает процедуру.
+  let rt = n.typ
+  if isViewType(rt) and mentionsSym(n, ids):
+    fail("E-AUTODESTROY-ESCAPE", s.curMod.file, n.line, n.col,
+         place & ": значение типа " & typeName(rt) & " смотрит в локальное " &
+         "значение, которое {.autodestroy.} уничтожит при выходе",
+         "уберите {.autodestroy.} из процедуры или верните копию данных")
+  elif root != nil and ids.hasKey(root.symId) and ownsResources(rt):
+    fail("E-AUTODESTROY-ESCAPE", s.curMod.file, n.line, n.col,
+         place & ": локальное значение '" & root.name & "' помечено " &
+         "{.autodestroy.}, но передаётся наружу",
+         "уберите {.autodestroy.} из процедуры, иначе значение будет " &
+         "уничтожено до использования вызывающим кодом")
+
+proc checkAutodestroyEscapes(s: Sema; n: AstNode;
+                             ids: Table[int, AstNode]) =
+  ## Проверяет, что утверждение {.autodestroy.} выполнимо: значения не
+  ## копируются, не передаются наружу и не уничтожаются дважды.
+  if n == nil:
+    return
+  case n.kind
+  of nkReturn:
+    if n.value != nil:
+      s.autodestroyEscape(n.value, rootIdentOf(n.value), ids,
+                          "return")
+  of nkSpawn:
+    if n.spawnCall != nil:
+      for a in n.spawnCall.args:
+        s.autodestroyEscape(a, rootIdentOf(a), ids, "spawn")
+  of nkLet, nkVar:
+    if n.init != nil:
+      let root = rootIdentOf(n.init)
+      if root != nil and ids.hasKey(root.symId) and ownsResources(n.init.typ):
+        fail("E-AUTODESTROY-ALIAS", s.curMod.file, n.line, n.col,
+             "'" & n.varName & "' получает поверхностную копию '" & root.name &
+             "', у которой уже есть владелец",
+             "копия разделяет хранилище: {.autodestroy.} освободит его " &
+             "дважды; уберите {.autodestroy.} из процедуры")
+  of nkAssign:
+    if n.rhs != nil:
+      let root = rootIdentOf(n.rhs)
+      if root != nil and ids.hasKey(root.symId) and ownsResources(n.rhs.typ):
+        fail("E-AUTODESTROY-ASSIGN", s.curMod.file, n.line, n.col,
+             "владение значением '" & root.name & "' передаётся присваиванием, " &
+             "но {.autodestroy.} освободит его при выходе",
+             "уберите {.autodestroy.} из процедуры: иначе поле (или " &
+             "переменная) получит висячий указатель")
+  of nkNamedField:
+    if n.namedValue != nil:
+      let root = rootIdentOf(n.namedValue)
+      if root != nil and ids.hasKey(root.symId) and
+         ownsResources(n.namedValue.typ):
+        fail("E-AUTODESTROY-ASSIGN", s.curMod.file, n.line, n.col,
+             "значение '" & root.name & "' копируется в поле конструктора, " &
+             "но {.autodestroy.} освободит его при выходе",
+             "уберите {.autodestroy.} из процедуры или стройте объект из " &
+             "свежих данных")
+  else:
+    discard
+  for c in children(n):
+    s.checkAutodestroyEscapes(c, ids)
+
+proc makeDestroyDefer(s: Sema; decl: AstNode): AstNode =
+  ## Синтезирует `defer: <decl>.destroy()` для объявления decl.
+  let recv = newNode(nkIdent, decl.line, decl.col)
+  recv.name = decl.varName
+  recv.symId = decl.symId
+  recv.typ = decl.typ
+  let recvArg = newNode(nkIdent, decl.line, decl.col)
+  recvArg.name = decl.varName
+  recvArg.symId = decl.symId
+  recvArg.typ = decl.typ
+  let callee = newNode(nkField, decl.line, decl.col)
+  callee.obj = recv
+  callee.fieldName = "destroy"
+  let call = newNode(nkCall, decl.line, decl.col)
+  call.callee = callee
+  call.args = @[recvArg]
+  call.symId = s.builtinDestroy.id
+  call.typeRef = decl.typ
+  call.typ = s.builtins["void"]
+  let body = newNode(nkBlock, decl.line, decl.col)
+  body.stmts = @[call]
+  body.typ = s.builtins["void"]
+  result = newNode(nkDefer, decl.line, decl.col)
+  result.deferBody = body
+  result.typ = s.builtins["void"]
+
+proc applyAutodestroy(s: Sema; sym: Symbol) =
+  ## {.autodestroy.}: вставляет `defer: <x>.destroy()` сразу после объявления
+  ## каждого локального значения владеющего типа на верхнем уровне тела.
+  let body = sym.node.body
+  if body == nil or body.kind != nkBlock:
+    return
+  var ids = initTable[int, AstNode]()
+  for st in body.stmts:
+    if st.kind in {nkLet, nkVar} and st.symId >= 0 and ownsResources(st.typ):
+      ids[st.symId] = st
+  if ids.len == 0:
+    return
+  s.checkAutodestroyEscapes(body, ids)
+  var outStmts: seq[AstNode]
+  for st in body.stmts:
+    outStmts.add st
+    if st.kind in {nkLet, nkVar} and ids.hasKey(st.symId):
+      outStmts.add s.makeDestroyDefer(st)
+  body.stmts = outStmts
+
 proc analyzeProcBody(s: Sema; sym: Symbol) =
   let m = s.findModule(sym.modulePath)
   if m == nil:
@@ -1892,6 +2082,8 @@ proc analyzeProcBody(s: Sema; sym: Symbol) =
            "{.propagate.} требует процедуру, возвращающую !T")
     s.autoTryDepth = 1
   s.analStmt(sym.node.body)
+  if sym.autoDestroy:
+    s.applyAutodestroy(sym)
   s.autoTryDepth = 0
   s.monoDepth = oldDepth
 

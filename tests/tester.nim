@@ -1252,6 +1252,38 @@ for workers in [0, 1]:
     checkEq r.output, "producer-consumer-ok\n",
             "producer-consumer: stdout workers=" & $workers
 
+# ------------------------------------------------------------ autodestroy
+block:
+  let b = buildFixture("autodestroy_basic.conv", "auto_basic", @["--debug"])
+  checkEq b.code, 0, "autodestroy: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "autodestroy: exit code (" & r.output & ")"
+    checkEq r.output, "hello world\nautodestroy-basic-ok\n",
+            "autodestroy: stdout"
+
+block:
+  let b = buildFixture("autodestroy_module.conv", "auto_module", @["--debug"])
+  checkEq b.code, 0, "autodestroy module: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "autodestroy module: exit code (" & r.output & ")"
+    checkEq r.output, "autodestroy-module-ok\n", "autodestroy module: stdout"
+
+for item in [("autodestroy_escape.conv", "auto_escape",
+              "E-AUTODESTROY-ESCAPE"),
+             ("autodestroy_alias.conv", "auto_alias",
+              "E-AUTODESTROY-ALIAS"),
+             ("autodestroy_assign.conv", "auto_assign",
+              "E-AUTODESTROY-ASSIGN"),
+             ("autodestroy_ctor.conv", "auto_ctor",
+              "E-AUTODESTROY-ASSIGN"),
+             ("autodestroy_spawn.conv", "auto_spawn",
+              "E-AUTODESTROY-ESCAPE")]:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 1, item[0] & ": ошибка сборки"
+  check item[2] in b.output, item[0] & ": код ошибки"
+
 # ---------------------------------------------------------------- e2e: seq
 let seqPositives = [
   ("seq_basic.conv", "seq_basic", "seq-ok\n"),

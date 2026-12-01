@@ -1,0 +1,36 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# {.autodestroy.}: локальные владеющие значения освобождаются на выходе.
+
+proc early(d: Allocator): !int {.autodestroy.} =
+  let s = try concat(d, "ab", "cd")
+  if s.len == 4:
+    return s.len
+  return 0
+
+proc failing(d: Allocator): !int {.autodestroy.} =
+  let s = try concat(d, "e", "rr")
+  if s.len == 3:
+    discard try fail[int](3)
+  return s.len
+
+proc work(d: Allocator): !void {.autodestroy.} =
+  let s = try concat(d, "hello", " world")
+  assert(s.len == 11)
+  try println(s)
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+
+  try work(d)
+  assert(try early(d) == 4)
+  let code = failing(d) catch:
+    else => 0
+  assert(code == 0)
+
+  assert(debugReport(d) == 0)
+  try println("autodestroy-basic-ok")

@@ -1,0 +1,13 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# Ожидается E-AUTODESTROY-ESCAPE: значение уходит вместе с аргументом spawn.
+proc worker(s: string): !void =
+  try println(s)
+
+proc main(): !void {.autodestroy.} =
+  let a = cAllocator()
+  let s = try concat(a, "a", "b")
+  discard spawn worker(s)

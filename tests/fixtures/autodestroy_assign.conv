@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+type
+  Msg = object
+    text: string
+
+# Ожидается E-AUTODESTROY-ASSIGN: владение передаётся в поле объекта.
+proc main(): !void {.autodestroy.} =
+  let a = cAllocator()
+  var m = Msg(text: "")
+  let s = try concat(a, "h", "i")
+  m.text = s
+  m.destroy()
+  try println("unreachable")

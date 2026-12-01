@@ -68,10 +68,12 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
       of "link":
         if stmt.pragmaValue notin m.links:
           m.links.add stmt.pragmaValue
+      of "autodestroy":
+        m.autodestroy = true
       else:
         fail("E-PRAGMA-UNSUPPORTED", file, stmt.line, stmt.col,
              "прагма модуля '{" & stmt.pragmaName & ".}' не поддерживается в v0.1",
-             "допустимы {.profile.}, {.header.}, {.link.}")
+             "допустимы {.profile.}, {.header.}, {.link.}, {.autodestroy.}")
     of nkFromImport:
       let childFile = resolveModuleFile(stmt.modulePath, file, l.opts.searchPaths)
       if childFile.len == 0:

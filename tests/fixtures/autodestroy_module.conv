@@ -1,0 +1,23 @@
+{.profile: kernel.}
+{.autodestroy.}
+import core/mem
+import core/string
+import core/io
+
+# Политика модуля: все процедуры ниже освобождают владеющие локалы сами.
+
+proc autoLen(d: Allocator): !int =
+  let s = try concat(d, "m", "od")
+  return s.len
+
+proc manualLen(d: Allocator): !int {.noautodestroy.} =
+  let s = try concat(d, "n", "o")
+  defer: s.destroy()
+  return s.len
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  assert(try autoLen(d) == 3)
+  assert(try manualLen(d) == 2)
+  assert(debugReport(d) == 0)
+  try println("autodestroy-module-ok")

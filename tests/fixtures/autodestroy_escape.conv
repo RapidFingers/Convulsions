@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+
+# Ожидается E-AUTODESTROY-ESCAPE: значение возвращается наружу.
+proc build(a: Allocator): !string {.autodestroy.} =
+  let s = try concat(a, "x", "y")
+  return s

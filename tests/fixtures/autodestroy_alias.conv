@@ -1,0 +1,11 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+
+# Ожидается E-AUTODESTROY-ALIAS: поверхностная копия владеющего значения.
+proc main(): !void {.autodestroy.} =
+  let a = cAllocator()
+  let s = try concat(a, "x", "y")
+  let copy = s
+  try println(copy)

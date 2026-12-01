@@ -270,6 +270,86 @@ proc dumpAst*(n: AstNode; indent = 0): string =
       result.add dumpAst(a, indent + 1)
   else: discard
 
+proc children*(n: AstNode): seq[AstNode] =
+  ## Дочерние узлы для обходов AST (без типовых узлов объявлений).
+  if n.isNil:
+    return
+  template addIf(x: AstNode) =
+    if x != nil:
+      result.add x
+  case n.kind
+  of nkModule, nkBlock:
+    for s in n.stmts:
+      result.add s
+  of nkDefer:
+    addIf n.deferBody
+  of nkReturn, nkDiscard:
+    addIf n.value
+  of nkCall:
+    addIf n.callee
+    for a in n.args:
+      result.add a
+    for a in n.genericArgs:
+      result.add a
+  of nkField:
+    addIf n.obj
+  of nkUnary, nkBinary:
+    addIf n.a
+    addIf n.b
+  of nkTry:
+    addIf n.operand
+  of nkLet, nkVar:
+    addIf n.varTypeNode
+    addIf n.init
+  of nkAssign:
+    addIf n.lhs
+    addIf n.rhs
+  of nkDeref:
+    addIf n.derefObj
+  of nkSpawn:
+    addIf n.spawnCall
+  of nkAwait:
+    addIf n.awaitTask
+  of nkIf:
+    addIf n.cond
+    addIf n.thenBody
+    addIf n.elseBody
+  of nkWhile:
+    addIf n.whileCond
+    addIf n.whileBody
+  of nkTryBlock:
+    addIf n.tryBody
+  of nkCatch:
+    addIf n.catchOperand
+    for a in n.catchArms:
+      result.add a
+  of nkCatchArm:
+    addIf n.action
+  of nkErrdefer:
+    addIf n.edBody
+  of nkFor:
+    addIf n.forExpr
+    addIf n.forBody
+  of nkNamedField:
+    addIf n.namedValue
+  of nkTypeApply:
+    for a in n.appliedArgs:
+      result.add a
+  of nkPtrType, nkResultType:
+    addIf n.elemType
+  of nkProcType:
+    for p in n.procTypeParams:
+      result.add p
+    addIf n.procTypeRet
+  of nkFieldDecl:
+    addIf n.declFieldType
+  of nkParam:
+    addIf n.paramTypeNode
+  of nkConceptReq:
+    addIf n.reqRet
+  else:
+    discard
+
 proc cloneAst*(n: AstNode): AstNode =
   if n.isNil:
     return nil

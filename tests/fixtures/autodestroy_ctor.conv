@@ -1,0 +1,13 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+
+type
+  Msg = object
+    text: string
+
+# Ожидается E-AUTODESTROY-ASSIGN: владеющее значение копируется в конструктор.
+proc build(a: Allocator): !void {.autodestroy.} =
+  let s = try concat(a, "h", "i")
+  let m = Msg(text: s)
+  assert(m.text.len == 2)
