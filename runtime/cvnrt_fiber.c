@@ -45,6 +45,10 @@ struct cvn_task {
   int state;
   int home;
   int worker_id;
+  int queued;
+  int io_ready;
+  int64_t io_bytes;
+  int32_t io_code;
   uint32_t io_events;
   cvn_task *next;
   cvn_task *waiters;
@@ -137,6 +141,7 @@ static void fatal(const char *msg) {
 
 static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   t->next = NULL;
+  t->queued = 1;
   if (w->local_tail != NULL)
     w->local_tail->next = t;
   else
@@ -148,6 +153,7 @@ static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
 static void enqueue_global_locked(cvn_task *t) {
   int i;
   t->next = NULL;
+  t->queued = 1;
   if (g_ready_tail != NULL)
     g_ready_tail->next = t;
   else
@@ -172,6 +178,7 @@ static cvn_task *pop_locked(cvn_worker *w) {
     if (w->local_head == NULL)
       w->local_tail = NULL;
     t->next = NULL;
+    t->queued = 0;
     return t;
   }
   if (g_ready_head != NULL) {
@@ -180,6 +187,7 @@ static cvn_task *pop_locked(cvn_worker *w) {
     if (g_ready_head == NULL)
       g_ready_tail = NULL;
     t->next = NULL;
+    t->queued = 0;
     return t;
   }
   return NULL;
@@ -187,7 +195,12 @@ static cvn_task *pop_locked(cvn_worker *w) {
 
 /* ---------------------------------------------------------- event loop --- */
 
-enum { CVN_LOOP_TIMER = 1, CVN_LOOP_FD = 2, CVN_LOOP_STOP = 3 };
+enum {
+  CVN_LOOP_TIMER = 1,
+  CVN_LOOP_FD = 2,
+  CVN_LOOP_STOP = 3,
+  CVN_LOOP_IO_DONE = 4
+};
 
 typedef struct cvn_loop_cmd {
   int kind;
@@ -195,6 +208,8 @@ typedef struct cvn_loop_cmd {
   cvn_task *task;
   int fd;
   uint32_t events;
+  int64_t bytes;
+  int32_t code;
   struct cvn_loop_cmd *next;
 } cvn_loop_cmd;
 
@@ -346,7 +361,24 @@ static void wake_task(cvn_task *t, uint32_t events) {
   t->io_events = events;
   if (t->state == CVN_TASK_WAITING) {
     t->state = CVN_TASK_READY;
-    enqueue_ready_locked(t);
+    if (!t->queued)
+      enqueue_ready_locked(t);
+  }
+  lock_leave();
+}
+
+/* Завершение асинхронной операции: результат кладётся в задачу, и если она
+   уже припаркована — будится. Если фибра ещё не успела припарковаться,
+   результат заберёт cvn_io_wait. */
+static void wake_task_io(cvn_task *t, int64_t bytes, int32_t code) {
+  lock_enter();
+  t->io_bytes = bytes;
+  t->io_code = code;
+  t->io_ready = 1;
+  if (t->state == CVN_TASK_WAITING) {
+    t->state = CVN_TASK_READY;
+    if (!t->queued)
+      enqueue_ready_locked(t);
   }
   lock_leave();
 }
@@ -420,6 +452,8 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
           (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, cmd->fd, &ev);
         }
 #endif
+      } else if (cmd->kind == CVN_LOOP_IO_DONE) {
+        wake_task_io(cmd->task, cmd->bytes, cmd->code);
       } else if (cmd->kind == CVN_LOOP_STOP) {
         stopping = 1;
       }
@@ -570,6 +604,8 @@ static void *loop_thread_proc(void *p) {
           (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, cmd->fd, &ev);
         }
 #endif
+      } else if (cmd->kind == CVN_LOOP_IO_DONE) {
+        wake_task_io(cmd->task, cmd->bytes, cmd->code);
       } else if (cmd->kind == CVN_LOOP_STOP) {
         stopping = 1;
       }
@@ -874,6 +910,59 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   return (int)t->io_events;
 }
 
+/* -------------------------------------------------- асинхронный файловый I/O --- */
+
+static void (*g_io_shutdown_hook)(void) = NULL;
+
+cvn_task *cvn_task_current(void) {
+  return tls_task;
+}
+
+void cvn_io_set_shutdown_hook(void (*fn)(void)) {
+  g_io_shutdown_hook = fn;
+}
+
+/* Парковка текущей фибры до завершения операции (cvn_io_complete).
+   Вызывается из async-backend'а после submit: если завершение пришло раньше,
+   результат уже лежит в задаче и парковки не будет. */
+int32_t cvn_io_wait(int64_t *bytes_out) {
+  cvn_task *t = tls_task;
+  int32_t code;
+  if (t == NULL)
+    return CVN_ERR_IO;
+  lock_enter();
+  if (!t->io_ready) {
+    t->state = CVN_TASK_WAITING;
+    lock_leave();
+    switch_to_sched();
+    lock_enter();
+  }
+  code = t->io_code;
+  if (bytes_out != NULL)
+    *bytes_out = t->io_bytes;
+  t->io_ready = 0;
+  t->io_bytes = 0;
+  t->io_code = 0;
+  lock_leave();
+  return code;
+}
+
+/* Публикация завершения операции. Вызывается из I/O-потока (IOCP reaper,
+   поток сброса на диск) и разбирается event loop'ом. */
+void cvn_io_complete(cvn_task *t, int64_t bytes, int32_t code) {
+  cvn_loop_cmd *cmd;
+  if (t == NULL)
+    return;
+  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
+  if (cmd == NULL)
+    fatal("io completion command allocation failed");
+  cmd->kind = CVN_LOOP_IO_DONE;
+  cmd->task = t;
+  cmd->bytes = bytes;
+  cmd->code = code;
+  loop_submit(cmd);
+}
+
 int cvn_worker_id(void) {
   return tls_worker != NULL ? tls_worker->id : -1;
 }
@@ -895,7 +984,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   if (t->state == CVN_TASK_DONE) {
     free_task_fiber(t->fiber);
     t->fiber = NULL;
-  } else if (t->state == CVN_TASK_READY) {
+  } else if (t->state == CVN_TASK_READY && !t->queued) {
     lock_enter();
     enqueue_local_locked(w, t);
     lock_leave();
@@ -1072,6 +1161,11 @@ cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
   for (i = 0; i < g_worker_count; i++)
     cond_wake_all(&g_workers[i]);
   lock_leave();
+
+  /* Сначала гасим асинхронный I/O: незавершённые операции отменяются и
+     публикуются в loop, пока он ещё жив. */
+  if (g_io_shutdown_hook != NULL)
+    g_io_shutdown_hook();
   loop_shutdown();
 
 #ifdef _WIN32

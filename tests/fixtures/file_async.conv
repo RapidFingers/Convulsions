@@ -1,0 +1,43 @@
+{.profile: kernel.}
+import core/mem
+import core/file
+import core/slice
+import core/concurrency
+import core/io
+
+# Асинхронный файл: операции паркуют фиберу в event loop.
+
+proc writer(path: string, ch: Channel): !void {.propagate.} =
+  let a = cAllocator()
+  var f = try openFileAsync(a, path, "w+")
+  try writeFile(f, "async payload".bytes())
+  try flushFile(f)
+  try closeFile(f)
+  f.destroy()
+  try ch.send("done")
+
+proc reader(path: string, ch: Channel): !int {.propagate.} =
+  let msg = try ch.recv()
+  msg.destroy()
+  let a = cAllocator()
+  var f = try openFileAsync(a, path, "r")
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = try readIntoFile(f, buf.slice())
+  try closeFile(f)
+  f.destroy()
+  return n
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let path = "cvn_file_async.tmp"
+  let ch = newChannel(a, 1)
+  defer: ch.destroy()
+
+  let w = spawn writer(path, ch)
+  let r = spawn reader(path, ch)
+  try await w
+  let n = try await r
+  assert(n == 13)
+  try removeFile(path)
+  try println("file-async-ok")

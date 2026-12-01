@@ -372,6 +372,32 @@ block:
   check "cvnrt_channel.c" notin r.output, "runtime: channel не выбран"
   check "cvnrt_seq.c" notin r.output, "runtime: seq не выбран"
   check "cvnrt_json.c" notin r.output, "runtime: json не выбран"
+  check "cvnrt_file.c" notin r.output, "runtime: file не выбран"
+  check "cvnrt_file_async.c" notin r.output,
+        "runtime: file_async не выбран"
+
+# --------------------------------------------- гранулярность файлового I/O
+block:
+  let exe = tmp / "file_sync_gran"
+  let r = run(cvn, @["build", fixtures / "file_sync.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "file sync granularity: сборка (" & r.output & ")"
+  check "cvnrt_file.c" in r.output, "runtime: file выбран для sync"
+  check "cvnrt_file_async.c" notin r.output,
+        "runtime: file_async не выбран без async"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: fiber не выбран для sync-файлов"
+
+block:
+  let exe = tmp / "file_async_gran"
+  let r = run(cvn, @["build", fixtures / "file_async.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "file async granularity: сборка (" & r.output & ")"
+  check "cvnrt_file.c" in r.output, "runtime: file выбран для async"
+  check "cvnrt_file_async.c" in r.output, "runtime: file_async выбран"
+  check "cvnrt_fiber.c" in r.output, "runtime: fiber выбран для async"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -752,6 +778,56 @@ block:
     let r = run(ctest, @[])
     checkEq r.code, 0, "c-seq: запуск (" & r.output & ")"
     check "c-seq-ok" in r.output, "c-seq: маркер"
+
+# ------------------------------------------------------------- C-юнит файлы
+block:
+  let ctest = tmp / ("test_file" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_file.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-file: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-file: запуск (" & r.output & ")"
+    check "c-file-ok" in r.output, "c-file: маркер"
+
+# ---------------------------------------------------------------- e2e: файлы
+block:
+  let b = buildFixture("file_sync.conv", "file_sync")
+  checkEq b.code, 0, "file sync: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "file sync: exit code (" & r.output & ")"
+    checkEq r.output, "file-sync-ok\n", "file sync: stdout"
+
+block:
+  let b = buildFixture("file_async.conv", "file_async", @["--workers=1"])
+  checkEq b.code, 0, "file async: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "file async: exit code (" & r.output & ")"
+    checkEq r.output, "file-async-ok\n", "file async: stdout"
+
+block:
+  let b = buildFixture("file_async_solo.conv", "file_async_solo")
+  checkEq b.code, 0, "file async solo: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "file async solo: exit code (" & r.output & ")"
+    checkEq r.output, "file-async-solo-ok\n", "file async solo: stdout"
+
+block:
+  let b = buildFixture("file_errors.conv", "file_errors", @["--debug"])
+  checkEq b.code, 0, "file errors: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "file errors: exit code (" & r.output & ")"
+    checkEq r.output, "file-errors-ok\n", "file errors: stdout"
 
 # ------------------------------------------------------------------ e2e: UTF-8
 block:

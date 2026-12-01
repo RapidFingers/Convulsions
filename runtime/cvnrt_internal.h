@@ -32,4 +32,13 @@ static inline cvn_result_string error_result(cvn_error e) {
   return cvn_error_result(e);
 }
 
+/* --- Контракт fiber-рантайма для асинхронного ввода-вывода ------------
+ * Реализация — cvnrt_fiber.c. Прототипы не тянут единицу в сборку:
+ * driver выбирает runtime-файлы по определениям, а не по объявлениям. */
+
+cvn_task *cvn_task_current(void);          /* задача текущей фибры, NULL вне. */
+int32_t   cvn_io_wait(int64_t *bytes_out); /* парковка до завершения операции. */
+void      cvn_io_complete(cvn_task *t, int64_t bytes, int32_t code);
+void      cvn_io_set_shutdown_hook(void (*fn)(void));
+
 #endif

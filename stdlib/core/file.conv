@@ -1,0 +1,76 @@
+{.profile: kernel.}
+{.header: "<cvnrt_file.h>".}
+import core/mem
+import core/slice
+
+type
+  File* = object
+    state: pointer
+
+proc cvnFileOpen(a: Allocator, path: string, mode: string): !pointer
+  {.importc: "cvn_file_open", cdecl.}
+
+proc cvnFileOpenAsync(a: Allocator, path: string, mode: string): !pointer
+  {.importc: "cvn_file_open_async", cdecl.}
+
+proc cvnFileRead(state: pointer, buf: ptr byte, maxBytes: int): !int
+  {.importc: "cvn_file_read", cdecl.}
+
+proc cvnFileWrite(state: pointer, buf: ptr byte, len: int): !void
+  {.importc: "cvn_file_write", cdecl.}
+
+proc cvnFileSeek(state: pointer, offset: int): !void
+  {.importc: "cvn_file_seek", cdecl.}
+
+proc cvnFileTell(state: pointer): int
+  {.importc: "cvn_file_tell", cdecl.}
+
+proc cvnFileFlush(state: pointer): !void
+  {.importc: "cvn_file_flush", cdecl.}
+
+proc cvnFileClose(state: pointer): !void
+  {.importc: "cvn_file_close", cdecl.}
+
+proc cvnFileFree(state: pointer): void
+  {.importc: "cvn_file_free", cdecl.}
+
+proc cvnFileRemove(path: string): !void
+  {.importc: "cvn_file_remove", cdecl.}
+
+# Синхронный файл: операции блокируют текущую фибру (поток воркера).
+proc openFile*(a: Allocator, path: string, mode: string): !File =
+  let st = try cvnFileOpen(a, path, mode)
+  return File(state: st)
+
+# Асинхронный файл: операции паркуют фиберу в event loop.
+# На платформах без async-backend'а возвращает error.Io.
+proc openFileAsync*(a: Allocator, path: string, mode: string): !File =
+  let st = try cvnFileOpenAsync(a, path, mode)
+  return File(state: st)
+
+# 0 байт — конец файла, а не ошибка.
+proc readIntoFile*(f: File, buf: Slice[byte]): !int =
+  return cvnFileRead(f.state, buf.data, buf.len)
+
+proc writeFile*(f: File, data: Slice[byte]): !void {.propagate.} =
+  cvnFileWrite(f.state, data.data, data.len)
+
+proc seekFile*(f: File, offset: int): !void {.propagate.} =
+  cvnFileSeek(f.state, offset)
+
+proc tellFile*(f: File): int =
+  return cvnFileTell(f.state)
+
+# Сброс на диск (fsync/FlushFileBuffers).
+proc flushFile*(f: File): !void {.propagate.} =
+  cvnFileFlush(f.state)
+
+proc closeFile*(f: File): !void {.propagate.} =
+  cvnFileClose(f.state)
+
+proc removeFile*(path: string): !void {.propagate.} =
+  cvnFileRemove(path)
+
+proc fileDestroy(f: var File): void {.destructor.} =
+  cvnFileFree(f.state)
+  f = File()

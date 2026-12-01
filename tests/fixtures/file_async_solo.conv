@@ -1,0 +1,23 @@
+{.profile: kernel.}
+import core/mem
+import core/file
+import core/slice
+import core/io
+
+# Асинхронный файл без spawn: fiber-рантайм поднимается из-за openFileAsync.
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let path = "cvn_file_solo.tmp"
+  var f = try openFileAsync(a, path, "w+")
+  try writeFile(f, "solo".bytes())
+  try flushFile(f)
+  try seekFile(f, 0)
+  let buf = try newBuffer(a, 16)
+  defer: buf.destroy()
+  let n = try readIntoFile(f, buf.slice())
+  assert(n == 4)
+  try closeFile(f)
+  f.destroy()
+  try removeFile(path)
+  try println("file-async-solo-ok")

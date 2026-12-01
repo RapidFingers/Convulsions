@@ -1,0 +1,33 @@
+{.profile: kernel.}
+import core/mem
+import core/file
+import core/io
+
+# Коды ошибок файлового API: IO и CLOSED.
+
+proc probeOpen(a: Allocator): !int {.propagate.} =
+  let f = try openFile(a, "cvn_no_such_file.tmp", "r")
+  f.destroy()
+  return 2
+
+proc probeClosed(f: File): !int {.propagate.} =
+  try flushFile(f)
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let missing = probeOpen(a) catch:
+    error.Io => 1
+    else => propagate
+  assert(missing == 1)
+
+  let path = "cvn_file_err.tmp"
+  var f = try openFile(a, path, "w+")
+  try closeFile(f)
+  let closed = probeClosed(f) catch:
+    error.Closed => 1
+    else => propagate
+  assert(closed == 1)
+  f.destroy()
+  try removeFile(path)
+  try println("file-errors-ok")

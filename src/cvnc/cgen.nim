@@ -675,6 +675,10 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
     for ins in hp.instrs:
       if ins.op in {hiSpawn, hiAwait}:
         usesFiber = true
+      elif ins.op in {hiCall, hiSpawn, hiFuncRef} and ins.symId >= 0:
+        # Асинхронный файл паркует фиберу: нужен executor и event loop.
+        if prog.syms[ins.symId].cname == "cvn_file_open_async":
+          usesFiber = true
   for m in prog.modules:
     if m.path == "core/net":
       usesFiber = true

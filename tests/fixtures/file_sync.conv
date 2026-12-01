@@ -1,0 +1,29 @@
+{.profile: kernel.}
+import core/mem
+import core/file
+import core/slice
+import core/io
+
+# Синхронный файловый путь: работает без fiber-рантайма.
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let path = "cvn_file_sync.tmp"
+
+  var f = try openFile(a, path, "w+")
+  try writeFile(f, "hello file".bytes())
+  try flushFile(f)
+  assert(tellFile(f) == 10)
+  try seekFile(f, 0)
+
+  let buf = try newBuffer(a, 32)
+  defer: buf.destroy()
+  let n = try readIntoFile(f, buf.slice())
+  assert(n == 10)
+  let got = buf.view(n)
+  assert(got.at(0) == 'h')
+
+  try closeFile(f)
+  f.destroy()
+  try removeFile(path)
+  try println("file-sync-ok")

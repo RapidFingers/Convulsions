@@ -66,6 +66,7 @@ $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/error_levels.conv
 $ bin/cvn run examples/echo_client.conv   # нужен запущенный echo_server
+$ bin/cvn run examples/file_io.conv
 ```
 
 Компилятор показывает стадии сборки в stderr; `--quiet` отключает прогресс,
@@ -631,6 +632,51 @@ proc main(): !void {.propagate.} =
 `readInto` и `write` принимают `Slice[byte]`; `Buffer` — владелец памяти.
 EOF/закрытие — `error.Closed`. DNS, IPv6, UDP и TLS пока нет.
 
+## Файлы: синхронный и асинхронный ввод-вывод
+
+```conv
+import core/mem
+import core/file
+import core/slice
+import core/io
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var f = try openFile(a, "data.bin", "w+")
+  try writeFile(f, "hello".bytes())
+  try flushFile(f)                        # fsync / FlushFileBuffers
+  assert(tellFile(f) == 5)
+  try seekFile(f, 0)
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = try readIntoFile(f, buf.slice())   # 0 в конце файла, не ошибка
+  assert(n == 5)
+  try closeFile(f)
+  f.destroy()
+```
+
+- `openFile` — операции блокируют текущую фиберу. Работает на всех платформах и
+  **не требует fiber-рантайма**: линкуется только `cvnrt_file.c`.
+- `openFileAsync` — те же операции, но фибра паркуется в event loop: воркер
+  берёт другие задачи, пока идёт ввод-вывод. Windows — overlapped I/O + IOCP
+  (`FILE_FLAG_OVERLAPPED`, поток-приёмник завершений, пробуждение через loop).
+  На остальных платформах — `error.Io`: backend добавляется за тем же
+  интерфейсом (`cvn_file_async_ops`).
+- Режимы: `r`, `w`, `a`, `r+`, `w+`, `a+` (+ необязательный `b`); путь — UTF-8
+  (на Windows конвертируется в UTF-16).
+- `readIntoFile` возвращает `0` в конце файла; `writeFile` принимает
+  `Slice[byte]` — `"x".bytes()` или `buf.slice()`.
+- На хэндл — одна операция: вторая во время первой получает
+  `error.WouldBlock`. `closeFile` безопасен при операции в полёте — она
+  завершится `error.Cancelled`, а состояние освободится после её завершения.
+- `f.destroy()` освобождает состояние (деструктор); под `{.autodestroy.}`
+  вызов не нужен. Копия `File` — поверхностная, как `Channel`/`Seq`:
+  состояние одно, владелец один.
+- Гранулярность: `cvnrt_file.c` попадает в бинарник только если файлы реально
+  используются, а `cvnrt_file_async.c` + `cvnrt_fiber.c` — только при
+  `openFileAsync`.
+- [examples/file_io.conv](examples/file_io.conv) — оба пути в одной программе.
+
 ## Generics
 
 ```conv
@@ -692,6 +738,9 @@ proc main(): !void =
 | FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}`, SQLite | да |
 | debug по умолчанию, `--release` | да |
 | unified `x.destroy()` + `a.free(p)` | да |
+| файлы: sync `open/read/write/seek/flush/close` | да |
+| файлы: async (Windows: overlapped + IOCP) | да |
+| файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | `{.autodestroy.}` / `{.noautodestroy.}` (процедура и модуль) | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
@@ -765,7 +814,7 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - [Сборка](docs/BUILD.md) — единицы C, кэш объектов, выборочный runtime.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Примеры](examples) — hello, объекты, аллокаторы, generics, seq, table,
-  fibers, producer–consumer, сокеты, ошибки, Slice.
+  fibers, producer–consumer, сокеты, файлы, ошибки, Slice.
 
 ## Лицензия
 

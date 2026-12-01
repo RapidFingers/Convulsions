@@ -1,0 +1,57 @@
+{.profile: kernel.}
+import core/mem
+import core/file
+import core/slice
+import core/concurrency
+import core/io
+
+# Синхронный и асинхронный файловый ввод-вывод.
+
+proc asyncWriter(path: string, ch: Channel): !void {.propagate.} =
+  let a = cAllocator()
+  var f = try openFileAsync(a, path, "w+")
+  try writeFile(f, "async file io\n".bytes())
+  try flushFile(f)
+  try closeFile(f)
+  f.destroy()
+  try ch.send("written")
+
+proc asyncReader(path: string, ch: Channel): !int {.propagate.} =
+  let msg = try ch.recv()
+  msg.destroy()
+  let a = cAllocator()
+  var f = try openFileAsync(a, path, "r")
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = try readIntoFile(f, buf.slice())
+  try closeFile(f)
+  f.destroy()
+  return n
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let path = "examples_file_io.tmp"
+
+  # Синхронно: операции блокируют текущую фиберу.
+  var f = try openFile(a, path, "w+")
+  try writeFile(f, "file io ok\n".bytes())
+  try flushFile(f)
+  assert(tellFile(f) == 11)
+  try seekFile(f, 0)
+  let buf = try newBuffer(a, 32)
+  let n = try readIntoFile(f, buf.slice())
+  assert(n == 11)
+  try closeFile(f)
+  f.destroy()
+  buf.destroy()
+
+  # Асинхронно: операции паркуют фиберу в event loop.
+  let ch = newChannel(a, 1)
+  defer: ch.destroy()
+  let w = spawn asyncWriter(path, ch)
+  let r = spawn asyncReader(path, ch)
+  try await w
+  let got = try await r
+  assert(got == 14)
+  try removeFile(path)
+  try println("file-io-ok")
