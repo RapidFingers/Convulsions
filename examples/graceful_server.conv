@@ -20,10 +20,11 @@ import core/io
 proc handleClient(c: Socket): !void {.propagate.} =
   defer: c.close()
   let a = cAllocator()
-  let buf = try newBuffer(a, 4096)
+  let buf = newBuffer(a, 4096)
   defer: buf.destroy()
   var open = true
   while open:
+    # Частичный catch: только две ошибки перехватываем, остальные — наверх.
     let n = c.readInto(buf.slice()) catch:
       error.Closed => 0
       error.Cancelled => 0
@@ -31,15 +32,16 @@ proc handleClient(c: Socket): !void {.propagate.} =
     if n == 0:
       open = false
     else:
-      try c.write(buf.view(n))
+      c.write(buf.view(n)) # в {.propagate.} ошибка уходит из процедуры
 
 proc serve(l: Socket): !void =
   while true:
-    # Закрытый слушатель (shutdown) отменяет accept — выходим из цикла.
+    # Регион: всё !T внутри разворачивается в обработчик, поэтому отдельные
+    # try у accept/handleClient не нужны — их ошибки приходят в catch ниже.
     try:
-      let c = try l.accept()
+      let c = l.accept()
       logInfo("client connected")
-      try handleClient(c)
+      handleClient(c)
       logInfo("client disconnected")
     catch:
       error.Cancelled => break
@@ -48,8 +50,8 @@ proc serve(l: Socket): !void =
 
 proc main(): !void {.propagate.} =
   logSetLevel(logLevelInfo())
-  try installSignalHandlers()
-  let l = try listen("127.0.0.1", 8080)
+  installSignalHandlers()
+  let l = listen("127.0.0.1", 8080)
   logInfo("listening on 127.0.0.1:8080")
   let srv = spawn serve(l)
 
@@ -59,4 +61,4 @@ proc main(): !void {.propagate.} =
   try await srv
   logInfo("server stopped")
   logFlush()
-  try println("graceful-server-ok")
+  println("graceful-server-ok")
