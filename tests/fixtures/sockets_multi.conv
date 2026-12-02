@@ -15,12 +15,13 @@ proc handle(c: Socket): !void =
   if n > 0:
     try write(c, buf.view(n))
 
+# Оба соединения обслуживаются параллельно; сервер дожидается обработчиков,
+# иначе фибра обработчика может не успеть освободить буфер до выхода программы.
 proc server(l: Socket): !void =
-  var n = 0
-  while n < 2:
-    n = n + 1
-    let c = try l.accept()
-    discard spawn handle(c)
+  let h1 = spawn handle(try l.accept())
+  let h2 = spawn handle(try l.accept())
+  try await h1
+  try await h2
 
 proc client(port: int): !void =
   let s = try connect("127.0.0.1", port)

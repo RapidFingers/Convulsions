@@ -1,17 +1,20 @@
-/* Асинхронные файлы: Windows — overlapped I/O + IOCP + поток-приёмник.
+/* Асинхронные файлы: overlapped I/O + порт завершения event loop'а.
  *
- * Конвейер: фибра занимает хэндл -> submit (ReadFile/WriteFile с OVERLAPPED
- * и явным смещением) -> парковка в cvn_io_wait. Поток-приёмник забирает пакет
- * завершения из порта и публикует результат в event loop, который будит фиберу.
+ * Конвейер: фибра занимает хэндл -> submit (ReadFile/WriteFile с OVERLAPPED и
+ * явным смещением) -> парковка в cvn_io_wait. Пакет завершения забирает поток
+ * event loop'а (он же владелец IOCP) и вызывает done-колбэк операции, который
+ * двигает позицию, снимает занятость хэндла и будит фиберу.
  *
- * Пакет завершения ставится в порт даже при синхронном завершении операции,
- * поэтому путь один: после submit всегда ждём пакет. Ошибка, при которой
- * операция вообще не началась (например ERROR_HANDLE_EOF), завершается на
- * месте и публикуется напрямую.
+ * Пакет ставится в порт даже при синхронном завершении операции, поэтому путь
+ * один: после submit всегда ждём пакет. Ошибка, при которой операция вообще не
+ * началась (например ERROR_HANDLE_EOF), завершается на месте.
+ *
+ * FlushFileBuffers не поддерживает overlapped, поэтому сброс на диск уходит в
+ * отдельный поток; фибра при этом тоже паркуется.
  *
  * Для других платформ здесь заглушка: синхронный путь живёт в cvnrt_file.c,
- * а сюда добавляется io_uring/epoll-backend с тем же контрактом
- * submit/cancel/reap (см. cvn_io_* в cvnrt_internal.h).
+ * а сюда добавляется io_uring-поток с тем же контрактом submit/cancel/reap
+ * (см. cvn_async_op и cvn_io_* в cvnrt_internal.h).
  */
 #define _WIN32_WINNT 0x0601
 #ifndef _WIN32
@@ -35,15 +38,31 @@ static cvn_result_ptr ptr_error(int32_t code, uintptr_t payload) {
 #ifdef _WIN32
 
 #include <windows.h>
+#include "cvnrt_async.h"
+
+static cvn_result_i64 i64_ok(int64_t v) {
+  cvn_result_i64 r;
+  memset(&r, 0, sizeof r);
+  r.tag = 0u;
+  r.u.ok = v;
+  return r;
+}
+
+static cvn_result_i64 i64_error(cvn_error e) {
+  cvn_result_i64 r;
+  memset(&r, 0, sizeof r);
+  r.tag = 1u;
+  r.u.err = e;
+  return r;
+}
 
 enum { CVN_OP_READ = 1, CVN_OP_WRITE = 2, CVN_OP_FLUSH = 3 };
 
 typedef struct cvn_file_op {
-  OVERLAPPED ov; /* первое поле: указатель на него же приходит из порта */
+  cvn_async_op hdr; /* первое поле: пакет из порта указывает на него */
   cvn_file *file;
   cvn_task *task;
   int kind;
-  int tracked; /* операция в списке IOCP-операций (не для flush). */
   void *buf;
   int64_t len;
   int64_t offset;
@@ -54,18 +73,16 @@ static CRITICAL_SECTION g_io_lock;
 static INIT_ONCE g_io_once = INIT_ONCE_STATIC_INIT;
 static CONDITION_VARIABLE g_flush_cv;
 
-static HANDLE g_iocp = INVALID_HANDLE_VALUE;
-static HANDLE g_reaper_thread = NULL;
 static HANDLE g_flush_thread = NULL;
-static int g_started = 0;
-static int g_reaper_stop = 0;
 static int g_flush_stop = 0;
-static cvn_file_op *g_ops = NULL;
+static int g_started = 0;
 static cvn_file_op *g_flush_head = NULL;
 static cvn_file_op *g_flush_tail = NULL;
 static volatile LONG g_pending = 0;
 
 static void io_shutdown(void);
+
+static void file_op_done(cvn_async_op *hop, int64_t bytes, int32_t code);
 
 static BOOL CALLBACK io_once_cb(PINIT_ONCE once, PVOID param, PVOID *ctx) {
   (void)once;
@@ -91,6 +108,8 @@ static cvn_file_op *op_alloc(cvn_file *f, int kind) {
     return NULL;
   op = (cvn_file_op *)r.u.ok;
   memset(op, 0, sizeof *op);
+  op->hdr.done = file_op_done;
+  op->hdr.handle = f->handle;
   op->file = f;
   op->kind = kind;
   op->task = cvn_task_current();
@@ -98,104 +117,24 @@ static cvn_file_op *op_alloc(cvn_file *f, int kind) {
   return op;
 }
 
-static void op_free(cvn_file_op *op) {
-  cvn_allocator a = op->file != NULL ? op->file->alloc : cvn_c_allocator();
-  cvn_free_bytes(a, op, (int64_t)sizeof *op);
-}
-
-static void ops_add(cvn_file_op *op) {
-  io_lock_enter();
-  op->next = g_ops;
-  op->tracked = 1;
-  g_ops = op;
-  io_lock_leave();
-  (void)InterlockedIncrement(&g_pending);
-}
-
-static void ops_remove(cvn_file_op *op) {
-  cvn_file_op **pp;
-  if (!op->tracked)
-    return;
-  op->tracked = 0;
-  io_lock_enter();
-  pp = &g_ops;
-  while (*pp != NULL) {
-    if (*pp == op) {
-      *pp = op->next;
-      break;
-    }
-    pp = &(*pp)->next;
-  }
-  io_lock_leave();
-  (void)InterlockedDecrement(&g_pending);
-}
-
-static int ops_empty(void) {
-  int empty;
-  io_lock_enter();
-  empty = g_ops == NULL;
-  io_lock_leave();
-  return empty;
-}
-
-static int32_t map_win32_error(DWORD err) {
-  if (err == ERROR_SUCCESS || err == ERROR_HANDLE_EOF)
-    return CVN_OK;
-  if (err == ERROR_OPERATION_ABORTED)
-    return CVN_ERR_CANCELLED;
-  return CVN_ERR_IO;
-}
-
-/* Завершение операции: публикация в loop, снятие pending, освобождение опа.
-   Для чтения/записи двигаем позицию хэндла.
-   Порядок важен: pending снимается ДО публикации результата, иначе разбуженная
-   фибра успевает начать следующую операцию и получает WOULD_BLOCK. */
-static void finish_op(cvn_file_op *op, int64_t bytes, int32_t code) {
+/* done-колбэк операции (поток loop'а или submitting-поток при немедленной
+   ошибке). Порядок важен: занятость хэндла снимается ДО публикации, иначе
+   разбуженная фибра успевает начать следующую операцию и получает
+   WOULD_BLOCK. */
+static void file_op_done(cvn_async_op *hop, int64_t bytes, int32_t code) {
+  cvn_file_op *op = (cvn_file_op *)hop;
   cvn_file *f = op->file;
   cvn_allocator a = f != NULL ? f->alloc : cvn_c_allocator();
   cvn_task *task = op->task;
+
+  cvn_async_op_end(hop);
+  (void)InterlockedDecrement(&g_pending);
   if (f != NULL && code == CVN_OK && op->kind != CVN_OP_FLUSH)
     f->pos = op->offset + bytes;
-  ops_remove(op);
   if (f != NULL)
     cvn_file_op_done(f);
   cvn_io_complete(task, bytes, code);
   cvn_free_bytes(a, op, (int64_t)sizeof *op);
-}
-
-static void fill_ov(OVERLAPPED *ov, int64_t pos) {
-  memset(ov, 0, sizeof *ov);
-  ov->Offset = (DWORD)((uint64_t)pos & 0xFFFFFFFFu);
-  ov->OffsetHigh = (DWORD)(((uint64_t)pos >> 32) & 0xFFFFFFFFu);
-}
-
-/* ------------------------------------------------------------- reaper --- */
-
-static DWORD WINAPI reaper_proc(LPVOID param) {
-  (void)param;
-  for (;;) {
-    DWORD bytes = 0;
-    ULONG_PTR key = 0;
-    LPOVERLAPPED pov = NULL;
-    BOOL ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, INFINITE);
-    if (pov == NULL) {
-      /* Сторожевой пакет остановки: выходим, когда список в полёте пуст. */
-      io_lock_enter();
-      g_reaper_stop = 1;
-      io_lock_leave();
-      if (ops_empty())
-        break;
-      continue;
-    }
-    {
-      cvn_file_op *op = (cvn_file_op *)pov;
-      DWORD err = ok ? 0 : GetLastError();
-      finish_op(op, (int64_t)bytes, map_win32_error(err));
-    }
-    if (g_reaper_stop && ops_empty())
-      break;
-  }
-  return 0;
 }
 
 /* --------------------------------------------- поток сброса на диск --- */
@@ -219,7 +158,7 @@ static DWORD WINAPI flusher_proc(LPVOID param) {
     io_lock_leave();
     {
       cvn_error e = cvn_file_exec_flush(op->file);
-      finish_op(op, 0, e.code);
+      file_op_done(&op->hdr, 0, e.code);
     }
   }
   return 0;
@@ -232,17 +171,14 @@ static cvn_error backend_start(void) {
     io_lock_leave();
     return e;
   }
-  g_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
-  if (g_iocp == NULL || g_iocp == INVALID_HANDLE_VALUE) {
-    g_iocp = INVALID_HANDLE_VALUE;
+  if (cvn_iocp_handle() == NULL) {
+    /* executor не запущен: асинхронный файл работать не может */
     io_lock_leave();
-    return make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+    return make_error(CVN_ERR_IO, 0);
   }
-  g_reaper_stop = 0;
   g_flush_stop = 0;
-  g_reaper_thread = CreateThread(NULL, 0, reaper_proc, NULL, 0, NULL);
   g_flush_thread = CreateThread(NULL, 0, flusher_proc, NULL, 0, NULL);
-  if (g_reaper_thread == NULL || g_flush_thread == NULL) {
+  if (g_flush_thread == NULL) {
     io_lock_leave();
     return make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
   }
@@ -252,26 +188,11 @@ static cvn_error backend_start(void) {
   return make_error(CVN_OK, 0);
 }
 
+/* Операции в полёте отменяет и разбирает loop (общий список cvn_async_op);
+   здесь останавливаем только поток сброса. */
 static void io_shutdown(void) {
   if (!g_started)
     return;
-  io_lock_enter();
-  {
-    cvn_file_op *op = g_ops;
-    while (op != NULL) {
-      if (op->file != NULL && op->file->handle != NULL)
-        (void)CancelIoEx((HANDLE)op->file->handle, NULL);
-      op = op->next;
-    }
-  }
-  io_lock_leave();
-  if (g_iocp != INVALID_HANDLE_VALUE)
-    (void)PostQueuedCompletionStatus(g_iocp, 0, 0, NULL);
-  if (g_reaper_thread != NULL) {
-    (void)WaitForSingleObject(g_reaper_thread, INFINITE);
-    (void)CloseHandle(g_reaper_thread);
-    g_reaper_thread = NULL;
-  }
   io_lock_enter();
   g_flush_stop = 1;
   WakeAllConditionVariable(&g_flush_cv);
@@ -281,29 +202,15 @@ static void io_shutdown(void) {
     (void)CloseHandle(g_flush_thread);
     g_flush_thread = NULL;
   }
-  if (g_iocp != INVALID_HANDLE_VALUE) {
-    (void)CloseHandle(g_iocp);
-    g_iocp = INVALID_HANDLE_VALUE;
-  }
   g_started = 0;
 }
 
 /* ------------------------------------------------------------ операции --- */
 
-static cvn_result_i64 i64_ok(int64_t v) {
-  cvn_result_i64 r;
-  memset(&r, 0, sizeof r);
-  r.tag = 0u;
-  r.u.ok = v;
-  return r;
-}
-
-static cvn_result_i64 i64_error(cvn_error e) {
-  cvn_result_i64 r;
-  memset(&r, 0, sizeof r);
-  r.tag = 1u;
-  r.u.err = e;
-  return r;
+static void fill_ov(OVERLAPPED *ov, int64_t pos) {
+  memset(ov, 0, sizeof *ov);
+  ov->Offset = (DWORD)((uint64_t)pos & 0xFFFFFFFFu);
+  ov->OffsetHigh = (DWORD)(((uint64_t)pos >> 32) & 0xFFFFFFFFu);
 }
 
 /* Возвращает 1, если операция принята ядром и пакет завершения будет;
@@ -312,11 +219,12 @@ static int submit_read(cvn_file_op *op, cvn_error *err) {
   cvn_file *f = op->file;
   DWORD want = (DWORD)op->len;
 
-  fill_ov(&op->ov, op->offset);
-  if (!ReadFile((HANDLE)f->handle, op->buf, want, NULL, &op->ov)) {
+  fill_ov(&op->hdr.ov, op->offset);
+  if (!ReadFile((HANDLE)f->handle, op->buf, want, NULL, &op->hdr.ov)) {
     DWORD e = GetLastError();
     if (e != ERROR_IO_PENDING) {
-      *err = make_error(map_win32_error(e), (uintptr_t)e);
+      *err = make_error(e == ERROR_HANDLE_EOF ? CVN_OK : CVN_ERR_IO,
+                        (uintptr_t)e);
       return 0;
     }
   }
@@ -336,11 +244,11 @@ static int submit_write(cvn_file_op *op, cvn_error *err) {
     }
     op->offset = size;
   }
-  fill_ov(&op->ov, op->offset);
-  if (!WriteFile((HANDLE)f->handle, op->buf, want, NULL, &op->ov)) {
+  fill_ov(&op->hdr.ov, op->offset);
+  if (!WriteFile((HANDLE)f->handle, op->buf, want, NULL, &op->hdr.ov)) {
     DWORD e = GetLastError();
     if (e != ERROR_IO_PENDING) {
-      *err = make_error(map_win32_error(e), (uintptr_t)e);
+      *err = make_error(CVN_ERR_IO, (uintptr_t)e);
       return 0;
     }
   }
@@ -354,13 +262,11 @@ static cvn_result_i64 run_io(cvn_file *f, int kind, void *buf, int64_t len) {
   cvn_error e = make_error(CVN_OK, 0);
   int64_t bytes = 0;
   int32_t code;
-  cvn_task *t;
   int pending;
 
   if (len > CVN_FILE_MAX_IO)
     len = CVN_FILE_MAX_IO;
-  t = cvn_task_current();
-  if (t == NULL)
+  if (cvn_task_current() == NULL)
     return i64_error(make_error(CVN_ERR_IO, 0));
   if (!cvn_file_enter(f))
     return i64_error(make_error(
@@ -373,11 +279,12 @@ static cvn_result_i64 run_io(cvn_file *f, int kind, void *buf, int64_t len) {
   op->buf = buf;
   op->len = len;
   (void)atomic_fetch_add(&f->refs, 1);
-  ops_add(op);
+  (void)InterlockedIncrement(&g_pending);
+  cvn_async_op_begin(&op->hdr);
   pending = (kind == CVN_OP_READ) ? submit_read(op, &e)
                                   : submit_write(op, &e);
   if (!pending)
-    finish_op(op, 0, e.code);
+    file_op_done(&op->hdr, 0, e.code);
   code = cvn_io_wait(&bytes);
   if (code != CVN_OK)
     return i64_error(make_error(code, 0));
@@ -405,20 +312,18 @@ static cvn_error async_flush(cvn_file *f) {
   cvn_file_op *op;
   int32_t code;
 
+  if (cvn_task_current() == NULL)
+    return make_error(CVN_ERR_IO, 0);
   if (!cvn_file_enter(f))
-    return make_error(CVN_ERR_WOULD_BLOCK, 0);
+    return make_error(
+        atomic_load(&f->closed) ? CVN_ERR_CLOSED : CVN_ERR_WOULD_BLOCK, 0);
   op = op_alloc(f, CVN_OP_FLUSH);
   if (op == NULL) {
     cvn_file_leave(f);
     return make_error(CVN_ERR_OOM, 0);
   }
-  op->task = cvn_task_current();
-  if (op->task == NULL) {
-    cvn_file_leave(f);
-    op_free(op);
-    return make_error(CVN_ERR_IO, 0);
-  }
   (void)atomic_fetch_add(&f->refs, 1);
+  (void)InterlockedIncrement(&g_pending);
   io_lock_enter();
   op->next = NULL;
   if (g_flush_tail != NULL)
@@ -446,8 +351,8 @@ cvn_result_ptr cvn_file_open_async(cvn_allocator a, cvn_string path,
   f = cvn_file_open_state(a, path, mode, &code, &payload);
   if (f == NULL)
     return ptr_error(code, payload);
-  if (CreateIoCompletionPort((HANDLE)f->handle, g_iocp, (ULONG_PTR)f, 0) ==
-      NULL) {
+  if (CreateIoCompletionPort((HANDLE)f->handle, (HANDLE)cvn_iocp_handle(),
+                             (ULONG_PTR)f, 0) == NULL) {
     uintptr_t err = (uintptr_t)GetLastError();
     cvn_file_free(f);
     return ptr_error(CVN_ERR_IO, err);

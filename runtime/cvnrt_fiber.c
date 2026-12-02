@@ -12,6 +12,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include "cvnrt_async.h"
 #else
 #include <pthread.h>
 #include <ucontext.h>
@@ -195,12 +196,7 @@ static cvn_task *pop_locked(cvn_worker *w) {
 
 /* ---------------------------------------------------------- event loop --- */
 
-enum {
-  CVN_LOOP_TIMER = 1,
-  CVN_LOOP_FD = 2,
-  CVN_LOOP_STOP = 3,
-  CVN_LOOP_IO_DONE = 4
-};
+enum { CVN_LOOP_TIMER = 1, CVN_LOOP_FD = 2, CVN_LOOP_STOP = 3 };
 
 typedef struct cvn_loop_cmd {
   int kind;
@@ -208,8 +204,6 @@ typedef struct cvn_loop_cmd {
   cvn_task *task;
   int fd;
   uint32_t events;
-  int64_t bytes;
-  int32_t code;
   struct cvn_loop_cmd *next;
 } cvn_loop_cmd;
 
@@ -218,17 +212,21 @@ typedef struct {
   cvn_task *task;
 } cvn_timer;
 
+#ifndef _WIN32
 typedef struct {
   int fd;
   uint32_t events;
   cvn_task *task;
 } cvn_fdentry;
+#endif
 
 #ifdef _WIN32
+#define CVN_IOCP_WAKE ((ULONG_PTR)1)
+#define CVN_IOCP_STOP ((ULONG_PTR)2)
 static CRITICAL_SECTION g_loop_lock;
-static SOCKET g_wake_recv = INVALID_SOCKET;
-static SOCKET g_wake_send = INVALID_SOCKET;
+static HANDLE g_iocp = NULL;
 static HANDLE g_loop_thread = NULL;
+static cvn_async_op *g_async_ops = NULL;
 #else
 static pthread_mutex_t g_loop_lock;
 static int g_wake_pipe[2] = {-1, -1};
@@ -241,9 +239,11 @@ static cvn_loop_cmd *g_cmd_tail = NULL;
 static cvn_timer *g_timers = NULL;
 static int g_timer_count = 0;
 static int g_timer_cap = 0;
+#ifndef _WIN32
 static cvn_fdentry *g_fds = NULL;
 static int g_fd_count = 0;
 static int g_fd_cap = 0;
+#endif
 static volatile int g_loop_stop = 0;
 
 static int64_t now_ms(void) {
@@ -274,9 +274,9 @@ static void loop_lock_leave(void) {
 
 static void loop_wake(void) {
 #ifdef _WIN32
-  char b = 1;
-  if (g_wake_send != INVALID_SOCKET)
-    (void)send(g_wake_send, &b, 1, 0);
+  /* Будим loop пакетом завершения: отдельный wake-сокет не нужен. */
+  if (g_iocp != NULL)
+    (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_WAKE, NULL);
 #else
   char b = 1;
   if (g_wake_pipe[1] >= 0)
@@ -342,6 +342,7 @@ static cvn_timer timer_pop(void) {
   return top;
 }
 
+#ifndef _WIN32
 static void fd_add(int fd, uint32_t events, cvn_task *t) {
   if (g_fd_count == g_fd_cap) {
     g_fd_cap = g_fd_cap == 0 ? 16 : g_fd_cap * 2;
@@ -355,6 +356,7 @@ static void fd_add(int fd, uint32_t events, cvn_task *t) {
   g_fds[g_fd_count].task = t;
   g_fd_count++;
 }
+#endif /* !_WIN32 */
 
 static void wake_task(cvn_task *t, uint32_t events) {
   lock_enter();
@@ -384,36 +386,73 @@ static void wake_task_io(cvn_task *t, int64_t bytes, int32_t code) {
 }
 
 #ifdef _WIN32
-static int loop_init_wake(void) {  WSADATA wsa;
-  struct sockaddr_in addr;
-  int len = (int)sizeof addr;
-  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
-    return -1;
-  g_wake_recv = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  g_wake_send = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-  if (g_wake_recv == INVALID_SOCKET || g_wake_send == INVALID_SOCKET)
-    return -1;
-  memset(&addr, 0, sizeof addr);
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  addr.sin_port = 0;
-  if (bind(g_wake_recv, (struct sockaddr *)&addr, sizeof addr) != 0)
-    return -1;
-  if (getsockname(g_wake_recv, (struct sockaddr *)&addr, &len) != 0)
-    return -1;
-  if (connect(g_wake_send, (struct sockaddr *)&addr, sizeof addr) != 0)
-    return -1;
-  {
-    u_long nb = 1;
-    (void)ioctlsocket(g_wake_recv, FIONBIO, &nb);
-    (void)ioctlsocket(g_wake_send, FIONBIO, &nb);
-  }
-  return 0;
+
+/* --- асинхронные операции и порт завершения -------------------------- */
+
+void cvn_async_op_begin(cvn_async_op *op) {
+  lock_enter();
+  op->next = g_async_ops;
+  g_async_ops = op;
+  lock_leave();
 }
 
-static void loop_drain_wake(void) {
-  char buf[256];
-  while (recv(g_wake_recv, buf, (int)sizeof buf, 0) > 0) {
+void cvn_async_op_end(cvn_async_op *op) {
+  cvn_async_op **pp;
+  lock_enter();
+  pp = &g_async_ops;
+  while (*pp != NULL) {
+    if (*pp == op) {
+      *pp = op->next;
+      break;
+    }
+    pp = &(*pp)->next;
+  }
+  lock_leave();
+}
+
+void *cvn_iocp_handle(void) {
+  return (void *)g_iocp;
+}
+
+static int32_t map_io_error(DWORD err) {
+  if (err == ERROR_SUCCESS || err == ERROR_HANDLE_EOF)
+    return CVN_OK;
+  if (err == ERROR_OPERATION_ABORTED)
+    return CVN_ERR_CANCELLED;
+  return CVN_ERR_IO;
+}
+
+/* Пакет из порта: отдать операцию владельцу (done снимает её с учёта,
+   публикует результат и освобождает память). */
+static void iocp_dispatch(cvn_async_op *op, DWORD err, DWORD bytes) {
+  op->done(op, (int64_t)bytes, map_io_error(err));
+}
+
+/* Отмена всех операций в полёте: их завершения (CANCELLED) ещё нужно
+   разобрать до остановки loop'а. */
+static void async_cancel_all(void) {
+  cvn_async_op *op;
+  lock_enter();
+  for (op = g_async_ops; op != NULL; op = op->next) {
+    if (op->handle != NULL)
+      (void)CancelIoEx((HANDLE)op->handle, &op->ov);
+  }
+  lock_leave();
+}
+
+/* Добор запоздавших пакетов после остановки потока loop'а. */
+static void iocp_drain(void) {
+  for (;;) {
+    DWORD bytes = 0;
+    ULONG_PTR key = 0;
+    LPOVERLAPPED pov = NULL;
+    BOOL ok;
+    if (g_iocp == NULL)
+      return;
+    ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, 0);
+    if (pov == NULL)
+      return;
+    iocp_dispatch((cvn_async_op *)pov, ok ? 0u : GetLastError(), bytes);
   }
 }
 
@@ -422,12 +461,11 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
   for (;;) {
     cvn_loop_cmd *cmd;
     int stopping = 0;
-    int64_t now;
     int timeout = 1000;
-    WSAPOLLFD *pfds;
-    int nfds;
-    int i;
-    int n;
+    DWORD bytes = 0;
+    ULONG_PTR key = 0;
+    LPOVERLAPPED pov = NULL;
+    BOOL ok;
 
     loop_lock_enter();
     cmd = g_cmd_head;
@@ -438,22 +476,6 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
       cvn_loop_cmd *next = cmd->next;
       if (cmd->kind == CVN_LOOP_TIMER) {
         timer_push(cmd->deadline, cmd->task);
-      } else if (cmd->kind == CVN_LOOP_FD) {
-        fd_add(cmd->fd, cmd->events, cmd->task);
-#ifndef _WIN32
-        {
-          struct epoll_event ev;
-          memset(&ev, 0, sizeof ev);
-          if (cmd->events & CVN_IO_READ)
-            ev.events |= EPOLLIN;
-          if (cmd->events & CVN_IO_WRITE)
-            ev.events |= EPOLLOUT;
-          ev.data.fd = cmd->fd;
-          (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, cmd->fd, &ev);
-        }
-#endif
-      } else if (cmd->kind == CVN_LOOP_IO_DONE) {
-        wake_task_io(cmd->task, cmd->bytes, cmd->code);
       } else if (cmd->kind == CVN_LOOP_STOP) {
         stopping = 1;
       }
@@ -463,71 +485,45 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
     if (stopping || g_loop_stop)
       break;
 
-    now = now_ms();
     if (g_timer_count > 0) {
-      int64_t d = g_timers[0].deadline - now;
+      int64_t d = g_timers[0].deadline - now_ms();
       timeout = d <= 0 ? 0 : (int)(d > 1000 ? 1000 : d);
     }
 
-    nfds = 1 + g_fd_count;
-    pfds = (WSAPOLLFD *)malloc((size_t)nfds * sizeof *pfds);
-    if (pfds == NULL)
-      fatal("poll allocation failed");
-    pfds[0].fd = g_wake_recv;
-    pfds[0].events = POLLRDNORM;
-    pfds[0].revents = 0;
-    for (i = 0; i < g_fd_count; i++) {
-      pfds[i + 1].fd = g_fds[i].fd;
-      pfds[i + 1].events = 0;
-      if (g_fds[i].events & CVN_IO_READ)
-        pfds[i + 1].events |= POLLRDNORM;
-      if (g_fds[i].events & CVN_IO_WRITE)
-        pfds[i + 1].events |= POLLWRNORM;
-      pfds[i + 1].revents = 0;
+    ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, (DWORD)timeout);
+    if (pov != NULL) {
+      iocp_dispatch((cvn_async_op *)pov, ok ? 0u : GetLastError(), bytes);
+    } else if (ok) {
+      if (key == CVN_IOCP_STOP)
+        break;
+      /* CVN_IOCP_WAKE: команды разберём на следующей итерации */
+    } else if (GetLastError() != WAIT_TIMEOUT) {
+      break; /* порт закрыт */
     }
-    n = WSAPoll(pfds, (ULONG)nfds, timeout);
-    if (n > 0) {
-      if (pfds[0].revents != 0)
-        loop_drain_wake();
-      i = 0;
-      while (i < g_fd_count) {
-        short re = pfds[i + 1].revents;
-        if (re != 0) {
-          cvn_fdentry e = g_fds[i];
-          uint32_t ev = 0;
-          if (re & (POLLRDNORM | POLLIN))
-            ev |= CVN_IO_READ;
-          if (re & (POLLWRNORM | POLLOUT))
-            ev |= CVN_IO_WRITE;
-          if (re & (POLLERR | POLLHUP | POLLNVAL))
-            ev |= CVN_IO_ERR;
-          if (ev == 0)
-            ev = CVN_IO_ERR;
-          g_fds[i] = g_fds[g_fd_count - 1];
-          g_fd_count--;
-          wake_task(e.task, ev);
-        } else {
-          i++;
-        }
-      }
-    }
-    free(pfds);
 
-    now = now_ms();
-    while (g_timer_count > 0 && g_timers[0].deadline <= now) {
-      cvn_timer t = timer_pop();
-      wake_task(t.task, 0);
+    {
+      int64_t now = now_ms();
+      while (g_timer_count > 0 && g_timers[0].deadline <= now) {
+        cvn_timer t = timer_pop();
+        wake_task(t.task, 0);
+      }
     }
   }
   return 0;
 }
 
-static void loop_lock_init(void);
+static void loop_lock_init(void) {
+  InitializeCriticalSection(&g_loop_lock);
+}
 
 static void loop_start(void) {
+  WSADATA wsa;
   loop_lock_init();
-  if (loop_init_wake() != 0)
-    fatal("event loop wake sockets failed");
+  if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
+    fatal("WSAStartup failed");
+  g_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
+  if (g_iocp == NULL)
+    fatal("IOCP creation failed");
   g_loop_stop = 0;
   g_loop_thread = CreateThread(NULL, 0, loop_thread_proc, NULL, 0, NULL);
   if (g_loop_thread == NULL)
@@ -535,30 +531,22 @@ static void loop_start(void) {
 }
 
 static void loop_shutdown(void) {
-  cvn_loop_cmd *cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd != NULL) {
-    cmd->kind = CVN_LOOP_STOP;
-    loop_submit(cmd);
-  }
+  async_cancel_all();
   g_loop_stop = 1;
-  loop_wake();
+  if (g_iocp != NULL)
+    (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_STOP, NULL);
   if (g_loop_thread != NULL) {
     WaitForSingleObject(g_loop_thread, INFINITE);
     CloseHandle(g_loop_thread);
     g_loop_thread = NULL;
   }
-  if (g_wake_recv != INVALID_SOCKET)
-    closesocket(g_wake_recv);
-  if (g_wake_send != INVALID_SOCKET)
-    closesocket(g_wake_send);
-  g_wake_recv = INVALID_SOCKET;
-  g_wake_send = INVALID_SOCKET;
+  iocp_drain();
+  if (g_iocp != NULL) {
+    CloseHandle(g_iocp);
+    g_iocp = NULL;
+  }
   WSACleanup();
   DeleteCriticalSection(&g_loop_lock);
-}
-
-static void loop_lock_init(void) {
-  InitializeCriticalSection(&g_loop_lock);
 }
 #else
 /* POSIX: epoll + pipe, ucontext. */
@@ -604,8 +592,6 @@ static void *loop_thread_proc(void *p) {
           (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, cmd->fd, &ev);
         }
 #endif
-      } else if (cmd->kind == CVN_LOOP_IO_DONE) {
-        wake_task_io(cmd->task, cmd->bytes, cmd->code);
       } else if (cmd->kind == CVN_LOOP_STOP) {
         stopping = 1;
       }
@@ -890,6 +876,39 @@ void cvn_sleep_ms(int64_t ms) {
 }
 
 int cvn_task_wait_fd(int fd, uint32_t events) {
+#ifdef _WIN32
+  /* Legacy-путь: на Windows сокеты работают через IOCP (операция сама
+     завершается пакетом). Для сырых дескрипторов готовность опрашивается
+     кооперативно: фибра уступает воркер планировщику между проверками. */
+  WSAPOLLFD p;
+  if (tls_task == NULL)
+    fatal("wait_fd outside task");
+  if (fd < 0)
+    return 0;
+  for (;;) {
+    int r;
+    uint32_t out = 0;
+    memset(&p, 0, sizeof p);
+    p.fd = (SOCKET)(uintptr_t)fd;
+    if (events & CVN_IO_READ)
+      p.events |= POLLRDNORM;
+    if (events & CVN_IO_WRITE)
+      p.events |= POLLWRNORM;
+    r = WSAPoll(&p, 1, 0);
+    if (r < 0)
+      return 0;
+    if (r > 0) {
+      if (p.revents & (POLLRDNORM | POLLIN))
+        out |= CVN_IO_READ;
+      if (p.revents & (POLLWRNORM | POLLOUT))
+        out |= CVN_IO_WRITE;
+      if (p.revents & (POLLERR | POLLHUP | POLLNVAL))
+        out |= CVN_IO_ERR;
+      return (int)out;
+    }
+    cvn_sleep_ms(1);
+  }
+#else
   cvn_task *t = tls_task;
   cvn_loop_cmd *cmd;
   if (t == NULL)
@@ -908,6 +927,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   loop_submit(cmd);
   switch_to_sched();
   return (int)t->io_events;
+#endif
 }
 
 /* -------------------------------------------------- асинхронный файловый I/O --- */
@@ -947,20 +967,13 @@ int32_t cvn_io_wait(int64_t *bytes_out) {
   return code;
 }
 
-/* Публикация завершения операции. Вызывается из I/O-потока (IOCP reaper,
-   поток сброса на диск) и разбирается event loop'ом. */
+/* Публикация завершения операции: будит припаркованную фиберу. Вызывается из
+   потока loop'а (пакет IOCP), из потока сброса на диск или из submitting-потока
+   при немедленной ошибке; пробуждение потокобезопасно. */
 void cvn_io_complete(cvn_task *t, int64_t bytes, int32_t code) {
-  cvn_loop_cmd *cmd;
   if (t == NULL)
     return;
-  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd == NULL)
-    fatal("io completion command allocation failed");
-  cmd->kind = CVN_LOOP_IO_DONE;
-  cmd->task = t;
-  cmd->bytes = bytes;
-  cmd->code = code;
-  loop_submit(cmd);
+  wake_task_io(t, bytes, code);
 }
 
 int cvn_worker_id(void) {
@@ -1131,7 +1144,9 @@ cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
   g_all_tasks = NULL;
   g_root = NULL;
   g_timer_count = 0;
+#ifndef _WIN32
   g_fd_count = 0;
+#endif
   g_cmd_head = NULL;
   g_cmd_tail = NULL;
 
@@ -1197,8 +1212,10 @@ cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
   }
   free(g_timers);
   g_timers = NULL;
+#ifndef _WIN32
   free(g_fds);
   g_fds = NULL;
+#endif
 
 #ifdef _WIN32
   if (g_workers[0].sched != NULL)

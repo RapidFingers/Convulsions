@@ -632,6 +632,11 @@ proc main(): !void {.propagate.} =
 `readInto` и `write` принимают `Slice[byte]`; `Buffer` — владелец памяти.
 EOF/закрытие — `error.Closed`. DNS, IPv6, UDP и TLS пока нет.
 
+На Windows сокеты работают через тот же порт завершения, что и файлы:
+`WSARecv`/`WSASend`/`AcceptEx`/`ConnectEx` с overlapped-операциями, фибра
+паркуется до пакета завершения — `WSAPoll` в event loop не используется.
+На POSIX — epoll и ожидание готовности дескриптора (`cvn_task_wait_fd`).
+
 ## Файлы: синхронный и асинхронный ввод-вывод
 
 ```conv
@@ -659,9 +664,9 @@ proc main(): !void {.propagate.} =
   **не требует fiber-рантайма**: линкуется только `cvnrt_file.c`.
 - `openFileAsync` — те же операции, но фибра паркуется в event loop: воркер
   берёт другие задачи, пока идёт ввод-вывод. Windows — overlapped I/O + IOCP
-  (`FILE_FLAG_OVERLAPPED`, поток-приёмник завершений, пробуждение через loop).
-  На остальных платформах — `error.Io`: backend добавляется за тем же
-  интерфейсом (`cvn_file_async_ops`).
+  (`FILE_FLAG_OVERLAPPED`, порт завершения общий с сокетами). На остальных
+  платформах — `error.Io`: backend добавляется за тем же интерфейсом
+  (`cvn_file_async_ops`).
 - Режимы: `r`, `w`, `a`, `r+`, `w+`, `a+` (+ необязательный `b`); путь — UTF-8
   (на Windows конвертируется в UTF-16).
 - `readIntoFile` возвращает `0` в конце файла; `writeFile` принимает
@@ -725,7 +730,7 @@ proc main(): !void =
 | `try:` … `catch:` — регион с обработчиком | да |
 | Fibers, `spawn`/`await`, `sleep` | да |
 | `Channel` (bounded, строки) | да |
-| TCP IPv4-сокеты | да |
+| TCP IPv4-сокеты (Windows: IOCP, POSIX: epoll) | да |
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `newSeq`, `add`, `get`/`set` | да |
 | `seq.asSlice`/`subSlice` → `Slice[T]` | да |

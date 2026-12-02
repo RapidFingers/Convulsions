@@ -208,14 +208,23 @@ typedef struct {
   cvn_file *file;
   char *buf;
   int64_t len;
+  int writes;
   volatile int *started;
 } io_env;
 
 static void big_write_task(void *p) {
   io_env *e = (io_env *)p;
-  int32_t code;
+  int32_t code = CVN_OK;
+  int i;
   *e->started = 1;
-  code = cvn_file_write(e->file, e->buf, e->len).code;
+  for (i = 0; i < e->writes; i++) {
+    code = cvn_file_write(e->file, e->buf, e->len).code;
+    if (code != CVN_OK)
+      break;
+    code = cvn_file_flush(e->file).code;
+    if (code != CVN_OK)
+      break;
+  }
   cvn_task_finish_current(&code, (int64_t)sizeof code);
 }
 
@@ -285,6 +294,7 @@ static void test_async_not_blocked(void) {
   we.file = f;
   we.buf = buf;
   we.len = 16 * 1024 * 1024;
+  we.writes = 8; /* длинный ряд операций: окно для наблюдения */
   we.started = &started;
   memset(&pe, 0, sizeof pe);
   pe.shared = f;

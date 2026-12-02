@@ -184,6 +184,9 @@ void              cvn_seq_free(cvn_allocator a, void *p, int64_t bytes);
 void             *cvn_null_ptr(void);
 int       cvn_worker_id(void);
 cvn_error cvn_error_make(int32_t code);
+/* POSIX: ждать готовность дескриптора (epoll). Windows: сокеты работают через
+   IOCP, поэтому функция осталась legacy-совместимостью — опрашивает
+   готовность кооперативно, уступая воркер между проверками. */
 int       cvn_task_wait_fd(int fd, uint32_t events);
 
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);

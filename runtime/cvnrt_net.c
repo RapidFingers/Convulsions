@@ -1,7 +1,18 @@
-/* TCP IPv4 сокеты поверх fiber event loop. */
+/* TCP IPv4 сокеты поверх fiber event loop.
+ *
+ * Windows: сокеты ассоциированы с IOCP event loop'а, операции — overlapped
+ * (AcceptEx/ConnectEx/WSARecv/WSASend): фибра паркуется до пакета завершения,
+ * WSAPoll не используется.
+ * POSIX: дескрипторы ждут готовности через epoll (cvn_task_wait_fd), после
+ * чего системный вызов повторяется.
+ */
 #define _WIN32_WINNT 0x0601
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "cvnrt_net.h"
+#include "cvnrt_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +21,9 @@
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <mswsock.h>
 #include <windows.h>
+#include "cvnrt_async.h"
 typedef SOCKET cvn_fd_t;
 #define CVN_INVALID_FD INVALID_SOCKET
 #else
@@ -18,6 +31,7 @@ typedef SOCKET cvn_fd_t;
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int cvn_fd_t;
@@ -97,65 +111,508 @@ static int host_to_addr(cvn_string host, struct sockaddr_in *addr) {
   return 0;
 }
 
-static int set_nonblock(cvn_fd_t fd) {
-#ifdef _WIN32
-  u_long nb = 1;
-  return ioctlsocket(fd, FIONBIO, &nb) == 0 ? 0 : -1;
-#else
-  int flags = fcntl(fd, F_GETFL, 0);
-  if (flags < 0)
-    return -1;
-  return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
-#endif
-}
-
-static void close_fd(cvn_fd_t fd) {
-#ifdef _WIN32
-  closesocket(fd);
-#else
-  close(fd);
-#endif
-}
-
-static int wait_fd_events(cvn_fd_t fd, uint32_t events) {
-  return cvn_task_wait_fd((int)fd, events);
-}
-
-static void wait_fd(cvn_fd_t fd, uint32_t events) {
-  (void)wait_fd_events(fd, events);
-}
-
 static bool valid_socket(cvn_socket s, int kind) {
   return s.fd >= 0 && s.kind == kind;
 }
 
-cvn_result_obj_cvn_socket cvn_net_listen_backlog(cvn_string host,
-                                                  int64_t port,
-                                                  int64_t backlog) {
-  struct sockaddr_in addr;
-  cvn_fd_t fd;
-  cvn_socket s;
+/* ===================================================================== Windows */
+
+#ifdef _WIN32
+
+enum { CVN_SK_ACCEPT = 1, CVN_SK_CONNECT = 2, CVN_SK_RECV = 3, CVN_SK_SEND = 4 };
+
+typedef struct cvn_sock_op {
+  cvn_async_op hdr; /* первое поле: пакет из порта указывает на него */
+  int kind;
+  cvn_task *task;
+  SOCKET sock;      /* сокет операции (accept — принятый, connect — новый) */
+  char *addr_buf;   /* буфер AcceptEx */
+  WSABUF wsa;
+} cvn_sock_op;
+
+static LPFN_ACCEPTEX g_acceptex = NULL;
+static LPFN_CONNECTEX g_connectex = NULL;
+static INIT_ONCE g_ext_once = INIT_ONCE_STATIC_INIT;
+static int g_ext_ok = 0;
+
+static BOOL CALLBACK load_extensions_cb(PINIT_ONCE once, PVOID param,
+                                        PVOID *ctx) {
+  GUID accept_guid = WSAID_ACCEPTEX;
+  GUID connect_guid = WSAID_CONNECTEX;
+  DWORD bytes = 0;
+  SOCKET s;
+  (void)once;
+  (void)param;
+  (void)ctx;
+  s = WSASocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+  if (s == INVALID_SOCKET)
+    return TRUE;
+  if (WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &accept_guid,
+               (DWORD)sizeof accept_guid, &g_acceptex,
+               (DWORD)sizeof g_acceptex, &bytes, NULL, NULL) != 0)
+    g_acceptex = NULL;
+  if (WSAIoctl(s, SIO_GET_EXTENSION_FUNCTION_POINTER, &connect_guid,
+               (DWORD)sizeof connect_guid, &g_connectex,
+               (DWORD)sizeof g_connectex, &bytes, NULL, NULL) != 0)
+    g_connectex = NULL;
+  closesocket(s);
+  g_ext_ok = (g_acceptex != NULL && g_connectex != NULL) ? 1 : 0;
+  return TRUE;
+}
+
+static int have_extensions(void) {
+  (void)InitOnceExecuteOnce(&g_ext_once, load_extensions_cb, NULL, NULL);
+  return g_ext_ok;
+}
+
+static int associate(int64_t fd) {
+  return CreateIoCompletionPort((HANDLE)(uintptr_t)fd,
+                                (HANDLE)cvn_iocp_handle(), 0, 0) != NULL;
+}
+
+static void op_free(cvn_sock_op *op) {
+  free(op->addr_buf);
+  free(op);
+}
+
+/* Пакет завершения: публикуем результат в задачу и освобождаем операцию. */
+static void sock_op_done(cvn_async_op *h, int64_t bytes, int32_t code) {
+  cvn_sock_op *op = (cvn_sock_op *)h;
+  cvn_task *task = op->task;
+  int64_t payload = bytes;
+
+  cvn_async_op_end(h);
+  if (op->kind == CVN_SK_ACCEPT) {
+    if (code == CVN_OK) {
+      payload = (int64_t)(uintptr_t)op->sock;
+    } else {
+      closesocket(op->sock);
+      payload = 0;
+    }
+  } else if (op->kind == CVN_SK_CONNECT) {
+    if (code == CVN_OK) {
+      payload = (int64_t)(uintptr_t)op->sock;
+    } else {
+      closesocket(op->sock);
+      payload = 0;
+    }
+  }
+  cvn_io_complete(task, payload, code);
+  op_free(op);
+}
+
+static cvn_sock_op *op_new(int kind, SOCKET sock) {
+  cvn_sock_op *op = (cvn_sock_op *)calloc(1, sizeof *op);
+  if (op == NULL)
+    return NULL;
+  op->hdr.done = sock_op_done;
+  op->hdr.handle = (HANDLE)sock;
+  op->kind = kind;
+  op->sock = sock;
+  op->task = cvn_task_current();
+  return op;
+}
+
+/* Принятый сокет: принимаем контекст и заводим на порт. */
+static int accept_finalize(SOCKET c, SOCKET listener) {
+  if (setsockopt(c, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT,
+                 (const char *)&listener, (int)sizeof listener) != 0)
+    return -1;
+  return associate((int64_t)c) ? 0 : -1;
+}
+
+static int connect_finalize(SOCKET s) {
+  if (setsockopt(s, SOL_SOCKET, SO_UPDATE_CONNECT_CONTEXT, NULL, 0) != 0)
+    return -1;
+  return 0;
+}
+
+static cvn_error plat_listen(const struct sockaddr_in *addr, int backlog,
+                             int64_t *fd_out) {
+  SOCKET s;
   int opt = 1;
+  if (!have_extensions())
+    return net_err(CVN_ERR_IO);
+  s = WSASocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+  if (s == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt,
+                   (int)sizeof opt);
+  if (bind(s, (const struct sockaddr *)addr, (int)sizeof *addr) != 0 ||
+      listen(s, backlog) != 0 || !associate((int64_t)s)) {
+    closesocket(s);
+    return net_err(CVN_ERR_IO);
+  }
+  *fd_out = (int64_t)s;
+  return net_err(CVN_OK);
+}
+
+static cvn_error plat_accept(int64_t s, int64_t *out) {
+  SOCKET listener = (SOCKET)(uintptr_t)s;
+  SOCKET c = WSASocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0,
+                       WSA_FLAG_OVERLAPPED);
+  cvn_sock_op *op;
+  const DWORD addr_len = (DWORD)sizeof(struct sockaddr_in) + 16;
+  DWORD bytes = 0;
+  int64_t payload = 0;
+  int32_t code;
+
+  if (c == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  op = op_new(CVN_SK_ACCEPT, c);
+  if (op == NULL) {
+    closesocket(c);
+    return net_err(CVN_ERR_IO);
+  }
+  op->hdr.handle = (HANDLE)listener; /* отменять — по слушающему сокету */
+  op->addr_buf = (char *)malloc((size_t)addr_len * 2);
+  if (op->addr_buf == NULL) {
+    closesocket(c);
+    op_free(op);
+    return net_err(CVN_ERR_OOM);
+  }
+  cvn_async_op_begin(&op->hdr);
+  if (!g_acceptex(listener, c, op->addr_buf, 0, addr_len, addr_len, &bytes,
+                  &op->hdr.ov)) {
+    int e = WSAGetLastError();
+    if (e != ERROR_IO_PENDING) {
+      cvn_async_op_end(&op->hdr);
+      closesocket(c);
+      op_free(op);
+      return net_err(CVN_ERR_IO);
+    }
+  }
+  code = cvn_io_wait(&payload);
+  if (code != CVN_OK)
+    return net_err(code);
+  c = (SOCKET)(uintptr_t)payload;
+  if (c == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  if (accept_finalize(c, listener) != 0) {
+    closesocket(c);
+    return net_err(CVN_ERR_IO);
+  }
+  *out = (int64_t)c;
+  return net_err(CVN_OK);
+}
+
+static cvn_error plat_connect(const struct sockaddr_in *addr, int64_t *out) {
+  SOCKET s;
+  struct sockaddr_in local;
+  cvn_sock_op *op;
+  DWORD bytes = 0;
+  int64_t payload = 0;
+  int32_t code;
+
+  s = WSASocket(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+  if (s == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  /* ConnectEx требует предварительный bind. */
+  memset(&local, 0, sizeof local);
+  local.sin_family = AF_INET;
+  local.sin_addr.s_addr = htonl(INADDR_ANY);
+  local.sin_port = 0;
+  if (bind(s, (const struct sockaddr *)&local, (int)sizeof local) != 0) {
+    closesocket(s);
+    return net_err(CVN_ERR_IO);
+  }
+  /* ConnectEx завершается пакетом в порт, поэтому сокет должен быть на порту
+     ДО submit: пакет иначе некуда положить. */
+  if (!associate((int64_t)s)) {
+    closesocket(s);
+    return net_err(CVN_ERR_IO);
+  }
+  op = op_new(CVN_SK_CONNECT, s);
+  if (op == NULL) {
+    closesocket(s);
+    return net_err(CVN_ERR_IO);
+  }
+  cvn_async_op_begin(&op->hdr);
+  if (!g_connectex(s, (const struct sockaddr *)addr, (int)sizeof *addr, NULL, 0,
+                   &bytes, &op->hdr.ov)) {
+    int e = WSAGetLastError();
+    if (e != ERROR_IO_PENDING) {
+      cvn_async_op_end(&op->hdr);
+      closesocket(s);
+      op_free(op);
+      return net_err(CVN_ERR_IO);
+    }
+  }
+  code = cvn_io_wait(&payload);
+  if (code != CVN_OK)
+    return net_err(code);
+  s = (SOCKET)(uintptr_t)payload;
+  if (s == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  if (connect_finalize(s) != 0) {
+    closesocket(s);
+    return net_err(CVN_ERR_IO);
+  }
+  *out = (int64_t)s;
+  return net_err(CVN_OK);
+}
+
+/* Возвращает число прочитанных байт, 0 на EOF, -1 на ошибку. */
+static int64_t plat_read(int64_t s, char *buf, int64_t max_bytes) {
+  SOCKET sock = (SOCKET)(uintptr_t)s;
+  cvn_sock_op *op = op_new(CVN_SK_RECV, sock);
+  DWORD flags = 0;
+  int64_t got = 0;
+  int32_t code;
+
+  if (op == NULL || max_bytes <= 0 || buf == NULL) {
+    op_free(op);
+    return -1;
+  }
+  op->wsa.buf = buf;
+  op->wsa.len = (ULONG)max_bytes;
+  cvn_async_op_begin(&op->hdr);
+  if (WSARecv(sock, &op->wsa, 1, NULL, &flags, &op->hdr.ov, NULL) ==
+      SOCKET_ERROR) {
+    int e = WSAGetLastError();
+    if (e != WSA_IO_PENDING) {
+      cvn_async_op_end(&op->hdr);
+      op_free(op);
+      return -1;
+    }
+  }
+  code = cvn_io_wait(&got);
+  if (code != CVN_OK)
+    return -1;
+  return got;
+}
+
+static cvn_error plat_write_all(int64_t s, const char *buf, int64_t len) {
+  SOCKET sock = (SOCKET)(uintptr_t)s;
+  int64_t off = 0;
+
+  while (off < len) {
+    cvn_sock_op *op = op_new(CVN_SK_SEND, sock);
+    int64_t sent = 0;
+    int32_t code;
+    if (op == NULL)
+      return net_err(CVN_ERR_OOM);
+    op->wsa.buf = (char *)buf + off;
+    op->wsa.len = (ULONG)(len - off);
+    cvn_async_op_begin(&op->hdr);
+    if (WSASend(sock, &op->wsa, 1, NULL, 0, &op->hdr.ov, NULL) ==
+        SOCKET_ERROR) {
+      int e = WSAGetLastError();
+      if (e != WSA_IO_PENDING) {
+        cvn_async_op_end(&op->hdr);
+        op_free(op);
+        return net_err(CVN_ERR_IO);
+      }
+    }
+    code = cvn_io_wait(&sent);
+    if (code != CVN_OK)
+      return net_err(code);
+    if (sent <= 0)
+      return net_err(CVN_ERR_IO);
+    off += sent;
+  }
+  return net_err(CVN_OK);
+}
+
+static void plat_close(int64_t fd) {
+  if (fd >= 0)
+    closesocket((SOCKET)(uintptr_t)fd);
+}
+
+static void plat_shutdown_write(int64_t fd) {
+  (void)shutdown((SOCKET)(uintptr_t)fd, SD_SEND);
+}
+
+static int64_t plat_local_port(int64_t fd) {
+  struct sockaddr_in addr;
+  int len = (int)sizeof addr;
+  if (fd < 0)
+    return -1;
+  memset(&addr, 0, sizeof addr);
+  if (getsockname((SOCKET)(uintptr_t)fd, (struct sockaddr *)&addr, &len) != 0)
+    return -1;
+  return (int64_t)ntohs(addr.sin_port);
+}
+
+static void plat_set_bool(int64_t fd, int level, int opt, int on) {
+  int v = on ? 1 : 0;
+  if (fd >= 0)
+    (void)setsockopt((SOCKET)(uintptr_t)fd, level, opt, (const char *)&v,
+                     (int)sizeof v);
+}
+
+/* ======================================================================= POSIX */
+
+#else
+
+static int set_nonblock(cvn_fd_t fd) {
+  int flags = fcntl(fd, F_GETFL, 0);
+  if (flags < 0)
+    return -1;
+  return fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 ? 0 : -1;
+}
+
+static int would_block(void) {
+  return errno == EAGAIN || errno == EWOULDBLOCK;
+}
+
+static cvn_error plat_listen(const struct sockaddr_in *addr, int backlog,
+                             int64_t *fd_out) {
+  cvn_fd_t fd;
+  int opt = 1;
+  fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (fd == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt,
+                   (socklen_t)sizeof opt);
+  if (bind(fd, (const struct sockaddr *)addr, sizeof *addr) != 0 ||
+      listen(fd, backlog) != 0 || set_nonblock(fd) != 0) {
+    close(fd);
+    return net_err(CVN_ERR_IO);
+  }
+  *fd_out = (int64_t)fd;
+  return net_err(CVN_OK);
+}
+
+static cvn_error plat_accept(int64_t s, int64_t *out) {
+  cvn_fd_t listener = (cvn_fd_t)s;
+  for (;;) {
+    cvn_fd_t c = accept(listener, NULL, NULL);
+    if (c != CVN_INVALID_FD) {
+      if (set_nonblock(c) != 0) {
+        close(c);
+        return net_err(CVN_ERR_IO);
+      }
+      *out = (int64_t)c;
+      return net_err(CVN_OK);
+    }
+    if (would_block()) {
+      (void)cvn_task_wait_fd((int)listener, CVN_IO_READ);
+      continue;
+    }
+    return net_err(CVN_ERR_IO);
+  }
+}
+
+static cvn_error plat_connect(const struct sockaddr_in *addr, int64_t *out) {
+  cvn_fd_t fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+  if (fd == CVN_INVALID_FD)
+    return net_err(CVN_ERR_IO);
+  if (set_nonblock(fd) != 0) {
+    close(fd);
+    return net_err(CVN_ERR_IO);
+  }
+  if (connect(fd, (const struct sockaddr *)addr, sizeof *addr) != 0) {
+    if (errno != EINPROGRESS && !would_block()) {
+      close(fd);
+      return net_err(CVN_ERR_IO);
+    }
+    for (;;) {
+      int soerr = 0;
+      socklen_t slen = (socklen_t)sizeof soerr;
+      int r = cvn_task_wait_fd((int)fd, CVN_IO_WRITE);
+      if (r == 0)
+        continue;
+      if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &slen) != 0 ||
+          soerr != 0) {
+        close(fd);
+        return net_err(CVN_ERR_IO);
+      }
+      break;
+    }
+  }
+  *out = (int64_t)fd;
+  return net_err(CVN_OK);
+}
+
+/* Возвращает число прочитанных байт, 0 на EOF, -1 на ошибку. */
+static int64_t plat_read(int64_t s, char *buf, int64_t max_bytes) {
+  cvn_fd_t fd = (cvn_fd_t)s;
+  if (buf == NULL || max_bytes <= 0)
+    return -1;
+  for (;;) {
+    ssize_t n = recv(fd, buf, (size_t)max_bytes, 0);
+    if (n > 0)
+      return (int64_t)n;
+    if (n == 0)
+      return 0;
+    if (would_block()) {
+      (void)cvn_task_wait_fd((int)fd, CVN_IO_READ);
+      continue;
+    }
+    return -1;
+  }
+}
+
+static cvn_error plat_write_all(int64_t s, const char *buf, int64_t len) {
+  cvn_fd_t fd = (cvn_fd_t)s;
+  int64_t off = 0;
+  if (buf == NULL || len < 0)
+    return net_err(CVN_ERR_INVALID);
+  while (off < len) {
+    ssize_t sent = send(fd, buf + off, (size_t)(len - off), 0);
+    if (sent > 0) {
+      off += (int64_t)sent;
+      continue;
+    }
+    if (sent < 0) {
+      if (would_block()) {
+        (void)cvn_task_wait_fd((int)fd, CVN_IO_WRITE);
+        continue;
+      }
+      return net_err(CVN_ERR_IO);
+    }
+  }
+  return net_err(CVN_OK);
+}
+
+static void plat_close(int64_t fd) {
+  if (fd >= 0)
+    close((cvn_fd_t)fd);
+}
+
+static void plat_shutdown_write(int64_t fd) {
+  (void)shutdown((cvn_fd_t)fd, SHUT_WR);
+}
+
+static int64_t plat_local_port(int64_t fd) {
+  struct sockaddr_in addr;
+  socklen_t len = (socklen_t)sizeof addr;
+  if (fd < 0)
+    return -1;
+  memset(&addr, 0, sizeof addr);
+  if (getsockname((cvn_fd_t)fd, (struct sockaddr *)&addr, &len) != 0)
+    return -1;
+  return (int64_t)ntohs(addr.sin_port);
+}
+
+static void plat_set_bool(int64_t fd, int level, int opt, int on) {
+  int v = on ? 1 : 0;
+  if (fd >= 0)
+    (void)setsockopt((cvn_fd_t)fd, level, opt, &v, (socklen_t)sizeof v);
+}
+
+#endif
+
+/* ================================================================= общий API */
+
+cvn_result_obj_cvn_socket cvn_net_listen_backlog(cvn_string host,
+                                                 int64_t port,
+                                                 int64_t backlog) {
+  struct sockaddr_in addr;
+  int64_t fd = -1;
+  cvn_socket s;
+  cvn_error e;
+
   if (port < 0 || port > 65535 || backlog <= 0 || backlog > 65535)
     return sock_err(CVN_ERR_INVALID);
   if (host_to_addr(host, &addr) != 0)
     return sock_err(CVN_ERR_INVALID);
   addr.sin_port = htons((unsigned short)port);
-  fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (fd == CVN_INVALID_FD)
-    return sock_err(CVN_ERR_IO);
-  (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, (const char *)&opt,
-                   (socklen_t)sizeof opt);
-  if (bind(fd, (struct sockaddr *)&addr, sizeof addr) != 0 ||
-      listen(fd, (int)backlog) != 0) {
-    close_fd(fd);
-    return sock_err(CVN_ERR_IO);
-  }
-  if (set_nonblock(fd) != 0) {
-    close_fd(fd);
-    return sock_err(CVN_ERR_IO);
-  }
-  s.fd = (int64_t)fd;
+  e = plat_listen(&addr, (int)backlog, &fd);
+  if (e.code != 0)
+    return sock_err(e.code);
+  s.fd = fd;
   s.kind = CVN_SOCK_LISTENER;
   s._pad = 0;
   return sock_ok(s);
@@ -166,115 +623,47 @@ cvn_result_obj_cvn_socket cvn_net_listen(cvn_string host, int64_t port) {
 }
 
 cvn_result_obj_cvn_socket cvn_net_accept(cvn_socket s) {
+  int64_t fd = -1;
+  cvn_error e;
+  cvn_socket out;
+
   if (!valid_socket(s, CVN_SOCK_LISTENER))
     return sock_err(CVN_ERR_INVALID);
-  for (;;) {
-    cvn_fd_t c = accept((cvn_fd_t)s.fd, NULL, NULL);
-    if (c != CVN_INVALID_FD) {
-      cvn_socket out;
-      if (set_nonblock(c) != 0) {
-        close_fd(c);
-        return sock_err(CVN_ERR_IO);
-      }
-      out.fd = (int64_t)c;
-      out.kind = CVN_SOCK_CONN;
-      out._pad = 0;
-      return sock_ok(out);
-    }
-#ifdef _WIN32
-    if (WSAGetLastError() == WSAEWOULDBLOCK) {
-#else
-    if (errno == EAGAIN || errno == EWOULDBLOCK) {
-#endif
-      wait_fd((cvn_fd_t)s.fd, CVN_IO_READ);
-      continue;
-    }
-    return sock_err(CVN_ERR_IO);
-  }
+  e = plat_accept(s.fd, &fd);
+  if (e.code != 0)
+    return sock_err(e.code);
+  out.fd = fd;
+  out.kind = CVN_SOCK_CONN;
+  out._pad = 0;
+  return sock_ok(out);
 }
 
 cvn_result_obj_cvn_socket cvn_net_connect(cvn_string host, int64_t port) {
   struct sockaddr_in addr;
-  cvn_fd_t fd;
+  int64_t fd = -1;
+  cvn_error e;
   cvn_socket s;
-  int rc;
+
   if (port < 0 || port > 65535)
     return sock_err(CVN_ERR_INVALID);
   if (host_to_addr(host, &addr) != 0)
     return sock_err(CVN_ERR_INVALID);
   addr.sin_port = htons((unsigned short)port);
-  fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (fd == CVN_INVALID_FD)
-    return sock_err(CVN_ERR_IO);
-  if (set_nonblock(fd) != 0) {
-    close_fd(fd);
-    return sock_err(CVN_ERR_IO);
-  }
-  rc = connect(fd, (struct sockaddr *)&addr, sizeof addr);
-  if (rc != 0) {
-#ifdef _WIN32
-    int e = WSAGetLastError();
-    if (e != WSAEWOULDBLOCK && e != WSAEINPROGRESS) {
-#else
-    if (errno != EINPROGRESS && errno != EWOULDBLOCK) {
-#endif
-      close_fd(fd);
-      return sock_err(CVN_ERR_IO);
-    }
-    {
-      for (;;) {
-        int r = wait_fd_events(fd, CVN_IO_WRITE);
-        int soerr = 0;
-        socklen_t slen = (socklen_t)sizeof soerr;
-        if (r == 0)
-          continue;
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *)&soerr, &slen) != 0 ||
-            soerr != 0) {
-          close_fd(fd);
-          return sock_err(CVN_ERR_IO);
-        }
-        break;
-      }
-    }
-  }
-  s.fd = (int64_t)fd;
+  e = plat_connect(&addr, &fd);
+  if (e.code != 0)
+    return sock_err(e.code);
+  s.fd = fd;
   s.kind = CVN_SOCK_CONN;
   s._pad = 0;
   return sock_ok(s);
 }
 
-/* Возвращает число прочитанных байт, 0 на EOF, -1 на ошибку. */
-static int64_t read_into_raw(cvn_socket s, char *buf, int64_t max_bytes) {
-  if (!valid_socket(s, CVN_SOCK_CONN) || buf == NULL || max_bytes <= 0)
-    return -1;
-  for (;;) {
-#ifdef _WIN32
-    int n = recv((cvn_fd_t)s.fd, buf, (int)max_bytes, 0);
-#else
-    ssize_t n = recv((cvn_fd_t)s.fd, buf, (size_t)max_bytes, 0);
-#endif
-    if (n > 0)
-      return (int64_t)n;
-    if (n == 0)
-      return 0;
-#ifdef _WIN32
-    if (WSAGetLastError() == WSAEWOULDBLOCK) {
-#else
-    if (errno == EAGAIN || errno == EWOULDBLOCK) {
-#endif
-      wait_fd((cvn_fd_t)s.fd, CVN_IO_READ);
-      continue;
-    }
-    return -1;
-  }
-}
-
 cvn_result_i64 cvn_net_read_into(cvn_socket s, void *buf,
                                  int64_t max_bytes) {
   int64_t n;
-  if (max_bytes <= 0)
+  if (!valid_socket(s, CVN_SOCK_CONN) || buf == NULL || max_bytes <= 0)
     return i64_err(CVN_ERR_INVALID);
-  n = read_into_raw(s, (char *)buf, max_bytes);
+  n = plat_read(s.fd, (char *)buf, max_bytes);
   if (n < 0)
     return i64_err(CVN_ERR_IO);
   if (n == 0)
@@ -288,13 +677,14 @@ cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
   char *buf;
   int64_t n;
   cvn_string out;
+
   if (max_bytes <= 0 || max_bytes > CVN_NET_MAX_READ)
     return str_err(CVN_ERR_INVALID);
   pr = cvn_alloc_aligned(a, max_bytes + 1, 8);
   if (pr.tag != 0u)
     return str_err(pr.u.err.code);
   buf = (char *)pr.u.ok;
-  n = read_into_raw(s, buf, max_bytes);
+  n = plat_read(s.fd, buf, max_bytes);
   if (n < 0) {
     cvn_free_bytes(a, buf, max_bytes + 1);
     return str_err(CVN_ERR_IO);
@@ -311,88 +701,38 @@ cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
   return str_ok(out);
 }
 
-static cvn_error write_bytes_raw(cvn_socket s, const char *buf, int64_t n) {
-  int64_t off = 0;
-  if (!valid_socket(s, CVN_SOCK_CONN) || buf == NULL || n < 0)
-    return net_err(CVN_ERR_INVALID);
-  while (off < n) {
-#ifdef _WIN32
-    int sent = send((cvn_fd_t)s.fd, buf + off, (int)(n - off), 0);
-#else
-    ssize_t sent = send((cvn_fd_t)s.fd, buf + off, (size_t)(n - off), 0);
-#endif
-    if (sent > 0) {
-      off += (int64_t)sent;
-      continue;
-    }
-    if (sent < 0) {
-#ifdef _WIN32
-      if (WSAGetLastError() == WSAEWOULDBLOCK) {
-#else
-      if (errno == EAGAIN || errno == EWOULDBLOCK) {
-#endif
-        wait_fd((cvn_fd_t)s.fd, CVN_IO_WRITE);
-        continue;
-      }
-      return net_err(CVN_ERR_IO);
-    }
-  }
-  return net_err(CVN_OK);
-}
-
 cvn_error cvn_net_write_bytes(cvn_socket s, void *buf, int64_t n) {
-  return write_bytes_raw(s, (const char *)buf, n);
+  if (!valid_socket(s, CVN_SOCK_CONN) || (buf == NULL && n > 0) || n < 0)
+    return net_err(CVN_ERR_INVALID);
+  return plat_write_all(s.fd, (const char *)buf, n);
 }
 
-cvn_error cvn_net_write2(cvn_socket s, void *a, int64_t an,
-                         void *b, int64_t bn) {
-  cvn_error e = write_bytes_raw(s, (const char *)a, an);
+cvn_error cvn_net_write2(cvn_socket s, void *a, int64_t an, void *b,
+                         int64_t bn) {
+  cvn_error e = cvn_net_write_bytes(s, a, an);
   if (e.code != 0)
     return e;
-  return write_bytes_raw(s, (const char *)b, bn);
+  return cvn_net_write_bytes(s, b, bn);
 }
 
 void cvn_net_set_nodelay(cvn_socket s, bool on) {
-  int v = on ? 1 : 0;
-  if (s.fd >= 0)
-    (void)setsockopt((cvn_fd_t)s.fd, IPPROTO_TCP, TCP_NODELAY,
-                     (const char *)&v, (socklen_t)sizeof v);
+  plat_set_bool(s.fd, IPPROTO_TCP, TCP_NODELAY, on ? 1 : 0);
 }
 
 void cvn_net_set_keepalive(cvn_socket s, bool on) {
-  int v = on ? 1 : 0;
-  if (s.fd >= 0)
-    (void)setsockopt((cvn_fd_t)s.fd, SOL_SOCKET, SO_KEEPALIVE,
-                     (const char *)&v, (socklen_t)sizeof v);
+  plat_set_bool(s.fd, SOL_SOCKET, SO_KEEPALIVE, on ? 1 : 0);
 }
 
 cvn_error cvn_net_write(cvn_socket s, cvn_string data) {
-  return write_bytes_raw(s, data.ptr, data.len);
+  return cvn_net_write_bytes(s, data.ptr, data.len);
 }
 
-void cvn_net_close(cvn_socket s) {
-  if (s.fd >= 0)
-    close_fd((cvn_fd_t)s.fd);
-}
+void cvn_net_close(cvn_socket s) { plat_close(s.fd); }
 
 void cvn_net_shutdown_write(cvn_socket s) {
   if (!valid_socket(s, CVN_SOCK_CONN))
     return;
-#ifdef _WIN32
-  shutdown((cvn_fd_t)s.fd, SD_SEND);
-#else
-  shutdown((cvn_fd_t)s.fd, SHUT_WR);
-#endif
+  plat_shutdown_write(s.fd);
 }
 
-int64_t cvn_net_local_port(cvn_socket s) {
-  struct sockaddr_in addr;
-  socklen_t len = (socklen_t)sizeof addr;
-  if (s.fd < 0)
-    return -1;
-  memset(&addr, 0, sizeof addr);
-  if (getsockname((cvn_fd_t)s.fd, (struct sockaddr *)&addr, &len) != 0)
-    return -1;
-  return (int64_t)ntohs(addr.sin_port);
-}
-
+int64_t cvn_net_local_port(cvn_socket s) { return plat_local_port(s.fd); }
