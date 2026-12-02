@@ -376,6 +376,7 @@ block:
   check "cvnrt_file_async.c" notin r.output,
         "runtime: file_async не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
+  check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
 
 # --------------------------------------------- гранулярность файлового I/O
 block:
@@ -412,6 +413,19 @@ block:
         "runtime: fiber не нужен для логов"
   check "cvnrt_file.c" notin r.output,
         "runtime: file не нужен для консольного лога"
+
+# ----------------------------------------------- гранулярность регулярных выражений
+block:
+  let exe = tmp / "regex_gran"
+  let r = run(cvn, @["build", fixtures / "regex_match.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "regex granularity: сборка (" & r.output & ")"
+  check "cvnrt_regex.c" in r.output, "runtime: regex выбран"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: fiber не нужен для регулярных выражений"
+  check "cvnrt_file.c" notin r.output,
+        "runtime: file не нужен для регулярных выражений"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -827,6 +841,23 @@ block:
     checkEq r.code, 0, "c-log: запуск (" & r.output & ")"
     check "c-log-ok" in r.output, "c-log: маркер"
 
+# ------------------------------------------------------- C-юнит регулярные выражения
+block:
+  let ctest = tmp / ("test_regex" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_regex.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-regex: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-regex: запуск (" & r.output & ")"
+    check "c-regex-ok" in r.output, "c-regex: маркер"
+
 # ---------------------------------------------------------------- e2e: файлы
 block:
   let b = buildFixture("file_sync.conv", "file_sync")
@@ -886,6 +917,31 @@ block:
     checkEq r.code, 0, "log colors: exit code (" & r.output & ")"
     check "\x1B[" in r.output, "log colors: ansi in output"
     check "colored-warn" in r.output, "log colors: message present"
+
+# ------------------------------------------------------ e2e: регулярные выражения
+block:
+  let b = buildFixture("regex_match.conv", "regex_match", @["--debug"])
+  checkEq b.code, 0, "regex match: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "regex match: exit code (" & r.output & ")"
+    checkEq r.output, "regex-match-ok\n", "regex match: stdout"
+
+block:
+  let b = buildFixture("regex_groups.conv", "regex_groups", @["--debug"])
+  checkEq b.code, 0, "regex groups: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "regex groups: exit code (" & r.output & ")"
+    checkEq r.output, "regex-groups-ok\n", "regex groups: stdout"
+
+block:
+  let b = buildFixture("regex_errors.conv", "regex_errors", @["--debug"])
+  checkEq b.code, 0, "regex errors: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "regex errors: exit code (" & r.output & ")"
+    checkEq r.output, "regex-errors-ok\n", "regex errors: stdout"
 
 # ------------------------------------------------------------------ e2e: UTF-8
 block:

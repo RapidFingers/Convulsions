@@ -1,0 +1,31 @@
+{.profile: kernel.}
+import core/mem
+import core/regex
+import core/io
+
+# Ошибки компиляции: error.Invalid и позиция через regexErrorAt.
+
+proc probe(a: Allocator, pattern: string): !int {.propagate.} =
+  var r = try compileRegex(a, pattern)
+  r.destroy()
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+
+  let missing = probe(a, "([a-z") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(missing == 1)
+  assert(regexErrorAt(a, "([a-z") == 1)
+  assert(regexErrorAt(a, "a**") == 2)
+  assert(regexErrorAt(a, "*a") == 0)
+
+  var ok = try compileRegex(a, "a(b)?c")
+  assert(regexErrorAt(a, "a(b)?c") == (0 - 1))
+  assert(regexFind(ok, "ac", 0))
+  assert(regexGroupCount(ok) == 1)
+  assert(regexGroupStart(ok, 1) == (0 - 1))
+  ok.destroy()
+
+  try println("regex-errors-ok")

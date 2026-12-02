@@ -1,0 +1,33 @@
+{.profile: kernel.}
+import core/mem
+import core/regex
+import core/io
+
+# Совпадения, якоря, классы и квантификаторы.
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var email = try compileRegex(a, "^[a-z]+@[a-z]+\\.[a-z]{2,3}$")
+  assert(regexMatches(email, "user@example.com"))
+  assert(regexMatches(email, "user@example.uk"))
+  assert(not regexMatches(email, "user@example.company"))
+  assert(not regexMatches(email, "user@EXAMPLE.com"))
+  email.destroy()
+
+  var digits = try compileRegex(a, "\\d+")
+  defer: digits.destroy()
+  assert(regexFind(digits, "abc123def45", 0))
+  assert(regexStart(digits) == 3)
+  assert(regexEnd(digits) == 6)
+  assert(regexFind(digits, "abc123def45", 6))
+  assert(regexStart(digits) == 9)
+  assert(regexEnd(digits) == 11)
+  assert(not regexFind(digits, "abc123def45", 11))
+
+  var words = try compileRegex(a, "\\b[a-z_]+\\b")
+  defer: words.destroy()
+  assert(regexFind(words, "  hello_world 42", 0))
+  assert(regexStart(words) == 2)
+  assert(regexEnd(words) == 13)
+
+  try println("regex-match-ok")

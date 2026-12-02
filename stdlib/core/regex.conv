@@ -1,0 +1,91 @@
+{.profile: kernel.}
+{.header: "<cvnrt_regex.h>".}
+import core/mem
+
+# Регулярные выражения: Thompson NFA, линейное время, байтовая семантика.
+# Синтаксис: литералы, '.', классы [..] с диапазонами и \d\w\s, якоря ^ $ \b,
+# квантификаторы * + ? {n} {n,} {n,m} (и ленивые варианты), '|', группы (..)
+# и (?:..). Обратных ссылок, lookaround и юникод-классов нет.
+
+type
+  Regex* = object
+    state: pointer
+
+proc cvnRegexCompile(a: Allocator, pattern: string): !pointer
+  {.importc: "cvn_regex_compile", cdecl.}
+
+proc cvnRegexFree(state: pointer): void
+  {.importc: "cvn_regex_free", cdecl.}
+
+proc cvnRegexSearch(state: pointer, text: string, start: int): bool
+  {.importc: "cvn_regex_search", cdecl.}
+
+proc cvnRegexMatches(state: pointer, text: string): bool
+  {.importc: "cvn_regex_matches", cdecl.}
+
+proc cvnRegexStart(state: pointer): int {.importc: "cvn_regex_start", cdecl.}
+proc cvnRegexEnd(state: pointer): int {.importc: "cvn_regex_end", cdecl.}
+
+proc cvnRegexGroupCount(state: pointer): int
+  {.importc: "cvn_regex_group_count", cdecl.}
+
+proc cvnRegexGroupStart(state: pointer, i: int): int
+  {.importc: "cvn_regex_group_start", cdecl.}
+
+proc cvnRegexGroupEnd(state: pointer, i: int): int
+  {.importc: "cvn_regex_group_end", cdecl.}
+
+proc cvnRegexText(a: Allocator, state: pointer, text: string): !string
+  {.importc: "cvn_regex_text", cdecl.}
+
+proc cvnRegexGroupText(a: Allocator, state: pointer, text: string,
+                       i: int): !string
+  {.importc: "cvn_regex_group_text", cdecl.}
+
+proc cvnRegexErrorAt(a: Allocator, pattern: string): int
+  {.importc: "cvn_regex_error_at", cdecl.}
+
+# Ошибка синтаксиса — error.Invalid (позиция доступна через regexErrorAt).
+proc compileRegex*(a: Allocator, pattern: string): !Regex =
+  let st = try cvnRegexCompile(a, pattern)
+  return Regex(state: st)
+
+# Полное совпадение всей строки.
+proc regexMatches*(re: Regex, text: string): bool =
+  return cvnRegexMatches(re.state, text)
+
+# Поиск с позиции start; смещения и группы — от последнего успешного поиска.
+proc regexFind*(re: Regex, text: string, start: int): bool =
+  return cvnRegexSearch(re.state, text, start)
+
+proc regexStart*(re: Regex): int =
+  return cvnRegexStart(re.state)
+
+proc regexEnd*(re: Regex): int =
+  return cvnRegexEnd(re.state)
+
+proc regexGroupCount*(re: Regex): int =
+  return cvnRegexGroupCount(re.state)
+
+# -1 — группа не участвовала в совпадении.
+proc regexGroupStart*(re: Regex, i: int): int =
+  return cvnRegexGroupStart(re.state, i)
+
+proc regexGroupEnd*(re: Regex, i: int): int =
+  return cvnRegexGroupEnd(re.state, i)
+
+# Копия текста последнего совпадения (аллокатор вызывающего).
+proc regexText*(a: Allocator, re: Regex, text: string): !string =
+  return cvnRegexText(a, re.state, text)
+
+# Копия текста группы; для неучаствовавшей группы — пустая строка.
+proc regexGroupText*(a: Allocator, re: Regex, text: string, i: int): !string =
+  return cvnRegexGroupText(a, re.state, text, i)
+
+# -1 — шаблон корректен, иначе позиция первой ошибки.
+proc regexErrorAt*(a: Allocator, pattern: string): int =
+  return cvnRegexErrorAt(a, pattern)
+
+proc regexDestroy(re: var Regex): void {.destructor.} =
+  cvnRegexFree(re.state)
+  re = Regex()

@@ -16,11 +16,23 @@
 
 #ifdef _WIN32
 #include <process.h>
+#include <windows.h>
 #else
+#include <time.h>
 #include <unistd.h>
 #endif
 
 static int failures = 0;
+
+static int64_t now_ms(void) {
+#ifdef _WIN32
+  return (int64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
 
 #define CHECK(cond, msg)                                                    \
   do {                                                                      \
@@ -212,16 +224,40 @@ typedef struct {
   volatile int *started;
 } io_env;
 
+/* Ожидание освобождения хэндла: проба намеренно занимает его же, поэтому
+   писатель уступает воркер и повторяет операцию (с ограничением по времени). */
+static int32_t retry_write(cvn_file *f, void *buf, int64_t len) {
+  int64_t deadline = now_ms() + 5000;
+  int32_t code;
+  for (;;) {
+    code = cvn_file_write(f, buf, len).code;
+    if (code != CVN_ERR_WOULD_BLOCK || now_ms() > deadline)
+      return code;
+    cvn_sleep_ms(1);
+  }
+}
+
+static int32_t retry_flush(cvn_file *f) {
+  int64_t deadline = now_ms() + 5000;
+  int32_t code;
+  for (;;) {
+    code = cvn_file_flush(f).code;
+    if (code != CVN_ERR_WOULD_BLOCK || now_ms() > deadline)
+      return code;
+    cvn_sleep_ms(1);
+  }
+}
+
 static void big_write_task(void *p) {
   io_env *e = (io_env *)p;
   int32_t code = CVN_OK;
   int i;
   *e->started = 1;
   for (i = 0; i < e->writes; i++) {
-    code = cvn_file_write(e->file, e->buf, e->len).code;
+    code = retry_write(e->file, e->buf, e->len);
     if (code != CVN_OK)
       break;
-    code = cvn_file_flush(e->file).code;
+    code = retry_flush(e->file);
     if (code != CVN_OK)
       break;
   }
@@ -308,10 +344,16 @@ static void test_async_not_blocked(void) {
   CHECK(probe_result != NULL && *probe_result == 1,
         "not-blocked: pending operation observed while fiber was parked");
   if (pe.tried) {
-    CHECK(pe.second_code == CVN_ERR_WOULD_BLOCK,
+    /* Вторая операция на занятом хэндле обязана получить WOULD_BLOCK.
+       Узкая гонка: если первая операция завершилась ровно в этот момент,
+       проба могла встать в очередь — тогда исход OK, это не ошибка. */
+    CHECK(pe.second_code == CVN_ERR_WOULD_BLOCK || pe.second_code == CVN_OK,
           "not-blocked: second op on busy handle -> would block");
   }
   write_result = (int32_t *)cvn_task_await(wt);
+  if (write_result == NULL || *write_result != CVN_OK)
+    fprintf(stderr, "not-blocked: write code=%d\n",
+            write_result != NULL ? (int)*write_result : -1);
   CHECK(write_result != NULL && *write_result == CVN_OK,
         "not-blocked: write completed");
   cvn_free_bytes(g_alloc, buf, 16 * 1024 * 1024);

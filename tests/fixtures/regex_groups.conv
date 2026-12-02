@@ -1,0 +1,39 @@
+{.profile: kernel.}
+import core/mem
+import core/regex
+import core/string
+import core/io
+
+# Захват групп: извлечение key=value.
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var re = try compileRegex(a, "([a-z]+)=([0-9]+)")
+  defer: re.destroy()
+
+  let text = "count=42 and port=8080"
+  assert(regexGroupCount(re) == 2)
+
+  assert(regexFind(re, text, 0))
+  let key = try regexGroupText(a, re, text, 1)
+  defer: key.destroy()
+  let val = try regexGroupText(a, re, text, 2)
+  defer: val.destroy()
+  let whole = try regexText(a, re, text)
+  defer: whole.destroy()
+  assert(equal(key, "count"))
+  assert(equal(val, "42"))
+  assert(equal(whole, "count=42"))
+
+  # Следующее совпадение — продолжаем с конца предыдущего.
+  let next = regexEnd(re)
+  assert(regexFind(re, text, next))
+  let key2 = try regexGroupText(a, re, text, 1)
+  defer: key2.destroy()
+  let val2 = try regexGroupText(a, re, text, 2)
+  defer: val2.destroy()
+  assert(equal(key2, "port"))
+  assert(equal(val2, "8080"))
+  assert(not regexFind(re, text, regexEnd(re)))
+
+  try println("regex-groups-ok")
