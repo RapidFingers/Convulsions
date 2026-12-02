@@ -434,6 +434,8 @@ $ bin/cvn clean --older-than=7 --max-size=512
 
 - [Описание языка](docs/LANGUAGE.md) — сводный компактный документ по всем
   разделам `docs/`.
+- [Обработка ошибок](docs/ERRORS.md) — инструкция: `try`, `catch:`, регион
+  `try:`/`catch:`, `{.propagate.}`, `defer`/`errdefer`, коды и паттерны.
 - [Дизайн языка](docs/DESIGN.md) — типы, память, ошибки, ABI.
 - [MVP и ограничения](docs/MVP.md) — что реализовано, примеры, тесты.
 - [HTTP/1.1](docs/HTTP.md) — API, лимиты, производительность, безопасность.

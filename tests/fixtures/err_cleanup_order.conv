@@ -1,0 +1,38 @@
+{.profile: kernel.}
+import core/mem
+import core/io
+
+# defer/errdefer с `try` внутри тела очистки: метки не дублируются,
+# defers выполняются LIFO, errdefer — только при ошибочном выходе.
+
+proc boom(): !void =
+  discard try fail[int](5)
+
+proc succeed(): !void {.propagate.} =
+  defer: try println("defer-a")
+  defer: try println("defer-b")
+  errdefer: try println("errdefer-a")
+  try println("body-ok")
+
+proc failing(): !void {.propagate.} =
+  defer: try println("defer-c")
+  errdefer: try println("errdefer-c")
+  boom()
+
+# defer внутри региона действует на функцию, а не на выход из региона.
+proc regionDefer(): !void {.propagate.} =
+  try:
+    defer: try println("defer-region")
+    boom()
+  catch:
+    error.Bounds => try println("caught-bounds")
+  try println("after-region")
+
+proc main(): !void {.propagate.} =
+  try succeed()
+  try:
+    failing()
+  catch:
+    error.Bounds => try println("caught")
+  try regionDefer()
+  try println("err-cleanup-ok")

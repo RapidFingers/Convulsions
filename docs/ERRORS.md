@@ -1,0 +1,504 @@
+# Обработка ошибок: инструкция
+
+Практическое руководство: какой инструмент выбирать в какой ситуации.
+Справочник по синтаксису — [LANGUAGE.md](LANGUAGE.md), раздел 6.
+
+Все примеры ниже — самодостаточные программы: их можно скопировать в `.conv`
+и собрать `bin/cvn build`. Фрагменты, которые намеренно не компилируются,
+помечены явно.
+
+## 0. Модель за 30 секунд
+
+Ошибка в Convulsions — это **значение**, а не исключение. `!T` — это «либо `T`,
+либо код ошибки». Пока результат не развёрнут (`try`), ошибка не всплывает
+никуда и не может «пролететь мимо» — компилятор требует обработать результат:
+
+```conv
+# Не компилируется намеренно: E-UNHANDLED-RESULT.
+proc load(): !int =
+  return fail[int](6)      # error.Io
+
+proc broken(): int =
+  load()                   # результат !T не обработан
+  return 0
+```
+
+Отсюда главное правило: **выбор инструмента — это выбор, где ошибка покидает
+функцию и кто её обрабатывает**, а не «где её перехватить».
+
+Код ошибки — одно из 11 имён (`error.Invalid`, `error.Io`, …), полезной
+нагрузки у него нет. Значит осмысленность ошибки задаёт **место, где её
+обработали**, а не сам код.
+
+## 1. Четыре инструмента
+
+| Инструмент | Что делает | Когда выбирать |
+|---|---|---|
+| `try expr` | разворачивает **одну** операцию; при ошибке выходит из функции | операция одна, обрабатывать её здесь нечем — пусть решает вызывающий |
+| `expr catch: …` | разворачивает **одну** операцию, но конкретные коды обрабатывает на месте | решение зависит от кода (retry, «не найдено», конец файла) |
+| `try:` … `catch:` | зона из **нескольких** операций с одним обработчиком | несколько шагов образуют одну операцию («загрузить конфиг») |
+| `{.propagate.}` | всё тело функции — как `try:`: ошибки идут вызывающему | функция — «прозрачный» шаг: логирования/восстановления нет |
+
+Правило выбора коротко:
+
+1. Есть **что решить по коду** → `catch:`.
+2. Решать нечего, но операций **несколько** → `try:`-регион.
+3. Решать нечего и операция **одна** → `try`.
+4. Решать нечего на **всей функции** → `{.propagate.}`.
+
+## 2. `try` — одна операция наверх
+
+Самый частый случай. Ошибка означает «я не смог», и пусть вызывающий решает.
+
+```conv
+{.profile: kernel.}
+import core/slice
+import core/io
+
+# Порт из строки: "8080" -> 8080; кривой ввод — error.Invalid.
+proc parsePort(s: string): !int =
+  if s.len == 0 or s.len > 5:
+    return fail[int](3)
+  let b = s.bytes()
+  var v = 0
+  var i = 0
+  while i < s.len:
+    let c = b.at(i)
+    if c < '0' or c > '9':
+      return fail[int](3)
+    v = v * 10 + (int(c) - int('0'))
+    i = i + 1
+  if v > 65535:
+    return fail[int](5)
+  return v
+
+# Ошибка parsePort уходит из serve без разбора: контекст есть у вызывающего.
+# {.propagate.} разворачивает !T сам — ни одного try внутри не нужно.
+proc serve(portText: string): !void {.propagate.} =
+  let port = parsePort(portText)
+  assert(port > 0)
+  println("serving")
+
+proc main(): !void =
+  let text = "8080"
+  serve(text) catch:
+    error.Invalid => try println("bad port")
+    error.Bounds => try println("port too large")
+    else => try println("other failure")
+  try println("served")
+```
+
+Важно: `try` **возвращает из текущей функции**, а не «прыгает в ближайший
+catch». Поэтому `try` в функции без `!T` в результате не компилируется —
+некуда возвращать ошибку.
+
+## 3. `catch:` после вызова — решаем по коду
+
+Когда исход зависит от кода: «файл кончился» — это не сбой, «нет прав» — сбой,
+«попробуй ещё» — третий сценарий.
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc readChunk(): !int =
+  return 0                        # 0 = конец данных
+
+proc handle(): !void {.propagate.} =
+  var chunks = 0
+  while true:
+    let n = readChunk() catch:
+      error.Eof => 0              # конец файла — это нормальный выход
+      error.WouldBlock => 0       # временно нет данных
+      else => propagate           # остальное — наверх, без разбора
+    if n == 0:
+      break
+    chunks = chunks + 1
+  assert(chunks == 0)
+  println("handled")
+
+proc main(): !void {.propagate.} =
+  handle()
+  println("chunk-loop-ok")
+```
+
+Правила ветвей `catch:` для одной операции:
+
+- Ветвь — **выражение** того же типа, что и разворачиваемое `!T`
+  (`error.Eof => 0` для `!int`). Блок из нескольких операторов здесь
+  запрещён (`E-TYPE`: «ветка catch со значением не может быть блоком»).
+- Допустимы управляющие ветви: `break`, `continue`, `return …`,
+  `else => propagate`.
+- `else` необязателен в `!T`-функции: непокрытые коды уходят наверх.
+- В `void`-функции `else` **обязателен** и должен быть дивергентным
+  (`panic(...)`), иначе `E-CATCH-COVERAGE`.
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc openDb(): !void =
+  discard try fail[int](6)        # error.Io
+
+# Функция без !T обязана покрыть все коды, и else должен быть дивергентным.
+proc init(): void =
+  openDb() catch:
+    error.Io => panic("database is required")
+    else => panic("unexpected")
+
+proc main(): !void =
+  init()                          # завершится panic с кодом 2
+```
+
+## 4. `try:`-регион — несколько шагов, один обработчик
+
+Когда операция составная («прочитать → разобрать → проверить»), повторять
+`try` на каждом шаге бессмысленно: обработчик всё равно один. Регион
+разворачивает **всё `!T` внутри** сам.
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc parseValue(raw: string): !int =
+  if raw.len == 0:
+    return fail[int](3)
+  return 7
+
+proc boot(raw: string): !void {.propagate.} =
+  try:
+    # Внутри региона `try` не нужен: шаги разворачиваются сами.
+    let value = parseValue(raw)
+    assert(value > 0)
+    let doubled = value * 2
+    assert(doubled == 14)
+    println("loaded")
+  catch:
+    error.Invalid => println("empty config")
+    else => propagate
+  println("after-region")
+
+proc main(): !void {.propagate.} =
+  boot("7")
+  println("region-ok")
+```
+
+Что нужно знать про регион:
+
+- Внутри работают **обычные операторы** (присваивания, `while`, `if`), и
+  каждое `!T`-выражение разворачивается в обработчик этого региона.
+- Ветви `catch:` здесь — **операторы или блоки**: можно присваивать, печатать,
+  вызывать `break`/`continue`/`return`.
+- `try` внутри региона лишний, но и не вредный: он уходит в тот же обработчик.
+- Нужен `else => propagate`, если не все коды обработаны, а функция `!T`;
+  без `else` непокрытые коды всё равно уходят наверх.
+- Регион можно использовать как выражение: `let x = try: …`.
+
+## 5. `{.propagate.}` — вся функция прозрачна
+
+Если в функции нет ни одного места, где ошибку нужно обработать иначе, чем
+«наверх», — регион на всё тело:
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc connectDb(): !void =
+  discard try fail[int](6)
+
+proc ping(): !void =
+  discard try fail[int](8)
+
+# Ни логирования, ни восстановления: обе ошибки идут вызывающему.
+proc ready(): !void {.propagate.} =
+  connectDb()
+  ping()
+
+proc main(): !void =
+  ready() catch:
+    error.Io => try println("db down")
+    error.Cancelled => try println("cancelled")
+    else => try println("other")
+  try println("ready-check-done")
+```
+
+`{.propagate.}` — это `try:` на всё тело, поэтому внутри него действуют те же
+правила: `!T` разворачивается сам, и **писать `try` не нужно** — ни у вызовов,
+ни у `let`/`var`, ни у `discard`, ни в телах `defer`/`errdefer`. Единственное
+исключение — `await`, для которого нужен `try await`.
+
+## 6. Чего авторазворачивание не делает
+
+Авторазворачивание (в регионе и в `{.propagate.}`) не трогает:
+
+| Конструкция | Что писать |
+|---|---|
+| `await t` | `try await t` (иначе `E-UNSUPPORTED: оператор 'await'`) |
+| операнд `try x` | уже явный `try` — двойного разворачивания нет |
+| `x catch: …` | уже обработано — перед ним `try` писать нельзя |
+| цель `spawn f()` | `spawn` сам возвращает `Task`, ошибка придёт в `await` |
+| `return f()` | ошибка возвращается как значение, разворачивать нечего |
+
+Особенно частая ошибка — `try` перед выражением со своим `catch`:
+
+```conv
+# Не компилируется намеренно: E-TYPE «try применяется только к !T, получен int»
+proc readChunk(): !int =
+  return 0
+
+proc broken(): !void {.propagate.} =
+  try readChunk() catch:
+    error.Eof => 0
+
+# Правильно: разворачивает сам catch
+proc fixed(): !void {.propagate.} =
+  readChunk() catch:
+    error.Eof => 0
+```
+
+## 7. `defer` и `errdefer`
+
+- `defer:` выполняется при **любом** выходе из функции.
+- `errdefer:` — только при выходе с ошибкой.
+- Порядок — LIFO (вложенные блоки и записи внутри блока).
+- Внутри `defer:`/`errdefer:` можно вызывать `!T`-процедуры: в
+  `{.propagate.}`-функции они разворачиваются сами (как и везде в теле), в
+  остальных нужен `try`. Ошибка очистки уходит вызывающему.
+- `defer` нельзя писать внутри `if`/`while`/`for` — выносите на уровень
+  процедуры.
+- `defer` внутри `try:`-региона действует **на функцию**, а не на выход из
+  региона.
+- Тело очистки изолировано: `return`/`break` внутри `defer` не запускает
+  остальные очистки повторно. Не полагайтесь на управляющие операторы внутри
+  `defer` — пишите очистку как последовательность вызовов.
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc boom(): !void =
+  discard try fail[int](5)
+
+proc work(): !void {.propagate.} =
+  defer: println("defer-all")
+  errdefer: println("errdefer-error-only")
+  boom()
+
+proc fine(): !void {.propagate.} =
+  defer: println("defer-fine")
+  errdefer: println("never-printed")
+  println("body-fine")
+
+proc main(): !void {.propagate.} =
+  fine()
+  work() catch:
+    error.Bounds => println("caught")
+    else => propagate
+  println("cleanup-demo-ok")
+```
+
+Вывод: `body-fine`, `defer-fine`, затем для `work`: `errdefer-error-only`,
+`defer-all`, `caught`, `cleanup-demo-ok`.
+
+## 8. Вложенные регионы
+
+Обработчик — всегда **ближайший** регион. `else => propagate` передаёт ошибку
+наружу:
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc boom(code: int): !void =
+  discard try fail[int](code)
+
+proc inner(): !void {.propagate.} =
+  try:
+    boom(6)
+  catch:
+    error.Bounds => println("inner-bounds")
+    else => propagate          # error.Io уйдёт наружу
+
+proc main(): !void {.propagate.} =
+  try:
+    inner()
+  catch:
+    error.Io => println("outer-io")
+    else => println("outer-else")
+  println("nested-ok")
+```
+
+Вывод: `outer-io`, `nested-ok`.
+
+## 9. Коды ошибок и `fail`
+
+`fail[T](code)` создаёт `!T` с кодом `code`; для `!void` — `fail[void](code)`.
+
+| Код | Имя | Типичное значение |
+|---|---|---|
+| 1 | `error.OutOfMemory` | не удалось выделить память |
+| 2 | `error.NoAllocator` | не задан аллокатор |
+| 3 | `error.Invalid` | неверный аргумент, разбор входа, ошибка использования |
+| 4 | `error.BadAlignment` | нарушено выравнивание |
+| 5 | `error.Bounds` | выход за границы, превышен лимит |
+| 6 | `error.Io` | ошибка ввода-вывода |
+| 7 | `error.Eof` | конец данных — часто это не сбой |
+| 8 | `error.Cancelled` | операция отменена (в т.ч. при shutdown) |
+| 9 | `error.Task` | задача завершилась неудачей |
+| 10 | `error.Closed` | соединение/файл закрыт |
+| 11 | `error.WouldBlock` | временно нельзя, повторите |
+
+Практика:
+
+- Выбирайте код по **смыслу для вызывающего**, а не по буквальному имени:
+  «порт больше 65535» — это `Bounds`, «не число» — `Invalid`.
+- Имена принимаются в любом регистре: `error.Invalid` и `error.invalid`.
+- **Не вводите свои числовые коды** (например `fail[int](123)`): поймать их
+  можно только через `else`, по имени — нельзя. Если нужен свой набор
+  состояний, верните их как обычное значение (режим, объект), а `!T`
+  оставьте для настоящих сбоев.
+- Программная ошибка (нарушен инвариант, «сюда попасть нельзя») — это
+  `panic("…")`: выход с кодом 2, а не значение `!T`.
+
+## 10. Паттерны
+
+### 10.1 Обработчик запроса: разные коды — разные ответы
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc recvReq(): !int =
+  return 4
+
+proc handleOne(): !void {.propagate.} =
+  let n = recvReq() catch:
+    error.Closed => 0            # клиент ушёл — молча закрываем
+    error.Cancelled => 0         # отмена при shutdown
+    error.Io => panic("5xx: io failure")
+    else => panic("unexpected")
+  assert(n >= 0)
+  println("handled")
+
+proc main(): !void {.propagate.} =
+  handleOne()
+  println("handler-ok")
+```
+
+Ключевая мысль: `catch:` стоит **на границе слоя** (обработчик, main), а
+внутренние функции просто «прозрачны» (`{.propagate.}` или `try`). Не ловите
+ошибку в каждой функции — иначе контекст теряется и решение принимается
+вслепую.
+
+### 10.2 Цикл: `continue`/`break` прямо из ветвей
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc nextItem(): !int =
+  return 0
+
+proc loop(): !void {.propagate.} =
+  var seen = 0
+  while seen < 3:
+    let item = nextItem() catch:
+      error.WouldBlock => continue   # повторим позже
+      error.Eof => break             # данных больше не будет
+      else => propagate
+    seen = seen + 1
+    assert(item == 0)
+  println("loop-ok")
+
+proc main(): !void {.propagate.} =
+  loop()
+  println("loop-demo-ok")
+```
+
+### 10.3 Обёртка над чужим API: перевести код в свой
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc foreignCall(code: int): !int =
+  return fail[int](code)
+
+# Наружу отдаём только те коды, которые вызывающий умеет обрабатывать.
+# `return` внутри ветви одной операции не работает (ветвь — выражение),
+# поэтому перевод кода делается через регион.
+proc loadMapped(): !int {.propagate.} =
+  var raw = 0
+  try:
+    raw = foreignCall(6)              # сюда придёт error.Io
+  catch:
+    error.Io => return fail[int](3)   # для нас это "неверный конфиг"
+    else => propagate
+  return raw
+
+proc main(): !void {.propagate.} =
+  try:
+    let cfg = loadMapped()
+    assert(cfg == 42)
+  catch:
+    error.Invalid => println("bad config")
+    else => println("other")
+  println("wrap-ok")
+```
+
+### 10.4 Очистка при ошибке инициализации
+
+```conv
+{.profile: kernel.}
+import core/mem
+import core/seq
+import core/io
+
+proc openThing(): !void =
+  discard try fail[int](6)
+
+# Ресурсы освобождаются в любом случае, откат частичной инициализации — errdefer.
+proc start(): !void {.propagate.} =
+  var items = newSeq[int](cAllocator(), 0)
+  defer: items.destroy()
+  errdefer: println("rollback")
+  openThing()
+  items.add(1)
+  println("started")
+
+proc main(): !void =
+  start() catch:
+    error.Io => try println("start failed")
+    else => try println("other")
+  try println("cleanup-pattern-ok")
+```
+
+## 11. Частые ошибки компилятора
+
+| Сообщение | Причина | Что делать |
+|---|---|---|
+| `E-UNHANDLED-RESULT: результат !T не обработан` | `!T`-вызов использован как оператор в функции без `!T`/региона/`propagate` | добавить `try`, `catch:` или пометить функцию `{.propagate.}` |
+| `E-CATCH-COVERAGE: catch без else в функции без !T` | в `void`-функции не все коды покрыты | `else => panic(...)` или вернуть `!T` |
+| `E-TYPE: ветка catch даёт int, ожидался Args` | тип ветви не совпал с типом разворачиваемого `!T` | привести ветви к типу результата |
+| `E-TYPE: ветка catch со значением не может быть блоком` | несколько операторов в ветви `catch` у одной операции | вынести в `proc` или использовать `try:`-регион |
+| `E-TYPE: try применяется только к !T, получен void` | `try` перед выражением, у которого уже есть `catch:` | убрать `try` |
+| `E-UNSUPPORTED: оператор 'await'` | `await` без `try` | `try await t` |
+| `E-GENERIC-NOT-GENERIC: 'fail' не является generic-процедурой` | своя процедура с именем `fail` перекрыла builtin | переименовать процедуру |
+| `E-DEFER-CONTROL: defer внутри if/while/for` | `defer` внутри управляющей конструкции | вынести на уровень процедуры |
+
+## 12. Чек-лист
+
+1. Ошибку обрабатывают **на границе слоя**, а не в каждой функции.
+2. Внутри слоя выберите один механизм: `{.propagate.}` на функцию (тогда `try`
+   не пишется вообще), `try:`-регион на составную операцию или `try` на
+   отдельный вызов.
+3. В `{.propagate.}`-функции нет `try` у отдельных выражений (исключение —
+   `try await`). `try:`-регион остаётся, только если он несёт `catch:`.
+4. `catch:` — только там, где код ошибки реально меняет поведение.
+5. Каждая ветвь `catch:` должна быть осмысленной: `else => 0` «чтобы
+   скомпилировалось» — это проглоченная ошибка.
+6. В `!T`-функции `else` можно опустить (непокрытое уйдёт наверх), в
+   `void`-функции — нельзя.
+7. Свои состояния — значением, свои сбои — существующими кодами;
+   `panic` — только для нарушенных инвариантов.
+8. Очистка — `defer`; откат частичной инициализации — `errdefer`.

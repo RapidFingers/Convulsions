@@ -1612,6 +1612,11 @@ let regionPositives = [
   ("region_nested.conv", "region_nested",
    "inner\nafter-inner\nafter-outer\ndefer-caught\ndefer-after\n" &
    "region-nested-ok\n"),
+  # defer/errdefer с `try` внутри тела очистки: раньше давали дубликаты
+  # меток в C; проверяем также LIFO и что defer в регионе работает на функцию.
+  ("err_cleanup_order.conv", "err_cleanup_order",
+   "body-ok\ndefer-b\ndefer-a\nerrdefer-c\ndefer-c\ncaught\n" &
+   "caught-bounds\nafter-region\ndefer-region\nerr-cleanup-ok\n"),
 ]
 
 for item in regionPositives:
@@ -2000,6 +2005,46 @@ block:
       withEnv("CVN_COLOR", ""):
         let r = run(cvn, @["version"])
         check "\x1b[" notin r.output, "style TERM=dumb: без ANSI"
+
+# ------------------------------------- примеры из документации про ошибки
+# Каждый ```conv-блок в docs/ERRORS.md должен собираться, кроме помеченных
+# «Не компилируется намеренно»: такие обязаны падать на сборке.
+block:
+  let doc = root / "docs" / "ERRORS.md"
+  check fileExists(doc), "docs: ERRORS.md на месте"
+  if fileExists(doc):
+    var blocks: seq[string]
+    var cur: seq[string]
+    var inBlock = false
+    for line in readFile(doc).splitLines():
+      let s = line.strip()
+      if not inBlock and s == "```conv":
+        inBlock = true
+        cur = @[]
+        continue
+      if inBlock and s == "```":
+        inBlock = false
+        blocks.add cur.join("\n")
+        continue
+      if inBlock:
+        cur.add line
+    check blocks.len >= 10, "docs: примеров найдено " & $blocks.len
+    for idx, body in blocks:
+      let f = tmp / ("doc_err_" & $idx & ".conv")
+      let exe = tmp / ("doc_err_" & $idx)
+      writeFile(f, body & "\n")
+      let r = run(cvn, @["build", f, "-o", exe, "--path=" & fixtures,
+                         "--path=" & stdlib, "--runtime-path=" & runtime,
+                         "--quiet"])
+      if "Не компилируется намеренно" in body:
+        checkEq r.code, 1, "docs: пример " & $idx & " должен не собираться"
+      else:
+        checkEq r.code, 0,
+                "docs: пример " & $idx & " собирается (" & r.output & ")"
+        if r.code == 0:
+          let e = run(exe, @[])
+          check e.code in [0, 2],
+                "docs: пример " & $idx & " запускается (" & e.output & ")"
 
 if failures > 0:
   echo "\n", failures, " проверок провалено"

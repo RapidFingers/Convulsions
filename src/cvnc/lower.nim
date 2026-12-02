@@ -5,7 +5,7 @@ import diag, ast, types, symbols, sema, hir
 
 type
   Cleanup = object
-    instrs: seq[HirInstr]
+    body: AstNode
     onError: bool
 
   RegionCtx = object
@@ -51,15 +51,19 @@ proc newLabel(l: Lower): int =
   result = l.labelSeq
   inc l.labelSeq
 
+proc lowerCleanupBody(l: Lower; body: AstNode)
+
 proc emitCleanups(l: Lower; onError: bool) =
+  # Тело очистки понижается заново на каждом сайте выхода: внутри `try`
+  # заводятся метки, и вставка одних и тех же инструкций в несколько мест
+  # давала дубликаты меток в C.
   for i in countdown(l.cleanups.len - 1, 0):
     # LIFO по блокам defer, но инструкции внутри блока — в исходном порядке
     for k in countdown(l.cleanups[i].len - 1, 0):
       let c = l.cleanups[i][k]
       if c.onError and not onError:
         continue
-      for ins in c.instrs:
-        l.instrs.add ins
+      l.lowerCleanupBody(c.body)
 
 proc internString(l: Lower; s: string): int =
   for i, x in l.prog.strings:
@@ -670,19 +674,20 @@ proc lowerExpr(l: Lower; n: AstNode): int =
   else:
     result = l.lowerExprRaw(n)
 
-proc capture(l: Lower; body: AstNode): seq[HirInstr] =
-  let saved = l.instrs
+proc lowerCleanupBody(l: Lower; body: AstNode) =
+  if body == nil:
+    return
   let savedRegions = l.regions
-  l.instrs = @[]
+  let savedCleanups = l.cleanups
   # Тело очистки выполняется на выходе из процедуры, а не в регионе:
   # иначе `try` внутри defer прыгал бы в обработчик региона.
   l.regions = @[]
+  # Список очисток изолируем: иначе выход из тела очистки снова понижал бы
+  # её саму (бесконечная рекурсия) и дублировал бы остальные очистки.
   var empty: seq[Cleanup] = @[]
-  l.cleanups.add empty
+  l.cleanups = @[empty]
   l.lowerStmt(body)
-  l.cleanups.setLen(l.cleanups.len - 1)
-  result = l.instrs
-  l.instrs = saved
+  l.cleanups = savedCleanups
   l.regions = savedRegions
 
 proc lowerStmt(l: Lower; n: AstNode) =
@@ -910,11 +915,9 @@ proc lowerStmt(l: Lower; n: AstNode) =
     j.label = l.continueLabels[^1]
     l.emit(j)
   of nkDefer:
-    let bodyInstrs = l.capture(n.deferBody)
-    l.cleanups[^1].add Cleanup(instrs: bodyInstrs, onError: false)
+    l.cleanups[^1].add Cleanup(body: n.deferBody, onError: false)
   of nkErrdefer:
-    let bodyInstrs = l.capture(n.edBody)
-    l.cleanups[^1].add Cleanup(instrs: bodyInstrs, onError: true)
+    l.cleanups[^1].add Cleanup(body: n.edBody, onError: true)
   of nkReturn:
     let ret = l.procSym.typ.ret
     if n.value != nil:
