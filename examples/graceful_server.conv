@@ -1,0 +1,62 @@
+{.profile: kernel.}
+import core/concurrency
+import core/signals
+import core/net
+import core/slice
+import core/mem
+import core/log
+import core/io
+
+# Эхо-сервер с graceful shutdown.
+#
+# Ctrl+C (или SIGTERM) не убивает процесс: сервер перестаёт принимать
+# соединения, дожидается текущего клиента, пишет лог и выходит с кодом 0.
+#
+# Проверка вручную:
+#   bin/cvn run examples/graceful_server.conv
+#   (в другом терминале) printf 'hi' | nc 127.0.0.1 8080
+#   Ctrl+C в первом терминале -> "graceful-server-ok", код 0
+
+proc handleClient(c: Socket): !void {.propagate.} =
+  defer: c.close()
+  let a = cAllocator()
+  let buf = try newBuffer(a, 4096)
+  defer: buf.destroy()
+  var open = true
+  while open:
+    let n = c.readInto(buf.slice()) catch:
+      error.Closed => 0
+      error.Cancelled => 0
+      else => propagate
+    if n == 0:
+      open = false
+    else:
+      try c.write(buf.view(n))
+
+proc serve(l: Socket): !void =
+  while true:
+    # Закрытый слушатель (shutdown) отменяет accept — выходим из цикла.
+    try:
+      let c = try l.accept()
+      logInfo("client connected")
+      try handleClient(c)
+      logInfo("client disconnected")
+    catch:
+      error.Cancelled => break
+      error.Closed => break
+      else => propagate
+
+proc main(): !void {.propagate.} =
+  logSetLevel(logLevelInfo())
+  try installSignalHandlers()
+  let l = try listen("127.0.0.1", 8080)
+  logInfo("listening on 127.0.0.1:8080")
+  let srv = spawn serve(l)
+
+  awaitShutdown()
+  logWarn("shutdown requested")
+  l.close() # будит accept
+  try await srv
+  logInfo("server stopped")
+  logFlush()
+  try println("graceful-server-ok")

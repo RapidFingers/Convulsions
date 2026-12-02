@@ -1,0 +1,19 @@
+{.profile: kernel.}
+import core/concurrency
+import core/signals
+import core/io
+
+# awaitShutdown паркует main; таймер-фибера запрашивает завершение.
+
+proc notifier(): !void =
+  sleep(50)
+  requestShutdown()
+
+proc main(): !void =
+  try installSignalHandlers()
+  let t = spawn notifier()
+  awaitShutdown()
+  assert(shutdownRequested())
+  assert(shutdownCount() == 1)
+  try await t
+  try println("shutdown-await-ok")

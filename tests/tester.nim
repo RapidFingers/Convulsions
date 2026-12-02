@@ -377,6 +377,7 @@ block:
         "runtime: file_async не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
+  check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
 
 # --------------------------------------------- гранулярность файлового I/O
 block:
@@ -426,6 +427,19 @@ block:
         "runtime: fiber не нужен для регулярных выражений"
   check "cvnrt_file.c" notin r.output,
         "runtime: file не нужен для регулярных выражений"
+
+# --------------------------------------------- гранулярность сигналов и shutdown
+block:
+  let exe = tmp / "signal_gran"
+  let r = run(cvn, @["build", fixtures / "shutdown_flag.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "signal granularity: сборка (" & r.output & ")"
+  check "cvnrt_signal.c" in r.output, "runtime: signal выбран"
+  check "cvnrt_fiber.c" in r.output,
+        "runtime: сигналы требуют executor (awaitShutdown)"
+  check "cvnrt_file.c" notin r.output,
+        "runtime: file не нужен для сигналов"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -858,6 +872,23 @@ block:
     checkEq r.code, 0, "c-regex: запуск (" & r.output & ")"
     check "c-regex-ok" in r.output, "c-regex: маркер"
 
+# -------------------------------------------------- C-юнит сигналов и shutdown
+block:
+  let ctest = tmp / ("test_signal" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_signal.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-signal: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-signal: запуск (" & r.output & ")"
+    check "c-signal-ok" in r.output, "c-signal: маркер"
+
 # ---------------------------------------------------------------- e2e: файлы
 block:
   let b = buildFixture("file_sync.conv", "file_sync")
@@ -942,6 +973,31 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "regex errors: exit code (" & r.output & ")"
     checkEq r.output, "regex-errors-ok\n", "regex errors: stdout"
+
+# --------------------------------------------------- e2e: сигналы и shutdown
+block:
+  let b = buildFixture("shutdown_flag.conv", "shutdown_flag", @["--debug"])
+  checkEq b.code, 0, "shutdown flag: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "shutdown flag: exit code (" & r.output & ")"
+    checkEq r.output, "shutdown-flag-ok\n", "shutdown flag: stdout"
+
+block:
+  let b = buildFixture("shutdown_await.conv", "shutdown_await", @["--debug"])
+  checkEq b.code, 0, "shutdown await: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "shutdown await: exit code (" & r.output & ")"
+    checkEq r.output, "shutdown-await-ok\n", "shutdown await: stdout"
+
+block:
+  let b = buildFixture("shutdown_accept.conv", "shutdown_accept", @["--debug"])
+  checkEq b.code, 0, "shutdown accept: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "shutdown accept: exit code (" & r.output & ")"
+    checkEq r.output, "shutdown-accept-ok\n", "shutdown accept: stdout"
 
 # ------------------------------------------------------------------ e2e: UTF-8
 block:

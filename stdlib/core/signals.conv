@@ -1,0 +1,48 @@
+{.profile: kernel.}
+{.header: "<cvnrt_signal.h>".}
+
+# Сигналы и graceful shutdown.
+#
+# Сигнал завершения (Ctrl+C / Ctrl+Break / SIGINT / SIGTERM) не убивает
+# процесс: рантайм выставляет «запрошено завершение» и будит ожидающие
+# фиберы. Программа сама решает, когда выйти — обычно из main, после
+# закрытия слушателей и ожидания задач.
+#
+# Обработчик сигнала только выставляет флаг и будит event loop
+# (async-signal-safe); доставка и пробуждение фибер происходят в потоке loop'а.
+
+proc cvnSignalInstall(): !void {.importc: "cvn_signal_install", cdecl.}
+proc cvnSignalRestore(): void {.importc: "cvn_signal_restore", cdecl.}
+proc cvnSignalRequested(): bool
+  {.importc: "cvn_signal_requested", cdecl.}
+proc cvnSignalNumber(): int {.importc: "cvn_signal_number", cdecl.}
+proc cvnSignalCount(): int {.importc: "cvn_signal_count", cdecl.}
+proc cvnSignalRequest(): void {.importc: "cvn_signal_request", cdecl.}
+proc cvnSignalAwait(): void {.importc: "cvn_signal_await", cdecl.}
+
+# Ставит обработчики SIGINT/SIGTERM (Windows: Ctrl+C, Ctrl+Break, закрытие
+# консоли). Идемпотентно; прежние обработчики восстанавливаются при выходе.
+proc installSignalHandlers*(): !void {.propagate.} =
+  cvnSignalInstall()
+
+proc removeSignalHandlers*(): void =
+  cvnSignalRestore()
+
+proc shutdownRequested*(): bool =
+  return cvnSignalRequested()
+
+# Номер первого сигнала (2 — INT, 15 — TERM/закрытие консоли, 21 — BREAK);
+# 0 — программный запрос.
+proc shutdownSignal*(): int =
+  return cvnSignalNumber()
+
+proc shutdownCount*(): int =
+  return cvnSignalCount()
+
+# Программный запрос завершения: админ-эндпоинт, watchdog, тесты.
+proc requestShutdown*(): void =
+  cvnSignalRequest()
+
+# Паркует текущую фиберу до запроса; если запрос уже был — возвращается сразу.
+proc awaitShutdown*(): void =
+  cvnSignalAwait()

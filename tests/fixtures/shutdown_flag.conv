@@ -1,0 +1,26 @@
+{.profile: kernel.}
+import core/signals
+import core/io
+
+# Флаг завершения: установка обработчиков, программный запрос, счётчики.
+
+proc main(): !void {.propagate.} =
+  try installSignalHandlers()
+
+  assert(not shutdownRequested())
+  assert(shutdownSignal() == 0)
+  assert(shutdownCount() == 0)
+
+  requestShutdown()
+  assert(shutdownRequested())
+  assert(shutdownSignal() == 0) # программный запрос — без номера сигнала
+  assert(shutdownCount() == 1)
+
+  # Запрос уже есть — ожидание не паркует.
+  awaitShutdown()
+
+  requestShutdown()
+  assert(shutdownCount() == 2)
+
+  removeSignalHandlers()
+  try println("shutdown-flag-ok")

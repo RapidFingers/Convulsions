@@ -41,4 +41,23 @@ int32_t   cvn_io_wait(int64_t *bytes_out); /* парковка до заверш
 void      cvn_io_complete(cvn_task *t, int64_t bytes, int32_t code);
 void      cvn_io_set_shutdown_hook(void (*fn)(void));
 
+/* --- События (одноразовые): парковка нескольких фибер до «наступило» ---- */
+
+typedef struct cvn_event cvn_event;
+
+cvn_event *cvn_event_new(void);
+void       cvn_event_free(cvn_event *e);
+void       cvn_event_set(cvn_event *e);
+bool       cvn_event_is_set(cvn_event *e);
+/* Парковка текущей фиберы; вне фиберы возвращается сразу. */
+void       cvn_event_wait(cvn_event *e);
+
+/* --- Пробуждение и обход event loop'а из внешних потоков ---------------
+ * cvn_loop_wake_async безопасен в обработчике сигнала (POSIX: write в
+ * wake-pipe; Windows: PostQueuedCompletionStatus).
+ * Poll-hook вызывается в потоке loop'а на каждой итерации. */
+
+void cvn_loop_wake_async(void);
+void cvn_loop_set_poll_hook(void (*fn)(void));
+
 #endif

@@ -167,6 +167,7 @@ $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/file_io.conv
 $ bin/cvn run examples/logging.conv
 $ bin/cvn run examples/regex.conv
+$ bin/cvn run examples/graceful_server.conv
 ```
 
 По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор, проверка утечек
@@ -207,6 +208,7 @@ proc main(): !void =
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
+| Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
@@ -282,6 +284,41 @@ re.destroy()
   (`(?i)`) — это ошибка компиляции с позицией.
 - Гранулярность: `cvnrt_regex.c` линкуется только если регулярки используются.
 
+## Сигналы и graceful shutdown
+
+```conv
+import core/signals
+
+proc main(): !void =
+  try installSignalHandlers()
+  let l = try listen("0.0.0.0", 8080)
+  let srv = spawn serve(l)   # accept-цикл в фибере
+  awaitShutdown()            # Ctrl+C / SIGTERM
+  l.close()                  # будит accept
+  try await srv              # дожидаемся текущих задач
+```
+
+- `installSignalHandlers()` ставит SIGINT/SIGTERM (Windows: Ctrl+C,
+  Ctrl+Break, закрытие консоли/logoff/shutdown). Обработчики снимаются
+  `removeSignalHandlers()` или автоматически при выходе.
+- Сигнал **не убивает процесс**: рантайм выставляет «запрошено завершение»
+  и будит фиберы в `awaitShutdown()`. Программа сама решает, когда выйти —
+  обычно из `main` после закрытия слушателей и ожидания задач (код 0).
+- `shutdownRequested()` — дешёвая проверка в циклах; `requestShutdown()` —
+  программный запрос (админ-эндпоинт, watchdog, тесты);
+  `shutdownSignal()` (2/15/21, 0 — программный) и `shutdownCount()` —
+  какой сигнал пришёл и сколько их было.
+- Обработчик сигнала выполняет только async-signal-safe действия (флаг +
+  пробуждение loop'а), вся работа с задачами — в потоке loop'а.
+- Закрытие слушателя будит висящий `accept`: Windows — `closesocket`
+  отменяет AcceptEx (`error.Cancelled`), POSIX — loop будит ожидающих
+  дескриптор.
+- При закрытии консоли/logoff Windows обработчик ждёт завершения до
+  `CVN_SHUTDOWN_GRACE_MS` (по умолчанию 5000 мс), затем ОС завершает процесс.
+- Импорт `core/signals` включает fiber-исполнитель: `awaitShutdown` паркует
+  фиберу и без loop'а была бы no-op.
+- Гранулярность: `cvnrt_signal.c` линкуется только если сигналы используются.
+
 ## CLI
 
 ```text
@@ -348,6 +385,8 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **file_io** — синхронный и асинхронный файловый ввод-вывод в одной программе.
 - **logging** — уровни, приёмники, цвета; запись не блокирует фиберу.
 - **regex** — поиск, захват групп, итерация по совпадениям.
+- **graceful_server** — эхо-сервер; Ctrl+C останавливает приём, дожидается
+  клиента и выходит с кодом 0.
 - **error_levels** — `!T`, `try:`, `catch:`, `propagate`.
 
 ## Документация

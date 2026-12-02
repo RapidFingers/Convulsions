@@ -2,6 +2,7 @@
 #define _WIN32_WINNT 0x0601
 
 #include "cvnrt.h"
+#include "cvnrt_internal.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -196,7 +197,7 @@ static cvn_task *pop_locked(cvn_worker *w) {
 
 /* ---------------------------------------------------------- event loop --- */
 
-enum { CVN_LOOP_TIMER = 1, CVN_LOOP_FD = 2, CVN_LOOP_STOP = 3 };
+enum { CVN_LOOP_TIMER = 1, CVN_LOOP_FD = 2, CVN_LOOP_STOP = 3, CVN_LOOP_FD_CLOSE = 4 };
 
 typedef struct cvn_loop_cmd {
   int kind;
@@ -295,6 +296,14 @@ static void loop_submit(cvn_loop_cmd *cmd) {
   loop_lock_leave();
   loop_wake();
 }
+
+/* Асинхронно-безопасное пробуждение loop'а: в POSIX-обработчике сигнала
+   допустим только write(), на Windows — PostQueuedCompletionStatus. */
+void cvn_loop_wake_async(void) { loop_wake(); }
+
+static void (*g_loop_poll_hook)(void) = NULL;
+
+void cvn_loop_set_poll_hook(void (*fn)(void)) { g_loop_poll_hook = fn; }
 
 static void timer_push(int64_t deadline, cvn_task *t) {
   int i;
@@ -467,6 +476,9 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
     LPOVERLAPPED pov = NULL;
     BOOL ok;
 
+    if (g_loop_poll_hook != NULL)
+      g_loop_poll_hook();
+
     loop_lock_enter();
     cmd = g_cmd_head;
     g_cmd_head = NULL;
@@ -569,6 +581,8 @@ static void *loop_thread_proc(void *p) {
     cvn_loop_cmd *cmd;
     int stopping = 0;
     int timeout = 1000;
+    if (g_loop_poll_hook != NULL)
+      g_loop_poll_hook();
     loop_lock_enter();
     cmd = g_cmd_head;
     g_cmd_head = NULL;
@@ -590,6 +604,25 @@ static void *loop_thread_proc(void *p) {
             ev.events |= EPOLLOUT;
           ev.data.fd = cmd->fd;
           (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, cmd->fd, &ev);
+        }
+#endif
+      } else if (cmd->kind == CVN_LOOP_FD_CLOSE) {
+        /* Закрытый дескриптор: будим ожидающих его задач (epoll сам не
+           сообщит — fd уже закрыт). */
+#ifndef _WIN32
+        {
+          int fd = cmd->fd;
+          int j = 0;
+          while (j < g_fd_count) {
+            if (g_fds[j].fd == fd) {
+              wake_task(g_fds[j].task, CVN_IO_ERR);
+              g_fds[j] = g_fds[g_fd_count - 1];
+              g_fd_count--;
+              continue;
+            }
+            j++;
+          }
+          (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_DEL, fd, NULL);
         }
 #endif
       } else if (cmd->kind == CVN_LOOP_STOP) {
@@ -855,6 +888,69 @@ void cvn_task_yield(void) {
   /* Кооперативная уступка через планировщик: паркуем задачу на 0 мс.
      Это надёжнее прямого enqueue при одном воркере. */
   cvn_sleep_ms(0);
+}
+
+/* ------------------------------------------------------------- события --- */
+/* Одноразовое событие: парковка нескольких фибер до «наступило».
+   Используется сигналами завершения; поля задачи (state/wait_next) уже
+   есть, отдельной модели ожидания не нужно. */
+
+struct cvn_event {
+  int set;
+  cvn_task *waiters;
+};
+
+cvn_event *cvn_event_new(void) {
+  cvn_event *e = (cvn_event *)calloc(1, sizeof *e);
+  return e;
+}
+
+void cvn_event_free(cvn_event *e) { free(e); }
+
+void cvn_event_set(cvn_event *e) {
+  cvn_task *w;
+  if (e == NULL)
+    return;
+  lock_enter();
+  e->set = 1;
+  w = e->waiters;
+  e->waiters = NULL;
+  while (w != NULL) {
+    cvn_task *next = w->wait_next;
+    w->wait_next = NULL;
+    if (w->state == CVN_TASK_WAITING) {
+      w->state = CVN_TASK_READY;
+      enqueue_ready_locked(w);
+    }
+    w = next;
+  }
+  lock_leave();
+}
+
+bool cvn_event_is_set(cvn_event *e) {
+  int r;
+  if (e == NULL)
+    return false;
+  lock_enter();
+  r = e->set;
+  lock_leave();
+  return r != 0;
+}
+
+void cvn_event_wait(cvn_event *e) {
+  cvn_task *cur = tls_task;
+  if (e == NULL || cur == NULL)
+    return; /* вне фиберы ждать нечего */
+  lock_enter();
+  if (e->set) {
+    lock_leave();
+    return;
+  }
+  cur->state = CVN_TASK_WAITING;
+  cur->wait_next = e->waiters;
+  e->waiters = cur;
+  lock_leave();
+  switch_to_sched();
 }
 
 void cvn_sleep_ms(int64_t ms) {

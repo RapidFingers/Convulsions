@@ -1,0 +1,33 @@
+{.profile: kernel.}
+import core/concurrency
+import core/signals
+import core/net
+import core/io
+
+# Слушатель + accept-цикл в фибере: по запросу завершения main закрывает
+# слушатель, accept выходит по error.Cancelled, сервер дожидается.
+
+proc serve(l: Socket): !void =
+  while true:
+    try:
+      let c = try l.accept()
+      c.close()
+    catch:
+      error.Cancelled => break
+      error.Closed => break
+      else => propagate
+
+proc notifier(): !void =
+  sleep(50)
+  requestShutdown()
+
+proc main(): !void =
+  try installSignalHandlers()
+  let l = try listen("127.0.0.1", 0)
+  let srv = spawn serve(l)
+  let tick = spawn notifier()
+  awaitShutdown()
+  l.close()
+  try await srv
+  try await tick
+  try println("shutdown-accept-ok")
