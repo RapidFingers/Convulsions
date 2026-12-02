@@ -1,0 +1,20 @@
+{.profile: kernel.}
+import core/log
+import core/io
+
+# Уровень фильтрует записи; приёмник stdout, цвета выключены — вывод точный.
+
+proc main(): !void {.propagate.} =
+  logSetLevel(logLevelWarn())
+  try logSetTarget("stdout")
+  logSetColors(false)
+  logSetTimestamps(false)
+
+  assert(not logEnabled(logLevelInfo()))
+  assert(logEnabled(logLevelError()))
+
+  logInfo("hidden-info")
+  logDebug("hidden-debug")
+  logWarn("shown-warn")
+  logError("shown-error")
+  logFlush()

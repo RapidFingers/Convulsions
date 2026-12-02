@@ -375,6 +375,7 @@ block:
   check "cvnrt_file.c" notin r.output, "runtime: file не выбран"
   check "cvnrt_file_async.c" notin r.output,
         "runtime: file_async не выбран"
+  check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
 
 # --------------------------------------------- гранулярность файлового I/O
 block:
@@ -398,6 +399,19 @@ block:
   check "cvnrt_file.c" in r.output, "runtime: file выбран для async"
   check "cvnrt_file_async.c" in r.output, "runtime: file_async выбран"
   check "cvnrt_fiber.c" in r.output, "runtime: fiber выбран для async"
+
+# ------------------------------------------------ гранулярность логирования
+block:
+  let exe = tmp / "log_gran"
+  let r = run(cvn, @["build", fixtures / "log_levels.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "log granularity: сборка (" & r.output & ")"
+  check "cvnrt_log.c" in r.output, "runtime: log выбран"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: fiber не нужен для логов"
+  check "cvnrt_file.c" notin r.output,
+        "runtime: file не нужен для консольного лога"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -796,6 +810,23 @@ block:
     checkEq r.code, 0, "c-file: запуск (" & r.output & ")"
     check "c-file-ok" in r.output, "c-file: маркер"
 
+# ------------------------------------------------------------- C-юнит логи
+block:
+  let ctest = tmp / ("test_log" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_log.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-log: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-log: запуск (" & r.output & ")"
+    check "c-log-ok" in r.output, "c-log: маркер"
+
 # ---------------------------------------------------------------- e2e: файлы
 block:
   let b = buildFixture("file_sync.conv", "file_sync")
@@ -828,6 +859,33 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "file errors: exit code (" & r.output & ")"
     checkEq r.output, "file-errors-ok\n", "file errors: stdout"
+
+# ---------------------------------------------------------------- e2e: логи
+block:
+  let b = buildFixture("log_levels.conv", "log_levels", @["--debug"])
+  checkEq b.code, 0, "log levels: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "log levels: exit code (" & r.output & ")"
+    checkEq r.output, "WARN  shown-warn\nERROR shown-error\n",
+            "log levels: stdout"
+
+block:
+  let b = buildFixture("log_file.conv", "log_file", @["--debug"])
+  checkEq b.code, 0, "log file: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "log file: exit code (" & r.output & ")"
+    checkEq r.output, "log-file-ok\n", "log file: stdout"
+
+block:
+  let b = buildFixture("log_colors.conv", "log_colors")
+  checkEq b.code, 0, "log colors: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "log colors: exit code (" & r.output & ")"
+    check "\x1B[" in r.output, "log colors: ansi in output"
+    check "colored-warn" in r.output, "log colors: message present"
 
 # ------------------------------------------------------------------ e2e: UTF-8
 block:

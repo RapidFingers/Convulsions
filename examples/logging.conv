@@ -1,0 +1,28 @@
+{.profile: kernel.}
+import core/log
+import core/io
+
+# Логирование: уровни, приёмник, цвета. Строки уходят в отдельный поток,
+# вызов не выполняет ввод-вывод и не блокирует фиберу.
+
+proc main(): !void {.propagate.} =
+  logSetLevel(logLevelDebug())
+  logSetTimestamps(true)
+  # Приёмник: "stderr" (по умолчанию) | "stdout" | "file:app.log" | "none".
+  try logSetTarget("stderr")
+
+  logTrace("trace: отфильтровано при уровне debug")
+  logDebug("debug: полезно при разработке")
+  logInfo("info: штатное событие")
+  logWarn("warn: что-то не так")
+  logError("error: операция провалена")
+
+  # Тег и сообщение из трёх частей — без промежуточной строки в куче.
+  logWrite(logLevelInfo(), "net", "connected to ", "127.0.0.1", ":8080")
+
+  # Уровень отфильтрован — сообщение можно не собирать.
+  if logEnabled(logLevelTrace()):
+    logTrace("эта ветка не выполнится")
+
+  logFlush() # дождаться, пока очередь будет выведена
+  try println("logging-ok")

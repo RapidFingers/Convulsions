@@ -1,0 +1,84 @@
+{.profile: kernel.}
+{.header: "<cvnrt_log.h>".}
+
+# Логирование: неблокирующая запись, отдельный поток-вывод.
+# Уровни: 0 trace, 1 debug, 2 info, 3 warn, 4 error, 5 off.
+
+proc cvnLogWrite(level: int, tag: string, a: string, b: string, c: string): void
+  {.importc: "cvn_log_write", cdecl.}
+
+proc cvnLogEnabled(level: int): bool
+  {.importc: "cvn_log_enabled", cdecl.}
+
+proc cvnLogGetLevel(): int {.importc: "cvn_log_get_level", cdecl.}
+proc cvnLogSetLevel(level: int): void
+  {.importc: "cvn_log_set_level", cdecl.}
+proc cvnLogSetTarget(spec: string): !void
+  {.importc: "cvn_log_set_target", cdecl.}
+proc cvnLogSetColors(on: bool): void
+  {.importc: "cvn_log_set_colors", cdecl.}
+proc cvnLogSetTimestamps(on: bool): void
+  {.importc: "cvn_log_set_timestamps", cdecl.}
+proc cvnLogDropped(): int {.importc: "cvn_log_dropped", cdecl.}
+proc cvnLogFlush(): void {.importc: "cvn_log_flush", cdecl.}
+proc cvnLogShutdown(): void {.importc: "cvn_log_shutdown", cdecl.}
+
+# Константы уровней: в языке нет enum/констант, поэтому процедуры.
+proc logLevelTrace*(): int = return 0
+proc logLevelDebug*(): int = return 1
+proc logLevelInfo*(): int = return 2
+proc logLevelWarn*(): int = return 3
+proc logLevelError*(): int = return 4
+proc logLevelOff*(): int = return 5
+
+proc logWrite*(level: int, tag: string, a: string, b: string,
+               c: string): void =
+  cvnLogWrite(level, tag, a, b, c)
+
+proc logTrace*(s: string): void =
+  cvnLogWrite(0, "", s, "", "")
+
+proc logDebug*(s: string): void =
+  cvnLogWrite(1, "", s, "", "")
+
+proc logInfo*(s: string): void =
+  cvnLogWrite(2, "", s, "", "")
+
+proc logWarn*(s: string): void =
+  cvnLogWrite(3, "", s, "", "")
+
+proc logError*(s: string): void =
+  cvnLogWrite(4, "", s, "", "")
+
+proc logTagged*(level: int, tag: string, s: string): void =
+  cvnLogWrite(level, tag, s, "", "")
+
+# Позволяет не собирать сообщение, если уровень отфильтрован.
+proc logEnabled*(level: int): bool =
+  return cvnLogEnabled(level)
+
+proc logGetLevel*(): int =
+  return cvnLogGetLevel()
+
+proc logSetLevel*(level: int): void =
+  cvnLogSetLevel(level)
+
+# target: "stderr" (по умолчанию) | "stdout" | "file:<путь>" | "none".
+proc logSetTarget*(target: string): !void {.propagate.} =
+  cvnLogSetTarget(target)
+
+proc logSetColors*(on: bool): void =
+  cvnLogSetColors(on)
+
+proc logSetTimestamps*(on: bool): void =
+  cvnLogSetTimestamps(on)
+
+proc logDropped*(): int =
+  return cvnLogDropped()
+
+# Блокирующий: ждёт, пока очередь будет выведена.
+proc logFlush*(): void =
+  cvnLogFlush()
+
+proc logShutdown*(): void =
+  cvnLogShutdown()

@@ -1,0 +1,53 @@
+{.profile: kernel.}
+import core/mem
+import core/log
+import core/file
+import core/slice
+import core/string
+import core/io
+
+# Запись в файл и проверка содержимого через файловый API.
+# Ожидаемый файл (без отметок времени и цветов):
+#   INFO  [app] first\n   (18 байт)
+#   WARN  second\n        (13 байт)
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let path = "cvn_log_file.tmp"
+  let spec = try concat(a, "file:", path)
+  defer: spec.destroy()
+
+  # Начать с пустого файла: logTarget пишет в append-режиме.
+  var fresh = try openFile(a, path, "w+")
+  try closeFile(fresh)
+  fresh.destroy()
+
+  try logSetTarget(spec)
+  logSetLevel(logLevelInfo())
+  logSetColors(false)
+  logSetTimestamps(false)
+  logTagged(logLevelInfo(), "app", "first")
+  logWarn("second")
+  logFlush()
+
+  var f = try openFile(a, path, "r")
+  let buf = try newBuffer(a, 256)
+  defer: buf.destroy()
+  let n = try readIntoFile(f, buf.slice())
+  try closeFile(f)
+  f.destroy()
+
+  let text = buf.view(n)
+  assert(text.len == 31)
+  assert(text.at(0) == 'I')
+  assert(text.at(5) == ' ')
+  assert(text.at(6) == '[')
+  assert(text.at(17) == '\n')
+  assert(text.at(18) == 'W')
+  assert(text.at(30) == '\n')
+
+  # Удалять файл можно только когда логгер его отпустил.
+  try logSetTarget("none")
+  logFlush()
+  try removeFile(path)
+  try println("log-file-ok")

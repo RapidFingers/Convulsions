@@ -1,0 +1,14 @@
+{.profile: kernel.}
+import core/log
+import core/io
+
+# Цвета включаются принудительно: в перехваченном выводе есть ANSI-коды.
+
+proc main(): !void {.propagate.} =
+  try logSetTarget("stdout")
+  logSetLevel(logLevelInfo())
+  logSetColors(true)
+  logSetTimestamps(false)
+  logInfo("colored-info")
+  logWarn("colored-warn")
+  logFlush()

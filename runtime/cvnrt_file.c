@@ -146,7 +146,11 @@ static void *platform_open(cvn_string path, const cvn_file_mode *md,
     disposition = md->ap ? OPEN_ALWAYS : CREATE_ALWAYS;
   }
 
-  h = CreateFileW(wpath, access, FILE_SHARE_READ, NULL, disposition,
+  /* Разделяем чтение/запись/удаление: файл можно читать, пока его пишут
+     (типичный случай — лог-файл), и удалить, пока он открыт. */
+  h = CreateFileW(wpath, access,
+                  FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                  disposition,
                   FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
   if (h == INVALID_HANDLE_VALUE) {
     *errcode = (uintptr_t)GetLastError();
