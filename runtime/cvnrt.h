@@ -203,6 +203,7 @@ int64_t           cvn_hash_i64(int64_t v);
 int64_t           cvn_hash_ptr(void *p);
 int64_t           cvn_hash_string(cvn_string s);
 cvn_error         cvn_io_println(cvn_string s);
+cvn_error         cvn_io_eprintln(cvn_string s);
 
 /* UTF-8: декодирование, проверка, обратное кодирование. */
 bool              cvn_utf8_validate(cvn_string s);

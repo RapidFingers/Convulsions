@@ -168,6 +168,7 @@ $ bin/cvn run examples/file_io.conv
 $ bin/cvn run examples/logging.conv
 $ bin/cvn run examples/regex.conv
 $ bin/cvn run examples/graceful_server.conv
+$ bin/cvn run examples/cli.conv -- --verbose -o out.txt a.txt
 ```
 
 По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор, проверка утечек
@@ -209,6 +210,7 @@ proc main(): !void =
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
+| Аргументы командной строки: флаги, опции, `--help`, UTF-8 | да |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
@@ -319,6 +321,44 @@ proc main(): !void =
   фиберу и без loop'а была бы no-op.
 - Гранулярность: `cvnrt_signal.c` линкуется только если сигналы используются.
 
+## Аргументы командной строки
+
+```conv
+import core/args
+
+var spec = try newArgSpec(a)
+try spec.addFlag("verbose", "v", "подробный вывод")
+try spec.addOption("output", "o", "файл результата", "PATH")
+try spec.addPositional("inputs", "входные файлы")
+
+var args = try spec.parseArgs()
+if args.helpRequested():
+  try spec.printUsage()
+if args.hasFlag("verbose"):
+  try println(args.requireOption("output"))
+```
+
+- Объявление: `addFlag(name, short, help)`, `addOption(name, short, help,
+  metavar)`, `addPositional(name, help)`; разбор — `parseArgs()`.
+- Формы записи: `--name`, `--name=value`, `--name value`, `-n value`,
+  `-nvalue`, склейка флагов `-abc`, терминатор `--` (дальше — только
+  позиционные). Повтор опции: побеждает последнее значение.
+- Доступ: `hasFlag`, `optionValue` → `Option[string]`, `requireOption` → `!string`,
+  `positionalCount`/`positionalAt`/`requirePositional`. Значения заимствованы
+  из `Args` — не освобождайте их вручную, уничтожайте `Args` целиком.
+- `-h`/`--help` распознаются, если программа не объявила их сама:
+  `helpRequested()`; печать — `printUsage()` (stdout) и
+  `printUsageError()` (stderr).
+- Ошибка разбора (неизвестная опция, нет значения, значение у флага) —
+  `error.Invalid`, текст в `spec.errorText()`.
+- UTF-8 на всех платформах: на Windows argv приходит в ANSI, поэтому рантайм
+  перечитывает командную строку через `GetCommandLineW`, а не берёт `argv`.
+- Сырой доступ: `rawArgsCount()`, `rawArg(a, i)`, `programName(a)`.
+- Импорт `core/args` переключает `main` на `int main(int argc, char **argv)`;
+  fiber-исполнитель при этом не включается.
+- Отрицательные числа (`-5`) трактуются как опции — ставьте `--` перед ними.
+- Гранулярность: `cvnrt_args.c` линкуется только если аргументы используются.
+
 ## CLI
 
 ```text
@@ -387,6 +427,7 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **regex** — поиск, захват групп, итерация по совпадениям.
 - **graceful_server** — эхо-сервер; Ctrl+C останавливает приём, дожидается
   клиента и выходит с кодом 0.
+- **cli** — флаги, опции и позиционные аргументы, `--help`, коды возврата.
 - **error_levels** — `!T`, `try:`, `catch:`, `propagate`.
 
 ## Документация

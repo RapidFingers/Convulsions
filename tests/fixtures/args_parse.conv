@@ -1,0 +1,67 @@
+{.profile: kernel.}
+import core/mem
+import core/args
+import core/string
+import core/io
+
+# Разбор: длинные/короткие опции, =value, склейка флагов, --, повторы.
+# Аргументы передаёт tester:
+#   -va --output=first.txt -o second.txt -l3 --name bob one two -- -not-an-option
+
+proc check(spec: var ArgSpec): !void {.propagate.} =
+  var args = try spec.parseArgs()
+  defer: args.destroy()
+
+  assert(not args.helpRequested())
+  assert(args.hasFlag("verbose"))
+  assert(args.hasFlag("all"))
+  assert(not args.hasFlag("quiet"))
+
+  # повтор опции: побеждает последнее значение
+  let out = args.optionValue("output")
+  assert(out.has)
+  assert(equal(out.value, "second.txt"))
+
+  # -l3 — короткая опция со «слипшимся» значением
+  let level = args.optionValue("level")
+  assert(level.has)
+  assert(equal(level.value, "3"))
+
+  # --name bob — значение отдельным аргументом
+  let name = args.optionValue("name")
+  assert(name.has)
+  assert(equal(name.value, "bob"))
+
+  # позиционные: два обычных и один после "--"
+  assert(args.positionalCount() == 3)
+  let p0 = args.positionalAt(0)
+  assert(p0.has)
+  assert(equal(p0.value, "one"))
+  let p1 = args.positionalAt(1)
+  assert(p1.has)
+  assert(equal(p1.value, "two"))
+  let p2 = args.positionalAt(2)
+  assert(p2.has)
+  assert(equal(p2.value, "-not-an-option"))
+
+  # за пределами — none
+  let p3 = args.positionalAt(3)
+  assert(not p3.has)
+
+  let need = try args.requirePositional(0)
+  assert(equal(need, "one"))
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var spec = try newArgSpec(a)
+  defer: spec.destroy()
+  try spec.addFlag("verbose", "v", "подробный вывод")
+  try spec.addFlag("all", "a", "все файлы")
+  try spec.addFlag("quiet", "q", "тихий режим")
+  try spec.addOption("output", "o", "файл результата", "PATH")
+  try spec.addOption("level", "l", "уровень", "N")
+  try spec.addOption("name", "n", "имя", "NAME")
+  try spec.addPositional("inputs", "входные файлы")
+
+  try check(spec)
+  try println("args-parse-ok")

@@ -1,0 +1,33 @@
+{.profile: kernel.}
+import core/mem
+import core/args
+import core/string
+import core/io
+
+# Встроенный help и сырой доступ к аргументам.
+
+proc showHelp(spec: var ArgSpec): !void {.propagate.} =
+  let text = try spec.usageText()
+  defer: text.destroy()
+  assert(text.len > 0)
+  let a = cAllocator()
+  let progName = try programName(a)
+  defer: progName.destroy()
+  assert(progName.len > 0)
+  try println("args-help-ok")
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var spec = try newArgSpec(a)
+  defer: spec.destroy()
+  try spec.addFlag("verbose", "v", "подробный вывод")
+  try spec.addOption("output", "o", "файл результата", "PATH")
+  try spec.addPositional("inputs", "входные файлы")
+
+  var args = try spec.parseArgs()
+  defer: args.destroy()
+
+  if args.helpRequested():
+    try showHelp(spec)
+  else:
+    try println("args-raw-ok")

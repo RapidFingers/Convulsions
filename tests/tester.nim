@@ -378,6 +378,7 @@ block:
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
+  check "cvnrt_args.c" notin r.output, "runtime: args не выбран"
 
 # --------------------------------------------- гранулярность файлового I/O
 block:
@@ -440,6 +441,19 @@ block:
         "runtime: сигналы требуют executor (awaitShutdown)"
   check "cvnrt_file.c" notin r.output,
         "runtime: file не нужен для сигналов"
+
+# ------------------------------------------------- гранулярность аргументов CLI
+block:
+  let exe = tmp / "args_gran"
+  let r = run(cvn, @["build", fixtures / "args_parse.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "args granularity: сборка (" & r.output & ")"
+  check "cvnrt_args.c" in r.output, "runtime: args выбран"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: аргументы не требуют executor"
+  check "cvnrt_file.c" notin r.output,
+        "runtime: file не нужен для аргументов"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -889,6 +903,23 @@ block:
     checkEq r.code, 0, "c-signal: запуск (" & r.output & ")"
     check "c-signal-ok" in r.output, "c-signal: маркер"
 
+# ------------------------------------------------------ C-юнит аргументов CLI
+block:
+  let ctest = tmp / ("test_args" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_args.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-args: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-args: запуск (" & r.output & ")"
+    check "c-args-ok" in r.output, "c-args: маркер"
+
 # ---------------------------------------------------------------- e2e: файлы
 block:
   let b = buildFixture("file_sync.conv", "file_sync")
@@ -998,6 +1029,45 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "shutdown accept: exit code (" & r.output & ")"
     checkEq r.output, "shutdown-accept-ok\n", "shutdown accept: stdout"
+
+# ------------------------------------------------------ e2e: аргументы командной строки
+block:
+  let b = buildFixture("args_parse.conv", "args_parse", @["--debug"])
+  checkEq b.code, 0, "args parse: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @["-va", "--output=first.txt", "-o", "second.txt",
+                         "-l3", "--name", "bob", "one", "two", "--",
+                         "-not-an-option"])
+    checkEq r.code, 0, "args parse: exit code (" & r.output & ")"
+    checkEq r.output, "args-parse-ok\n", "args parse: stdout"
+
+block:
+  let b = buildFixture("args_errors.conv", "args_errors", @["--debug"])
+  checkEq b.code, 0, "args errors: собирается (" & b.output & ")"
+  if b.code == 0:
+    for e in @[@["--nope"], @["-o"], @["--verbose=x"]]:
+      let r = run(b.exe, e)
+      checkEq r.code, 0, "args errors (" & $e & "): (" & r.output & ")"
+      checkEq r.output, "args-errors-ok\n", "args errors (" & $e & "): stdout"
+
+block:
+  let b = buildFixture("args_help.conv", "args_help", @["--debug"])
+  checkEq b.code, 0, "args help: собирается (" & b.output & ")"
+  if b.code == 0:
+    let h = run(b.exe, @["--help"])
+    checkEq h.code, 0, "args help: exit code (" & h.output & ")"
+    checkEq h.output, "args-help-ok\n", "args help: stdout"
+    let none = run(b.exe, @[])
+    checkEq none.code, 0, "args help (no args): exit code (" & none.output & ")"
+    checkEq none.output, "args-raw-ok\n", "args help (no args): stdout"
+
+block:
+  let b = buildFixture("args_utf8.conv", "args_utf8", @["--debug"])
+  checkEq b.code, 0, "args utf8: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @["привет"])
+    checkEq r.code, 0, "args utf8: exit code (" & r.output & ")"
+    checkEq r.output, "args-utf8-ok\n", "args utf8: stdout"
 
 # ------------------------------------------------------------------ e2e: UTF-8
 block:

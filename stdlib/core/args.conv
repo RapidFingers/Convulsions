@@ -1,0 +1,482 @@
+{.profile: kernel.}
+{.header: "<cvnrt_args.h>".}
+import core/mem
+import core/option
+import core/seq
+import core/slice
+import core/string
+import core/io
+
+# Аргументы командной строки: объявление, разбор, help.
+#
+#   var spec = try newArgSpec(a)
+#   defer: spec.destroy()
+#   try spec.addFlag("verbose", "v", "подробный вывод")
+#   try spec.addOption("output", "o", "файл результата", "PATH")
+#   try spec.addPositional("input", "входные файлы")
+#   var args = try spec.parseArgs()
+#   defer: args.destroy()
+#
+# Формы записи: --name, --name=value, --name value, -n value, -nvalue,
+# склейка флагов -abc, терминатор "--". После "--" всё считается позиционным.
+# -h/--help распознаются, если программа не объявила их сама.
+#
+# Строки в Args заимствованы из argv/владеющего Seq: не уничтожайте их
+# вручную, освобождайте Args целиком (деструктор).
+
+proc cvnArgsCount(): int {.importc: "cvn_args_count", cdecl.}
+proc cvnArgsAt(i: int): string {.importc: "cvn_args_at", cdecl.}
+proc cvnArgsProg(): string {.importc: "cvn_args_prog", cdecl.}
+
+proc cvnArgsSlice(a: Allocator, src: string, off: int,
+                  len: int): !string {.importc: "cvn_args_slice", cdecl.}
+
+type
+  OptSpec = object
+    name: string
+    shortName: string
+    help: string
+    metavar: string
+    isFlag: bool
+
+  PosSpec = object
+    name: string
+    help: string
+
+  ArgSpec* = object
+    a: Allocator
+    opts: Seq[OptSpec]
+    pos: Seq[PosSpec]
+    err: string
+
+  Args* = object
+    flags: Seq[string]
+    names: Seq[string]
+    values: Seq[string]
+    positional: Seq[string]
+    wantHelp: bool
+
+# --------------------------------------------------------------- сырой доступ
+
+# Количество аргументов без имени программы.
+proc rawArgsCount*(): int =
+  return cvnArgsCount()
+
+# Аргумент по индексу (владеющая копия); вне диапазона — пустая строка.
+proc rawArg*(a: Allocator, i: int): !string =
+  let src = cvnArgsAt(i)
+  return cvnArgsSlice(a, src, 0, src.len)
+
+# Имя программы (владеющая копия).
+proc programName*(a: Allocator): !string =
+  let src = cvnArgsProg()
+  return cvnArgsSlice(a, src, 0, src.len)
+
+# ------------------------------------------------------------------ утилиты
+
+proc byteAt(s: string, i: int): int =
+  if i < 0 or i >= s.len:
+    return 0 - 1
+  let sl = s.bytes()
+  return int(sl.at(i))
+
+proc hasPrefix(s: string, prefix: string): bool =
+  if s.len < prefix.len:
+    return false
+  var i = 0
+  while i < prefix.len:
+    if byteAt(s, i) != byteAt(prefix, i):
+      return false
+    i = i + 1
+  return true
+
+# Копия подстроки s[start, start+count).
+proc copyPart(a: Allocator, s: string, start: int, count: int): !string =
+  return cvnArgsSlice(a, s, start, count)
+
+proc setError(s: var ArgSpec, msg: string): void =
+  s.err.destroy()
+  s.err = msg
+
+proc describeOption(s: ArgSpec, name: string): !string {.propagate.} =
+  var i = 0
+  while i < s.opts.len:
+    let o = s.opts.get(i)
+    if equal(o.name, name):
+      return concat(s.a, "--", o.name)
+    i = i + 1
+  return concat(s.a, "--", name)
+
+# --------------------------------------------------------------- объявление
+
+proc newArgSpec*(a: Allocator): !ArgSpec =
+  let opts = try newSeq[OptSpec](a, 0)
+  let pos = try newSeq[PosSpec](a, 0)
+  return ArgSpec(a: a, opts: opts, pos: pos)
+
+proc addFlag*(s: var ArgSpec, name: string, shortName: string,
+              help: string): !void =
+  var o = OptSpec(isFlag: true)
+  o.name = try copyPart(s.a, name, 0, name.len)
+  o.shortName = try copyPart(s.a, shortName, 0, shortName.len)
+  o.help = try copyPart(s.a, help, 0, help.len)
+  try s.opts.add(o)
+
+proc addOption*(s: var ArgSpec, name: string, shortName: string,
+                help: string, metavar: string): !void =
+  var o = OptSpec(isFlag: false)
+  o.name = try copyPart(s.a, name, 0, name.len)
+  o.shortName = try copyPart(s.a, shortName, 0, shortName.len)
+  o.help = try copyPart(s.a, help, 0, help.len)
+  o.metavar = try copyPart(s.a, metavar, 0, metavar.len)
+  try s.opts.add(o)
+
+proc addPositional*(s: var ArgSpec, name: string, help: string): !void =
+  var p = PosSpec()
+  p.name = try copyPart(s.a, name, 0, name.len)
+  p.help = try copyPart(s.a, help, 0, help.len)
+  try s.pos.add(p)
+
+# ------------------------------------------------------------------- разбор
+
+proc findLong(s: ArgSpec, name: string): int =
+  var i = 0
+  while i < s.opts.len:
+    let o = s.opts.get(i)
+    if equal(o.name, name):
+      return i
+    i = i + 1
+  return 0 - 1
+
+proc findShort(s: ArgSpec, c: int): int =
+  var i = 0
+  while i < s.opts.len:
+    let o = s.opts.get(i)
+    if o.shortName.len == 1 and byteAt(o.shortName, 0) == c:
+      return i
+    i = i + 1
+  return 0 - 1
+
+proc addFlagValue(args: var Args, a: Allocator, name: string): !void =
+  try args.flags.add(try copyPart(a, name, 0, name.len))
+
+proc addOptionValue(args: var Args, a: Allocator, name: string,
+                    value: string): !void =
+  # Повтор опции: побеждает последнее значение.
+  var i = 0
+  var found = 0 - 1
+  while i < args.names.len:
+    if equal(args.names.get(i), name):
+      found = i
+    i = i + 1
+  let owned = try copyPart(a, value, 0, value.len)
+  if found >= 0:
+    # Старое значение освобождаем, новое кладём на его место.
+    var old = args.values.get(found)
+    old.destroy()
+    args.values.set(found, owned)
+    return
+  try args.names.add(try copyPart(a, name, 0, name.len))
+  try args.values.add(owned)
+
+proc parseArgs*(s: var ArgSpec): !Args {.propagate.} =
+  var args = Args()
+  args.flags = try newSeq[string](s.a, 0)
+  args.names = try newSeq[string](s.a, 0)
+  args.values = try newSeq[string](s.a, 0)
+  args.positional = try newSeq[string](s.a, 0)
+  s.err.destroy()
+  s.err = cvnArgsSlice(s.a, "", 0, 0) catch:
+    else => propagate
+
+  let n = cvnArgsCount()
+  var onlyPositional = false
+  var i = 0
+  while i < n:
+    let arg = cvnArgsAt(i)
+    i = i + 1
+
+    if onlyPositional:
+      try args.positional.add(try copyPart(s.a, arg, 0, arg.len))
+      continue
+    if equal(arg, "--"):
+      onlyPositional = true
+      continue
+    if arg.len == 0:
+      try args.positional.add(try copyPart(s.a, arg, 0, 0))
+      continue
+
+    if hasPrefix(arg, "--"):
+      # длинная опция: --name[=value]
+      var eq = 0 - 1
+      var k = 2
+      while k < arg.len:
+        if byteAt(arg, k) == int('='):
+          eq = k
+          k = arg.len
+        else:
+          k = k + 1
+      var nameLen = arg.len - 2
+      if eq >= 0:
+        nameLen = eq - 2
+      let name = try copyPart(s.a, arg, 2, nameLen)
+      var value = ""
+      var hasValue = false
+      if eq >= 0:
+        value = try copyPart(s.a, arg, eq + 1, arg.len - eq - 1)
+        hasValue = true
+
+      let idx = findLong(s, name)
+      if idx < 0:
+        if equal(name, "help"):
+          args.wantHelp = true
+          name.destroy()
+          if hasValue:
+            value.destroy()
+          continue
+        let shown = try concat(s.a, "--", name)
+        setError(s, try concat(s.a, "unknown option: ", shown))
+        shown.destroy()
+        name.destroy()
+        if hasValue:
+          value.destroy()
+        args.destroy()
+        try fail[void](3)
+
+      let opt = s.opts.get(idx)
+      if opt.isFlag:
+        if hasValue:
+          let shown = try concat(s.a, "--", name)
+          setError(s, try concat(s.a, "option takes no value: ", shown))
+          shown.destroy()
+          name.destroy()
+          value.destroy()
+          args.destroy()
+          try fail[void](3)
+        try addFlagValue(args, s.a, name)
+        name.destroy()
+      else:
+        if not hasValue:
+          if i >= n:
+            let shown = try concat(s.a, "--", name)
+            setError(s, try concat(s.a, "missing value for ", shown))
+            shown.destroy()
+            name.destroy()
+            args.destroy()
+            try fail[void](3)
+          let next = cvnArgsAt(i)
+          value = try copyPart(s.a, next, 0, next.len)
+          i = i + 1
+        try addOptionValue(args, s.a, name, value)
+        name.destroy()
+        value.destroy()
+      continue
+
+    if arg.len > 1 and byteAt(arg, 0) == int('-'):
+      # короткая опция: -n value, -nvalue или склейка флагов -abc
+      let c = byteAt(arg, 1)
+      let idx = findShort(s, c)
+      if idx < 0:
+        if c == int('h'):
+          args.wantHelp = true
+          continue
+        let shown = try copyPart(s.a, arg, 0, 2)
+        setError(s, try concat(s.a, "unknown option: ", shown))
+        shown.destroy()
+        args.destroy()
+        try fail[void](3)
+
+      let opt = s.opts.get(idx)
+      if opt.isFlag:
+        # Все символы должны быть объявленными флагами.
+        var allFlags = true
+        var k = 1
+        while k < arg.len:
+          if findShort(s, byteAt(arg, k)) < 0:
+            allFlags = false
+            k = arg.len
+          else:
+            k = k + 1
+        if allFlags:
+          k = 1
+          while k < arg.len:
+            let fi = findShort(s, byteAt(arg, k))
+            let fo = s.opts.get(fi)
+            try addFlagValue(args, s.a, fo.name)
+            k = k + 1
+        else:
+          # -oVALUE: остаток — значение короткой опции.
+          let to = s.opts.get(idx)
+          if not to.isFlag:
+            let v = try copyPart(s.a, arg, 2, arg.len - 2)
+            try addOptionValue(args, s.a, to.name, v)
+            v.destroy()
+          else:
+            let shown = try copyPart(s.a, arg, 0, 2)
+            setError(s, try concat(s.a, "unknown option: ", shown))
+            shown.destroy()
+            args.destroy()
+            try fail[void](3)
+      else:
+        var value = ""
+        var owned = false
+        if arg.len > 2:
+          value = try copyPart(s.a, arg, 2, arg.len - 2)
+          owned = true
+        else:
+          if i >= n:
+            let shown = try copyPart(s.a, arg, 0, 2)
+            setError(s, try concat(s.a, "missing value for ", shown))
+            shown.destroy()
+            args.destroy()
+            try fail[void](3)
+          let next = cvnArgsAt(i)
+          value = try copyPart(s.a, next, 0, next.len)
+          owned = true
+          i = i + 1
+        let io = s.opts.get(idx)
+        try addOptionValue(args, s.a, io.name, value)
+        if owned:
+          value.destroy()
+      continue
+
+    try args.positional.add(try copyPart(s.a, arg, 0, arg.len))
+
+  return args
+
+# ---------------------------------------------------------------- доступ
+
+proc hasFlag*(args: Args, name: string): bool =
+  var i = 0
+  while i < args.flags.len:
+    if equal(args.flags.get(i), name):
+      return true
+    i = i + 1
+  return false
+
+# Значение опции (заимствовано из Args); none — опция не задана.
+proc optionValue*(args: Args, name: string): Option[string] =
+  var i = 0
+  while i < args.names.len:
+    if equal(args.names.get(i), name):
+      return some[string](args.values.get(i))
+    i = i + 1
+  return none[string]()
+
+proc requireOption*(args: Args, name: string): !string {.propagate.} =
+  let v = optionValue(args, name)
+  if v.has:
+    return v.value
+  try fail[void](3)
+
+proc positionalCount*(args: Args): int =
+  return args.positional.len
+
+proc positionalAt*(args: Args, i: int): Option[string] =
+  if i < 0 or i >= args.positional.len:
+    return none[string]()
+  return some[string](args.positional.get(i))
+
+proc requirePositional*(args: Args, i: int): !string {.propagate.} =
+  let v = positionalAt(args, i)
+  if v.has:
+    return v.value
+  try fail[void](3)
+
+proc helpRequested*(args: Args): bool =
+  return args.wantHelp
+
+# ------------------------------------------------------------------ вывод
+
+proc errorText*(s: ArgSpec): string =
+  return s.err
+
+# Дописывает часть к строке, освобождая прежнее значение: присваивание в
+# языке не освобождает старую строку.
+proc appendPart(dst: var string, a: Allocator, part: string): !void {.propagate.} =
+  let joined = try concat(a, dst, part)
+  dst.destroy()
+  dst = joined
+
+proc usageText*(s: ArgSpec): !string {.propagate.} =
+  let progName = try programName(s.a)
+  defer: progName.destroy()
+  var acc = try concat(s.a, "usage: ", progName)
+  var i = 0
+  while i < s.opts.len:
+    let o = s.opts.get(i)
+    if o.isFlag:
+      try acc.appendPart(s.a, " [--")
+      try acc.appendPart(s.a, o.name)
+      try acc.appendPart(s.a, "]")
+    else:
+      try acc.appendPart(s.a, " [--")
+      try acc.appendPart(s.a, o.name)
+      try acc.appendPart(s.a, " ")
+      try acc.appendPart(s.a, o.metavar)
+      try acc.appendPart(s.a, "]")
+    i = i + 1
+  i = 0
+  while i < s.pos.len:
+    let ps = s.pos.get(i)
+    try acc.appendPart(s.a, " <")
+    try acc.appendPart(s.a, ps.name)
+    try acc.appendPart(s.a, ">")
+    i = i + 1
+  try acc.appendPart(s.a, "\n")
+  i = 0
+  while i < s.opts.len:
+    let o = s.opts.get(i)
+    try acc.appendPart(s.a, "  ")
+    if o.shortName.len == 1:
+      try acc.appendPart(s.a, "-")
+      try acc.appendPart(s.a, o.shortName)
+      try acc.appendPart(s.a, ", ")
+    else:
+      try acc.appendPart(s.a, "    ")
+    try acc.appendPart(s.a, "--")
+    try acc.appendPart(s.a, o.name)
+    if not o.isFlag:
+      try acc.appendPart(s.a, " ")
+      try acc.appendPart(s.a, o.metavar)
+    try acc.appendPart(s.a, "  ")
+    try acc.appendPart(s.a, o.help)
+    try acc.appendPart(s.a, "\n")
+    i = i + 1
+  i = 0
+  while i < s.pos.len:
+    let ps = s.pos.get(i)
+    try acc.appendPart(s.a, "  ")
+    try acc.appendPart(s.a, ps.name)
+    try acc.appendPart(s.a, "  ")
+    try acc.appendPart(s.a, ps.help)
+    try acc.appendPart(s.a, "\n")
+    i = i + 1
+  return acc
+
+# Печатает usage в stdout и возвращает () — удобно для ветки --help.
+proc printUsage*(s: ArgSpec): !void {.propagate.} =
+  let text = try usageText(s)
+  defer: text.destroy()
+  try println(text)
+
+# Печатает usage в stderr (для ошибки разбора).
+proc printUsageError*(s: ArgSpec): !void {.propagate.} =
+  let text = try usageText(s)
+  defer: text.destroy()
+  try eprintln(text)
+
+# ------------------------------------------------------------- освобождение
+
+proc argsDestroy(args: var Args): void {.destructor.} =
+  args.flags.destroy()
+  args.names.destroy()
+  args.values.destroy()
+  args.positional.destroy()
+  args = Args()
+
+proc argSpecDestroy(s: var ArgSpec): void {.destructor.} =
+  s.opts.destroy()
+  s.pos.destroy()
+  s.err.destroy()
+  s = ArgSpec()

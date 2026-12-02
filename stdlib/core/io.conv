@@ -2,3 +2,6 @@
 {.header: "<cvnrt.h>".}
 
 proc println*(s: string): !void {.importc: "cvn_io_println", cdecl.}
+
+# То же в stderr: сообщения об ошибках не должны попадать в stdout.
+proc eprintln*(s: string): !void {.importc: "cvn_io_eprintln", cdecl.}

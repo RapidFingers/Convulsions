@@ -1,0 +1,64 @@
+{.profile: kernel.}
+import core/mem
+import core/args
+import core/string
+import core/io
+
+# Утилита с аргументами командной строки.
+#
+#   bin/cvn run examples/cli.conv -- --verbose --output result.txt a.txt b.txt
+#
+# Объявление: flags/options/positionals. Разбор сам понимает --name,
+# --name=value, --name value, -n value, -nvalue, склейку -abc и «--».
+# -h/--help встроены: печатают usage и завершают программу с кодом 0.
+
+proc usageAndExit(spec: var ArgSpec): !void {.propagate.} =
+  try spec.printUsage()
+  try println("")
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var spec = try newArgSpec(a)
+  defer: spec.destroy()
+  try spec.addFlag("verbose", "v", "подробный вывод")
+  try spec.addOption("output", "o", "файл результата", "PATH")
+  try spec.addPositional("inputs", "входные файлы")
+
+  var args = Args()
+  try:
+    args = try spec.parseArgs()
+  catch:
+    error.Invalid =>
+      try eprintln(spec.errorText())
+      try spec.printUsageError()
+      try fail[void](3)
+    else => propagate
+  defer: args.destroy()
+
+  if args.helpRequested():
+    try usageAndExit(spec)
+    return
+
+  if args.positionalCount() == 0:
+    try eprintln("no input files")
+    try spec.printUsageError()
+    try fail[void](3)
+
+  if args.hasFlag("verbose"):
+    try println("verbose mode")
+
+  let out = args.optionValue("output")
+  if out.has:
+    try println(out.value)
+
+  # Позиционные: первый обязателен, остальные — как есть.
+  let first = try args.requirePositional(0)
+  try println(first)
+  var i = 1
+  while i < args.positionalCount():
+    let p = args.positionalAt(i)
+    if p.has:
+      try println(p.value)
+    i = i + 1
+
+  try println("cli-ok")

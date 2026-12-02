@@ -1,0 +1,34 @@
+{.profile: kernel.}
+import core/mem
+import core/args
+import core/string
+import core/io
+
+# Ошибки разбора: неизвестная опция, отсутствие значения, значение у флага.
+# Каждый случай — отдельный прогон tester-а с аргументами.
+
+proc tryParse(spec: var ArgSpec): !int {.propagate.} =
+  var args = try spec.parseArgs()
+  args.destroy()
+  return 0
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var spec = try newArgSpec(a)
+  defer: spec.destroy()
+  try spec.addFlag("verbose", "v", "подробный вывод")
+  try spec.addOption("output", "o", "файл результата", "PATH")
+  try spec.addPositional("inputs", "входные файлы")
+
+  var caught = 0
+  try:
+    discard tryParse(spec)
+  catch:
+    error.Invalid =>
+      caught = 1
+    else => propagate
+
+  assert(caught == 1)
+  let text = spec.errorText()
+  assert(text.len > 0)
+  try println("args-errors-ok")

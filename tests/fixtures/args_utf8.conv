@@ -1,0 +1,23 @@
+{.profile: kernel.}
+import core/mem
+import core/args
+import core/slice
+import core/string
+import core/io
+
+# UTF-8 в аргументах: на Windows argv приходит в ANSI, рантайм перечитывает
+# командную строку в Unicode и отдаёт байты UTF-8.
+# Tester передаёт: привет (6 байт UTF-8).
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  assert(rawArgsCount() == 1)
+  let arg = try rawArg(a, 0)
+  defer: arg.destroy()
+  # "привет" — 6 символов по 2 байта UTF-8, а не 6 байт ANSI.
+  assert(arg.len == 12)
+  let b = bytes(arg)
+  assert(int(b.at(0)) == 208)
+  assert(int(b.at(1)) == 191)
+  assert(validate(arg))
+  try println("args-utf8-ok")
