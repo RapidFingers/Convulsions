@@ -68,7 +68,7 @@ cvn version
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
   `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
-  `core/fs`, `core/time`, `core/random`, `core/html`.
+  `core/fs`, `core/time`, `core/random`, `core/html`, `core/fmt`.
 
 ## 3. Типы
 
@@ -501,6 +501,30 @@ let html = try renderTemplate(a, tpl, values)
 - Нет условий/циклов/partials/raw-подстановок; literal `{{` не экранируется.
 - `compileTemplate` владеет частями; `templateDestroy` освобождает их.
 
+### 8.5. Числа: формат и разбор
+
+`core/fmt` — десятичные целые без FFI и `toJson`-хаков:
+
+```conv
+import core/fmt
+
+let status = try formatInt(a, 201)       # "201"
+let ms = try formatInt(a, 12)            # "12" + "ms" через concat
+let port = try parseInt("8080")          # 8080
+let limit = try parseInt("50")
+let id = try formatU64(a, uint64(42))
+```
+
+- `formatInt(a, v)` — `int`/`int64`, включая `INT64_MIN`/`INT64_MAX`.
+- `formatU64`, `formatI32`/`U32`/`I16`/`U16`/`I8`/`U8`.
+- `parseInt` — необязательный `+`/`-`, затем цифры; `parseU64` — только `+`.
+- `parseI32`/`U32`/`I16`/`U16`/`I8`/`U8` проверяют диапазон.
+- Только ASCII decimal: без пробелов, `0x`, `_`, локали. `parse` не делает
+  `trim`.
+- Синтаксис/пустой ввод — `error.Invalid`; переполнение или выход за
+  диапазон — `error.Bounds`.
+- Возвращаемые строки владеющие; `format` не добавляет разделителей/валюту.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -702,6 +726,8 @@ defer: copy.destroy()
   поддержаны (только явный `offsetSeconds`); нет leap seconds; год 1..9999;
   переполнение больших `Span`/`totalNanos` не проверяется; точность
   wall clock зависит от ОС.
+- `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
+  пробелов и локали; `parse` не делает `trim`.
 - `core/html`: только text/attribute-escaping `& < > " '`; нет
   JS/CSS/URL-политик и unquoted-атрибутов; шаблон не поддерживает условия,
   циклы, partials, raw-подстановки; literal `{{` не экранируется.

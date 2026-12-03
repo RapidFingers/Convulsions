@@ -1,0 +1,157 @@
+{.profile: kernel.}
+
+# Десятичное форматирование и разбор целых.
+#
+# Только ASCII decimal: без hex/underscore/пробелов/локали. parseInt принимает
+# необязательный +/-, parseU64 — только +. Синтаксис — error.Invalid,
+# переполнение/диапазон — error.Bounds. parse не делает trim.
+
+import core/mem
+import core/slice
+import core/seq
+import core/string
+
+# --------------------------------------------------------------- format ----
+
+proc formatMagnitude(a: Allocator, mag: uint64, negative: bool): !string =
+  var digits = try newSeq[byte](a, 0)
+  defer: digits.destroy()
+  var v = mag
+  if v == 0:
+    try digits.add(uint8('0'))
+  else:
+    while v > 0:
+      let d = uint64(v % 10)
+      try digits.add(uint8(int('0') + int(d)))
+      v = v / 10
+  if negative:
+    try digits.add('-')
+  var left = 0
+  var right = digits.len - 1
+  while left < right:
+    let x = digits.get(left)
+    let y = digits.get(right)
+    digits.set(left, y)
+    digits.set(right, x)
+    left = left + 1
+    right = right - 1
+  let sl = digits.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc formatInt*(a: Allocator, v: int): !string =
+  if v < 0:
+    return formatMagnitude(a, uint64(0) - uint64(v), true)
+  return formatMagnitude(a, uint64(v), false)
+
+proc formatU64*(a: Allocator, v: uint64): !string =
+  return formatMagnitude(a, v, false)
+
+proc formatI32*(a: Allocator, v: int32): !string =
+  return formatInt(a, int(v))
+
+proc formatU32*(a: Allocator, v: uint32): !string =
+  return formatU64(a, uint64(v))
+
+proc formatI16*(a: Allocator, v: int16): !string =
+  return formatInt(a, int(v))
+
+proc formatU16*(a: Allocator, v: uint16): !string =
+  return formatU64(a, uint64(v))
+
+proc formatI8*(a: Allocator, v: int8): !string =
+  return formatInt(a, int(v))
+
+proc formatU8*(a: Allocator, v: uint8): !string =
+  return formatU64(a, uint64(v))
+
+# ---------------------------------------------------------------- parse ----
+
+proc parseDigits(s: string, start: int, value: var uint64): !void =
+  let b = s.bytes()
+  if start >= b.len:
+    try fail[void](3)
+  let maxU64 = uint64(18446744073709551615)
+  var v = uint64(0)
+  var i = start
+  while i < b.len:
+    let c = b.at(i)
+    if c < '0' or c > '9':
+      try fail[void](3)
+    let d = uint64(int(c) - int('0'))
+    if v > (maxU64 - d) / 10:
+      try fail[void](5)
+    v = v * 10 + d
+    i = i + 1
+  value = v
+
+proc parseInt*(s: string): !int =
+  let b = s.bytes()
+  var start = 0
+  var negative = false
+  if b.len > 0:
+    if b.at(0) == '-':
+      negative = true
+      start = 1
+    elif b.at(0) == '+':
+      start = 1
+  var v = uint64(0)
+  try parseDigits(s, start, v)
+  if negative:
+    let minMag = uint64(9223372036854775808)
+    if v > minMag:
+      return fail[int](5)
+    if v == minMag:
+      return 0 - int(v - 1) - 1
+    return 0 - int(v)
+  let maxI64 = uint64(9223372036854775807)
+  if v > maxI64:
+    return fail[int](5)
+  return int(v)
+
+proc parseU64*(s: string): !uint64 =
+  let b = s.bytes()
+  var start = 0
+  if b.len > 0:
+    if b.at(0) == '-':
+      return fail[uint64](3)
+    if b.at(0) == '+':
+      start = 1
+  var v = uint64(0)
+  try parseDigits(s, start, v)
+  return v
+
+proc parseI32*(s: string): !int32 =
+  let v = try parseInt(s)
+  if v < 0 - 2147483648 or v > 2147483647:
+    return fail[int32](5)
+  return int32(v)
+
+proc parseU32*(s: string): !uint32 =
+  let v = try parseU64(s)
+  if v > 4294967295:
+    return fail[uint32](5)
+  return uint32(v)
+
+proc parseI16*(s: string): !int16 =
+  let v = try parseInt(s)
+  if v < 0 - 32768 or v > 32767:
+    return fail[int16](5)
+  return int16(v)
+
+proc parseU16*(s: string): !uint16 =
+  let v = try parseU64(s)
+  if v > 65535:
+    return fail[uint16](5)
+  return uint16(v)
+
+proc parseI8*(s: string): !int8 =
+  let v = try parseInt(s)
+  if v < 0 - 128 or v > 127:
+    return fail[int8](5)
+  return int8(v)
+
+proc parseU8*(s: string): !uint8 =
+  let v = try parseU64(s)
+  if v > 255:
+    return fail[uint8](5)
+  return uint8(v)

@@ -1213,6 +1213,15 @@ for item in [("html_escape.conv", "html_escape", "html-escape-ok\n"),
     checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
     checkEq r.output, item[2], item[0] & ": stdout"
 
+# ----------------------------------------------------------- e2e: числа
+block:
+  let b = buildFixture("fmt_basic.conv", "fmt_basic", @["--debug"])
+  checkEq b.code, 0, "fmt basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "fmt basic: exit code (" & r.output & ")"
+    checkEq r.output, "fmt-basic-ok\n", "fmt basic: stdout"
+
 # ---------------------------------------------------------------- e2e: логи
 block:
   let b = buildFixture("log_levels.conv", "log_levels", @["--debug"])

@@ -12,10 +12,8 @@ Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-03.
 **MVP на языке написать можно, но не «из коробки».** HTTP/1.1, роутер, JSON,
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
 ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`), CSPRNG
-(`core/random`) и HTML (`core/html`) уже есть. Не хватает одной вещи, без
-которой ТЗ не выполнить без обходов:
-
-1. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
+(`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
+**P0-блокеров больше нет** — остаются архитектурные ограничения P1.
 
 Плюс архитектурные ограничения: **в языке нет глобальных переменных**, у
 router-хендлера **нет контекста и аллокатора**, а `Response` требует ручного
@@ -122,23 +120,20 @@ C-юнит `test_random`, e2e `random_basic`, granularity и полный tester
 
 E2E `html_escape`, `html_template`, `string_helpers` и полный tester проходят.
 
-### 2.5. Нет форматирования и разбора чисел
+### 2.5. Числа — закрыто `core/fmt`
 
-`int → string` в stdlib нет; это прямо зафиксировано в бенчмарке:
-«Печатать целые: форматирования в stdlib нет»
-([bench/parallel_sort/parallel_sort.conv:60](bench/parallel_sort/parallel_sort.conv)).
-`string → int` тоже нет (`atoi` только через FFI).
+Добавлен `core/fmt`:
 
-Следствия:
-- access-log `201`, `12ms` — вручную;
-- `--port 8080` — вручную (или `atoi` через FFI);
-- `limit`/`offset` из query — вручную;
-- код ответа в JSON можно отдать только через `toJson(int)` (проверено:
-  `toJson(42, a)` → `"42"`), это работает, но выглядит как хак.
+- `formatInt(a, v: int): !string` (int/int64, включая `INT64_MIN/MAX`);
+- `formatU64`, `formatI32`/`U32`/`I16`/`U16`/`I8`/`U8`;
+- `parseInt(s)`, `parseU64(s)`, `parseI32`/`U32`/`I16`/`U16`/`I8`/`U8`;
+- только ASCII decimal; `parseInt` принимает `+`/`-`, `parseU64` — только `+`;
+- синтаксис — `error.Invalid`, переполнение/диапазон — `error.Bounds`;
+- `parse` не делает `trim` (пробелы/`0x`/`_` не принимаются).
 
-Обход: рекурсивный `intToStr` из бенчмарка или `toJson` для целых.
-
-Что добавить: `core/fmt`: `formatInt(a, v): !string`, `parseInt(s): !int`.
+Теперь access-log `201`/`12ms`, `--port 8080`, `limit`/`offset` и id
+форматируются/разбираются без `toJson(int)`, FFI `atoi` и рекурсивных
+`intToStr`. E2E `fmt_basic` и полный tester проходят.
 
 ## 3. Чего нет: архитектура и качество (P1)
 
@@ -330,8 +325,8 @@ pagination/поиска придётся писать циклы.
    повторять с новым кодом. Для request-id — `randomU64`/`randomBytes`.
 4. **HTML**: `core/html` — `escapeHtml`, `Builder.writeEscaped` или
    `compileTemplate`/`renderTemplate`; `toJson` для JSON-ответов.
-5. **Числа**: `toJson(v)` для быстрого `int→string` или рекурсивный
-   `intToStr`; `atoi` через FFI для `--port`.
+5. **Числа**: `formatInt`/`formatU64` и `parseInt`/`parseU64` из
+   `core/fmt`; без `toJson`/`atoi`.
 6. **Контекст**: `main` создаёт `ptr App` (`Db`, `dataDir`, `staticDir`,
    конфиг), передаёт его в `spawn acceptLoop(l, app)`; `acceptLoop` передаёт
    его в `handleConn`; `handleConn` вызывает свой `dispatch(req, res, arena,
@@ -349,7 +344,7 @@ pagination/поиска придётся писать циклы.
 
 ## 6. Минимальный план доработки stdlib
 
-**P0 (без этого нет чистого MVP — только обходы):**
+**P0 (закрыт):**
 - `core/fs`: `createDirs`, `listDir`/`walkDir`/`findFiles`, `movePath`,
   `removeTree`, `statPath`, `pathJoin` — **выполнено**;
 - `core/time`: `now`, `nowUnix`, `nowMillis`, `monotonicMillis`, `Time`/
@@ -359,7 +354,8 @@ pagination/поиска придётся писать циклы.
   `randomInt`, `randomRange`, `randomString`, `randomBase62` (OS CSPRNG) —
   **выполнено**;
 - `core/html`: `escapeHtml`, `Builder`, `Template` — **выполнено**;
-- `core/fmt`: `formatInt`, `parseInt`.
+- `core/fmt`: `formatInt`, `formatU64`, `parseInt`, `parseU64`, fixed-ширины —
+  **выполнено**;
 
 **P1 (качество и архитектура):**
 - `core/http`: reason phrases 201/302/405/409/429; `Response.addHeader`;
@@ -401,8 +397,9 @@ pagination/поиска придётся писать циклы.
   C-юнит `test_random`, фикстура `random_basic` и granularity проходят.
 - `core/html` добавлен: `escapeHtml`, `Builder`, `Template`; e2e
   `html_escape`/`html_template`/`string_helpers` проходят.
-- В stdlib нет `formatInt/parseInt` (grep по `stdlib/` и
-  `docs/LANGUAGE.md`). `mkdir/stat/rename` теперь есть в `core/fs`.
+- `core/fmt` добавлен: `formatInt`/`formatU64`/`parseInt`/`parseU64` и
+  fixed-ширины; e2e `fmt_basic` проходит. `mkdir/stat/rename` есть в
+  `core/fs`.
 - `tests/tester.nim` не содержит SQLite-тестов; HTTP/router/signals покрыты.
 - `README.md` ссылается на `docs/HTTP.md`, `docs/SQLITE.md`, `docs/JSON.md`,
   `docs/FFI.md`, `docs/DESIGN.md`, `docs/MVP.md`, `docs/BUILD.md`,
@@ -414,9 +411,7 @@ pagination/поиска придётся писать циклы.
 
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
 SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`), CSPRNG
-(`core/random`) и HTML (`core/html`) уже есть. Но ТЗ в текущем виде требует
-одного отсутствующего примитива — форматирования/разбора чисел — и обхода
-архитектурных ограничений (нет глобалов, нет контекста в router, ручное
-владение `Response`). MVP можно собрать за счёт FFI и SQLite, но это будет не
-«только стандартная библиотека», а «stdlib + libc/SQLite». Для честного MVP
-без хаков нужно закрыть оставшийся P0 и хотя бы P1 из раздела 6.
+(`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
+P0-блокеров не осталось; остаются архитектурные ограничения (нет глобалов,
+нет контекста в router, ручное владение `Response`) и P1. MVP можно собрать
+без FFI-обходов; для production-качества нужно закрыть P1 из раздела 6.

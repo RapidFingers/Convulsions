@@ -1,0 +1,160 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+import core/fmt
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let zero = try formatInt(a, 0)
+  defer: zero.destroy()
+  assert(equal(zero, "0"))
+
+  let neg = try formatInt(a, 0 - 42)
+  defer: neg.destroy()
+  assert(equal(neg, "-42"))
+
+  let maxText = try formatInt(a, 9223372036854775807)
+  defer: maxText.destroy()
+  assert(equal(maxText, "9223372036854775807"))
+
+  let minVal = try parseInt("-9223372036854775808")
+  let minText = try formatInt(a, minVal)
+  defer: minText.destroy()
+  assert(equal(minText, "-9223372036854775808"))
+  let minBack = try parseInt(minText)
+  assert(minBack == minVal)
+
+  let maxVal = try parseInt("9223372036854775807")
+  let maxBack = try parseInt(maxText)
+  assert(maxBack == maxVal)
+
+  let uMax = try formatU64(a, uint64(18446744073709551615))
+  defer: uMax.destroy()
+  assert(equal(uMax, "18446744073709551615"))
+  let uBack = try parseU64(uMax)
+  assert(uBack == uint64(18446744073709551615))
+
+  let i32Text = try formatI32(a, int32(0 - 2147483648))
+  defer: i32Text.destroy()
+  assert(equal(i32Text, "-2147483648"))
+  let i32Back = try parseI32(i32Text)
+  assert(i32Back == int32(0 - 2147483648))
+
+  let u32Text = try formatU32(a, uint32(4294967295))
+  defer: u32Text.destroy()
+  assert(equal(u32Text, "4294967295"))
+  assert(try parseU32(u32Text) == uint32(4294967295))
+
+  let i16Text = try formatI16(a, int16(0 - 32768))
+  defer: i16Text.destroy()
+  assert(equal(i16Text, "-32768"))
+  assert(try parseI16(i16Text) == int16(0 - 32768))
+
+  let u16Text = try formatU16(a, uint16(65535))
+  defer: u16Text.destroy()
+  assert(equal(u16Text, "65535"))
+  assert(try parseU16(u16Text) == uint16(65535))
+
+  let i8Text = try formatI8(a, int8(0 - 128))
+  defer: i8Text.destroy()
+  assert(equal(i8Text, "-128"))
+  assert(try parseI8(i8Text) == int8(0 - 128))
+
+  let u8Text = try formatU8(a, uint8(255))
+  defer: u8Text.destroy()
+  assert(equal(u8Text, "255"))
+  assert(try parseU8(u8Text) == uint8(255))
+
+  assert(try parseInt("+42") == 42)
+  assert(try parseInt("-0") == 0)
+  assert(try parseInt("00042") == 42)
+  assert(try parseU64("+42") == uint64(42))
+
+  let badEmpty = parseInt("") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badEmpty == 1)
+
+  let badPlus = parseInt("+") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badPlus == 1)
+
+  let badMinus = parseInt("-") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badMinus == 1)
+
+  let badSpace = parseInt(" 42") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badSpace == 1)
+
+  let badTrail = parseInt("42 ") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badTrail == 1)
+
+  let badHex = parseInt("0x2a") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badHex == 1)
+
+  let badUnder = parseInt("1_000") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badUnder == 1)
+
+  let overflowInt = parseInt("9223372036854775808") catch:
+    error.Bounds => 1
+    else => propagate
+  assert(overflowInt == 1)
+
+  let overflowNeg = parseInt("-9223372036854775809") catch:
+    error.Bounds => 1
+    else => propagate
+  assert(overflowNeg == 1)
+
+  let badUnsigned = parseU64("-1") catch:
+    error.Invalid => uint64(1)
+    else => propagate
+  assert(badUnsigned == uint64(1))
+
+  let overflowUnsigned = parseU64("18446744073709551616") catch:
+    error.Bounds => uint64(1)
+    else => propagate
+  assert(overflowUnsigned == uint64(1))
+
+  let overflowI32 = parseI32("2147483648") catch:
+    error.Bounds => int32(1)
+    else => propagate
+  assert(overflowI32 == int32(1))
+
+  let overflowU8 = parseU8("256") catch:
+    error.Bounds => uint8(1)
+    else => propagate
+  assert(overflowU8 == uint8(1))
+
+  let status = try formatInt(a, 201)
+  defer: status.destroy()
+  assert(equal(status, "201"))
+
+  let ms = try formatInt(a, 12)
+  defer: ms.destroy()
+  let latency = try concat(a, ms, "ms")
+  defer: latency.destroy()
+  assert(equal(latency, "12ms"))
+
+  let port = try parseInt("8080")
+  assert(port == 8080)
+  let limit = try parseInt("50")
+  let offset = try parseInt("0")
+  assert(limit == 50)
+  assert(offset == 0)
+  let id = try formatU64(a, uint64(42))
+  defer: id.destroy()
+  assert(equal(id, "42"))
+
+  try println("fmt-basic-ok")
