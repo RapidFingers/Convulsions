@@ -1,0 +1,135 @@
+{.profile: kernel.}
+import core/time
+import core/mem
+import core/string
+import core/io
+
+# ISO/RFC3339 форматирование и разбор.
+
+proc probeDate(s: string): !int =
+  let d = try parseDate(s)
+  return 2
+
+proc probeDateTime(s: string): !int =
+  let d = try parseDateTime(s)
+  return 2
+
+proc probeTime(s: string): !int =
+  let t = try parseTime(s)
+  return 2
+
+proc probeTimeOfDay(s: string): !int =
+  let t = try parseTimeOfDay(s)
+  return 2
+
+proc probeSpan(s: string): !int =
+  let t = try parseSpanIso(s)
+  return 2
+
+proc probeOffset(t: Time): !int =
+  let s = try formatTimeAt(cAllocator(), t, 30)
+  s.destroy()
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let d = try date(2024, 2, 29)
+  let ds = try formatDate(a, d)
+  defer: ds.destroy()
+  assert(ds.equal("2024-02-29"))
+
+  let tod = try timeOfDay(23, 59, 59, 123456789)
+  let ts = try formatTimeOfDay(a, tod)
+  defer: ts.destroy()
+  assert(ts.equal("23:59:59.123456789"))
+
+  let dt = try dateTime(2023, 11, 14, 22, 13, 20, 123456789)
+  let dts = try formatDateTime(a, dt)
+  defer: dts.destroy()
+  assert(dts.equal("2023-11-14T22:13:20.123456789"))
+
+  let t = try fromDateTime(dt)
+  let tstr = try formatTime(a, t)
+  defer: tstr.destroy()
+  assert(tstr.equal("2023-11-14T22:13:20.123456789Z"))
+
+  let ta = try formatTimeAt(a, t, 10800)
+  defer: ta.destroy()
+  assert(ta.equal("2023-11-15T01:13:20.123456789+03:00"))
+  let tb = try formatTimeAt(a, t, 0 - 18000)
+  defer: tb.destroy()
+  assert(tb.equal("2023-11-14T17:13:20.123456789-05:00"))
+
+  let pd = try parseDate("2024-02-29")
+  assert(pd.year == 2024)
+  assert(pd.month == 2)
+  assert(pd.day == 29)
+
+  let ptod = try parseTimeOfDay("23:59:59.123456789")
+  assert(ptod.nanos == 123456789)
+  let pdt = try parseDateTime("2023-11-14T22:13:20.123456789")
+  assert(pdt.nanos == 123456789)
+  let pdtz = try parseDateTime("2023-11-14T22:13:20Z")
+  assert(pdtz.second == 20)
+
+  let p1 = try parseTime("2023-11-14T22:13:20.123456789Z")
+  assert(timeEqual(p1, t))
+  let p2 = try parseTime("2023-11-15T01:13:20.123456789+03:00")
+  assert(timeEqual(p2, t))
+  let p3 = try parseTime("2023-11-14T17:13:20.123456789-05:00")
+  assert(timeEqual(p3, t))
+  let p4 = try parseTime("2023-11-14T22:13:20.123456789")
+  assert(timeEqual(p4, t))
+
+  let s12 = try formatSpan(a, spanMillis(12))
+  defer: s12.destroy()
+  assert(s12.equal("12ms"))
+  let sneg = try formatSpan(a, spanMillis(0 - 500))
+  defer: sneg.destroy()
+  assert(sneg.equal("-500ms"))
+  let sday = try formatSpan(a, span(90061, 500000000))
+  defer: sday.destroy()
+  assert(sday.equal("1d1h1m1.500s"))
+
+  let iso0 = try formatSpanIso(a, span(0, 0))
+  defer: iso0.destroy()
+  assert(iso0.equal("PT0S"))
+  let iso1 = try formatSpanIso(a, span(90061, 500000000))
+  defer: iso1.destroy()
+  assert(iso1.equal("P1DT1H1M1.500S"))
+  let iso2 = try formatSpanIso(a, spanMillis(0 - 500))
+  defer: iso2.destroy()
+  assert(iso2.equal("-PT0.500S"))
+
+  let parsed = try parseSpanIso("P1DT1H1M1.500S")
+  assert(totalMillis(parsed) == 90061500)
+  let parsedNeg = try parseSpanIso("-PT0.5S")
+  assert(totalMillis(parsedNeg) == 0 - 500)
+  let parsedZero = try parseSpanIso("PT0S")
+  assert(spanIsZero(parsedZero))
+
+  let badDate = probeDate("2023-02-29") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badDate == 1)
+  let badDateTime = probeDateTime("2023-01-01 12:00:00+03:00") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badDateTime == 1)
+  let badTime = probeTime("2023-01-01T12:00:00+24:00") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badTime == 1)
+  let badTod = probeTimeOfDay("12:00") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badTod == 1)
+  let badSpan = probeSpan("P1Y") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badSpan == 1)
+  let badOffset = probeOffset(t) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badOffset == 1)
+  try println("time-format-ok")

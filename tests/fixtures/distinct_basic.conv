@@ -1,0 +1,46 @@
+{.profile: kernel.}
+import core/mem
+import core/table
+import core/string
+import core/io
+
+# distinct: zero-cost, конструктор/разворачивание, сравнения, поля, Table.
+
+type
+  UserId = distinct uint64
+  Year = distinct uint16
+  Rec = object
+    id: UserId
+    year: Year
+
+proc retId(x: UserId): !UserId =
+  return x
+
+proc main(): !void =
+  let id = UserId(42)
+  let id2 = UserId(100)
+  let y = Year(2024)
+  assert(sizeof(UserId) == 8)
+  assert(sizeof(Year) == 2)
+  assert(uint64(id) == 42)
+  assert(uint16(y) == 2024)
+  assert(id < id2)
+  assert(id == UserId(42))
+  assert(id != id2)
+  assert(int(id) == 42)
+
+  let r = Rec(id: id, year: y)
+  assert(uint64(r.id) == 42)
+  assert(uint16(r.year) == 2024)
+
+  let got = try retId(r.id)
+  assert(uint64(got) == 42)
+
+  let a = cAllocator()
+  var t = try newTable[UserId, string](a)
+  defer: t.destroy()
+  try t.put(id, "x")
+  let v = t.lookup(id)
+  assert(v.has)
+  assert(v.value.equal("x"))
+  try println("distinct-basic-ok")

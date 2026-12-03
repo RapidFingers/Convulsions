@@ -1,0 +1,985 @@
+{.profile: kernel.}
+{.header: "<cvnrt_time.h>".}
+
+# Дата, время и интервалы (Span): value-объекты без heap.
+#
+# Каноническое время — UTC. Time — секунды Unix + наносекунды, Span —
+# длительность в тех же единицах. DateTime — гражданские поля UTC без зоны;
+# для другого пояса передаётся явное смещение offsetSeconds (восточнее UTC).
+# Локальная зона ОС/DST в v1 не поддерживается.
+#
+# Нормализация: nanos всегда [0, 1_000_000_000), secs может быть отрицательным
+# (floor-представление). Поэтому сравнение — лексикографическое, а -0.5s
+# хранится как secs=-1, nanos=500_000_000.
+
+import core/mem
+import core/string
+import core/slice
+import core/seq
+
+proc cvnTimeSnapshot(): void
+  {.importc: "cvn_time_snapshot", cdecl.}
+proc cvnTimeSec(): int
+  {.importc: "cvn_time_snapshot_sec", cdecl.}
+proc cvnTimeNsec(): int
+  {.importc: "cvn_time_snapshot_nsec", cdecl.}
+proc cvnTimeMonotonicMs(): int
+  {.importc: "cvn_time_monotonic_ms", cdecl.}
+
+type
+  Time* = object
+    secs*: int64
+    nanos*: uint32
+
+  Span* = object
+    secs*: int64
+    nanos*: uint32
+
+  Date* = object
+    year*: uint16
+    month*: uint8
+    day*: uint8
+
+  TimeOfDay* = object
+    hour*: uint8
+    minute*: uint8
+    second*: uint8
+    nanos*: uint32
+
+  DateTime* = object
+    year*: uint16
+    month*: uint8
+    day*: uint8
+    hour*: uint8
+    minute*: uint8
+    second*: uint8
+    nanos*: uint32
+
+# --------------------------------------------------------------- утилиты ---
+
+proc floorDiv(a: int, b: int): int =
+  var q = a / b
+  let r = a - q * b
+  if r < 0:
+    q = q - 1
+  return q
+
+proc floorMod(a: int, b: int): int =
+  return a - floorDiv(a, b) * b
+
+proc time*(secs: int64, nanos: int64): Time =
+  let s = secs + floorDiv(nanos, 1000000000)
+  let n = floorMod(nanos, 1000000000)
+  return Time(secs: s, nanos: uint32(n))
+
+proc span*(secs: int64, nanos: int64): Span =
+  let s = secs + floorDiv(nanos, 1000000000)
+  let n = floorMod(nanos, 1000000000)
+  return Span(secs: s, nanos: uint32(n))
+
+proc fromUnix*(secs: int): Time =
+  return time(secs, 0)
+
+proc fromUnixMillis*(ms: int): Time =
+  return time(floorDiv(ms, 1000), floorMod(ms, 1000) * 1000000)
+
+proc fromUnixNanos*(ns: int): Time =
+  return time(floorDiv(ns, 1000000000), floorMod(ns, 1000000000))
+
+proc toUnix*(t: Time): int =
+  return t.secs
+
+proc toUnixMillis*(t: Time): int =
+  return t.secs * 1000 + int64(t.nanos) / 1000000
+
+proc toUnixNanos*(t: Time): int =
+  return t.secs * 1000000000 + int64(t.nanos)
+
+proc now*(): Time =
+  cvnTimeSnapshot()
+  return time(cvnTimeSec(), cvnTimeNsec())
+
+proc nowUnix*(): int =
+  cvnTimeSnapshot()
+  return cvnTimeSec()
+
+proc nowMillis*(): int =
+  cvnTimeSnapshot()
+  return cvnTimeSec() * 1000 + cvnTimeNsec() / 1000000
+
+proc monotonicMillis*(): int =
+  return cvnTimeMonotonicMs()
+
+# ---------------------------------------------------------------- Span -----
+
+proc spanSeconds*(n: int): Span =
+  return Span(secs: n, nanos: 0)
+
+proc spanMinutes*(n: int): Span =
+  return Span(secs: n * 60, nanos: 0)
+
+proc spanHours*(n: int): Span =
+  return Span(secs: n * 3600, nanos: 0)
+
+proc spanDays*(n: int): Span =
+  return Span(secs: n * 86400, nanos: 0)
+
+proc spanWeeks*(n: int): Span =
+  return Span(secs: n * 604800, nanos: 0)
+
+proc spanMillis*(n: int): Span =
+  return span(0, n * 1000000)
+
+proc spanMicros*(n: int): Span =
+  return span(0, n * 1000)
+
+proc spanNanos*(n: int): Span =
+  return span(0, n)
+
+proc spanAdd*(a: Span, b: Span): Span =
+  return span(a.secs + b.secs, int64(a.nanos) + int64(b.nanos))
+
+proc spanSub*(a: Span, b: Span): Span =
+  return span(a.secs - b.secs, int64(a.nanos) - int64(b.nanos))
+
+proc spanNeg*(s: Span): Span =
+  return span(0 - s.secs, 0 - int64(s.nanos))
+
+proc spanCompare*(a: Span, b: Span): int =
+  if a.secs < b.secs:
+    return 0 - 1
+  if a.secs > b.secs:
+    return 1
+  if a.nanos < b.nanos:
+    return 0 - 1
+  if a.nanos > b.nanos:
+    return 1
+  return 0
+
+proc spanAbs*(s: Span): Span =
+  if spanCompare(s, span(0, 0)) < 0:
+    return spanNeg(s)
+  return s
+
+proc spanBefore*(a: Span, b: Span): bool =
+  return spanCompare(a, b) < 0
+
+proc spanAfter*(a: Span, b: Span): bool =
+  return spanCompare(a, b) > 0
+
+proc spanIsZero*(s: Span): bool =
+  if s.secs != 0:
+    return false
+  return s.nanos == 0
+
+proc spanMul*(s: Span, k: int): Span =
+  return span(s.secs * k, int64(s.nanos) * k)
+
+proc spanDiv*(s: Span, k: int): !Span =
+  if k == 0:
+    return fail[Span](3)
+  if k < 0:
+    return spanDiv(spanNeg(s), 0 - k)
+  let q = floorDiv(s.secs, k)
+  let r = floorMod(s.secs, k)
+  let n = r * 1000000000 + int64(s.nanos)
+  return span(q, floorDiv(n, k))
+
+proc totalSeconds*(s: Span): int =
+  return s.secs
+
+proc totalMillis*(s: Span): int =
+  return s.secs * 1000 + int64(s.nanos) / 1000000
+
+proc totalMicros*(s: Span): int =
+  return s.secs * 1000000 + int64(s.nanos) / 1000
+
+proc totalNanos*(s: Span): int =
+  return s.secs * 1000000000 + int64(s.nanos)
+
+# ------------------------------------------------------------- сравнение ---
+
+proc timeCompare*(a: Time, b: Time): int =
+  if a.secs < b.secs:
+    return 0 - 1
+  if a.secs > b.secs:
+    return 1
+  if a.nanos < b.nanos:
+    return 0 - 1
+  if a.nanos > b.nanos:
+    return 1
+  return 0
+
+proc timeBefore*(a: Time, b: Time): bool =
+  return timeCompare(a, b) < 0
+
+proc timeAfter*(a: Time, b: Time): bool =
+  return timeCompare(a, b) > 0
+
+proc timeEqual*(a: Time, b: Time): bool =
+  return timeCompare(a, b) == 0
+
+proc timeAdd*(t: Time, s: Span): Time =
+  return time(t.secs + s.secs, int64(t.nanos) + int64(s.nanos))
+
+proc timeSubtract*(t: Time, s: Span): Time =
+  return time(t.secs - s.secs, int64(t.nanos) - int64(s.nanos))
+
+proc diff*(a: Time, b: Time): Span =
+  return span(a.secs - b.secs, int64(a.nanos) - int64(b.nanos))
+
+# ------------------------------------------------------------- календарь ---
+
+proc isLeapYear*(year: uint16): bool =
+  if year % 4 != 0:
+    return false
+  if year % 100 != 0:
+    return true
+  return year % 400 == 0
+
+proc daysInMonth*(year: uint16, month: uint8): uint8 =
+  if year < 1:
+    return 0
+  if year > 9999:
+    return 0
+  if month < 1:
+    return 0
+  if month > 12:
+    return 0
+  if month == 2:
+    if isLeapYear(year):
+      return 29
+    return 28
+  if month == 4 or month == 6 or month == 9 or month == 11:
+    return 30
+  return 31
+
+proc isValidDate*(d: Date): bool =
+  if d.year < 1:
+    return false
+  if d.year > 9999:
+    return false
+  if d.month < 1:
+    return false
+  if d.month > 12:
+    return false
+  let dim = daysInMonth(d.year, d.month)
+  if d.day < 1:
+    return false
+  if d.day > dim:
+    return false
+  return true
+
+proc isValidTimeOfDay*(t: TimeOfDay): bool =
+  if t.hour < 0:
+    return false
+  if t.hour > 23:
+    return false
+  if t.minute < 0:
+    return false
+  if t.minute > 59:
+    return false
+  if t.second < 0:
+    return false
+  if t.second > 59:
+    return false
+  if t.nanos < 0:
+    return false
+  if t.nanos > 999999999:
+    return false
+  return true
+
+proc isValidDateTime*(dt: DateTime): bool =
+  let d = Date(year: dt.year, month: dt.month, day: dt.day)
+  if not isValidDate(d):
+    return false
+  let t = TimeOfDay(hour: dt.hour, minute: dt.minute,
+                    second: dt.second, nanos: dt.nanos)
+  return isValidTimeOfDay(t)
+
+proc date*(year: uint16, month: uint8, day: uint8): !Date =
+  let d = Date(year: year, month: month, day: day)
+  if not isValidDate(d):
+    return fail[Date](3)
+  return d
+
+proc timeOfDay*(hour: uint8, minute: uint8, second: uint8,
+                nanos: uint32): !TimeOfDay =
+  let t = TimeOfDay(hour: hour, minute: minute, second: second, nanos: nanos)
+  if not isValidTimeOfDay(t):
+    return fail[TimeOfDay](3)
+  return t
+
+proc dateTime*(year: uint16, month: uint8, day: uint8, hour: uint8,
+               minute: uint8, second: uint8, nanos: uint32): !DateTime =
+  let dt = DateTime(year: year, month: month, day: day, hour: hour,
+                    minute: minute, second: second, nanos: nanos)
+  if not isValidDateTime(dt):
+    return fail[DateTime](3)
+  return dt
+
+proc dateOf*(dt: DateTime): Date =
+  return Date(year: dt.year, month: dt.month, day: dt.day)
+
+proc timeOfDayOf*(dt: DateTime): TimeOfDay =
+  return TimeOfDay(hour: dt.hour, minute: dt.minute,
+                   second: dt.second, nanos: dt.nanos)
+
+proc combine*(d: Date, t: TimeOfDay): !DateTime =
+  if not isValidDate(d):
+    return fail[DateTime](3)
+  if not isValidTimeOfDay(t):
+    return fail[DateTime](3)
+  return DateTime(year: d.year, month: d.month, day: d.day,
+                  hour: t.hour, minute: t.minute, second: t.second,
+                  nanos: t.nanos)
+
+proc withDate*(dt: DateTime, d: Date): !DateTime =
+  if not isValidDateTime(dt):
+    return fail[DateTime](3)
+  if not isValidDate(d):
+    return fail[DateTime](3)
+  return DateTime(year: d.year, month: d.month, day: d.day,
+                  hour: dt.hour, minute: dt.minute, second: dt.second,
+                  nanos: dt.nanos)
+
+proc withTimeOfDay*(dt: DateTime, t: TimeOfDay): !DateTime =
+  if not isValidDateTime(dt):
+    return fail[DateTime](3)
+  if not isValidTimeOfDay(t):
+    return fail[DateTime](3)
+  return DateTime(year: dt.year, month: dt.month, day: dt.day,
+                  hour: t.hour, minute: t.minute, second: t.second,
+                  nanos: t.nanos)
+
+# daysFromCivil/civilFromDays — Howard Hinnant, эпоха 1970-01-01.
+proc daysFromCivil(y: int, m: int, d: int): int =
+  var yy = y
+  if m <= 2:
+    yy = yy - 1
+  let era = floorDiv(yy, 400)
+  let yoe = yy - era * 400
+  var mp = m - 3
+  if m <= 2:
+    mp = m + 9
+  let doy = (153 * mp + 2) / 5 + d - 1
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+  return era * 146097 + doe - 719468
+
+proc civilFromDays(z: int): Date =
+  let zz = z + 719468
+  let era = floorDiv(zz, 146097)
+  let doe = zz - era * 146097
+  let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+  let y = yoe + era * 400
+  let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+  let mp = (5 * doy + 2) / 153
+  let d = doy - (153 * mp + 2) / 5 + 1
+  var m = mp - 9
+  if mp < 10:
+    m = mp + 3
+  var year = y
+  if m <= 2:
+    year = year + 1
+  return Date(year: uint16(year), month: uint8(m), day: uint8(d))
+
+proc dayOfYear*(d: Date): int =
+  let a = daysFromCivil(int(d.year), int(d.month), int(d.day))
+  let b = daysFromCivil(int(d.year), 1, 1)
+  return a - b + 1
+
+proc weekday*(d: Date): int =
+  return floorMod(daysFromCivil(int(d.year), int(d.month), int(d.day)) + 4, 7)
+
+proc weekdaySunday*(): int = return 0
+proc weekdayMonday*(): int = return 1
+proc weekdayTuesday*(): int = return 2
+proc weekdayWednesday*(): int = return 3
+proc weekdayThursday*(): int = return 4
+proc weekdayFriday*(): int = return 5
+proc weekdaySaturday*(): int = return 6
+
+proc daysBetween*(a: Date, b: Date): int =
+  let x = daysFromCivil(int(a.year), int(a.month), int(a.day))
+  let y = daysFromCivil(int(b.year), int(b.month), int(b.day))
+  return x - y
+
+proc addDays*(d: Date, n: int): !Date =
+  if not isValidDate(d):
+    return fail[Date](3)
+  let r = civilFromDays(daysFromCivil(int(d.year), int(d.month),
+                                      int(d.day)) + n)
+  if not isValidDate(r):
+    return fail[Date](5)
+  return r
+
+proc addMonths*(d: Date, n: int): !Date =
+  if not isValidDate(d):
+    return fail[Date](3)
+  let total = int(d.year) * 12 + (int(d.month) - 1) + n
+  let year = floorDiv(total, 12)
+  let month = floorMod(total, 12) + 1
+  var day = int(d.day)
+  let dim = int(daysInMonth(uint16(year), uint8(month)))
+  if day > dim:
+    day = dim
+  let r = Date(year: uint16(year), month: uint8(month), day: uint8(day))
+  if not isValidDate(r):
+    return fail[Date](5)
+  return r
+
+proc addYears*(d: Date, n: int): !Date =
+  if not isValidDate(d):
+    return fail[Date](3)
+  let year = int(d.year) + n
+  var day = int(d.day)
+  let dim = int(daysInMonth(uint16(year), d.month))
+  if day > dim:
+    day = dim
+  let r = Date(year: uint16(year), month: d.month, day: uint8(day))
+  if not isValidDate(r):
+    return fail[Date](5)
+  return r
+
+# ---------------------------------------------------- Time <-> DateTime ----
+
+proc toDateTime*(t: Time): !DateTime =
+  let nt = time(t.secs, int64(t.nanos))
+  let days = floorDiv(nt.secs, 86400)
+  let sod = floorMod(nt.secs, 86400)
+  let d = civilFromDays(days)
+  if d.year < 1:
+    return fail[DateTime](5)
+  if d.year > 9999:
+    return fail[DateTime](5)
+  let hour = sod / 3600
+  let minute = (sod % 3600) / 60
+  let second = sod % 60
+  return DateTime(year: d.year, month: d.month, day: d.day,
+                  hour: uint8(hour), minute: uint8(minute),
+                  second: uint8(second), nanos: nt.nanos)
+
+proc fromDateTime*(dt: DateTime): !Time =
+  if not isValidDateTime(dt):
+    return fail[Time](3)
+  let days = daysFromCivil(int(dt.year), int(dt.month), int(dt.day))
+  let secs = days * 86400 + int(dt.hour) * 3600 + int(dt.minute) * 60 + int(dt.second)
+  return time(secs, int64(dt.nanos))
+
+proc toDateTimeAt*(t: Time, offsetSeconds: int): !DateTime =
+  let shifted = time(t.secs + offsetSeconds, int64(t.nanos))
+  return toDateTime(shifted)
+
+proc fromDateTimeAt*(dt: DateTime, offsetSeconds: int): !Time =
+  let t = try fromDateTime(dt)
+  return time(t.secs - offsetSeconds, int64(t.nanos))
+
+proc toDate*(t: Time): !Date =
+  let dt = try toDateTime(t)
+  return Date(year: dt.year, month: dt.month, day: dt.day)
+
+proc toTimeOfDay*(t: Time): TimeOfDay =
+  let nt = time(t.secs, int64(t.nanos))
+  let sod = floorMod(nt.secs, 86400)
+  return TimeOfDay(hour: uint8(sod / 3600),
+                   minute: uint8((sod % 3600) / 60),
+                   second: uint8(sod % 60), nanos: nt.nanos)
+
+proc startOfDay*(d: Date): !Time =
+  let dt = try combine(d, TimeOfDay(hour: 0, minute: 0, second: 0, nanos: 0))
+  return fromDateTime(dt)
+
+proc endOfDay*(d: Date): !Time =
+  let dt = try combine(d, TimeOfDay(hour: 23, minute: 59, second: 59,
+                                    nanos: 999999999))
+  return fromDateTime(dt)
+
+# --------------------------------------------------------- форматирование ---
+
+proc appendString(w: var Seq[byte], s: string): !void =
+  let b = s.bytes()
+  var i = 0
+  while i < b.len:
+    let ch = b.at(i)
+    try w.add(ch)
+    i = i + 1
+
+proc appendDigit(w: var Seq[byte], d: int): !void =
+  let digits = "0123456789"
+  let db = digits.bytes()
+  let ch = db.at(d)
+  try w.add(ch)
+
+proc appendInt(w: var Seq[byte], v0: int): !void =
+  var v = v0
+  if v == 0:
+    try appendDigit(w, 0)
+    return
+  var div = 1
+  while v / div >= 10:
+    div = div * 10
+  while div > 0:
+    let d = v / div
+    try appendDigit(w, d)
+    v = v - d * div
+    div = div / 10
+
+proc appendPadded(w: var Seq[byte], v: int, width: int): !void =
+  var div = 1
+  var k = 1
+  while k < width:
+    div = div * 10
+    k = k + 1
+  var n = v
+  while div > 0:
+    let d = n / div
+    try appendDigit(w, d)
+    n = n - d * div
+    div = div / 10
+
+proc appendFraction(w: var Seq[byte], nanos: int): !void =
+  if nanos == 0:
+    return
+  try w.add('.')
+  if nanos % 1000000 == 0:
+    try appendPadded(w, nanos / 1000000, 3)
+  elif nanos % 1000 == 0:
+    try appendPadded(w, nanos / 1000, 6)
+  else:
+    try appendPadded(w, nanos, 9)
+
+proc strFromBytes(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_time_str_from_bytes", cdecl.}
+
+proc finishString(a: Allocator, w: var Seq[byte]): !string =
+  let sl = w.asSlice()
+  let s = try strFromBytes(a, sl.data, w.len)
+  w.destroy()
+  return s
+
+proc formatDate*(a: Allocator, d: Date): !string =
+  if not isValidDate(d):
+    return fail[string](3)
+  var w = try newSeq[byte](a, 0)
+  errdefer: w.destroy()
+  try appendPadded(w, int(d.year), 4)
+  try appendString(w, "-")
+  try appendPadded(w, int(d.month), 2)
+  try appendString(w, "-")
+  try appendPadded(w, int(d.day), 2)
+  return finishString(a, w)
+
+proc formatTimeOfDay*(a: Allocator, t: TimeOfDay): !string =
+  if not isValidTimeOfDay(t):
+    return fail[string](3)
+  var w = try newSeq[byte](a, 0)
+  errdefer: w.destroy()
+  try appendPadded(w, int(t.hour), 2)
+  try appendString(w, ":")
+  try appendPadded(w, int(t.minute), 2)
+  try appendString(w, ":")
+  try appendPadded(w, int(t.second), 2)
+  try appendFraction(w, int(t.nanos))
+  return finishString(a, w)
+
+proc formatDateTime*(a: Allocator, dt: DateTime): !string =
+  if not isValidDateTime(dt):
+    return fail[string](3)
+  var w = try newSeq[byte](a, 0)
+  errdefer: w.destroy()
+  try appendPadded(w, int(dt.year), 4)
+  try appendString(w, "-")
+  try appendPadded(w, int(dt.month), 2)
+  try appendString(w, "-")
+  try appendPadded(w, int(dt.day), 2)
+  try appendString(w, "T")
+  try appendPadded(w, int(dt.hour), 2)
+  try appendString(w, ":")
+  try appendPadded(w, int(dt.minute), 2)
+  try appendString(w, ":")
+  try appendPadded(w, int(dt.second), 2)
+  try appendFraction(w, int(dt.nanos))
+  return finishString(a, w)
+
+proc formatTime*(a: Allocator, t: Time): !string =
+  let dt = try toDateTime(t)
+  let base = try formatDateTime(a, dt)
+  defer: base.destroy()
+  return concat(a, base, "Z")
+
+proc formatOffset(a: Allocator, offsetSeconds: int): !string =
+  if offsetSeconds % 60 != 0:
+    return fail[string](3)
+  var off = offsetSeconds
+  if off < 0:
+    off = 0 - off
+  if off > 86340:
+    return fail[string](3)
+  var w = try newSeq[byte](a, 0)
+  errdefer: w.destroy()
+  if offsetSeconds < 0:
+    try appendString(w, "-")
+  else:
+    try appendString(w, "+")
+  try appendPadded(w, off / 3600, 2)
+  try appendString(w, ":")
+  try appendPadded(w, (off % 3600) / 60, 2)
+  return finishString(a, w)
+
+proc formatTimeAt*(a: Allocator, t: Time, offsetSeconds: int): !string =
+  if offsetSeconds % 60 != 0:
+    return fail[string](3)
+  let dt = try toDateTimeAt(t, offsetSeconds)
+  let base = try formatDateTime(a, dt)
+  defer: base.destroy()
+  if offsetSeconds == 0:
+    return concat(a, base, "Z")
+  let off = try formatOffset(a, offsetSeconds)
+  defer: off.destroy()
+  return concat(a, base, off)
+
+proc formatSpan*(a: Allocator, s: Span): !string =
+  var w = try newSeq[byte](a, 0)
+  errdefer: w.destroy()
+  let neg = spanCompare(s, span(0, 0)) < 0
+  let v = spanAbs(s)
+  if neg:
+    try appendString(w, "-")
+  if v.secs == 0:
+    if v.nanos == 0:
+      try appendString(w, "0s")
+    elif v.nanos % 1000000 == 0:
+      try appendInt(w, int(v.nanos / 1000000))
+      try appendString(w, "ms")
+    elif v.nanos % 1000 == 0:
+      try appendInt(w, int(v.nanos / 1000))
+      try appendString(w, "us")
+    else:
+      try appendInt(w, int(v.nanos))
+      try appendString(w, "ns")
+    return finishString(a, w)
+  var rem = v.secs
+  let days = rem / 86400
+  rem = rem % 86400
+  let hours = rem / 3600
+  rem = rem % 3600
+  let minutes = rem / 60
+  let seconds = rem % 60
+  if days > 0:
+    try appendInt(w, days)
+    try appendString(w, "d")
+  if hours > 0:
+    try appendInt(w, hours)
+    try appendString(w, "h")
+  if minutes > 0:
+    try appendInt(w, minutes)
+    try appendString(w, "m")
+  if seconds > 0 or v.nanos > 0:
+    try appendInt(w, seconds)
+    try appendFraction(w, int(v.nanos))
+    try appendString(w, "s")
+  return finishString(a, w)
+
+proc formatSpanIso*(a: Allocator, s: Span): !string =
+  var w = try newSeq[byte](a, 0)
+  errdefer: w.destroy()
+  let neg = spanCompare(s, span(0, 0)) < 0
+  let v = spanAbs(s)
+  if neg:
+    try appendString(w, "-")
+  try appendString(w, "P")
+  let days = v.secs / 86400
+  var rem = v.secs % 86400
+  let hours = rem / 3600
+  rem = rem % 3600
+  let minutes = rem / 60
+  let seconds = rem % 60
+  if days > 0:
+    try appendInt(w, days)
+    try appendString(w, "D")
+  let hasTime = hours > 0 or minutes > 0 or seconds > 0 or v.nanos > 0
+  if not hasTime:
+    if days == 0:
+      try appendString(w, "T0S")
+    return finishString(a, w)
+  try appendString(w, "T")
+  if hours > 0:
+    try appendInt(w, hours)
+    try appendString(w, "H")
+  if minutes > 0:
+    try appendInt(w, minutes)
+    try appendString(w, "M")
+  if seconds > 0 or v.nanos > 0 or (hours == 0 and minutes == 0):
+    try appendInt(w, seconds)
+    try appendFraction(w, int(v.nanos))
+    try appendString(w, "S")
+  return finishString(a, w)
+
+# --------------------------------------------------------------- разбор ----
+
+proc byteAt(s: string, i: int): int =
+  if i < 0:
+    return 0 - 1
+  let b = s.bytes()
+  if i >= b.len:
+    return 0 - 1
+  return int(b.at(i))
+
+proc digitAt(s: string, i: int): int =
+  let c = byteAt(s, i)
+  if c < int('0'):
+    return 0 - 1
+  if c > int('9'):
+    return 0 - 1
+  return c - int('0')
+
+proc parseFixed(s: string, start: int, count: int): !int =
+  var v = 0
+  var i = 0
+  while i < count:
+    let d = digitAt(s, start + i)
+    if d < 0:
+      return fail[int](3)
+    v = v * 10 + d
+    i = i + 1
+  return v
+
+proc parseFractionAt(s: string, start: int, endOut: var int): !int =
+  var i = start
+  var digits = 0
+  var v = 0
+  while i < s.len:
+    let d = digitAt(s, i)
+    if d < 0:
+      break
+    v = v * 10 + d
+    digits = digits + 1
+    i = i + 1
+  if digits < 1:
+    return fail[int](3)
+  if digits > 9:
+    return fail[int](3)
+  var scale = 1
+  var k = digits
+  while k < 9:
+    scale = scale * 10
+    k = k + 1
+  endOut = i
+  return v * scale
+
+proc parseOffsetAt(s: string, start: int, end: int): !int =
+  if end - start != 6:
+    return fail[int](3)
+  let c = byteAt(s, start)
+  if c != int('+') and c != int('-'):
+    return fail[int](3)
+  if byteAt(s, start + 3) != int(':'):
+    return fail[int](3)
+  let h = try parseFixed(s, start + 1, 2)
+  let m = try parseFixed(s, start + 4, 2)
+  if h > 23:
+    return fail[int](3)
+  if m > 59:
+    return fail[int](3)
+  let off = h * 3600 + m * 60
+  if c == int('-'):
+    return 0 - off
+  return off
+
+proc parseDateAt(s: string, start: int): !Date =
+  if byteAt(s, start + 4) != int('-'):
+    return fail[Date](3)
+  if byteAt(s, start + 7) != int('-'):
+    return fail[Date](3)
+  let y = try parseFixed(s, start, 4)
+  let m = try parseFixed(s, start + 5, 2)
+  let d = try parseFixed(s, start + 8, 2)
+  return date(uint16(y), uint8(m), uint8(d))
+
+proc parseDate*(s: string): !Date =
+  if s.len != 10:
+    return fail[Date](3)
+  return parseDateAt(s, 0)
+
+proc parseTimeOfDayAt(s: string, start: int, end: int): !TimeOfDay =
+  if end - start < 8:
+    return fail[TimeOfDay](3)
+  if byteAt(s, start + 2) != int(':'):
+    return fail[TimeOfDay](3)
+  if byteAt(s, start + 5) != int(':'):
+    return fail[TimeOfDay](3)
+  let h = try parseFixed(s, start, 2)
+  let mi = try parseFixed(s, start + 3, 2)
+  let se = try parseFixed(s, start + 6, 2)
+  var nanos = 0
+  if end - start > 8:
+    if byteAt(s, start + 8) != int('.'):
+      return fail[TimeOfDay](3)
+    if end - start - 9 < 1:
+      return fail[TimeOfDay](3)
+    if end - start - 9 > 9:
+      return fail[TimeOfDay](3)
+    var next = start + 9
+    nanos = try parseFractionAt(s, start + 9, next)
+    if next != end:
+      return fail[TimeOfDay](3)
+  return timeOfDay(uint8(h), uint8(mi), uint8(se), uint32(nanos))
+
+proc parseTimeOfDay*(s: string): !TimeOfDay =
+  return parseTimeOfDayAt(s, 0, s.len)
+
+proc parseDateTimeRange(s: string, end: int): !DateTime =
+  if end < 19:
+    return fail[DateTime](3)
+  let d = try parseDateAt(s, 0)
+  let sep = byteAt(s, 10)
+  if sep != int('T') and sep != int(' '):
+    return fail[DateTime](3)
+  let t = try parseTimeOfDayAt(s, 11, end)
+  return dateTime(d.year, d.month, d.day, t.hour, t.minute, t.second, t.nanos)
+
+proc parseDateTime*(s: string): !DateTime =
+  var end = s.len
+  if end > 0:
+    let last = byteAt(s, end - 1)
+    if last == int('Z') or last == int('z'):
+      end = end - 1
+  return parseDateTimeRange(s, end)
+
+proc parseTime*(s: string): !Time =
+  var end = s.len
+  var offset = 0
+  var zulu = false
+  if end > 0:
+    let last = byteAt(s, end - 1)
+    if last == int('Z') or last == int('z'):
+      end = end - 1
+      zulu = true
+  if not zulu:
+    var i = s.len - 1
+    while i >= 10:
+      let c = byteAt(s, i)
+      if c == int('+') or c == int('-'):
+        offset = try parseOffsetAt(s, i, s.len)
+        end = i
+        i = 9
+      i = i - 1
+  let dt = try parseDateTimeRange(s, end)
+  return fromDateTimeAt(dt, offset)
+
+proc parseFixedDynamic(s: string, start: int, nextOut: var int): !int =
+  var i = start
+  var v = 0
+  var digits = 0
+  while i < s.len:
+    let d = digitAt(s, i)
+    if d < 0:
+      break
+    v = v * 10 + d
+    digits = digits + 1
+    i = i + 1
+  if digits < 1:
+    return fail[int](3)
+  nextOut = i
+  return v
+
+proc parseSpanIso*(s: string): !Span =
+  var i = 0
+  var sign = 1
+  if s.len == 0:
+    return fail[Span](3)
+  let first = byteAt(s, 0)
+  if first == int('-'):
+    sign = 0 - 1
+    i = 1
+  elif first == int('+'):
+    i = 1
+  if i >= s.len:
+    return fail[Span](3)
+  if byteAt(s, i) != int('P'):
+    return fail[Span](3)
+  i = i + 1
+
+  var days = 0
+  var hours = 0
+  var minutes = 0
+  var seconds = 0
+  var nanos = 0
+  var any = false
+  var anyTime = false
+  var seenD = false
+  var seenH = false
+  var seenM = false
+  var seenS = false
+
+  while i < s.len:
+    let c = byteAt(s, i)
+    if c == int('T'):
+      break
+    var next = i
+    let num = try parseFixedDynamic(s, i, next)
+    i = next
+    let unit = byteAt(s, i)
+    if unit != int('D'):
+      return fail[Span](3)
+    if seenD:
+      return fail[Span](3)
+    days = num
+    seenD = true
+    any = true
+    i = i + 1
+
+  if i < s.len:
+    if byteAt(s, i) != int('T'):
+      return fail[Span](3)
+    i = i + 1
+    while i < s.len:
+      var next = i
+      let num = try parseFixedDynamic(s, i, next)
+      i = next
+      var frac = 0
+      if i < s.len:
+        if byteAt(s, i) == int('.'):
+          i = i + 1
+          frac = try parseFractionAt(s, i, next)
+          i = next
+      let unit = byteAt(s, i)
+      i = i + 1
+      if unit == int('H'):
+        if seenH or seenM or seenS:
+          return fail[Span](3)
+        if frac != 0:
+          return fail[Span](3)
+        hours = num
+        seenH = true
+      elif unit == int('M'):
+        if seenM or seenS:
+          return fail[Span](3)
+        if frac != 0:
+          return fail[Span](3)
+        minutes = num
+        seenM = true
+      elif unit == int('S'):
+        if seenS:
+          return fail[Span](3)
+        seconds = num
+        nanos = frac
+        seenS = true
+      else:
+        return fail[Span](3)
+      any = true
+      anyTime = true
+
+  if i != s.len:
+    return fail[Span](3)
+  if not any:
+    return fail[Span](3)
+  if not anyTime:
+    if byteAt(s, s.len - 1) == int('T'):
+      return fail[Span](3)
+
+  var total = span(days * 86400 + hours * 3600 + minutes * 60 + seconds,
+                   nanos)
+  if sign < 0:
+    total = spanNeg(total)
+  return total

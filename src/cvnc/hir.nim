@@ -4,7 +4,8 @@ import types
 
 type
   HirOp* = enum
-    hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstStr, hiCall,
+    hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstU64, hiConstWide,
+    hiConstFloat, hiConstStr, hiCall,
     hiCallPtr, hiFuncRef, hiDestroy,
     hiCheckResult, hiCheckResultRegion,
     hiExtractOk, hiMov, hiBinary, hiStrEqual, hiHash, hiUnary, hiRet,
@@ -24,6 +25,11 @@ type
     c*: int
     symId*: int
     imm*: int64
+    uimm*: uint64
+    wideLow*: uint64
+    wideHigh*: uint64
+    wideSigned*: bool
+    fimm*: float64
     strIdx*: int
     label*: int
     text*: string

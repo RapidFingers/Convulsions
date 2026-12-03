@@ -18,6 +18,9 @@ proc resultSuffix(t: Type): string =
   of tyString: "string"
   of tyPtr: "ptr"
   of tyObject: "obj_" & cSanitize(t.cname)
+  of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
+  of tyFloat: "f" & $t.floatBits
+  of tyDistinct: "d_" & cSanitize(t.cname)
   else: "x"
 
 proc resultName(t: Type): string =
@@ -48,6 +51,21 @@ proc cType(t: Type): string =
   of tyResult: resultName(t)
   of tyError: "cvn_error"
   of tyErrorCode: "int32_t"
+  of tyIntN:
+    if t.intBits == 8:
+      (if t.intSigned: "int8_t" else: "uint8_t")
+    elif t.intBits == 16:
+      (if t.intSigned: "int16_t" else: "uint16_t")
+    elif t.intBits == 32:
+      (if t.intSigned: "int32_t" else: "uint32_t")
+    elif t.intBits == 64:
+      (if t.intSigned: "int64_t" else: "uint64_t")
+    elif t.intBits == 128:
+      (if t.intSigned: "__int128" else: "unsigned __int128")
+    else:
+      "int64_t"
+  of tyFloat: "double"
+  of tyDistinct: cType(t.elem)
   else: "void"
 
 proc jsonDescName(t: Type): string =
@@ -122,7 +140,22 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "  if (!" & localName(ins.a) & ") goto L" & $ins.label &
             ";\n"
   of hiConstInt:
-    acc.add "  " & localName(ins.dst) & " = INT64_C(" & $ins.imm & ");\n"
+    acc.add "  " & localName(ins.dst) & " = (" &
+            cType(hp.slotTypes[ins.dst]) & ")INT64_C(" & $ins.imm & ");\n"
+  of hiConstU64:
+    acc.add "  " & localName(ins.dst) & " = (" &
+            cType(hp.slotTypes[ins.dst]) & ")UINT64_C(" & $ins.uimm & ");\n"
+  of hiConstWide:
+    let wt = hp.slotTypes[ins.dst]
+    let wct = cType(wt)
+    let wcast = if ins.wideSigned: "__int128" else: "unsigned __int128"
+    acc.add "  " & localName(ins.dst) & " = (" & wct &
+            ")(((" & wcast & ")UINT64_C(" & $ins.wideHigh & ")) << 64 | " &
+            "(" & wcast & ")UINT64_C(" & $ins.wideLow & "));\n"
+  of hiConstFloat:
+    acc.add "  " & localName(ins.dst) & " = (" &
+            cType(hp.slotTypes[ins.dst]) & ")(" &
+            formatFloat(ins.fimm, ffDecimal, 17) & ");\n"
   of hiConstStr:
     acc.add "  " & localName(ins.dst) & " = cvn_slit_" & $ins.strIdx & ";\n"
   of hiCall:

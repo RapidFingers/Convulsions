@@ -1,0 +1,148 @@
+{.profile: kernel.}
+import core/time
+import core/mem
+import core/io
+
+# Календарь, Time <-> DateTime, арифметика и границы.
+
+proc probeBadDate(): !int =
+  let d = try date(2023, 2, 29)
+  return 2
+
+proc probeBounds(t: Time): !int =
+  let d = try toDateTime(t)
+  return 2
+
+proc main(): !void {.propagate.} =
+  assert(sizeof(Date) == 4)
+  assert(sizeof(TimeOfDay) == 8)
+  assert(sizeof(DateTime) == 12)
+  assert(sizeof(Time) == 16)
+  assert(sizeof(Span) == 16)
+  assert(isLeapYear(2000))
+  assert(isLeapYear(2024))
+  assert(not isLeapYear(1900))
+  assert(not isLeapYear(2023))
+  assert(daysInMonth(2024, 2) == 29)
+  assert(daysInMonth(2023, 2) == 28)
+  assert(daysInMonth(2024, 4) == 30)
+  assert(daysInMonth(2024, 13) == 0)
+
+  let leap = try date(2024, 2, 29)
+  assert(isValidDate(leap))
+  let bad = Date(year: 2023, month: 2, day: 29)
+  assert(not isValidDate(bad))
+  let rBad = probeBadDate() catch:
+    error.Invalid => 1
+    else => propagate
+  assert(rBad == 1)
+
+  assert(weekday(try date(1970, 1, 1)) == weekdayThursday())
+  assert(weekday(try date(2000, 2, 29)) == weekdayTuesday())
+  assert(weekday(try date(2024, 1, 1)) == weekdayMonday())
+  assert(dayOfYear(try date(2024, 12, 31)) == 366)
+  assert(dayOfYear(try date(2023, 12, 31)) == 365)
+  assert(daysBetween(try date(2024, 12, 31), try date(2024, 1, 1)) == 365)
+
+  let t0 = fromUnix(0)
+  let dt0 = try toDateTime(t0)
+  assert(dt0.year == 1970)
+  assert(dt0.month == 1)
+  assert(dt0.day == 1)
+  assert(dt0.hour == 0)
+  assert(dt0.minute == 0)
+  assert(dt0.second == 0)
+  assert(dt0.nanos == 0)
+  let rt0 = try fromDateTime(dt0)
+  assert(timeEqual(rt0, t0))
+
+  let tneg = time(0 - 1, 0)
+  let dtneg = try toDateTime(tneg)
+  assert(dtneg.year == 1969)
+  assert(dtneg.month == 12)
+  assert(dtneg.day == 31)
+  assert(dtneg.hour == 23)
+  assert(dtneg.minute == 59)
+  assert(dtneg.second == 59)
+
+  let dt3 = try toDateTimeAt(t0, 10800)
+  assert(dt3.hour == 3)
+  let back = try fromDateTimeAt(dt3, 10800)
+  assert(timeEqual(back, t0))
+
+  let d0 = try toDate(t0)
+  assert(d0.year == 1970)
+  assert(d0.month == 1)
+  assert(d0.day == 1)
+  let tod0 = toTimeOfDay(time(0, 123))
+  assert(tod0.hour == 0)
+  assert(tod0.nanos == 123)
+
+  let combo = try combine(d0, tod0)
+  assert(combo.nanos == 123)
+  let wd = try withDate(combo, try date(2000, 1, 1))
+  assert(wd.year == 2000)
+  assert(wd.nanos == 123)
+  let wt = try withTimeOfDay(wd, try timeOfDay(12, 30, 15, 0))
+  assert(wt.hour == 12)
+  assert(wt.minute == 30)
+  assert(wt.second == 15)
+  let wd2 = dateOf(wt)
+  assert(wd2.year == 2000)
+  let tod2 = timeOfDayOf(wt)
+  assert(tod2.second == 15)
+
+  let jan31 = try date(2024, 1, 31)
+  let feb = try addMonths(jan31, 1)
+  assert(feb.month == 2)
+  assert(feb.day == 29)
+  let jan31_23 = try date(2023, 1, 31)
+  let feb23 = try addMonths(jan31_23, 1)
+  assert(feb23.day == 28)
+  let leapNext = try addYears(try date(2024, 2, 29), 1)
+  assert(leapNext.year == 2025)
+  assert(leapNext.day == 28)
+  let mar1 = try addDays(try date(2024, 2, 29), 1)
+  assert(mar1.month == 3)
+  assert(mar1.day == 1)
+
+  let start = try startOfDay(try date(2024, 2, 29))
+  let finish = try endOfDay(try date(2024, 2, 29))
+  let startDt = try toDateTime(start)
+  let finishDt = try toDateTime(finish)
+  assert(startDt.hour == 0)
+  assert(startDt.nanos == 0)
+  assert(finishDt.hour == 23)
+  assert(finishDt.minute == 59)
+  assert(finishDt.second == 59)
+  assert(finishDt.nanos == 999999999)
+
+  let later = timeAdd(t0, spanHours(2))
+  let earlier = timeSubtract(t0, spanMinutes(5))
+  assert(timeAfter(later, t0))
+  assert(timeBefore(earlier, t0))
+  let delta = diff(later, earlier)
+  assert(delta.secs == 7500)
+  assert(delta.nanos == 0)
+  assert(timeCompare(later, earlier) == 1)
+  assert(timeCompare(earlier, later) == 0 - 1)
+  assert(timeCompare(later, later) == 0)
+
+  let h = fromUnix(253402300800)
+  let rBounds = probeBounds(h) catch:
+    error.Bounds => 1
+    else => propagate
+  assert(rBounds == 1)
+
+  let n = now()
+  assert(n.secs > 1700000000)
+  assert(n.nanos >= 0)
+  assert(n.nanos < 1000000000)
+  assert(nowUnix() > 1700000000)
+  assert(nowMillis() > 1700000000000)
+  let m1 = monotonicMillis()
+  let m2 = monotonicMillis()
+  assert(m2 >= m1)
+  let ndt = try toDateTime(n)
+  assert(ndt.year >= 2024)
+  try println("time-basic-ok")

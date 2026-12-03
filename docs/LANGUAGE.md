@@ -68,15 +68,19 @@ cvn version
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
   `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
-  `core/fs`.
+  `core/fs`, `core/time`.
 
 ## 3. Типы
 
 | Тип | Смысл |
 |---|---|
-| `int` | `int64_t` |
+| `int`, `int64` | `int64_t`; `int` — не платформенный, всегда 64 бита |
+| `int8`, `int16`, `int32` | знаковые фиксированной ширины |
+| `uint8`, `char`, `byte` | `uint8_t`; все три — один тип |
+| `uint16`, `uint32`, `uint64` | беззнаковые фиксированной ширины |
+| `int128`, `uint128` | `__int128` / `unsigned __int128` (GCC/Clang) |
+| `float64` | `double` |
 | `bool` | `bool` |
-| `char`, `byte` | `uint8_t`; `byte` — алиас `char` |
 | `string` | UTF-8, NUL в конце, длина в байтах; 40 байт |
 | `Rune` | `uint32_t`, скаляр Unicode |
 | `pointer` | `void *` |
@@ -91,25 +95,40 @@ cvn version
 | `Channel` | ограниченный канал строк |
 | `Option[T]` | `{ has: bool, value: T }` |
 | `Table[K, V]` | хеш-таблица с цепочками |
+| `distinct B` | nominal-обёртка над scalar-базой; zero-cost |
 | `concept` | compile-time требования к методам |
 | `ErrorCode` | compile-time коды ошибок |
 
 - Объекты: поля, `T(f: v, ...)`, `T()`, `p.x`, `p.a.b`, `p[]`.
 - `nil`/`null`-литерала нет; нулевой `ptr` — zero-инициализация.
-- Приведения только явные для скаляров: `int(x)`, `Rune(c)`, `char(x)`.
+- Приведения только явные: `int(x)`, `uint16(x)`, `float64(x)`, `Rune(c)`,
+  `char(x)`, `UserId(x)`; между разными числовыми типами неявных приведений
+  нет. Исключение — целочисленный литерал в ожидаемом типе (`let x: uint8 = 5`,
+  аргумент/поле/return), с проверкой диапазона.
+- `int128`/`uint128` требуют `__int128` (GCC/Clang x86_64); MSVC/32-bit — нет.
+- `distinct` — `type UserId = distinct uint64`; конструктор `UserId(x)`,
+  разворачивание `uint64(id)`. База — целые, `char`/`uint8`, `Rune`, `bool`,
+  `float64`, указатели. Distinct не наследует арифметику; сравнения
+  `==/!=/</<=/>/>=` — только между одинаковыми distinct.
 - `sizeof`, `alignof`, `offsetof` вычисляются C-компилятором.
 - `let` и value-параметры неизменяемы; `var`-параметры — мутабельные ссылки.
 - Циклы по значению запрещены; через `ptr T` разрешены.
 
 ## 4. Выражения, операторы и поток управления
 
-- Литералы: целые, `"..."`, байтовые `b"..."`, `'a'`/`'\xFF'`, `true/false`.
+- Литералы: целые (включая `0x/0b/0o` и ширину до 128 бит через явное
+  преобразование), `1.5`/`2.5e2`, `"..."`, байтовые `b"..."`,
+  `'a'`/`'\xFF'`, `true/false`.
 - Вызовы, UFCS (`x.f(y)`), `try`, `not`, арифметика, сравнения,
   `and`/`or`, `s.len`, `sizeof/alignof/offsetof`, `T(x)`.
-- `==`/`!=` работают для `int`, `bool`, `char`, `Rune`, `ptr`, `pointer` и
-  `string` (по содержимому). `<`/`<=`/`>`/`>=` для `string` не поддержаны.
+- Арифметика `+ - * / %` требует одинаковый числовой тип; mixed — ошибка.
+  `%` для `float64` запрещён. Целочисленный литерал в бинарной операции
+  приводится к типу второго операнда.
+- `==`/`!=` работают для целых, `bool`, `char`, `Rune`, `float64`, `ptr`,
+  `pointer`, одинаковых distinct и `string` (по содержимому). `<`/`<=`/`>`/`>=`
+  для `string` не поддержаны.
 - `hash(x)` — встроенный неотрицательный `int` для ключей `Table`:
-  `int`, `bool`, `char`/`byte`, `Rune`, `string` (по содержимому),
+  целые ≤64 бит, `bool`, `char`/`byte`, `Rune`, `string` (по содержимому),
   `ptr`/`pointer` (по адресу).
 - `let`/`var`, присваивание `lhs = expr`, `return`, `discard`.
 - `if`/`elif`/`else`, `while`, `break`, `continue`.
@@ -153,6 +172,31 @@ type
 - `for x in it:` требует видимый `Iterator` и `next(): Option[U]`.
 - `Option[T]`: `has`/`value`, `some`, `none`, `isSome`.
 - Композиция, параметры методов и generic-ограничения не поддержаны.
+
+### 5.1. distinct-типы
+
+```conv
+type
+  UserId* = distinct uint64
+  Year* = distinct uint16
+
+let id = UserId(42)        # конструктор; литерал проверяется по базе
+let raw = uint64(id)       # явное разворачивание
+let year: Year = 2024      # литерал в ожидаемом distinct-типе
+```
+
+- `distinct` — nominal-тип с C-представлением базы; `sizeof`/`alignof`
+  совпадают с базой, C-обёртки/структуры нет.
+- Допустимые базы: `int`, `int8..int128`, `uint8..uint128`, `char`, `Rune`,
+  `bool`, `float64`, `ptr`/`pointer`. `string`/`object`/`Seq`/`proc`/`!T`/
+  `Task` — `E-DISTINCT-BASE`.
+- Неявных преобразований между distinct и базой нет: только `T(x)` и
+  `база(x)`.
+- Арифметика над distinct запрещена (`E-TYPE`); сравнения — между
+  одинаковыми distinct, если база сравнима. `hash` — если база ≤64-бит целая/
+  char/Rune.
+- `!UserId`, поля объектов, `Seq`/`Option`, `ptr UserId` поддерживаются.
+  JSON для distinct/fixed/float — `E-JSON-TYPE` (вне v1).
 
 ## 6. Ошибки
 
@@ -310,6 +354,62 @@ try removeTree("data/cache")          # симлинки не раскрываю
 `findFiles` ищет только обычные файлы; маска — basename, `*`/`?` байтовые,
 регистрозависимые, без `**`; пустая маска — все файлы.
 
+### 8.2. Дата, время, Span
+
+`core/time` — лёгкие value-объекты без heap:
+
+| Тип | Поля | Размер |
+|---|---|---|
+| `Time` | `secs: int64`, `nanos: uint32` | 16 байт |
+| `Span` | `secs: int64`, `nanos: uint32` | 16 байт |
+| `Date` | `year: uint16`, `month/day: uint8` | 4 байта |
+| `TimeOfDay` | `hour/minute/second: uint8`, `nanos: uint32` | 8 байт |
+| `DateTime` | дата + время, UTC, фиксированные поля | 12 байт |
+
+Поля даты/времени имеют фиксированную ширину (`uint16`/`uint8`/`uint32`),
+`secs` — `int64`. Конструкторы `date`, `timeOfDay`, `dateTime` принимают
+целые значения, проверяют диапазон и складывают поля; доступ к полям —
+`int(dt.year)`/`uint16(dt.year)`, `int(dt.nanos)` и т.п.
+
+```conv
+import core/time
+
+let t = now()                            # wall clock UTC
+let iso = try formatTime(a, t)           # 2026-01-01T12:00:00.123Z
+let dt = try toDateTime(t)               # DateTime UTC
+let later = timeAdd(t, spanMinutes(5))   # Time + Span
+let delta = diff(later, t)               # Span
+let text = try formatSpan(a, delta)      # 5m
+let parsed = try parseTime("2026-01-01T12:00:00Z")
+```
+
+- `Time` — момент UTC; `DateTime` — гражданские поля UTC без зоны. Для
+  другого пояса передаётся явное `offsetSeconds` (секунды восточнее UTC):
+  `toDateTimeAt`, `fromDateTimeAt`, `formatTimeAt`; `parseTime` понимает
+  `Z` и `±HH:MM`. Базы зон/DST нет.
+- `nanos` нормализуется в `[0, 1_000_000_000)`, `secs` может быть
+  отрицательным (floor): `-0.5s` — это `secs=-1, nanos=500_000_000`.
+- `now`, `nowUnix`, `nowMillis` — wall clock; `monotonicMillis` — только для
+  дельт. C-runtime `cvnrt_time.c` подключается только при использовании.
+- Календарь: `isLeapYear`, `daysInMonth`, `date`, `timeOfDay`, `dateTime`,
+  `combine`, `withDate`, `withTimeOfDay`, `dayOfYear`, `weekday`
+  (0 = воскресенье), `daysBetween`, `addDays`, `addMonths`, `addYears`,
+  `startOfDay`, `endOfDay`.
+- `Span`: `spanSeconds`/`spanMinutes`/`spanHours`/`spanDays`/`spanWeeks`/
+  `spanMillis`/`spanMicros`/`spanNanos`, `spanAdd`/`spanSub`/`spanNeg`/
+  `spanAbs`/`spanMul`/`spanDiv`, сравнения и `totalSeconds`/`totalMillis`/
+  `totalMicros`/`totalNanos`.
+- Форматирование: `formatDate`, `formatTimeOfDay`, `formatDateTime`,
+  `formatTime` (суффикс `Z`), `formatTimeAt`, `formatSpan`
+  (`1d2h3m4.500s`, `12ms`), `formatSpanIso` (`P1DT2H3M4.500S`).
+- Разбор: `parseDate`, `parseTimeOfDay`, `parseDateTime` (UTC; допускается
+  `Z`), `parseTime` (`Z`/`±HH:MM`/без зоны = UTC), `parseSpanIso`.
+- Ошибки: `Invalid` — невалидные поля/строки/нулевой делитель; `Bounds` —
+  год вне 1..9999. Строки форматирования владеющие (`destroy()`); сами
+  объекты и арифметика не аллоцируют.
+- Точность wall clock зависит от ОС; `nowMillis`/`now` не гарантируют
+  монотонность. Overflow `spanMul`/`totalNanos`/`toUnixNanos` не проверяется.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -347,7 +447,10 @@ type
 
 - `importc` — C-символ; `header` попадает в `cvn_types.h`; `cdecl` — C ABI;
   тело запрещено.
-- `int` ↔ C `int`/`long long` по прототипу; `bool`, `char`, `ptr T`, `pointer`.
+- `int` — всегда `int64_t`; для C `int`/`size_t` используйте
+  `int32`/`uint64` и объявляйте прототип с той же шириной. `int8..uint128`,
+  `float64`, `bool`, `char`, `ptr T`, `pointer` передаются как
+  соответствующие C-типы.
 - `var ptr T` — C `T**` для out-параметров; `var pointer` — `void**`.
 - `nullPointer()`, `isNull(p)`, `ptrCast[T](nullPointer())`.
 - `fail[T](code)` создаёт `!T`; для `!void` — `try fail[void](code)`.
@@ -482,10 +585,11 @@ defer: copy.destroy()
 ## 13. Ограничения v0.30
 
 - Только `kernel`; `user`, VM, GC, `thread`-исполнитель — нет.
-- Нет `for` по диапазонам, `union`/`enum`/`distinct`, `class`/`interface`,
-  массивов, `nil`, срезов строк, `addr`, `p[i]`, `cast`.
-- `==`/`!=` есть только у скаляров и `string`; `<`/`>` для строк и сравнение
-  объектов/`Slice`/`Buffer` не поддержаны.
+- Нет `for` по диапазонам, `union`/`enum`, `class`/`interface`, массивов,
+  `nil`, срезов строк, `addr`, `p[i]`, `cast`. `distinct` есть для scalar-баз.
+- `==`/`!=` есть у числовых скаляров, `bool`, `ptr`, `pointer`, `string` и
+  одинаковых distinct; `<`/`>` для строк и сравнение объектов/`Slice`/`Buffer`
+  не поддержаны.
 - `Table[K,V]` — хеш-таблица с цепочками без рандомизации; ключи ограничены
   типами с `==`/`hash`, итерации по таблице нет.
 - Нет `catch e:`-формы; используется `catch:` с кодами.
@@ -503,6 +607,16 @@ defer: copy.destroy()
   case-insensitive; пути >1024 символов не поддержаны; на Windows без
   `\\?\` действует обычный `MAX_PATH`, а `statPath`/`lstatPath` и симлинки
   зависят от wide-API и прав.
+- `core/time`: каноническое время — UTC; локальная зона/DST и база зон не
+  поддержаны (только явный `offsetSeconds`); нет leap seconds; год 1..9999;
+  переполнение больших `Span`/`totalNanos` не проверяется; точность
+  wall clock зависит от ОС.
+- Числовые типы: нет неявных преобразований между переменными (только
+  литералы в ожидаемом типе); `int128`/`uint128` требуют `__int128`
+  (GCC/Clang x86_64; MSVC/32-bit нет); JSON/format/parse для fixed/float/
+  distinct не поддержаны; overflow fixed-арифметики не проверяется.
+- `distinct`: только scalar-базы; нет арифметики, методов/операторов,
+  owning-баз (`string`/`object`/`Seq`); `hash` — только база ≤64 бит.
 - JSON: нет float/map/enum/union, custom names/skip/default/rename,
   JSON tree/streaming/pretty.
 - FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.

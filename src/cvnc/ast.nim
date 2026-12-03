@@ -10,7 +10,7 @@ type
   NodeKind* = enum
     nkModule, nkPragma, nkFromImport, nkTypeDecl, nkProcDecl, nkParam,
     nkBlock, nkLet, nkVar, nkDefer, nkReturn, nkDiscard, nkCall, nkField,
-    nkIdent, nkIntLit, nkStrLit, nkCharLit, nkUnary, nkBinary, nkTry,
+    nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkUnary, nkBinary, nkTry,
     nkTypeName, nkPtrType, nkResultType, nkFieldDecl, nkNamedField, nkAssign,
     nkDeref, nkTypeApply, nkSpawn, nkAwait, nkBoolLit, nkIf, nkWhile,
     nkBreak, nkContinue, nkTryBlock, nkCatch, nkCatchArm, nkErrdefer,
@@ -33,6 +33,8 @@ type
     conceptReqs*: seq[AstNode]
     declAlias*: bool
     aliasTypeNode*: AstNode
+    declDistinct*: bool
+    distinctBaseNode*: AstNode
     forVarSym*: int
     forNextSym*: int
     forElemType*: Type
@@ -47,6 +49,10 @@ type
       appliedArgs*: seq[AstNode]
     of nkIntLit:
       intVal*: int64
+      intText*: string
+    of nkFloatLit:
+      floatVal*: float64
+      floatText*: string
     of nkCharLit:
       charVal*: int
     of nkStrLit:
@@ -169,6 +175,7 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkTypeName: result.add " " & n.typeName
   of nkTypeApply: result.add " " & n.appliedName & "[" & $n.appliedArgs.len & "]"
   of nkIntLit: result.add " " & $n.intVal
+  of nkFloatLit: result.add " " & $n.floatVal
   of nkCharLit: result.add " '" & $n.charVal & "'"
   of nkStrLit: result.add " " & repr(n.strVal)
   of nkPragma: result.add " " & n.pragmaName & "=" & n.pragmaValue
@@ -365,6 +372,8 @@ proc cloneAst*(n: AstNode): AstNode =
   result.conceptReqs = n.conceptReqs
   result.declAlias = n.declAlias
   result.aliasTypeNode = cloneAst(n.aliasTypeNode)
+  result.declDistinct = n.declDistinct
+  result.distinctBaseNode = cloneAst(n.distinctBaseNode)
   result.forVarSym = n.forVarSym
   result.forNextSym = n.forNextSym
   result.forElemType = n.forElemType
@@ -376,7 +385,12 @@ proc cloneAst*(n: AstNode): AstNode =
     result.appliedName = n.appliedName
     for a in n.appliedArgs:
       result.appliedArgs.add cloneAst(a)
-  of nkIntLit: result.intVal = n.intVal
+  of nkIntLit:
+    result.intVal = n.intVal
+    result.intText = n.intText
+  of nkFloatLit:
+    result.floatVal = n.floatVal
+    result.floatText = n.floatText
   of nkCharLit: result.charVal = n.charVal
   of nkStrLit: result.strVal = n.strVal
   of nkUnary, nkBinary:

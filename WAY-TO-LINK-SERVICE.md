@@ -11,13 +11,12 @@ Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-03.
 
 **MVP на языке написать можно, но не «из коробки».** HTTP/1.1, роутер, JSON,
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
-ввод-вывод и каталоги (`core/fs`) уже есть. Не хватает четырёх вещей, без
-которых ТЗ не выполнить без обходов:
+ввод-вывод, каталоги (`core/fs`) и дата/время (`core/time`) уже есть. Не
+хватает трёх вещей, без которых ТЗ не выполнить без обходов:
 
-1. часов/времени (TTL, `created_at`, `last_access_at`, строка лога);
-2. источника случайности (короткие коды);
-3. HTML-экранирования и шаблонов (страница `/`);
-4. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
+1. источника случайности (короткие коды);
+2. HTML-экранирования и шаблонов (страница `/`);
+3. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
 
 Плюс архитектурные ограничения: **в языке нет глобальных переменных**, у
 router-хендлера **нет контекста и аллокатора**, а `Response` требует ручного
@@ -41,6 +40,7 @@ router-хендлера **нет контекста и аллокатора**, �
 | SIGINT/SIGTERM | `core/signals`: `installSignalHandlers`, `awaitShutdown`, `shutdownRequested` | есть (с оговорками, см. 3.5) |
 | CLI `--port`, `--data` | `core/args`: флаги, опции, значения по умолчанию вручную, `--help` | есть |
 | Логи в stdout | `core/log`: `logSetTarget("stdout")`, `logFlush`; `println` делает `fflush` | есть, но формат не access-log |
+| Дата/время/TTL/лог | `core/time`: `now`, `formatTime`, `parseTime`, `Time`/`DateTime`/`Span` | есть |
 | Статика | `core/file`: `openFile`, `readIntoFile`, `seekFile`, `tellFile`; `core/fs`: `statPath`, `listDir`, `walkDir` | есть, без MIME |
 | Регулярки/валидация | `core/regex` (NFA, байтовый режим), `string.bytes()` | есть |
 | UTF-8 | `runeAt`, `runeLen`, `validate` | есть |
@@ -69,37 +69,24 @@ router-хендлера **нет контекста и аллокатора**, �
 `docs/LANGUAGE.md` §8.1. Исходный обход через FFI `_mkdir`/`mkdir` больше не
 нужен.
 
-### 2.2. Нет часов/времени общего назначения
+### 2.2. Время — закрыто `core/time`
 
-В stdlib нет `now`, `unixTime`, `monotonicMs`, `formatIso8601`. Единственное
-время — `cvn_http_date()` для заголовка `Date`
-([runtime/cvnrt_http.c:6](runtime/cvnrt_http.c)), и оно отдаёт RFC1123-строку,
-а не epoch.
+Раньше единственным временем был `cvn_http_date()` для заголовка `Date`
+(RFC1123, без epoch). Теперь есть `core/time`:
 
-Следствия:
-- `created_at`, `last_access_at`, `expires_at` нельзя получить в языке;
-- строку лога `2026-01-01T12:00:00Z ... 12ms` нечем сформировать;
-- TTL-проверку нельзя сделать на стороне приложения.
+- `Time` (Unix seconds + nanos), `DateTime`/`Date`/`TimeOfDay`, `Span`;
+  поля фиксированной ширины (`uint16`/`uint8`/`uint32`), `DateTime` — 12 байт;
+- `now`, `nowUnix`, `nowMillis`, `monotonicMillis`;
+- `toDateTime`/`fromDateTime` (UTC), `toDateTimeAt`/`fromDateTimeAt` (явный
+  offset), `formatTime`/`formatTimeAt`, `parseTime` с `Z`/`±HH:MM`;
+- календарь (`addDays`, `addMonths`, `addYears`, `weekday`, `daysBetween`,
+  `startOfDay`, `endOfDay`) и `Span`-арифметика;
+- `formatSpan` (`12ms`, `1d2h3m4.500s`) и ISO duration.
 
-Обход (проверен): FFI `time` + `gmtime` + `strftime`; для TTL — SQLite
-`strftime('%s','now')`/`unixepoch()`.
-
-```conv
-proc cTime(p: pointer): int
-  {.importc: "time", header: "<time.h>", cdecl.}
-proc cGmtime(p: pointer): pointer
-  {.importc: "gmtime", header: "<time.h>", cdecl.}
-proc cStrftime(buf: pointer, n: int, fmt: pointer, tm: pointer): int
-  {.importc: "strftime", header: "<time.h>", cdecl.}
-```
-
-Проверка дала `2026-12-03T05:55:30Z`. Для миллисекунд в логе нужен ещё
-`GetTickCount64` (Windows) или `clock_gettime`/`gettimeofday` (POSIX); в
-последнем случае `struct timespec` недоступен как C-структура, придётся читать
-поля из сырого буфера через `ptrAt`. Это уже системный хак.
-
-Что добавить: `core/time`: `nowUnix(): int`, `nowMs(): int`,
-`monotonicMs(): int`, `formatIso8601Utc(unix: int): !string`.
+Следствия для LinkBox: TTL/`created_at`/`last_access_at` считаются из `now()`,
+access-log собирается из `formatTime`/`formatSpan`, SQLite-хак
+`strftime('%s','now')` и FFI `time`/`gmtime` больше не нужны. Ограничения:
+UTC, без базы зон/DST (только явный offset), год 1..9999, без leap seconds.
 
 ### 2.3. Нет источника случайности
 
@@ -270,9 +257,10 @@ SQLite не входит в язык; нужны `sqlite3.h` и `libsqlite3`.
 ### 3.7. Логирование: формат не совпадает с требуемым
 
 `core/log` даёт `2026-12-02T09:42:06.123Z INFO [tag] сообщение`, а нужен
-`2026-01-01T12:00:00Z POST /api/links 201 12ms`. Доступа к текущему времени
-из лога нет; `logSetTimestamps(false)` убирает время, но оставляет уровень и
-тег. Значит, access-log надо писать своим `println` с FFI-временем (см. 2.2).
+`2026-01-01T12:00:00Z POST /api/links 201 12ms`. Готового access-log формата
+по-прежнему нет; но время теперь берётся из `core/time`, поэтому строку можно
+собрать своим `println` без FFI (см. 2.2). `logSetTimestamps(false)` убирает
+время, но оставляет уровень и тег.
 
 Плюс: `println` вызывает `fflush` на каждой строке
 ([runtime/cvnrt_io.c:17](runtime/cvnrt_io.c)), так что перенаправленный stdout
@@ -310,8 +298,8 @@ pagination/поиска придётся писать циклы.
 
 В языке нет `when defined`/`#ifdef`-прагмы. Один исходник не может выбрать
 `GetTickCount64` vs `clock_gettime`, `gmtime` vs `gmtime_s`, `BCryptGenRandom`
-vs `getrandom`. Это делает платформенные обходы для времени/random
-непереносимыми без C-шима. `core/fs` эту проблему уже инкапсулирует в C.
+vs `getrandom`. Это делает платформенные обходы для random непереносимыми без
+C-шима. `core/fs` и `core/time` уже инкапсулируют своё платформенное в C.
 
 ## 4. Бонусные уровни: что реально можно
 
@@ -332,8 +320,9 @@ vs `getrandom`. Это делает платформенные обходы дл
 
 1. **Каталог**: `core/fs` — `createDirs`/`ensureDir`; `--data` создаётся до
    `openDb` (см. 2.1).
-2. **Время/TTL**: TTL и `created_at` считать в SQLite
-   (`unixepoch()`, `strftime('%s','now')`); для лога — FFI `time`+`strftime`.
+2. **Время/TTL**: `core/time` — `now`, `timeAdd`, `diff`,
+   `formatTime`/`formatSpan`; `created_at`/`expires_at` можно хранить как
+   Unix seconds из `toUnix(now())`.
 3. **Коды**: `SELECT abs(random())` из SQLite или `rand()`; при `UNIQUE`-
    коллизии повторять; для 100 параллельных POST этого достаточно, если
    каждый запрос делает свой `random()`.
@@ -353,15 +342,17 @@ vs `getrandom`. Это делает платформенные обходы дл
 9. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
    `res.close = true`; для дренажа — `Channel`-семафор; помнить, что медленный
    клиент может задержать выход.
-10. **Логи**: `println` + FFI-время; `logSetTarget("stdout")` не даёт нужный
-    формат, но `println` флашит.
+10. **Логи**: `println` + `core/time` (`formatTime`/`formatSpan`);
+    `logSetTarget("stdout")` не даёт нужный формат, но `println` флашит.
 
 ## 6. Минимальный план доработки stdlib
 
 **P0 (без этого нет чистого MVP — только обходы):**
 - `core/fs`: `createDirs`, `listDir`/`walkDir`/`findFiles`, `movePath`,
   `removeTree`, `statPath`, `pathJoin` — **выполнено**;
-- `core/time`: `nowUnix`, `nowMs`, `monotonicMs`, `formatIso8601Utc`;
+- `core/time`: `now`, `nowUnix`, `nowMillis`, `monotonicMillis`, `Time`/
+  `DateTime`/`Date`/`TimeOfDay`/`Span`, `formatTime`/`formatSpan`,
+  `parseTime`/`parseSpanIso` — **выполнено**;
 - `core/random`: `randomBytes`, `randomInt` (OS CSPRNG);
 - `core/html`: `escapeHtml`, простой builder/template;
 - `core/fmt`: `formatInt`, `parseInt`.
@@ -392,8 +383,12 @@ vs `getrandom`. Это делает платформенные обходы дл
   `src/cvnc/parser.nim:916`.
 - HTTP 302 с `Location` отдаёт status line `HTTP/1.1 302 Error`
   (`reasonPhrase` в `stdlib/core/http.conv:643`).
-- `importc time/gmtime/strftime` работает; `strftime` вернул
-  `2026-12-03T05:55:30Z`.
+- `core/time` добавлен: `Time`/`Span`/`Date`/`TimeOfDay`/`DateTime`, `now`,
+  ISO-формат/разбор, календарь и `Span`-арифметика; поля — `uint16`/`uint8`/
+  `uint32`/`int64`, `DateTime` — 12 байт; C-юнит `test_time`, фикстуры
+  `time_basic`/`time_format`/`time_span` и пример `time_demo` проходят.
+- Добавлены `int8..uint128`, `float64` и `distinct`-типы; это снимает
+  неоднозначность `int` и позволяет типизировать поля времени.
 - `core/fs` добавлен: `createDirs`/`listDir`/`walkDir`/`findFiles`/`movePath`/
   `removeTree`/`statPath`; C-юнит `test_fs`, фикстуры `fs_basic`/`fs_find`/
   `fs_errors` и пример `fs_walk` проходят.
@@ -411,8 +406,8 @@ vs `getrandom`. Это делает платформенные обходы дл
 ## 8. Итог
 
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
-SQLite, fibers, сигналы и каталоги (`core/fs`) уже есть. Но ТЗ в текущем виде
-требует четырёх отсутствующих примитивов (время, случайность,
+SQLite, fibers, сигналы, каталоги (`core/fs`) и время (`core/time`) уже есть.
+Но ТЗ в текущем виде требует трёх отсутствующих примитивов (случайность,
 HTML-экранирование, числа) и обхода архитектурных ограничений (нет глобалов,
 нет контекста в router, ручное владение `Response`). MVP можно собрать за счёт
 FFI и SQLite, но это будет не «только стандартная библиотека», а

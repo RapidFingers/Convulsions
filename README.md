@@ -166,6 +166,7 @@ $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/file_io.conv
 $ bin/cvn run examples/fs_walk.conv
+$ bin/cvn run examples/time_demo.conv
 $ bin/cvn run examples/logging.conv
 $ bin/cvn run examples/regex.conv
 $ bin/cvn run examples/graceful_server.conv
@@ -203,6 +204,7 @@ proc main(): !void =
 | TCP IPv4-сокеты (Windows: IOCP, POSIX: epoll) | да |
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `Table[K,V]` (хеш-таблица с цепочками) | да |
+| `int8..uint128`, `float64`, `distinct`-типы | да |
 | `Option[T]`, концепт `Iterator[T]`, `for` по коллекциям | да |
 | HTTP/1.1 (keep-alive, pipelining, chunked, router) | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
@@ -211,6 +213,7 @@ proc main(): !void =
 | Файлы: async (Windows: overlapped + IOCP) | да |
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |
+| Дата/время/интервалы: Time, Date, DateTime, Span | да (`core/time`; DateTime 12 байт) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
@@ -463,6 +466,7 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **table** — хеш-таблица.
 - **for_collections / iterator_for / iterator_break** — `for` и итераторы.
 - **fs_walk** — `createDirs`, `listDir`/`walkDir`, `findFiles`, `removeTree`.
+- **time_demo** — `now`, ISO-формат, календарь и `Span`.
 - **http_server** — HTTP/1.1 с роутером; `curl http://127.0.0.1:8080/hello`.
 - **json** — `{.derive: json.}`, кодирование/декодирование.
 - **sqlite** — `--ldflags="-lsqlite3"`.

@@ -1,0 +1,7 @@
+{.profile: kernel.}
+
+type
+  Bad = distinct string
+
+proc main(): !void =
+  return

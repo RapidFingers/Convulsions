@@ -1,0 +1,105 @@
+{.profile: kernel.}
+import core/time
+import core/mem
+import core/string
+import core/io
+
+# Span: единицы, нормализация, арифметика, форматирование и разбор ISO.
+
+proc probeDivZero(): !int =
+  let s = try spanDiv(spanSeconds(1), 0)
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let s90 = spanSeconds(90)
+  assert(totalSeconds(s90) == 90)
+  assert(totalMillis(s90) == 90000)
+  assert(totalMicros(s90) == 90000000)
+  assert(totalNanos(s90) == 90000000000)
+
+  let half = spanMillis(0 - 500)
+  assert(half.secs == 0 - 1)
+  assert(half.nanos == 500000000)
+  assert(totalMillis(half) == 0 - 500)
+
+  let sum = spanAdd(spanMinutes(2), spanSeconds(30))
+  assert(totalSeconds(sum) == 150)
+  let sub = spanSub(spanMinutes(2), spanSeconds(30))
+  assert(totalSeconds(sub) == 90)
+  let neg = spanNeg(spanSeconds(10))
+  assert(totalSeconds(neg) == 0 - 10)
+  let abs = spanAbs(neg)
+  assert(totalSeconds(abs) == 10)
+  let mul = spanMul(spanMillis(250), 4)
+  assert(totalMillis(mul) == 1000)
+
+  let div = try spanDiv(spanMillis(1000), 4)
+  assert(totalMillis(div) == 250)
+  let divNeg = try spanDiv(spanMillis(0 - 500), 2)
+  assert(totalMillis(divNeg) == 0 - 250)
+  let divNegK = try spanDiv(spanMillis(500), 0 - 2)
+  assert(totalMillis(divNegK) == 0 - 250)
+
+  assert(spanCompare(spanSeconds(1), spanSeconds(2)) == 0 - 1)
+  assert(spanCompare(spanSeconds(2), spanSeconds(1)) == 1)
+  assert(spanCompare(spanSeconds(2), spanSeconds(2)) == 0)
+  assert(spanBefore(spanSeconds(1), spanSeconds(2)))
+  assert(spanAfter(spanSeconds(2), spanSeconds(1)))
+  assert(spanIsZero(span(0, 0)))
+  assert(not spanIsZero(spanNanos(1)))
+
+  let f0 = try formatSpan(a, span(0, 0))
+  defer: f0.destroy()
+  assert(f0.equal("0s"))
+  let f1 = try formatSpan(a, spanMillis(12))
+  defer: f1.destroy()
+  assert(f1.equal("12ms"))
+  let f2 = try formatSpan(a, spanMicros(1))
+  defer: f2.destroy()
+  assert(f2.equal("1us"))
+  let f3 = try formatSpan(a, spanNanos(1))
+  defer: f3.destroy()
+  assert(f3.equal("1ns"))
+  let f4 = try formatSpan(a, spanSeconds(90))
+  defer: f4.destroy()
+  assert(f4.equal("1m30s"))
+  let f5 = try formatSpan(a, span(90061, 500000000))
+  defer: f5.destroy()
+  assert(f5.equal("1d1h1m1.500s"))
+  let f6 = try formatSpan(a, spanNeg(span(90061, 500000000)))
+  defer: f6.destroy()
+  assert(f6.equal("-1d1h1m1.500s"))
+
+  let i0 = try formatSpanIso(a, span(0, 0))
+  defer: i0.destroy()
+  assert(i0.equal("PT0S"))
+  let i1 = try formatSpanIso(a, spanDays(1))
+  defer: i1.destroy()
+  assert(i1.equal("P1D"))
+  let i2 = try formatSpanIso(a, spanHours(2))
+  defer: i2.destroy()
+  assert(i2.equal("PT2H"))
+  let i3 = try formatSpanIso(a, span(90061, 500000000))
+  defer: i3.destroy()
+  assert(i3.equal("P1DT1H1M1.500S"))
+  let i4 = try formatSpanIso(a, spanMillis(0 - 500))
+  defer: i4.destroy()
+  assert(i4.equal("-PT0.500S"))
+
+  let p1 = try parseSpanIso("P1D")
+  assert(totalSeconds(p1) == 86400)
+  let p2 = try parseSpanIso("PT2H")
+  assert(totalSeconds(p2) == 7200)
+  let p3 = try parseSpanIso("P1DT1H1M1.500S")
+  assert(totalMillis(p3) == 90061500)
+  let p4 = try parseSpanIso("-PT0.5S")
+  assert(totalMillis(p4) == 0 - 500)
+  let p5 = try parseSpanIso("PT0S")
+  assert(spanIsZero(p5))
+
+  let zeroDiv = probeDivZero() catch:
+    error.Invalid => 1
+    else => propagate
+  assert(zeroDiv == 1)
+  try println("time-span-ok")

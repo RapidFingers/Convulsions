@@ -220,6 +220,17 @@ proc parseTypeBody(p: var Parser): AstNode =
   while p.at(tkPragmaOpen):
     pragmas.add p.parsePragmaBlock()
   discard p.expectOp("=")
+  if p.atKw(kwDistinct):
+    discard p.advance()
+    let base = p.parseTypeExpr()
+    result = newNode(nkTypeDecl, nt.line, nt.col)
+    result.declName = name
+    result.exportedDecl = exported
+    result.declPragmas = pragmas
+    result.genericParams = gparams
+    result.declDistinct = true
+    result.distinctBaseNode = base
+    return
   if p.atKw(kwProc):
     let at = p.parseTypeExpr()
     result = newNode(nkTypeDecl, nt.line, nt.col)
@@ -497,7 +508,19 @@ proc parseAtom(p: var Parser): AstNode =
   of tkIntLit:
     discard p.advance()
     result = newNode(nkIntLit, t.line, t.col)
-    result.intVal = int64(parseBiggestInt(t.text))
+    result.intText = t.text
+    try:
+      result.intVal = int64(parseBiggestInt(t.text))
+    except ValueError:
+      result.intVal = 0
+  of tkFloatLit:
+    discard p.advance()
+    result = newNode(nkFloatLit, t.line, t.col)
+    result.floatText = t.text
+    try:
+      result.floatVal = parseFloat(t.text)
+    except ValueError:
+      p.failTok("E-LEX-NUMBER", "некорректный вещественный литерал: " & t.text)
   of tkCharLit:
     discard p.advance()
     result = newNode(nkCharLit, t.line, t.col)

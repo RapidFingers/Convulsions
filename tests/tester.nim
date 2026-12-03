@@ -409,6 +409,7 @@ block:
   check "cvnrt_file_async.c" notin r.output,
         "runtime: file_async не выбран"
   check "cvnrt_fs.c" notin r.output, "runtime: fs не выбран"
+  check "cvnrt_time.c" notin r.output, "runtime: time не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
@@ -449,6 +450,18 @@ block:
   check "cvnrt_file.c" in r.output, "runtime: fs тянет file для тестового файла"
   check "cvnrt_fiber.c" notin r.output,
         "runtime: fiber не нужен для sync-каталогов"
+
+# ---------------------------------------------------- гранулярность времени
+block:
+  let exe = tmp / "time_gran"
+  let r = run(cvn, @["build", fixtures / "time_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "time granularity: сборка (" & r.output & ")"
+  check "cvnrt_time.c" in r.output, "runtime: time выбран"
+  check "cvnrt_fs.c" notin r.output, "runtime: time не тянет fs"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: fiber не нужен для core/time"
 
 # ------------------------------------------------ гранулярность логирования
 block:
@@ -931,6 +944,23 @@ block:
     checkEq r.code, 0, "c-fs: запуск (" & r.output & ")"
     check "c-fs-ok" in r.output, "c-fs: маркер"
 
+# ------------------------------------------------------------- C-юнит часы
+block:
+  let ctest = tmp / ("test_time" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_time.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-time: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-time: запуск (" & r.output & ")"
+    check "c-time-ok" in r.output, "c-time: маркер"
+
 # ------------------------------------------------------------- C-юнит логи
 block:
   let ctest = tmp / ("test_log" & ExeSuffix)
@@ -1077,6 +1107,54 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "fs errors: exit code (" & r.output & ")"
     checkEq r.output, "fs-errors-ok\n", "fs errors: stdout"
+
+# ------------------------------------------------------------ e2e: время
+block:
+  let b = buildFixture("time_basic.conv", "time_basic", @["--debug"])
+  checkEq b.code, 0, "time basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "time basic: exit code (" & r.output & ")"
+    checkEq r.output, "time-basic-ok\n", "time basic: stdout"
+
+block:
+  let b = buildFixture("time_format.conv", "time_format", @["--debug"])
+  checkEq b.code, 0, "time format: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "time format: exit code (" & r.output & ")"
+    checkEq r.output, "time-format-ok\n", "time format: stdout"
+
+block:
+  let b = buildFixture("time_span.conv", "time_span", @["--debug"])
+  checkEq b.code, 0, "time span: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "time span: exit code (" & r.output & ")"
+    checkEq r.output, "time-span-ok\n", "time span: stdout"
+
+# ------------------------------------------------------- e2e: типы и distinct
+for item in [("types_int.conv", "types_int", "types-int-ok\n"),
+             ("types_float.conv", "types_float", "types-float-ok\n"),
+             ("types_wide.conv", "types_wide", "types-wide-ok\n"),
+             ("distinct_basic.conv", "distinct_basic", "distinct-basic-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+for item in [("types_range.conv", "E-LITERAL-RANGE"),
+             ("types_wide_overflow.conv", "E-LITERAL-RANGE"),
+             ("types_mixed.conv", "E-TYPE"),
+             ("types_float_mod.conv", "E-TYPE"),
+             ("distinct_errors.conv", "E-TYPE"),
+             ("distinct_mix.conv", "E-TYPE"),
+             ("distinct_base_errors.conv", "E-DISTINCT-BASE")]:
+  let b = buildFixture(item[0], item[0].splitFile.name)
+  checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
+  check item[1] in b.output, item[0] & ": код ошибки"
 
 # ---------------------------------------------------------------- e2e: логи
 block:
@@ -1934,6 +2012,13 @@ block:
                      "--quiet"])
   checkEq r.code, 0, "fs walk example: запуск (" & r.output & ")"
   check "fs-walk-ok" in r.output, "fs walk example: stdout"
+
+block:
+  let r = run(cvn, @["run", root / "examples" / "time_demo.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "time demo example: запуск (" & r.output & ")"
+  check "time-demo-ok" in r.output, "time demo example: stdout"
 
 block:
   let b = buildFixture("slice_basic.conv", "slice_basic")

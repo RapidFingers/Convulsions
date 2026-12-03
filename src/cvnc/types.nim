@@ -6,7 +6,7 @@ type
   TypeKind* = enum
     tyVoid, tyInt, tyBool, tyChar, tyString, tyRune, tyPointer, tyPtr,
     tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode, tyConcept,
-    tyUnknown
+    tyIntN, tyFloat, tyDistinct, tyUnknown
 
   Field* = object
     name*: string
@@ -33,9 +33,42 @@ type
     declFile*: string
     deriveJson*: bool
     destructorCName*: string
+    intBits*: int
+    intSigned*: bool
+    floatBits*: int
 
 proc newType*(kind: TypeKind; name = ""): Type =
   Type(kind: kind, name: name)
+
+proc intNType*(bits: int; signed: bool): Type =
+  result = newType(tyIntN, (if signed: "int" else: "uint") & $bits)
+  result.intBits = bits
+  result.intSigned = signed
+
+proc floatType*(bits: int): Type =
+  result = newType(tyFloat, "float" & $bits)
+  result.floatBits = bits
+
+proc distinctType*(base: Type; name, cname: string): Type =
+  result = newType(tyDistinct, name)
+  result.elem = base
+  result.cname = cname
+
+proc isInteger*(t: Type): bool =
+  t != nil and (t.kind in {tyInt, tyChar, tyRune, tyIntN} or
+                (t.kind == tyDistinct and isInteger(t.elem)))
+
+proc isFloat*(t: Type): bool =
+  t != nil and (t.kind == tyFloat or
+                (t.kind == tyDistinct and isFloat(t.elem)))
+
+proc isNumeric*(t: Type): bool =
+  isInteger(t) or isFloat(t)
+
+proc unwrapDistinct*(t: Type): Type =
+  if t != nil and t.kind == tyDistinct:
+    return t.elem
+  t
 
 proc cSanitize*(s: string): string =
   for c in s:
@@ -55,14 +88,17 @@ proc typeKey*(t: Type): string =
   of tyVoid: "void"
   of tyInt: "int"
   of tyBool: "bool"
-  of tyChar: "char"
+  of tyChar: "u8"
   of tyString: "string"
-  of tyRune: "rune"
+  of tyRune: "r32"
   of tyPointer: "pointer"
   of tyPtr: "ptr_" & typeKey(t.elem)
   of tyResult: "res_" & typeKey(t.elem)
   of tyTask: "task_" & typeKey(t.elem)
   of tyObject: t.cname
+  of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
+  of tyFloat: "f" & $t.floatBits
+  of tyDistinct: "d_" & cSanitize(if t.cname.len > 0: t.cname else: t.name)
   of tyProc:
     var parts: seq[string]
     for i, p in t.params:
@@ -101,6 +137,12 @@ proc sameType*(a, b: Type): bool =
     result = sameType(a.elem, b.elem)
   of tyTask:
     result = sameType(a.elem, b.elem)
+  of tyIntN:
+    result = a.intBits == b.intBits and a.intSigned == b.intSigned
+  of tyFloat:
+    result = a.floatBits == b.floatBits
+  of tyDistinct:
+    result = a.cname == b.cname and a.cname.len > 0
   of tyProc:
     if a.params.len != b.params.len:
       return false
@@ -131,6 +173,15 @@ proc typeName*(t: Type): string =
   of tyRune: "Rune"
   of tyPointer: "pointer"
   of tyPtr: "ptr " & typeName(t.elem)
+  of tyIntN:
+    if t.name.len > 0:
+      t.name
+    else:
+      (if t.intSigned: "int" else: "uint") & $t.intBits
+  of tyFloat:
+    if t.name.len > 0: t.name else: "float" & $t.floatBits
+  of tyDistinct:
+    if t.name.len > 0: t.name else: "<distinct>"
   of tyObject:
     if t.name.len > 0: t.name else: "<object>"
   of tyProc:

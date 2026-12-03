@@ -1,0 +1,78 @@
+{.profile: kernel.}
+import core/mem
+import core/seq
+import core/option
+import core/string
+import core/io
+
+# Фиксированные целые: размеры, литералы, арифметика, конверсии, ABI.
+
+type
+  Fix = object
+    a: uint8
+    b: uint16
+    c: uint32
+    d: uint64
+
+proc retU8(x: uint8): !uint8 =
+  return x
+
+proc retI32(x: int32): !int32 =
+  return x
+
+proc retU64(x: uint64): !uint64 =
+  return x
+
+proc main(): !void =
+  assert(sizeof(uint8) == 1)
+  assert(sizeof(int8) == 1)
+  assert(sizeof(uint16) == 2)
+  assert(sizeof(int16) == 2)
+  assert(sizeof(uint32) == 4)
+  assert(sizeof(int32) == 4)
+  assert(sizeof(uint64) == 8)
+  assert(sizeof(int64) == 8)
+  assert(sizeof(int) == 8)
+  assert(sizeof(int128) == 16)
+  assert(sizeof(uint128) == 16)
+
+  let a: uint8 = 200
+  let b: uint16 = 60000
+  let c: uint32 = 4000000000
+  let d: uint64 = 18446744073709551615
+  let ai: int8 = int8(0 - 128)
+  let i64: int64 = 42
+
+  assert(a + 10 == 210)
+  assert(b - 1 == 59999)
+  assert(c / 2 == 2000000000)
+  assert(d % 10 == 5)
+  assert(ai == int8(0 - 128))
+  assert(i64 == 42)
+
+  assert(int(a) == 200)
+  assert(int(b) == 60000)
+  assert(uint64(c) == 4000000000)
+  assert(uint8(200) == a)
+  assert(uint8(int(a)) == a)
+
+  let f = Fix(a: a, b: b, c: c, d: d)
+  assert(int(f.a) == 200)
+  assert(uint64(f.d) == d)
+
+  var xs = try newSeq[uint16](cAllocator(), 0)
+  defer: xs.destroy()
+  try xs.add(uint16(60000))
+  assert(int(xs.get(0)) == 60000)
+
+  let o = some[uint8](a)
+  assert(o.has)
+  assert(uint8(o.value) == a)
+
+  let r8 = try retU8(a)
+  assert(int(r8) == 200)
+  let r32 = try retI32(int32(7))
+  assert(int(r32) == 7)
+  let r64 = try retU64(d)
+  assert(uint64(r64) == d)
+  try println("types-int-ok")

@@ -1,0 +1,8 @@
+{.profile: kernel.}
+
+type
+  UserId = distinct uint64
+
+proc main(): !void =
+  let x = UserId(1) + UserId(2)
+  discard x

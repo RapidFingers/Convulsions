@@ -1,0 +1,5 @@
+{.profile: kernel.}
+
+proc main(): !void =
+  let x = uint8(1) + uint16(1)
+  discard x

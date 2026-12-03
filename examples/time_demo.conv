@@ -1,0 +1,37 @@
+{.profile: kernel.}
+import core/time
+import core/mem
+import core/string
+import core/io
+
+# Дата/время/Span: now -> ISO, календарь, арифметика, интервалы.
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let t = now()
+  let iso = try formatTime(a, t)
+  defer: iso.destroy()
+  try println(iso)
+
+  let dt = try toDateTime(t)
+  let stamp = try formatDateTime(a, dt)
+  defer: stamp.destroy()
+  try println(stamp)
+
+  let tomorrow = try addDays(try toDate(t), 1)
+  let day = try formatDate(a, tomorrow)
+  defer: day.destroy()
+  try println(day)
+
+  let span = spanMinutes(5)
+  let later = timeAdd(t, span)
+  let delta = diff(later, t)
+  let deltaText = try formatSpan(a, delta)
+  defer: deltaText.destroy()
+  try println(deltaText)
+
+  let parsed = try parseTime("2026-01-01T12:00:00Z")
+  let back = try formatTime(a, parsed)
+  defer: back.destroy()
+  try println(back)
+  try println("time-demo-ok")

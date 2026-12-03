@@ -1,7 +1,14 @@
 ## Понижение AST -> HIR: try, defer, builtin destroy/free, литералы.
 
-import std/tables
-import diag, ast, types, symbols, sema, hir
+import std/[tables, strutils]
+import diag, ast, types, symbols, sema, hir, numlit
+
+proc literalToFloatForLower(text: string; v: var float64): bool =
+  try:
+    v = parseFloat(text)
+    true
+  except ValueError:
+    false
 
 type
   Cleanup = object
@@ -108,7 +115,7 @@ proc lowerPath(l: Lower; n: AstNode): tuple[slot: int, rootPtr: bool,
          "выражение не является lvalue: " & $n.kind)
 
 proc isValueExprKind(k: NodeKind): bool =
-  k in {nkIdent, nkIntLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
+  k in {nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
         nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
         nkDeref}
 
@@ -158,9 +165,48 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
   case n.kind
   of nkIntLit:
     result = l.newSlot(n.typ)
-    var ins = newInstr(hiConstInt)
+    let base = unwrapDistinct(n.typ)
+    let text = if n.intText.len > 0: n.intText else: $n.intVal
+    if base.kind == tyFloat:
+      var ins = newInstr(hiConstFloat)
+      ins.dst = result
+      var fv: float64
+      discard literalToFloatForLower(text, fv)
+      ins.fimm = fv
+      l.emit(ins)
+    else:
+      var bits = 64
+      var signed = true
+      case base.kind
+      of tyInt: bits = 64; signed = true
+      of tyChar: bits = 8; signed = false
+      of tyRune: bits = 32; signed = false
+      of tyIntN: bits = base.intBits; signed = base.intSigned
+      else: bits = 64; signed = true
+      var hi, lo: uint64
+      discard parseU128(text, hi, lo)
+      if bits == 128:
+        var ins = newInstr(hiConstWide)
+        ins.dst = result
+        ins.wideLow = lo
+        ins.wideHigh = hi
+        ins.wideSigned = signed
+        l.emit(ins)
+      elif hi == 0 and lo <= uint64(high(int64)):
+        var ins = newInstr(hiConstInt)
+        ins.dst = result
+        ins.imm = int64(lo)
+        l.emit(ins)
+      else:
+        var ins = newInstr(hiConstU64)
+        ins.dst = result
+        ins.uimm = lo
+        l.emit(ins)
+  of nkFloatLit:
+    result = l.newSlot(n.typ)
+    var ins = newInstr(hiConstFloat)
     ins.dst = result
-    ins.imm = n.intVal
+    ins.fimm = n.floatVal
     l.emit(ins)
   of nkCharLit:
     result = l.newSlot(n.typ)

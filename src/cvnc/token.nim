@@ -14,6 +14,7 @@ type
 
   TokenKind* = enum
     tkEof, tkNewline, tkIndent, tkDedent, tkIdent, tkKeyword, tkIntLit,
+    tkFloatLit,
     tkStringLit, tkCharLit, tkOperator, tkLParen, tkRParen, tkLBracket,
     tkRBracket, tkComma, tkColon, tkDot, tkStar, tkPragmaOpen, tkPragmaClose
 

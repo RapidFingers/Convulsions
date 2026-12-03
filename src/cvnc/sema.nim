@@ -1,7 +1,13 @@
 ## Семантический анализ: имена, типы, импорты, профиль, builtin destroy/free.
 
 import std/[tables, strutils, algorithm]
-import diag, ast, types, symbols, options
+import diag, ast, types, symbols, options, numlit
+
+proc literalText(n: AstNode): string
+proc intTarget(t: Type; bits: var int; signed: var bool): bool
+proc literalFitsInt(t: Type; text: string): bool
+proc literalToFloat(text: string; v: var float64): bool
+proc conversionAllowed(src, target: Type): bool
 
 type
   Program* = ref object
@@ -50,6 +56,9 @@ type
     autoTryDepth: int
     preserveResult: int
 
+proc coerceLiteralTo(s: Sema; node: AstNode; target: Type): bool
+proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type
+
 proc addSym(s: Sema; sym: Symbol): int =
   sym.id = s.prog.syms.len
   s.prog.syms.add sym
@@ -76,6 +85,8 @@ proc validateJsonType(s: Sema; t: Type; where: AstNode): bool =
   case t.kind
   of tyInt, tyBool, tyString:
     return true
+  of tyIntN, tyFloat, tyDistinct:
+    return false
   of tyObject:
     if t.name.startsWith("Option[") and
        t.ownerModule.endsWith("core/option"):
@@ -105,9 +116,20 @@ proc makeBuiltins(): Table[string, Type] =
   result = initTable[string, Type]()
   result["void"] = newType(tyVoid, "void")
   result["int"] = newType(tyInt, "int")
+  result["int64"] = newType(tyInt, "int64")
   result["bool"] = newType(tyBool, "bool")
   result["char"] = newType(tyChar, "char")
   result["byte"] = newType(tyChar, "byte")
+  result["uint8"] = newType(tyChar, "uint8")
+  result["int8"] = intNType(8, true)
+  result["int16"] = intNType(16, true)
+  result["int32"] = intNType(32, true)
+  result["uint16"] = intNType(16, false)
+  result["uint32"] = intNType(32, false)
+  result["uint64"] = intNType(64, false)
+  result["int128"] = intNType(128, true)
+  result["uint128"] = intNType(128, false)
+  result["float64"] = floatType(64)
   result["string"] = newType(tyString, "string")
   result["Rune"] = newType(tyRune, "Rune")
   result["ErrorCode"] = newType(tyErrorCode, "ErrorCode")
@@ -373,6 +395,32 @@ proc declareTypeShell(s: Sema; n: AstNode) =
     fail("E-DERIVE-JSON", s.curMod.file, n.line, n.col,
          "неизвестный derive-провайдер: " & deriveVal,
          "поддерживается json")
+  if n.declDistinct:
+    if n.genericParams.len > 0:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "generic-distinct не поддерживается")
+    let base = s.typeFromNode(n.distinctBaseNode)
+    let allowed = base.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool,
+                                tyFloat, tyPtr, tyPointer}
+    if not allowed:
+      fail("E-DISTINCT-BASE", s.curMod.file, n.line, n.col,
+           "distinct поддерживает только scalar-базы, получен " &
+           typeName(base))
+    let t = distinctType(base, n.declName,
+                         "cvn_d_" & cSanitize(s.curMod.path) & "_" &
+                         cSanitize(n.declName))
+    t.ownerModule = s.curMod.path
+    t.declLine = n.line
+    t.declCol = n.col
+    t.declFile = s.curMod.file
+    let sym = Symbol(kind: skType, name: n.declName, typ: t, node: n,
+                     exported: n.exportedDecl, modulePath: s.curMod.path)
+    discard s.addSym(sym)
+    n.symId = sym.id
+    s.curMod.scope.define(sym)
+    if n.exportedDecl:
+      s.curMod.addExport(sym)
+    return
   if n.declAlias:
     if n.genericParams.len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
@@ -470,6 +518,8 @@ proc resolveFieldsInto(s: Sema; t: Type; fieldNodes: seq[AstNode];
 
 proc resolveTypeFields(s: Sema; n: AstNode) =
   if n.declAlias:
+    return
+  if n.declDistinct:
     return
   let sym = s.prog.syms[n.symId]
   let t = sym.typ
@@ -954,7 +1004,7 @@ proc checkCall(s: Sema; sym: Symbol; args: seq[AstNode]; n: AstNode) =
          "процедура '" & sym.name & "' ожидает " & $ptype.params.len &
          " аргументов, а получила " & $args.len)
   for i in 0 ..< args.len:
-    let at = s.analExpr(args[i])
+    let at = s.analExprExpected(args[i], ptype.params[i])
     if not sameOrCoerce(at, ptype.params[i]):
       fail("E-TYPE", s.curMod.file, args[i].line, args[i].col,
            "аргумент " & $(i + 1) & " для '" & sym.name & "': ожидался " &
@@ -978,7 +1028,7 @@ proc checkIndirectCall(s: Sema; ft: Type; args: seq[AstNode];
          "indirect call ожидает " & $ft.params.len &
          " аргумент(ов), получено " & $args.len)
   for i, a in args:
-    let at = s.analExpr(a)
+    let at = s.analExprExpected(a, ft.params[i])
     if not sameType(at, ft.params[i]):
       fail("E-TYPE", s.curMod.file, a.line, a.col,
            "indirect call: ожидался " & typeName(ft.params[i]) &
@@ -1126,7 +1176,8 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.typ = s.builtins["int"]
       return n.typ
     let ctorSym = s.lookup(cname)
-    if ctorSym != nil and ctorSym.kind == skType:
+    if ctorSym != nil and ctorSym.kind == skType and
+       ctorSym.typ.kind == tyObject:
       var t = ctorSym.typ
       if t.isGeneric:
         var targs: seq[Type]
@@ -1171,31 +1222,54 @@ proc analCall(s: Sema; n: AstNode): Type =
           fail("E-DUP-FIELD", s.curMod.file, a.line, a.col,
                "поле " & a.namedName & " задано дважды")
         seen[a.namedName] = true
-        let at = s.analExpr(a.namedValue)
+        let at = s.analExprExpected(a.namedValue, fld.typ)
         if not sameType(at, fld.typ):
           fail("E-TYPE", s.curMod.file, a.namedValue.line,
                a.namedValue.col,
                "поле " & a.namedName & ": ожидался " & typeName(fld.typ) &
                ", получен " & typeName(at))
       return t
-    if cname in ["int", "char", "Rune"] and s.lookup(cname).isNil:
+    block conversion:
+      var target: Type = nil
+      let tsym = s.lookup(cname)
+      if tsym.isNil and s.builtins.hasKey(cname):
+        target = s.builtins[cname]
+      elif not tsym.isNil and tsym.kind == skType and
+           tsym.typ.kind == tyDistinct:
+        target = tsym.typ
+      if target.isNil:
+        break conversion
       if n.args.len != 1:
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
              "преобразование " & cname & " ожидает ровно 1 аргумент")
-      let st = s.analExpr(n.args[0])
-      let target = s.builtins[cname]
-      let ok = sameType(st, target) or
-               (st.kind == tyChar and target.kind in {tyRune, tyInt}) or
-               (st.kind == tyRune and target.kind == tyInt)
-      if not ok:
-        if st.kind == tyInt and target.kind == tyRune:
-          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-               "Rune(int) запрещён: нужен проверяемый rune(x)",
-               "используйте try rune(0x...): !Rune")
-        if st.kind == tyInt and target.kind == tyChar:
-          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-               "char(int) не поддерживается в v0.2",
-               "используйте char-литерал или b\"...\"")
+      let arg = n.args[0]
+      var st: Type
+      if arg.kind == nkIntLit and target.kind != tyRune:
+        let base = unwrapDistinct(target)
+        var bits: int
+        var signed: bool
+        if base.kind == tyFloat:
+          var fv: float64
+          if not literalToFloat(literalText(arg), fv):
+            fail("E-LITERAL-RANGE", s.curMod.file, arg.line, arg.col,
+                 "некорректный литерал: " & literalText(arg))
+          arg.typ = base
+          st = target
+        elif intTarget(base, bits, signed):
+          if not literalFitsInt(base, literalText(arg)):
+            fail("E-LITERAL-RANGE", s.curMod.file, arg.line, arg.col,
+                 "литерал " & literalText(arg) & " не помещается в " & cname)
+          arg.typ = target
+          st = target
+        else:
+          st = s.analExpr(arg)
+      else:
+        st = s.analExpr(arg)
+      if target.kind == tyRune and st.kind != tyRune:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "Rune(int) запрещён: нужен проверяемый rune(x)",
+             "используйте try rune(0x...): !Rune")
+      if not conversionAllowed(st, target):
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "нельзя преобразовать " & typeName(st) & " в " & cname)
       n.convTo = target
@@ -1244,12 +1318,19 @@ proc analCall(s: Sema; n: AstNode): Type =
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
              "hash ожидает один аргумент")
       let at = s.analExpr(n.args[0])
-      if at.kind notin {tyInt, tyBool, tyChar, tyRune, tyString, tyPtr,
-                        tyPointer}:
+      var hashable = at.kind in {tyInt, tyBool, tyChar, tyRune, tyString,
+                                 tyPtr, tyPointer}
+      if at.kind == tyIntN:
+        hashable = at.intBits <= 64
+      elif at.kind == tyDistinct:
+        hashable = at.elem.kind in {tyInt, tyIntN, tyBool, tyChar, tyRune,
+                                    tyPtr, tyPointer} and
+                   (at.elem.kind != tyIntN or at.elem.intBits <= 64)
+      if not hashable:
         fail("E-UNSUPPORTED", s.curMod.file, n.args[0].line,
              n.args[0].col,
              "hash не поддерживает тип " & typeName(at),
-             "ключи Table: int, bool, char, Rune, string, ptr, pointer")
+             "ключи Table: целые ≤64 бит, bool, char, Rune, string, ptr")
       n.typeRef = at
       n.symId = s.builtinHash.id
       n.typ = s.builtins["int"]
@@ -1431,10 +1512,117 @@ proc analCall(s: Sema; n: AstNode): Type =
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
          "вызов произвольного выражения не поддерживается в v0.1 (v0.2)")
 
+proc literalText(n: AstNode): string =
+  if n.intText.len > 0:
+    return n.intText
+  return $n.intVal
+
+proc intTarget(t: Type; bits: var int; signed: var bool): bool =
+  let b = unwrapDistinct(t)
+  if b == nil:
+    return false
+  case b.kind
+  of tyInt:
+    bits = 64; signed = true; true
+  of tyChar:
+    bits = 8; signed = false; true
+  of tyRune:
+    bits = 32; signed = false; true
+  of tyIntN:
+    bits = b.intBits; signed = b.intSigned; true
+  else:
+    false
+
+proc literalFitsInt(t: Type; text: string): bool =
+  var bits: int
+  var signed: bool
+  if not intTarget(t, bits, signed):
+    return false
+  var hi, lo: uint64
+  if not parseU128(text, hi, lo):
+    return false
+  if signed:
+    if bits == 128:
+      return hi <= 0x7FFF_FFFF_FFFF_FFFF'u64
+    if bits == 64:
+      return hi == 0 and lo <= uint64(high(int64))
+    let maxv = (1'u64 shl (bits - 1)) - 1'u64
+    return hi == 0 and lo <= maxv
+  else:
+    if bits == 128:
+      return true
+    if bits == 64:
+      return hi == 0
+    let maxv = (1'u64 shl bits) - 1'u64
+    return hi == 0 and lo <= maxv
+
+proc literalToFloat(text: string; v: var float64): bool =
+  try:
+    v = parseFloat(text)
+    true
+  except ValueError:
+    false
+
+proc isScalarNumeric(t: Type): bool =
+  t != nil and t.kind in {tyInt, tyIntN, tyChar, tyRune, tyFloat}
+
+proc coerceLiteralTo(s: Sema; node: AstNode; target: Type): bool =
+  if node.kind != nkIntLit:
+    return false
+  let base = unwrapDistinct(target)
+  var bits: int
+  var signed: bool
+  if base.kind == tyFloat:
+    return false
+  if not intTarget(base, bits, signed):
+    return false
+  if not literalFitsInt(base, literalText(node)):
+    fail("E-LITERAL-RANGE", s.curMod.file, node.line, node.col,
+         "литерал " & literalText(node) & " не помещается в " &
+         typeName(target))
+  node.typ = target
+  true
+
+proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type =
+  if node.kind == nkIntLit:
+    if coerceLiteralTo(s, node, expected):
+      return node.typ
+  return s.analExpr(node)
+
+proc conversionAllowed(src, target: Type): bool =
+  if sameType(src, target):
+    return true
+  if src.kind == tyDistinct or target.kind == tyDistinct:
+    let sb = unwrapDistinct(src)
+    let tb = unwrapDistinct(target)
+    if src.kind == tyDistinct and sameType(sb, target):
+      return true
+    if target.kind == tyDistinct and sameType(src, tb):
+      return true
+    if src.kind == tyDistinct and target.kind == tyDistinct:
+      return sameType(src, target)
+    if isScalarNumeric(sb) and isScalarNumeric(tb):
+      return true
+    if sb.kind in {tyPtr, tyPointer} and tb.kind in {tyPtr, tyPointer}:
+      return true
+    return false
+  if isScalarNumeric(src) and isScalarNumeric(target):
+    return true
+  false
+
 proc analExprRaw(s: Sema; n: AstNode): Type =
   case n.kind
   of nkIntLit:
     n.typ = s.builtins["int"]
+    if n.intText.len > 0:
+      var v: int64
+      if not parseI64(n.intText, v):
+        fail("E-LITERAL-RANGE", s.curMod.file, n.line, n.col,
+             "литерал не помещается в int: " & n.intText,
+             "используйте явное преобразование (int64/uint64/int128/...)")
+      n.intVal = v
+  of nkFloatLit:
+    n.typ = s.builtins["float64"]
   of nkStrLit:
     n.typ = s.builtins["string"]
   of nkCharLit:
@@ -1509,8 +1697,12 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     let t = s.analExpr(n.a)
     case n.op
     of "-", "+":
-      if t.kind != tyInt:
-        fail("E-TYPE", s.curMod.file, n.line, n.col, "унарный '-' требует int")
+      if not isNumeric(t):
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "унарный '" & n.op & "' требует числовой тип")
+      if t.kind == tyDistinct:
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "арифметика над distinct запрещена; разверните значение")
       n.typ = t
     of "not":
       if t.kind != tyBool:
@@ -1520,24 +1712,47 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
            "унарный оператор '" & n.op & "' не поддерживается в v0.1")
   of nkBinary:
-    let ta = s.analExpr(n.a)
-    let tb = s.analExpr(n.b)
+    var ta = s.analExpr(n.a)
+    var tb = s.analExpr(n.b)
+    if n.a.kind == nkIntLit and isNumeric(tb):
+      if coerceLiteralTo(s, n.a, tb):
+        ta = n.a.typ
+    elif n.b.kind == nkIntLit and isNumeric(ta):
+      if coerceLiteralTo(s, n.b, ta):
+        tb = n.b.typ
     case n.op
     of "+", "-", "*", "/", "%":
-      if ta.kind != tyInt or tb.kind != tyInt:
+      if not sameType(ta, tb):
         fail("E-TYPE", s.curMod.file, n.line, n.col,
-             "арифметика требует int, получено " & typeName(ta) & " и " &
-             typeName(tb))
+             "арифметика требует одинаковый тип, получено " & typeName(ta) &
+             " и " & typeName(tb))
+      if ta.kind == tyDistinct:
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "арифметика над distinct запрещена; разверните значение")
+      if not isNumeric(ta):
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "арифметика требует числовой тип, получен " & typeName(ta))
+      if ta.kind == tyFloat and n.op == "%":
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "'%' не поддерживается для float64")
       n.typ = ta
     of "==", "!=", "<", "<=", ">", ">=":
       if not sameType(ta, tb):
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "сравнение разных типов: " & typeName(ta) & " и " & typeName(tb))
-      if ta.kind notin {tyInt, tyBool, tyChar, tyRune, tyPtr, tyPointer}:
-        if not (ta.kind == tyString and n.op in ["==", "!="]):
-          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-               "сравнение типа " & typeName(ta) & " не поддерживается в v0.30",
-               "для string поддержаны только == и !=; объекты — позже")
+      var comparable = false
+      if ta.kind == tyDistinct:
+        comparable = ta.elem.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool,
+                                      tyFloat, tyPtr, tyPointer}
+      elif ta.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool, tyFloat,
+                       tyPtr, tyPointer}:
+        comparable = true
+      elif ta.kind == tyString and n.op in ["==", "!="]:
+        comparable = true
+      if not comparable:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "сравнение типа " & typeName(ta) & " не поддерживается",
+             "для string поддержаны только == и !=; объекты — позже")
       n.typ = s.builtins["bool"]
     of "and", "or":
       if ta.kind != tyBool or tb.kind != tyBool:
@@ -1638,14 +1853,18 @@ proc analStmt(s: Sema; n: AstNode) =
       s.analStmt(st)
     s.pop()
   of nkLet, nkVar:
-    let initType = s.analExpr(n.init)
-    var typ = initType
+    var typ: Type
+    var initType: Type
     if n.varTypeNode != nil:
       typ = s.typeFromNode(n.varTypeNode)
+      initType = s.analExprExpected(n.init, typ)
       if not sameType(initType, typ):
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "инициализатор типа " & typeName(initType) & " не совпадает с " &
              typeName(typ))
+    else:
+      initType = s.analExpr(n.init)
+      typ = initType
     if typ.kind == tyVoid:
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "нельзя объявить переменную типа void")
@@ -1731,7 +1950,7 @@ proc analStmt(s: Sema; n: AstNode) =
     n.typ = s.builtins["void"]
   of nkAssign:
     let lt = s.analExpr(n.lhs)
-    let rt = s.analExpr(n.rhs)
+    let rt = s.analExprExpected(n.rhs, lt)
     if not sameType(lt, rt):
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "присваивание " & typeName(rt) & " в " & typeName(lt))
@@ -1761,7 +1980,7 @@ proc analStmt(s: Sema; n: AstNode) =
           fail("E-MISSING-RETURN", s.curMod.file, n.line, n.col,
                "нужно вернуть значение типа " & typeName(ret.elem))
         inc s.preserveResult
-        let vt = s.analExpr(n.value)
+        let vt = s.analExprExpected(n.value, ret.elem)
         dec s.preserveResult
         if not sameType(vt, ret.elem) and not sameType(vt, ret):
           fail("E-TYPE", s.curMod.file, n.line, n.col,
@@ -1772,7 +1991,7 @@ proc analStmt(s: Sema; n: AstNode) =
         fail("E-MISSING-RETURN", s.curMod.file, n.line, n.col,
              "нужно вернуть значение типа " & typeName(ret))
       inc s.preserveResult
-      let vt = s.analExpr(n.value)
+      let vt = s.analExprExpected(n.value, ret)
       dec s.preserveResult
       if not sameType(vt, ret):
         fail("E-TYPE", s.curMod.file, n.line, n.col,

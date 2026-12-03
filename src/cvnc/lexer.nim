@@ -216,42 +216,57 @@ proc scanNumber(l: var Lexer) =
     l.bumpN(2)
     while l.i < l.src.len and (isIdentChar(l.src[l.i]) or l.src[l.i] == '_'):
       l.bump()
-  else:
+    let raw = l.src[start ..< l.i].replace("_", "")
+    let low = raw.toLowerAscii()
+    var base = 10
+    var idx = 0
+    if low.startsWith("0x"):
+      base = 16; idx = 2
+    elif low.startsWith("0b"):
+      base = 2; idx = 2
+    elif low.startsWith("0o"):
+      base = 8; idx = 2
+    if idx >= raw.len:
+      l.failAt("E-LEX-NUMBER", "пустой числовой литерал: " & raw)
+    for k in idx ..< raw.len:
+      let d = hexVal(raw[k])
+      if d < 0 or d >= base:
+        l.failAt("E-LEX-NUMBER", "некорректная цифра в литерале: " & raw)
+    l.addTokAt(tkIntLit, raw, sl, sc)
+    return
+
+  var isFloat = false
+  while l.i < l.src.len and (isDigit(l.src[l.i]) or l.src[l.i] == '_'):
+    l.bump()
+  if l.i < l.src.len and l.src[l.i] == '.' and
+     l.i + 1 < l.src.len and isDigit(l.src[l.i + 1]):
+    isFloat = true
+    l.bump()
+    while l.i < l.src.len and (isDigit(l.src[l.i]) or l.src[l.i] == '_'):
+      l.bump()
+  if l.i < l.src.len and l.src[l.i] in {'e', 'E'}:
+    isFloat = true
+    l.bump()
+    if l.i < l.src.len and l.src[l.i] in {'+', '-'}:
+      l.bump()
+    if l.i >= l.src.len or not isDigit(l.src[l.i]):
+      l.failAt("E-LEX-NUMBER", "ожидались цифры экспоненты")
     while l.i < l.src.len and (isDigit(l.src[l.i]) or l.src[l.i] == '_'):
       l.bump()
 
   if l.i < l.src.len and l.src[l.i] == '\'':
-    l.failAt("E-LEX-NUMBER", "суффиксы литералов ('i8, 'u64) будут в v0.2")
-  if l.i < l.src.len and l.src[l.i] == '.' and
-     not (l.i + 1 < l.src.len and l.src[l.i + 1] == '.'):
-    if l.i + 1 < l.src.len and isDigit(l.src[l.i + 1]):
-      l.failAt("E-LEX-NUMBER", "вещественные литералы будут в v0.2")
-  if l.i < l.src.len and l.src[l.i] in {'e', 'E'}:
-    l.failAt("E-LEX-NUMBER", "вещественные литералы будут в v0.2")
+    l.failAt("E-LEX-NUMBER", "суффиксы литералов ('i8, 'u64) не поддерживаются")
 
-  var raw = l.src[start ..< l.i].replace("_", "")
+  let raw = l.src[start ..< l.i].replace("_", "")
   if raw.len == 0:
     l.failAt("E-LEX-NUMBER", "пустой числовой литерал")
-  var value: BiggestInt = 0
-  let low = raw.toLowerAscii()
-  var base = 10
-  var idx = 0
-  if low.startsWith("0x"):
-    base = 16; idx = 2
-  elif low.startsWith("0b"):
-    base = 2; idx = 2
-  elif low.startsWith("0o"):
-    base = 8; idx = 2
-  if idx >= raw.len:
-    l.failAt("E-LEX-NUMBER", "пустой числовой литерал: " & raw)
-  for k in idx ..< raw.len:
-    let d = hexVal(raw[k])
-    if d < 0 or d >= base:
+  if isFloat:
+    l.addTokAt(tkFloatLit, raw, sl, sc)
+    return
+  for c in raw:
+    if not isDigit(c):
       l.failAt("E-LEX-NUMBER", "некорректная цифра в литерале: " & raw)
-    if value > (high(BiggestInt) - BiggestInt(d)) div BiggestInt(base):
-      l.failAt("E-LEX-NUMBER", "литерал переполняет int64: " & raw)
-    value = value * BiggestInt(base) + BiggestInt(d)
-  l.addTokAt(tkIntLit, $value, sl, sc)
+  l.addTokAt(tkIntLit, raw, sl, sc)
 
 proc scanIdent(l: var Lexer) =
   let sl = l.line

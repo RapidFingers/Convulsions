@@ -1,0 +1,34 @@
+{.profile: kernel.}
+import core/io
+
+# 128-битные целые: границы, арифметика, конверсии, sizeof.
+
+proc retI128(x: int128): !int128 =
+  return x
+
+proc retU128(x: uint128): !uint128 =
+  return x
+
+proc main(): !void =
+  assert(sizeof(int128) == 16)
+  assert(sizeof(uint128) == 16)
+
+  let iMax = int128(170141183460469231731687303715884105727)
+  let uMax = uint128(340282366920938463463374607431768211455)
+  let a = int128(5)
+  let b = int128(7)
+  assert(a + b == int128(12))
+  assert(b - a == int128(2))
+  assert(a * b == int128(35))
+  assert(b / a == int128(1))
+  assert(b % a == int128(2))
+  assert(int128(int64(42)) == int128(42))
+  assert(uint128(uint64(42)) == uint128(42))
+  assert(uint128(iMax) == uint128(170141183460469231731687303715884105727))
+  assert(int128(0 - 1) == int128(0) - int128(1))
+
+  let r = try retI128(iMax)
+  assert(r == iMax)
+  let q = try retU128(uMax)
+  assert(q == uMax)
+  try println("types-wide-ok")
