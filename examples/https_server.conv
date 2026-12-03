@@ -23,13 +23,14 @@ import core/io
 
 proc handleRoot(req: Request, res: var Response): !void =
   res.status = 200
-  res.body = "convulsions over TLS\n".bytes()
-  res.contentType = "text/plain".bytes()
+  try res.setBody("convulsions over TLS\n")
+  try res.setContentType("text/plain")
 
 proc handleHello(req: Request, res: var Response): !void =
   res.status = 200
-  res.body = "hello over TLS\n".bytes()
-  res.contentType = "text/plain".bytes()
+  try res.setBody("hello over TLS\n")
+  try res.setContentType("text/plain")
+  try res.addHeader("X-Test", "tls")
 
 proc handleConn(c: Socket, router: Router, srv: TlsServer): !void {.propagate.} =
   # Не-TLS клиент (или плохой сертификат) — закрываем молча.
@@ -49,6 +50,8 @@ proc handleConn(c: Socket, router: Router, srv: TlsServer): !void {.propagate.} 
 
   let a = arenaAllocator(cAllocator(), 16 * 1024)
   defer: a.destroy()
+  let respA = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: respA.destroy()
   # HttpConn владеет сокетом: destroy закроет его и отправит close_notify.
   var conn = newHttpConn(a, sec, defaultHttpConfig())
   defer: conn.destroy()
@@ -57,13 +60,14 @@ proc handleConn(c: Socket, router: Router, srv: TlsServer): !void {.propagate.} 
 
   var open = true
   while open:
+    arenaReset(respA)
     let req = readRequest(conn) catch:
       error.Closed => break
       error.Invalid => break
       else => propagate
     if req.status != 0:
       break
-    var res = Response(status: 404)
+    var res = try newResponse(respA, 404)
     let status = try router.handle(req, res, params)
     if status == 0:
       try writeResponse(conn, req, res)

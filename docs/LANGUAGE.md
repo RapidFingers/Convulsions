@@ -661,8 +661,30 @@ try writeResponse(conn, req, res)
 ```
 
 - `HttpConn` владеет сокетом/буферами; `Request`/`Response` — значения.
-- Headers/body — borrowed `Slice[byte]`; живут до следующего `readRequest`
-  или `conn.destroy()`.
+- `Request.headers/body` — borrowed `Slice[byte]`; живут до следующего
+  `readRequest` или `conn.destroy()`.
+- Для `Response` используйте owned-API и per-request arena:
+
+```conv
+let respA = arenaAllocator(cAllocator(), 16 * 1024)
+defer: respA.destroy()
+
+while true:
+  arenaReset(respA)
+  let req = try readRequest(conn)
+  var res = try newResponse(respA, 404)
+  res.status = 200
+  try res.addHeader("X-Test", "yes")
+  try res.setContentType("text/html")
+  try res.setBody("<h1>LinkBox</h1>")
+  try writeResponse(conn, req, res)   # данные живы до reset
+```
+
+  `newResponse`/`addHeader`/`setBody`/`setBodyBytes`/`setContentType`
+  копируют данные в `respA`; handler не вызывает `destroy` для body/headers.
+  `arenaReset` — только после `writeResponse`.
+- `Response(status: ..., body: ...)` со static/borrowed body остаётся
+  совместимым; `addHeader`/`setBody` на нём дают `error.Invalid`.
 - `header(req,"host")`, `headerInt`, `methodIs`, `targetIs`, `writeError`.
 - Keep-alive, pipelining, `Content-Length`, chunked request body,
   `100-continue`; HEAD/204/304 без тела. Chunked request body должен помещаться
@@ -776,6 +798,9 @@ defer: copy.destroy()
   wall clock зависит от ОС.
 - `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
   пробелов и локали; `parse` не делает `trim`.
+- `core/http`: `Response` body/headers владеет per-request arena; `Response`
+  без `newResponse` не поддерживает `addHeader`/`setBody`; lifetime — до
+  `writeResponse`/`arenaReset`.
 - `core/router`: контекст — `pointer` без проверки типа/lifetime; `ptr T ->
   pointer` разрешён только в аргументах вызова; closures/типизированного
   generic-context нет.

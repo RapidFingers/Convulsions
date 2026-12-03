@@ -1213,6 +1213,17 @@ for item in [("html_escape.conv", "html_escape", "html-escape-ok\n"),
     checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
     checkEq r.output, item[2], item[0] & ": stdout"
 
+# ---------------------------------------------------- e2e: owned response
+block:
+  let b = buildFixture("http_owned_response.conv", "http_owned_response",
+                       @["--debug"])
+  checkEq b.code, 0, "http owned response: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "http owned response: exit code (" & r.output & ")"
+    checkEq r.output, "http-owned-response-ok\n",
+             "http owned response: stdout"
+
 # ------------------------------------------------------- e2e: router context
 block:
   let b = buildFixture("router_context.conv", "router_context", @["--debug"])

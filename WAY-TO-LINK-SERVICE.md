@@ -16,9 +16,9 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 **P0-блокеров больше нет** — остаются архитектурные ограничения P1.
 
 Плюс архитектурные ограничения: глобальных переменных нет, но это больше не
-блокер — контекст `App` передаётся явно через `ptr`/`addRouteCtx`. Остаются
-ручное владение `Response`/заголовками и отсутствие per-request аллокатора в
-хендлере.
+блокер — контекст `App` передаётся явно через `ptr`/`addRouteCtx`; владение
+`Response` закрыто `newResponse` + per-request arena. Остаются per-request
+аллокатор для прочих нужд хендлера, rate limit и другие P1.
 
 Часть бонусных уровней недоступна принципиально: per-IP rate limit (нет адреса
 клиента), recovery после паники (паника завершает процесс), WebSocket (нет
@@ -183,24 +183,35 @@ app.hits = app.hits + 1
 глобальных переменных. Ограничение: тип контекста не проверяется
 компилятором, lifetime — на вызывающем.
 
-### 3.3. Владение `Response` и заголовками — ручное
+### 3.3. Владение `Response` — закрыто per-request arena
 
-`Response.headers` — это `Seq[Header]`, но конструктор `Response(status: 302)`
-не выделяет его. Чтобы добавить `Location`, нужно самому сделать
-`newSeq[Header]` и потом `destroy`; в хендлере нет аллокатора, а после
-`writeResponse` освобождать уже некому. Проверено: без ручного
-`newSeq[Header]` заголовок добавить нельзя.
+`core/http` получил owned-API:
 
-`Response.body` — `Slice[byte]`; он должен жить до `writeResponse`, то есть
-дольше хендлера. Если собрать тело в хендлере и поставить `defer: buf.destroy()`,
-получится dangling pointer: `writeResponse` вызывается уже после возврата из
-хендлера. Это главный footgun при написании LinkBox на `core/http`.
+```conv
+let respA = arenaAllocator(cAllocator(), 16 * 1024)
+defer: respA.destroy()
 
-Обход: свой диспетчер с per-request ареной; тело и `headers` выделять в арене,
-арену сбрасывать после `writeResponse`.
+while true:
+  arenaReset(respA)
+  let req = try readRequest(conn)
+  var res = try newResponse(respA, 404)
+  try res.addHeader("Location", "/x")
+  try res.setContentType("text/html")
+  try res.setBody("<h1>LinkBox</h1>")
+  try writeResponse(conn, req, res)
+```
 
-Что добавить: `Response.addHeader(a, name, value)`, владеющее тело
-(`ownedBody`/`bodyAlloc`) или `Handler` с аллокатором.
+- `newResponse` инициализирует headers/body/content-type;
+- `addHeader`/`setBody`/`setBodyBytes`/`setContentType` копируют данные в
+  arena запроса;
+- handler не делает `newSeq[Header]`/`destroy` для body/headers;
+- `arenaReset` вызывается сервером после `writeResponse`, поэтому body живёт
+  ровно до записи и не становится dangling;
+- старые `Response(status:..., body:...)` со static/borrowed body совместимы;
+  `addHeader`/`setBody` без `newResponse` дают `error.Invalid`.
+
+`router_e2e` проверяет body + `X-Test`, `http_owned_response` — копирование и
+lifetime. Ручное владение `Response` больше не нужно.
 
 ### 3.4. Неполная таблица reason phrases
 
@@ -350,11 +361,12 @@ pagination/поиска придётся писать циклы.
    в `Seq[App]`/арене, берёт `ptr App` и передаёт его в `spawn serve(l, router,
    app)`. Хендлеры регистрируются через `router.addRouteCtx(...)` и получают
    `ptrCast[App](ctx)`; собственный `dispatch` не нужен.
-7. **Память ответа**: на соединение — `arenaAllocator`; на запрос — вложенная
-   арена; тело и `headers` выделять в ней, `writeResponse`, затем
-   `arenaReset`. Не делать `defer: destroy()` на теле ответа в хендлере.
-8. **Заголовки**: `res.headers = newSeq[Header](arena, 0)` +
-   `add(Header(name: ..., value: ...))`.
+7. **Память ответа**: на соединение — `arenaAllocator`; на запрос — отдельная
+   `respArena`; `var res = try newResponse(respA, 404)`, `writeResponse`,
+   затем `arenaReset(respA)`. Не делать `defer: destroy()` на body/headers.
+8. **Заголовки/body**: `res.addHeader("Location", "/x")`,
+   `res.setContentType(...)`, `res.setBody(...)`/`setBodyBytes(...)`; всё
+   копируется в `respArena`.
 9. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
    `res.close = true`; для дренажа — `Channel`-семафор; помнить, что медленный
    клиент может задержать выход.
@@ -377,8 +389,8 @@ pagination/поиска придётся писать циклы.
   **выполнено**;
 
 **P1 (качество и архитектура):**
-- `core/http`: reason phrases 201/302/405/409/429; `Response.addHeader`;
-  владеемое тело или `Handler` с аллокатором;
+- `core/http`: reason phrases 201/302/405/409/429; `newResponse` +
+  `addHeader`/`setBody` (owned через per-request arena) — **выполнено**;
 - `core/router`: `ContextHandler`/`addRouteCtx` — **выполнено**; per-request
   allocator в контексте можно хранить в `App`;
 - `core/sync`: `Mutex`, `WaitGroup`, `AtomicInt`;
@@ -434,6 +446,6 @@ SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/
 (`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
 P0-блокеров не осталось; контекст приложения решён через
 `ContextHandler`/`addRouteCtx` без глобальных переменных. Остаются
-архитектурные P1: ручное владение `Response`/заголовками, per-request
-allocator, rate limit и т.п. MVP можно собрать без FFI-обходов; для
-production-качества нужно закрыть оставшиеся P1 из раздела 6.
+архитектурные P1: per-request allocator для прочих нужд хендлера, rate limit
+и т.п. MVP можно собрать без FFI-обходов; для production-качества нужно
+закрыть оставшиеся P1 из раздела 6.

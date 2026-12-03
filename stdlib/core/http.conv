@@ -5,6 +5,7 @@ import core/slice
 import core/mem
 import core/seq
 import core/option
+import core/string
 
 type
   Header* = object
@@ -34,6 +35,11 @@ type
     contentType*: Slice[byte]
     headers*: Seq[Header]
     close*: bool
+    alloc: Allocator
+    ready: bool
+    headerStrings: Seq[string]
+    bodyBuf: Seq[byte]
+    contentTypeBuf: Seq[byte]
 
   HttpConfig* = object
     maxHeaderBytes*: int
@@ -73,6 +79,65 @@ proc failInt(code: int): !int
 proc defaultHttpConfig*(): HttpConfig =
   return HttpConfig(maxHeaderBytes: 16384, maxBodyBytes: 8 * 1024 * 1024,
                     maxHeaders: 100)
+
+# ------------------------------------------------------- owned response ---
+#
+# Headers/body/content-type копируются в alloc запроса (обычно per-request
+# arena). Handler не владеет ими; сервер делает arena.reset() после
+# writeResponse.
+
+proc copyString(a: Allocator, s: string): !string =
+  return substring(a, s, 0, s.len)
+
+proc newResponse*(a: Allocator, status: int): !Response =
+  let headers = try newSeq[Header](a, 0)
+  let strings = try newSeq[string](a, 0)
+  let body = try newSeq[byte](a, 0)
+  let ct = try newSeq[byte](a, 0)
+  return Response(status: status, headers: headers, headerStrings: strings,
+                  bodyBuf: body, contentTypeBuf: ct, alloc: a, ready: true)
+
+proc addHeader*(res: var Response, name: string, value: string): !void =
+  if not res.ready:
+    try fail[void](3)
+  let n = try copyString(res.alloc, name)
+  let v = try copyString(res.alloc, value)
+  try res.headerStrings.add(n)
+  try res.headerStrings.add(v)
+  let nb = n.bytes()
+  let vb = v.bytes()
+  try res.headers.add(Header(name: nb, value: vb))
+
+proc setBodyBytes*(res: var Response, body: Slice[byte]): !void =
+  if not res.ready:
+    try fail[void](3)
+  res.bodyBuf.clear()
+  try res.bodyBuf.reserve(body.len)
+  var i = 0
+  while i < body.len:
+    let b = body.at(i)
+    try res.bodyBuf.add(b)
+    i = i + 1
+  let sl = res.bodyBuf.asSlice()
+  res.body = sl
+
+proc setBody*(res: var Response, body: string): !void =
+  let b = body.bytes()
+  try res.setBodyBytes(b)
+
+proc setContentType*(res: var Response, contentType: string): !void =
+  if not res.ready:
+    try fail[void](3)
+  let b = contentType.bytes()
+  res.contentTypeBuf.clear()
+  try res.contentTypeBuf.reserve(b.len)
+  var i = 0
+  while i < b.len:
+    let ch = b.at(i)
+    try res.contentTypeBuf.add(ch)
+    i = i + 1
+  let sl = res.contentTypeBuf.asSlice()
+  res.contentType = sl
 
 proc sameString(a: Slice[byte], b: string): bool =
   let bs = b.bytes()

@@ -10,31 +10,34 @@ import core/io
 
 proc handleRoot(req: Request, res: var Response): !void =
   res.status = 200
-  res.body = "convulsions\n".bytes()
-  res.contentType = "text/plain".bytes()
+  try res.setBody("convulsions\n")
+  try res.setContentType("text/plain")
 
 proc handleHello(req: Request, res: var Response): !void =
   res.status = 200
-  res.body = "hello\n".bytes()
-  res.contentType = "text/plain".bytes()
+  try res.setBody("hello\n")
+  try res.setContentType("text/plain")
+  try res.addHeader("X-Test", "yes")
 
 proc handleUser(req: Request, res: var Response): !void =
   let p = param(req, "id")
   if p.has:
     res.status = 200
-    res.body = p.value
-    res.contentType = "text/plain".bytes()
+    try res.setBodyBytes(p.value)
+    try res.setContentType("text/plain")
   else:
     res.status = 500
 
 proc handleEcho(req: Request, res: var Response): !void =
   res.status = 200
-  res.body = req.body
-  res.contentType = "application/octet-stream".bytes()
+  try res.setBodyBytes(req.body)
+  try res.setContentType("application/octet-stream")
 
 proc handleConn(c: Socket, router: Router): !void {.propagate.} =
   let a = arenaAllocator(cAllocator(), 16 * 1024)
   defer: a.destroy()
+  let respA = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: respA.destroy()
 
   var conn = try newHttpConn(a, c, defaultHttpConfig())
   defer: conn.destroy()
@@ -42,6 +45,7 @@ proc handleConn(c: Socket, router: Router): !void {.propagate.} =
   defer: params.destroy()
 
   while true:
+    arenaReset(respA)
     let req = readRequest(conn) catch:
       error.Closed => break
       error.Invalid => break
@@ -49,7 +53,7 @@ proc handleConn(c: Socket, router: Router): !void {.propagate.} =
     if req.status != 0:
       break
 
-    var res = Response(status: 404)
+    var res = try newResponse(respA, 404)
     let status = try router.handle(req, res, params)
     if status == 0:
       try writeResponse(conn, req, res)

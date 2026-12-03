@@ -1,0 +1,56 @@
+{.profile: kernel.}
+import core/http
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+proc tryOldAdd(res: var Response): !int =
+  try res.addHeader("x", "y")
+  return 0
+
+proc main(): !void =
+  let arena = arenaAllocator(cAllocator(), 4096)
+  defer: arena.destroy()
+
+  var res = try newResponse(arena, 201)
+  res.status = 201
+
+  let hname = try concat(cAllocator(), "Location", "")
+  try res.addHeader(hname, "/x")
+  hname.destroy()
+  try res.addHeader("X-Test", "yes")
+  try res.setContentType("text/html")
+  try res.setBody("<b>ok</b>")
+
+  assert(res.status == 201)
+  assert(res.headers.len == 2)
+  let h0 = res.headers.get(0)
+  assert(h0.name.len == 8)
+  assert(h0.name.at(0) == 'L')
+  assert(h0.value.len == 2)
+  assert(h0.value.at(0) == '/')
+  assert(res.contentType.len == 9)
+  assert(res.body.len == 9)
+  assert(res.body.at(0) == '<')
+
+  try res.setBodyBytes("abc".bytes())
+  assert(res.body.len == 3)
+  assert(res.body.at(2) == 'c')
+
+  var old = Response(status: 200)
+  let bad = tryOldAdd(old) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(bad == 1)
+
+  arenaReset(arena)
+
+  var res2 = try newResponse(arena, 200)
+  try res2.addHeader("A", "B")
+  assert(res2.headers.len == 1)
+  try res2.setBody("new")
+  assert(res2.body.len == 3)
+
+  try println("http-owned-response-ok")
