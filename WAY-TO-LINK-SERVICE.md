@@ -15,10 +15,10 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 (`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
 **P0-блокеров больше нет** — остаются архитектурные ограничения P1.
 
-Плюс архитектурные ограничения: **в языке нет глобальных переменных**, у
-router-хендлера **нет контекста и аллокатора**, а `Response` требует ручного
-управления памятью. Это не запрещает LinkBox, но заставляет писать собственный
-диспетчер вместо `core/router`.
+Плюс архитектурные ограничения: глобальных переменных нет, но это больше не
+блокер — контекст `App` передаётся явно через `ptr`/`addRouteCtx`. Остаются
+ручное владение `Response`/заголовками и отсутствие per-request аллокатора в
+хендлере.
 
 Часть бонусных уровней недоступна принципиально: per-IP rate limit (нет адреса
 клиента), recovery после паники (паника завершает процесс), WebSocket (нет
@@ -137,32 +137,51 @@ E2E `html_escape`, `html_template`, `string_helpers` и полный tester пр
 
 ## 3. Чего нет: архитектура и качество (P1)
 
-### 3.1. В языке нет глобальных переменных
+### 3.1. Глобальных переменных нет — это решено контекстом
 
-Верхнеуровневые `let`/`var` запрещены: `E-UNSUPPORTED: объявление 'var' не
-поддерживается в v0.30`
-([src/cvnc/parser.nim:916](src/cvnc/parser.nim)). Проверено отдельными
-пробами: и `var`, и `let` на верхнем уровне дают эту ошибку.
+Верхнеуровневые `let`/`var` по-прежнему запрещены, но состояние больше не
+нужно протаскивать вручную через каждый вызов или хранить в SQLite.
+`App` создаётся в `main` (в `Seq[App]`/арене), а его `ptr` явно передаётся в
+accept-loop и router; глобальных переменных нет.
 
-Следствие: нельзя держать `Db`, конфиг, счётчики, `Table` rate-limit в
-модульной переменной. Всё состояние надо протягивать параметрами через
-`main → accept-цикл → handleConn → dispatch` или хранить в SQLite. Для LinkBox
-это ещё терпимо (SQLite и так обязателен), но «канонический» серверный код
-приходится строить иначе.
+```conv
+var holder = try newSeq[App](a, 1)
+defer: holder.destroy()
+holder.set(0, App(db: try openDb(a, "app.db"),
+                  dataDir: try concat(a, "data", ""),
+                  hits: 0))
+let hs = holder.asSlice()
+let app = hs.data                    # ptr App
 
-### 3.2. Router-хендлер не получает контекст и аллокатор
+try router.addRouteCtx("GET", "/", hIndex, app)  # ptr App -> pointer
+let t = spawn serve(l, router, app)  # app явный параметр
+```
 
-`Handler = proc(req: Request, res: var Response): !void`
-([stdlib/core/router.conv:9](stdlib/core/router.conv)); замыканий в языке нет
-(`docs/LANGUAGE.md`), глобалов нет. Значит, хендлер не может получить `Db`,
-`--data`, путь к `static` или per-request арена-аллокатор.
+`ptr T` неявно приводится к `pointer` только в аргументах вызова; обратно —
+`ptrCast[T](ctx)`. Время жизни `holder` — до остановки сервера/`await`;
+`destroy` освобождает owned-поля `App`.
 
-Практический вывод: для LinkBox лучше **не использовать `core/router`**, а
-написать свой `dispatch(req, res, arena, app)`, который принимает контекст.
-Роутер остаётся полезен только для чистых хендлеров без состояния.
+### 3.2. Router-хендлер получает контекст — `ContextHandler`
 
-Что добавить: `Handler = proc(ctx: pointer, req: Request, res: var Response): !void`
-или `Handler = proc(req, res, a: Allocator): !void`.
+`core/router` теперь поддерживает:
+
+```conv
+ContextHandler = proc(ctx: pointer, req: Request,
+                      res: var Response): !void
+router.addRouteCtx(method, path, handler, ctx)
+```
+
+Хендлер разворачивает контекст:
+
+```conv
+let app = ptrCast[App](ctx)
+app.hits = app.hits + 1
+```
+
+Старый `Handler`/`addRoute` остался совместимым; context-route и обычные
+маршруты могут сосуществовать. Это закрывает §3.2 без closures и без
+глобальных переменных. Ограничение: тип контекста не проверяется
+компилятором, lifetime — на вызывающем.
 
 ### 3.3. Владение `Response` и заголовками — ручное
 
@@ -327,10 +346,10 @@ pagination/поиска придётся писать циклы.
    `compileTemplate`/`renderTemplate`; `toJson` для JSON-ответов.
 5. **Числа**: `formatInt`/`formatU64` и `parseInt`/`parseU64` из
    `core/fmt`; без `toJson`/`atoi`.
-6. **Контекст**: `main` создаёт `ptr App` (`Db`, `dataDir`, `staticDir`,
-   конфиг), передаёт его в `spawn acceptLoop(l, app)`; `acceptLoop` передаёт
-   его в `handleConn`; `handleConn` вызывает свой `dispatch(req, res, arena,
-   app)`.
+6. **Контекст**: `main` держит `App` (`Db`, `dataDir`, `staticDir`, конфиг)
+   в `Seq[App]`/арене, берёт `ptr App` и передаёт его в `spawn serve(l, router,
+   app)`. Хендлеры регистрируются через `router.addRouteCtx(...)` и получают
+   `ptrCast[App](ctx)`; собственный `dispatch` не нужен.
 7. **Память ответа**: на соединение — `arenaAllocator`; на запрос — вложенная
    арена; тело и `headers` выделять в ней, `writeResponse`, затем
    `arenaReset`. Не делать `defer: destroy()` на теле ответа в хендлере.
@@ -360,7 +379,8 @@ pagination/поиска придётся писать циклы.
 **P1 (качество и архитектура):**
 - `core/http`: reason phrases 201/302/405/409/429; `Response.addHeader`;
   владеемое тело или `Handler` с аллокатором;
-- `core/router`: хендлер с контекстом (`ctx`/`allocator`);
+- `core/router`: `ContextHandler`/`addRouteCtx` — **выполнено**; per-request
+  allocator в контексте можно хранить в `App`;
 - `core/sync`: `Mutex`, `WaitGroup`, `AtomicInt`;
 - `core/net`: `remoteAddr`, `setReadTimeout`, отмена чтения при `close`;
 - `core/sqlite`: тесты, транзакции, `errmsg` на statement, поставка/документация
@@ -412,6 +432,8 @@ pagination/поиска придётся писать циклы.
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
 SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`), CSPRNG
 (`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
-P0-блокеров не осталось; остаются архитектурные ограничения (нет глобалов,
-нет контекста в router, ручное владение `Response`) и P1. MVP можно собрать
-без FFI-обходов; для production-качества нужно закрыть P1 из раздела 6.
+P0-блокеров не осталось; контекст приложения решён через
+`ContextHandler`/`addRouteCtx` без глобальных переменных. Остаются
+архитектурные P1: ручное владение `Response`/заголовками, per-request
+allocator, rate limit и т.п. MVP можно собрать без FFI-обходов; для
+production-качества нужно закрыть оставшиеся P1 из раздела 6.

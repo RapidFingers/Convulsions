@@ -217,6 +217,7 @@ proc main(): !void =
 | Случайность: CSPRNG, base62-коды | да (`core/random`) |
 | HTML: экранирование, builder, шаблоны | да (`core/html`) |
 | Числа: formatInt/parseInt, fixed-ширины | да (`core/fmt`) |
+| Router-контекст без глобальных переменных | да (`addRouteCtx`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |

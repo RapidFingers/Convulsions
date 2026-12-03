@@ -8,10 +8,18 @@ import core/string
 type
   Handler* = proc(req: Request, res: var Response): !void
 
+  # Хендлер с явным контекстом приложения: ctx приходит из Route, без
+  # глобальных переменных и closures.
+  ContextHandler* = proc(ctx: pointer, req: Request,
+                         res: var Response): !void
+
   Route* = object
     method*: string
     path*: string
     handler*: Handler
+    ctxHandler*: ContextHandler
+    ctx*: pointer
+    hasCtx*: bool
 
   Router* = object
     a: Allocator
@@ -113,7 +121,14 @@ proc routerDestroy(r: var Router): void {.destructor.} =
 
 proc addRoute*(r: var Router, method: string, path: string,
           h: Handler): !void =
-  try r.routes.add(Route(method: method, path: path, handler: h))
+  try r.routes.add(Route(method: method, path: path, handler: h,
+                         hasCtx: false))
+
+# Маршрут с контекстом; ctx обычно ptr App, переданный в аргумент pointer.
+proc addRouteCtx*(r: var Router, method: string, path: string,
+                  h: ContextHandler, ctx: pointer): !void =
+  try r.routes.add(Route(method: method, path: path, ctxHandler: h,
+                         ctx: ctx, hasCtx: true))
 
 proc handle*(r: Router, req: Request, res: var Response,
              params: var Seq[Param]): !int {.propagate.} =
@@ -128,8 +143,12 @@ proc handle*(r: Router, req: Request, res: var Response,
       if methodMatches(route.method, req):
         var req2 = req
         req2.params = params
-        let h = route.handler
-        try h(req2, res)
+        if route.hasCtx:
+          let h = route.ctxHandler
+          try h(route.ctx, req2, res)
+        else:
+          let h = route.handler
+          try h(req2, res)
         return 0
       else:
         pathMatched = true

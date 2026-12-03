@@ -789,6 +789,10 @@ proc sameOrCoerce(a, b: Type): bool =
     return true
   if b.kind == tyString and a.kind == tyString:
     return true
+  # Безопасный upcast T* -> void* в аргументах вызова (FFI/router context).
+  # Обратное преобразование остаётся явным ptrCast[T](pointer).
+  if b.kind == tyPointer and a.kind == tyPtr:
+    return true
   false
 
 proc optionElemOf(t: Type): Type =
@@ -1005,7 +1009,12 @@ proc checkCall(s: Sema; sym: Symbol; args: seq[AstNode]; n: AstNode) =
          " аргументов, а получила " & $args.len)
   for i in 0 ..< args.len:
     let at = s.analExprExpected(args[i], ptype.params[i])
-    if not sameOrCoerce(at, ptype.params[i]):
+    var ok = sameOrCoerce(at, ptype.params[i])
+    if sym.paramVars.len > i and sym.paramVars[i]:
+      # var-параметр требует точный тип: ptr T -> pointer upcast здесь
+      # сломал бы C-тип T**/void**.
+      ok = sameType(at, ptype.params[i])
+    if not ok:
       fail("E-TYPE", s.curMod.file, args[i].line, args[i].col,
            "аргумент " & $(i + 1) & " для '" & sym.name & "': ожидался " &
            typeName(ptype.params[i]) & ", получен " & typeName(at))

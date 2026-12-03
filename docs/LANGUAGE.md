@@ -548,6 +548,52 @@ sleep(20)
   `close` во время ожидания не поддержан.
 - Нет DNS/IPv6/UDP/TLS, отмены, `select`, fan-in, миграции задач.
 
+### 9.1. Контекст хендлеров без глобалов
+
+`core/router` поддерживает два вида хендлеров:
+
+```conv
+Handler* = proc(req: Request, res: var Response): !void
+ContextHandler* = proc(ctx: pointer, req: Request,
+                       res: var Response): !void
+
+proc addRouteCtx*(r: var Router, method, path: string,
+                  h: ContextHandler, ctx: pointer): !void
+```
+
+`App` создаётся в `main` и живёт в `Seq[App]`/арене; router хранит `ptr App`
+как `pointer`, хендлер разворачивает его через `ptrCast`:
+
+```conv
+type App = object
+  db: Db
+  dataDir: string
+  hits: int
+
+proc hIndex(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  app.hits = app.hits + 1
+  res.status = 200
+
+var holder = try newSeq[App](a, 1)
+defer: holder.destroy()
+holder.set(0, App(...))
+let hs = holder.asSlice()
+let app = hs.data                 # ptr App
+
+var router = try newRouter(a)
+defer: router.destroy()
+try router.addRouteCtx("GET", "/", hIndex, app)  # ptr App -> pointer
+```
+
+- `ptr T` неявно приводится к `pointer` **только в аргументах вызова**;
+  обратно — явный `ptrCast[T](ctx)`.
+- Контекст не проверяется компилятором: тип и lifetime — ответственность
+  вызывающего. `holder` должен жить дольше router/server, `destroy` — после
+  `await`/остановки.
+- `addRoute` без контекста остаётся совместимым.
+- Глобальных переменных и closures не требуется.
+
 ## 10. FFI и SQLite
 
 ```conv
@@ -566,6 +612,8 @@ type
   `int32`/`uint64` и объявляйте прототип с той же шириной. `int8..uint128`,
   `float64`, `bool`, `char`, `ptr T`, `pointer` передаются как
   соответствующие C-типы.
+- `ptr T` можно передать в `pointer`-параметр вызова (безопасный upcast);
+  обратно — только `ptrCast[T](p)`.
 - `var ptr T` — C `T**` для out-параметров; `var pointer` — `void**`.
 - `nullPointer()`, `isNull(p)`, `ptrCast[T](nullPointer())`.
 - `fail[T](code)` создаёт `!T`; для `!void` — `try fail[void](code)`.
@@ -728,6 +776,9 @@ defer: copy.destroy()
   wall clock зависит от ОС.
 - `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
   пробелов и локали; `parse` не делает `trim`.
+- `core/router`: контекст — `pointer` без проверки типа/lifetime; `ptr T ->
+  pointer` разрешён только в аргументах вызова; closures/типизированного
+  generic-context нет.
 - `core/html`: только text/attribute-escaping `& < > " '`; нет
   JS/CSS/URL-политик и unquoted-атрибутов; шаблон не поддерживает условия,
   циклы, partials, raw-подстановки; literal `{{` не экранируется.

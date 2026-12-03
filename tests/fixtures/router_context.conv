@@ -1,0 +1,73 @@
+{.profile: kernel.}
+import core/router
+import core/http
+import core/seq
+import core/slice
+import core/mem
+import core/string
+import core/io
+
+# App живёт в main (Seq[App]), router получает ptr App как pointer.
+# Никаких module-level переменных и closures.
+
+type
+  App = object
+    hits: int
+    name: string
+
+proc hCtx(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  app.hits = app.hits + 1
+  res.status = 200
+  res.body = "ctx".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc hPlain(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "plain".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc main(): !void =
+  let a = cAllocator()
+
+  var holder = try newSeq[App](a, 1)
+  defer: holder.destroy()
+  let name = try concat(a, "ctx", "")
+  holder.set(0, App(hits: 0, name: name))
+  let hs = holder.asSlice()
+  let app = hs.data
+
+  var router = try newRouter(a)
+  defer: router.destroy()
+  # ptr App -> pointer: разрешено только в аргументах вызова.
+  try router.addRouteCtx("GET", "/ctx", hCtx, app)
+  try router.addRoute("GET", "/plain", hPlain)
+
+  var params = try newSeq[Param](a, 0)
+  defer: params.destroy()
+
+  var req = Request(method: "GET".bytes(), target: "/ctx".bytes())
+  var res = Response(status: 404)
+  let st1 = try router.handle(req, res, params)
+  assert(st1 == 0)
+  assert(res.status == 200)
+  assert(app.hits == 1)
+  assert(equal(app.name, "ctx"))
+
+  var res2 = Response(status: 404)
+  let st2 = try router.handle(req, res2, params)
+  assert(st2 == 0)
+  assert(app.hits == 2)
+
+  var preq = Request(method: "GET".bytes(), target: "/plain".bytes())
+  var pres = Response(status: 404)
+  let pst = try router.handle(preq, pres, params)
+  assert(pst == 0)
+  assert(pres.status == 200)
+
+  var nreq = Request(method: "GET".bytes(), target: "/missing".bytes())
+  var nres = Response(status: 404)
+  let nst = try router.handle(nreq, nres, params)
+  assert(nst == 404)
+
+  try println("router-context-ok")
