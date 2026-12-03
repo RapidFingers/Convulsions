@@ -68,7 +68,7 @@ cvn version
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
   `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
-  `core/fs`, `core/time`.
+  `core/fs`, `core/time`, `core/random`.
 
 ## 3. Типы
 
@@ -410,6 +410,42 @@ let parsed = try parseTime("2026-01-01T12:00:00Z")
 - Точность wall clock зависит от ОС; `nowMillis`/`now` не гарантируют
   монотонность. Overflow `spanMul`/`totalNanos`/`toUnixNanos` не проверяется.
 
+### 8.3. Случайность
+
+`core/random` — CSPRNG из OS-источника: Windows `rand_s` (RtlGenRandom),
+POSIX `/dev/urandom`. Детерминированного seed и fallback на `rand()`/`time()`/
+SQLite нет; отказ источника — `error.Io`.
+
+```conv
+import core/mem
+import core/slice
+import core/seq
+import core/random
+
+var buf = try randomBytesSeq(a, 16)  # Seq[byte], владеющий
+defer: buf.destroy()
+try randomBytes(buf.asSlice())       # заполнить готовый Slice[byte]
+
+let n = try randomInt(62)            # 0..61, без modulo bias
+let u = try randomU64()
+let code = try randomBase62(a, 7)    # 7-символьный код для короткой ссылки
+defer: code.destroy()
+```
+
+- `randomBytes(buf: Slice[byte]): !void` — zero-allocation заполнение;
+  нулевая длина — успех.
+- `randomBytesSeq(a, n): !Seq[byte]` — владеющий результат.
+- `randomU64`/`randomU32` — равномерные биты.
+- `randomInt(maxExclusive)` — rejection sampling, `0 <= x < maxExclusive`.
+- `randomRange(min, maxExclusive)` — `min <= x < max`.
+- `randomString(a, length, alphabet)` — случайные байты из алфавита;
+  алфавит байтовый, не руны.
+- `randomBase62(a, length)` — алфавит
+  `0-9A-Za-z`; `length=7` — код LinkBox.
+- Ошибки аргументов — `error.Invalid` (`maxExclusive <= 0`, пустой алфавит,
+  отрицательная длина).
+- API потокобезопасен: общего состояния/seed нет.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -611,6 +647,9 @@ defer: copy.destroy()
   поддержаны (только явный `offsetSeconds`); нет leap seconds; год 1..9999;
   переполнение больших `Span`/`totalNanos` не проверяется; точность
   wall clock зависит от ОС.
+- `core/random`: CSPRNG без seed/детерминированного режима; алфавит
+  `randomString` — байтовый; при отказе OS-источника ошибка, без fallback;
+  нет `randomFloat64`, UUID и shuffle.
 - Числовые типы: нет неявных преобразований между переменными (только
   литералы в ожидаемом типе); `int128`/`uint128` требуют `__int128`
   (GCC/Clang x86_64; MSVC/32-bit нет); JSON/format/parse для fixed/float/

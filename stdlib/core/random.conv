@@ -1,0 +1,86 @@
+{.profile: kernel.}
+{.header: "<cvnrt_random.h>".}
+
+# CSPRNG: байты и числа из OS-источника.
+#
+# Windows: rand_s (RtlGenRandom); POSIX: /dev/urandom. Это не seedable PRNG:
+# детерминированного режима и fallback на rand()/time()/SQLite нет.
+# Ошибка OS-источника возвращается как error.Io.
+
+import core/mem
+import core/string
+import core/slice
+import core/seq
+
+proc cvnRandomBytes(buf: ptr byte, n: int): !void
+  {.importc: "cvn_random_bytes", cdecl.}
+proc cvnRandomI64(): !int64
+  {.importc: "cvn_random_i64", cdecl.}
+proc cvnRandomStrFromBytes(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_random_str_from_bytes", cdecl.}
+
+# Заполнить буфер; нулевая длина — успех.
+proc randomBytes*(buf: Slice[byte]): !void {.propagate.} =
+  cvnRandomBytes(buf.data, buf.len)
+
+# Владеющий Seq случайных байт.
+proc randomBytesSeq*(a: Allocator, n: int): !Seq[byte] =
+  if n < 0:
+    return fail[Seq[byte]](3)
+  var out = try newSeq[byte](a, n)
+  errdefer: out.destroy()
+  try randomBytes(out.asSlice())
+  return out
+
+proc randomU64*(): !uint64 =
+  let bits = try cvnRandomI64()
+  return uint64(bits)
+
+proc randomU32*(): !uint32 =
+  let v = try randomU64()
+  return uint32(v)
+
+# Равномерное число [0, maxExclusive) без modulo bias.
+proc randomInt*(maxExclusive: int): !int =
+  if maxExclusive <= 0:
+    return fail[int](3)
+  let bound = uint64(maxExclusive)
+  let maxU64 = uint64(18446744073709551615)
+  let limit = maxU64 - (maxU64 % bound)
+  while true:
+    let r = try randomU64()
+    if r < limit:
+      return int(r % bound)
+
+# Равномерное число [minInclusive, maxExclusive).
+proc randomRange*(minInclusive: int, maxExclusive: int): !int =
+  if maxExclusive <= minInclusive:
+    return fail[int](3)
+  let span = maxExclusive - minInclusive
+  let r = try randomInt(span)
+  return minInclusive + r
+
+# Случайная строка из байтов алфавита (не рун).
+proc randomString*(a: Allocator, length: int, alphabet: string): !string =
+  if length < 0:
+    return fail[string](3)
+  if alphabet.len == 0:
+    return fail[string](3)
+  var out = try newSeq[byte](a, length)
+  errdefer: out.destroy()
+  let sl = out.asSlice()
+  let ab = alphabet.bytes()
+  var i = 0
+  while i < length:
+    let idx = try randomInt(alphabet.len)
+    let ch = ab.at(idx)
+    out.set(i, ch)
+    i = i + 1
+  let s = try cvnRandomStrFromBytes(a, sl.data, length)
+  out.destroy()
+  return s
+
+# 7-символьный base62-код — удобный строительный блок для коротких ссылок.
+proc randomBase62*(a: Allocator, length: int): !string =
+  return randomString(a, length,
+                      "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")

@@ -478,6 +478,8 @@ proc collectResultTypes(prog: Program; hirs: seq[HirProc]):
       if t.kind == tyResult and
          t.elem.kind notin {tyVoid, tyString, tyRune, tyInt, tyPtr,
                             tyPointer} and
+         not (t.elem.kind == tyIntN and t.elem.intBits == 32 and
+              not t.elem.intSigned) and
          not (t.elem.kind == tyObject and t.elem.opaque):
         let nm = resultName(t)
         if nm notin result.names:

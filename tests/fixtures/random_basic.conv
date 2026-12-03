@@ -1,0 +1,111 @@
+{.profile: kernel.}
+import core/mem
+import core/seq
+import core/string
+import core/slice
+import core/io
+import core/random
+
+# CSPRNG: байты, числа без modulo bias, строки, ошибки аргументов.
+
+proc containsByte(alph: string, ch: byte): bool =
+  let ab = alph.bytes()
+  var i = 0
+  while i < ab.len:
+    if ab.at(i) == ch:
+      return true
+    i = i + 1
+  return false
+
+proc probeBadSeq(a: Allocator): !int =
+  let s = try randomBytesSeq(a, 0 - 1)
+  s.destroy()
+  return 0
+
+proc probeBadAlphabet(a: Allocator): !int =
+  let s = try randomString(a, 4, "")
+  s.destroy()
+  return 0
+
+proc main(): !void =
+  let a = cAllocator()
+
+  var b1 = try randomBytesSeq(a, 32)
+  defer: b1.destroy()
+  var b2 = try randomBytesSeq(a, 32)
+  defer: b2.destroy()
+  assert(b1.len == 32)
+  assert(b2.len == 32)
+
+  var nonzero = 0
+  var different = 0
+  var i = 0
+  while i < 32:
+    if b1.get(i) != 0:
+      nonzero = 1
+    if b1.get(i) != b2.get(i):
+      different = 1
+    i = i + 1
+  assert(nonzero == 1)
+  assert(different == 1)
+
+  var empty = try newSeq[byte](a, 0)
+  defer: empty.destroy()
+  try randomBytes(empty.asSlice())
+
+  let u1 = try randomU64()
+  let u2 = try randomU64()
+  assert(u1 != u2)
+  let w = try randomU32()
+  discard w
+
+  i = 0
+  while i < 200:
+    let n = try randomInt(10)
+    assert(n >= 0)
+    assert(n < 10)
+    let r = try randomRange(0 - 5, 5)
+    assert(r >= 0 - 5)
+    assert(r < 5)
+    i = i + 1
+
+  let s = try randomString(a, 64, "ab")
+  defer: s.destroy()
+  assert(s.len == 64)
+  let sb = s.bytes()
+  i = 0
+  while i < s.len:
+    assert(containsByte("ab", sb.at(i)))
+    i = i + 1
+
+  let code = try randomBase62(a, 7)
+  defer: code.destroy()
+  assert(code.len == 7)
+  let cb = code.bytes()
+  i = 0
+  while i < 7:
+    assert(containsByte("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+                        cb.at(i)))
+    i = i + 1
+
+  let badInt = randomInt(0) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badInt == 1)
+
+  let badRange = randomRange(5, 5) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badRange == 1)
+
+  let badSeq = probeBadSeq(a) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badSeq == 1)
+
+  let badAlphabet = probeBadAlphabet(a) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badAlphabet == 1)
+
+  try println("random-basic-ok")

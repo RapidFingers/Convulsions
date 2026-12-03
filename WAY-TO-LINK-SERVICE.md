@@ -11,12 +11,12 @@ Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-03.
 
 **MVP на языке написать можно, но не «из коробки».** HTTP/1.1, роутер, JSON,
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
-ввод-вывод, каталоги (`core/fs`) и дата/время (`core/time`) уже есть. Не
-хватает трёх вещей, без которых ТЗ не выполнить без обходов:
+ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`) и CSPRNG
+(`core/random`) уже есть. Не хватает двух вещей, без которых ТЗ не выполнить
+без обходов:
 
-1. источника случайности (короткие коды);
-2. HTML-экранирования и шаблонов (страница `/`);
-3. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
+1. HTML-экранирования и шаблонов (страница `/`);
+2. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
 
 Плюс архитектурные ограничения: **в языке нет глобальных переменных**, у
 router-хендлера **нет контекста и аллокатора**, а `Response` требует ручного
@@ -88,21 +88,22 @@ access-log собирается из `formatTime`/`formatSpan`, SQLite-хак
 `strftime('%s','now')` и FFI `time`/`gmtime` больше не нужны. Ограничения:
 UTC, без базы зон/DST (только явный offset), год 1..9999, без leap seconds.
 
-### 2.3. Нет источника случайности
+### 2.3. Случайность — закрыто `core/random`
 
-В stdlib и runtime нет `random`, `rand`, `urandom`, `crypto/rand`.
-Короткий код 7 символов base62 и request-id генерировать нечем.
+В stdlib и runtime был только обход через SQLite/FFI/LCG. Добавлен
+`core/random` поверх OS CSPRNG:
 
-Обходы:
-- SQLite: `SELECT abs(random()) % 62` (работает, но привязывает генерацию к БД;
-  `random()` не CSPRNG);
-- FFI `srand`/`rand` (не CSPRNG, но для коротких ссылок с retry по коллизии
-  приемлемо);
-- LCG на `time()` (плохо: у 100 параллельных POST может совпасть seed).
+- Windows: `rand_s` (RtlGenRandom), без дополнительных библиотек;
+- POSIX: `/dev/urandom`;
+- при отказе источника — `error.Io`, без fallback на слабый PRNG;
+- `randomBytes(buf: Slice[byte]): !void`, `randomBytesSeq`, `randomU64`,
+  `randomU32`, `randomInt(maxExclusive)` (rejection sampling),
+  `randomRange`, `randomString(a,len,alphabet)`, `randomBase62(a,len)`;
+- `randomBase62(a, 7)` даёт код для короткой ссылки; request-id — `randomU64`
+  или `randomBytes`.
 
-Что добавить: `core/random`: `randomBytes(buf: Slice[byte]): !void`,
-`randomInt(maxExclusive: int): !int` поверх OS CSPRNG
-(`BCryptGenRandom` / `getrandom`/`/dev/urandom`).
+C-юнит `test_random`, e2e `random_basic`, granularity и полный tester
+проходят. SQLite `random()`, `srand`/`rand` и LCG больше не нужны.
 
 ### 2.4. Нет HTML-экранирования и шаблонов
 
@@ -297,9 +298,9 @@ pagination/поиска придётся писать циклы.
 ### 3.11. Нет условной компиляции под ОС
 
 В языке нет `when defined`/`#ifdef`-прагмы. Один исходник не может выбрать
-`GetTickCount64` vs `clock_gettime`, `gmtime` vs `gmtime_s`, `BCryptGenRandom`
-vs `getrandom`. Это делает платформенные обходы для random непереносимыми без
-C-шима. `core/fs` и `core/time` уже инкапсулируют своё платформенное в C.
+`GetTickCount64` vs `clock_gettime`, `gmtime` vs `gmtime_s`, `rand_s` vs
+`/dev/urandom`. `core/fs`, `core/time` и `core/random` уже инкапсулируют
+платформенное в C; для random C-шим больше не нужен.
 
 ## 4. Бонусные уровни: что реально можно
 
@@ -308,7 +309,7 @@ C-шима. `core/fs` и `core/time` уже инкапсулируют своё 
 | `/api/links/{code}/stats` | да | SQLite-запрос; поля `hits`, `created_at`, `last_access_at` |
 | Пагинация `limit/offset` | да, вручную | query парсить самому; SQL `LIMIT/OFFSET` |
 | Rate limit 10/мин с IP | **нет** | нет `remoteAddr`/`getpeername`; `Socket` — opaque, `net.conv` даёт только `localPort`. Обход: `X-Forwarded-For` за прокси (подделывается) или глобальный лимит |
-| request-id | да, вручную | из заголовка или SQLite `random()`; нет UUID |
+| request-id | да, вручную | `randomU64`/`randomBytes` из `core/random`; UUID нет |
 | CORS | да, вручную | `res.headers` + `OPTIONS`-роут |
 | recovery после паники | **нет** | `panic`/`assert` завершают процесс |
 | SQLite-хранилище | да, после установки sqlite3 | см. 3.6 |
@@ -323,9 +324,8 @@ C-шима. `core/fs` и `core/time` уже инкапсулируют своё 
 2. **Время/TTL**: `core/time` — `now`, `timeAdd`, `diff`,
    `formatTime`/`formatSpan`; `created_at`/`expires_at` можно хранить как
    Unix seconds из `toUnix(now())`.
-3. **Коды**: `SELECT abs(random())` из SQLite или `rand()`; при `UNIQUE`-
-   коллизии повторять; для 100 параллельных POST этого достаточно, если
-   каждый запрос делает свой `random()`.
+3. **Коды**: `randomBase62(a, 7)` из `core/random`; при `UNIQUE`-коллизии
+   повторять с новым кодом. Для request-id — `randomU64`/`randomBytes`.
 4. **HTML**: `escapeHtml` вручную, сборка в `Seq[byte]`, в конце
    `fromCStringLen`; `toJson` для JSON-ответов.
 5. **Числа**: `toJson(v)` для быстрого `int→string` или рекурсивный
@@ -353,7 +353,9 @@ C-шима. `core/fs` и `core/time` уже инкапсулируют своё 
 - `core/time`: `now`, `nowUnix`, `nowMillis`, `monotonicMillis`, `Time`/
   `DateTime`/`Date`/`TimeOfDay`/`Span`, `formatTime`/`formatSpan`,
   `parseTime`/`parseSpanIso` — **выполнено**;
-- `core/random`: `randomBytes`, `randomInt` (OS CSPRNG);
+- `core/random`: `randomBytes`, `randomBytesSeq`, `randomU64`/`randomU32`,
+  `randomInt`, `randomRange`, `randomString`, `randomBase62` (OS CSPRNG) —
+  **выполнено**;
 - `core/html`: `escapeHtml`, простой builder/template;
 - `core/fmt`: `formatInt`, `parseInt`.
 
@@ -393,7 +395,9 @@ C-шима. `core/fs` и `core/time` уже инкапсулируют своё 
   `removeTree`/`statPath`; C-юнит `test_fs`, фикстуры `fs_basic`/`fs_find`/
   `fs_errors` и пример `fs_walk` проходят.
 - `fromJson[Req]` с `Option[int]` и `toJson(42)` работают.
-- В stdlib нет `html/escape/template`, `random/rand`, `formatInt/parseInt`
+- `core/random` добавлен: OS CSPRNG, `randomBytes`/`randomInt`/`randomBase62`;
+  C-юнит `test_random`, фикстура `random_basic` и granularity проходят.
+- В stdlib нет `html/escape/template`, `formatInt/parseInt`
   (grep по `stdlib/` и `docs/LANGUAGE.md`). `mkdir/stat/rename` теперь есть
   в `core/fs`.
 - `tests/tester.nim` не содержит SQLite-тестов; HTTP/router/signals покрыты.
@@ -406,10 +410,11 @@ C-шима. `core/fs` и `core/time` уже инкапсулируют своё 
 ## 8. Итог
 
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
-SQLite, fibers, сигналы, каталоги (`core/fs`) и время (`core/time`) уже есть.
-Но ТЗ в текущем виде требует трёх отсутствующих примитивов (случайность,
-HTML-экранирование, числа) и обхода архитектурных ограничений (нет глобалов,
-нет контекста в router, ручное владение `Response`). MVP можно собрать за счёт
-FFI и SQLite, но это будет не «только стандартная библиотека», а
-«stdlib + libc/SQLite». Для честного MVP без хаков нужно закрыть оставшиеся
+SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`) и CSPRNG
+(`core/random`) уже есть. Но ТЗ в текущем виде требует двух отсутствующих
+примитивов (HTML-экранирование, форматирование/разбор чисел) и обхода
+архитектурных ограничений (нет глобалов, нет контекста в router, ручное
+владение `Response`). MVP можно собрать за счёт FFI и SQLite, но это будет не
+«только стандартная библиотека», а «stdlib + libc/SQLite». Для честного MVP
+без хаков нужно закрыть оставшиеся
 P0 и хотя бы P1 из раздела 6.

@@ -214,6 +214,7 @@ proc main(): !void =
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |
 | Дата/время/интервалы: Time, Date, DateTime, Span | да (`core/time`; DateTime 12 байт) |
+| Случайность: CSPRNG, base62-коды | да (`core/random`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |

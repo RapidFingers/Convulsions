@@ -410,6 +410,7 @@ block:
         "runtime: file_async не выбран"
   check "cvnrt_fs.c" notin r.output, "runtime: fs не выбран"
   check "cvnrt_time.c" notin r.output, "runtime: time не выбран"
+  check "cvnrt_random.c" notin r.output, "runtime: random не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
@@ -462,6 +463,17 @@ block:
   check "cvnrt_fs.c" notin r.output, "runtime: time не тянет fs"
   check "cvnrt_fiber.c" notin r.output,
         "runtime: fiber не нужен для core/time"
+
+# -------------------------------------------------- гранулярность случайности
+block:
+  let exe = tmp / "random_gran"
+  let r = run(cvn, @["build", fixtures / "random_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "random granularity: сборка (" & r.output & ")"
+  check "cvnrt_random.c" in r.output, "runtime: random выбран"
+  check "cvnrt_fs.c" notin r.output, "runtime: random не тянет fs"
+  check "cvnrt_time.c" notin r.output, "runtime: random не тянет time"
 
 # ------------------------------------------------ гранулярность логирования
 block:
@@ -961,6 +973,23 @@ block:
     checkEq r.code, 0, "c-time: запуск (" & r.output & ")"
     check "c-time-ok" in r.output, "c-time: маркер"
 
+# ---------------------------------------------------------- C-юнит случайность
+block:
+  let ctest = tmp / ("test_random" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_random.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-random: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-random: запуск (" & r.output & ")"
+    check "c-random-ok" in r.output, "c-random: маркер"
+
 # ------------------------------------------------------------- C-юнит логи
 block:
   let ctest = tmp / ("test_log" & ExeSuffix)
@@ -1155,6 +1184,15 @@ for item in [("types_range.conv", "E-LITERAL-RANGE"),
   let b = buildFixture(item[0], item[0].splitFile.name)
   checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"
+
+# ------------------------------------------------------------ e2e: случайность
+block:
+  let b = buildFixture("random_basic.conv", "random_basic", @["--debug"])
+  checkEq b.code, 0, "random basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "random basic: exit code (" & r.output & ")"
+    checkEq r.output, "random-basic-ok\n", "random basic: stdout"
 
 # ---------------------------------------------------------------- e2e: логи
 block:
