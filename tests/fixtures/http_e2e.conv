@@ -44,8 +44,17 @@ proc serve(l: Socket): !void {.propagate.} =
   if r2.status != 0:
     return
   let res2 = Response(status: 200, body: "bye\n".bytes(),
-                      contentType: "text/plain".bytes(), close: true)
+                      contentType: "text/plain".bytes())
+
+  let r3 = try readRequest(conn)
+  if r3.status != 0:
+    return
+  var res3 = try newResponse(a, 302)
+  try res3.addHeader("Location", "https://example.com")
+  try res3.setBody("")
+  res3.close = true
   try writeResponse(conn, r2, res2)
+  try writeResponse(conn, r3, res3)
 
 proc main(): !void {.propagate.} =
   let a = cAllocator()
@@ -56,7 +65,7 @@ proc main(): !void {.propagate.} =
   let c = connect("127.0.0.1", port)
   defer: c.close()
 
-  let req = "GET /hello HTTP/1.1\r\nHost: x\r\n\r\nGET /bye HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+  let req = "GET /hello HTTP/1.1\r\nHost: x\r\n\r\nGET /bye HTTP/1.1\r\nHost: x\r\n\r\nGET /redirect HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
   try write(c, req.bytes())
 
   let buf = try newBuffer(a, 4096)
@@ -77,5 +86,8 @@ proc main(): !void {.propagate.} =
   assert(contains(out.asSlice(), "hello\n"))
   assert(contains(out.asSlice(), "bye\n"))
   assert(contains(out.asSlice(), "HTTP/1.1 200 OK"))
+  assert(contains(out.asSlice(), "HTTP/1.1 302 Found"))
+  assert(contains(out.asSlice(), "Location: https://example.com"))
+  assert(not contains(out.asSlice(), "HTTP/1.1 302 Error"))
   discard await t
   try println("http-e2e-ok")

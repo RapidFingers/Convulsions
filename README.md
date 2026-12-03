@@ -219,6 +219,7 @@ proc main(): !void =
 | Числа: formatInt/parseInt, fixed-ширины | да (`core/fmt`) |
 | Router-контекст без глобальных переменных | да (`addRouteCtx`) |
 | HTTP Response: owned body/headers через arena | да (`newResponse`) |
+| HTTP reason phrases: стандартные 1xx–5xx | да (`reasonPhrase`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |

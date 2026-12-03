@@ -1,0 +1,34 @@
+{.profile: kernel.}
+import core/http
+import core/string
+import core/io
+
+proc main(): !void =
+  assert(equal(reasonPhrase(201), "Created"))
+  assert(equal(reasonPhrase(202), "Accepted"))
+  assert(equal(reasonPhrase(204), "No Content"))
+  assert(equal(reasonPhrase(206), "Partial Content"))
+  assert(equal(reasonPhrase(301), "Moved Permanently"))
+  assert(equal(reasonPhrase(302), "Found"))
+  assert(equal(reasonPhrase(303), "See Other"))
+  assert(equal(reasonPhrase(307), "Temporary Redirect"))
+  assert(equal(reasonPhrase(308), "Permanent Redirect"))
+  assert(equal(reasonPhrase(400), "Bad Request"))
+  assert(equal(reasonPhrase(401), "Unauthorized"))
+  assert(equal(reasonPhrase(403), "Forbidden"))
+  assert(equal(reasonPhrase(405), "Method Not Allowed"))
+  assert(equal(reasonPhrase(409), "Conflict"))
+  assert(equal(reasonPhrase(410), "Gone"))
+  assert(equal(reasonPhrase(415), "Unsupported Media Type"))
+  assert(equal(reasonPhrase(418), "I'm a teapot"))
+  assert(equal(reasonPhrase(422), "Unprocessable Entity"))
+  assert(equal(reasonPhrase(429), "Too Many Requests"))
+  assert(equal(reasonPhrase(500), "Internal Server Error"))
+  assert(equal(reasonPhrase(502), "Bad Gateway"))
+  assert(equal(reasonPhrase(503), "Service Unavailable"))
+  assert(equal(reasonPhrase(504), "Gateway Timeout"))
+  assert(equal(reasonPhrase(507), "Insufficient Storage"))
+  assert(equal(reasonPhrase(599), "Error"))
+  assert(equal(reasonPhrase(0), "Error"))
+  assert(equal(reasonPhrase(999), "Error"))
+  try println("http-reasons-ok")

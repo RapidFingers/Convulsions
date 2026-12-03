@@ -213,24 +213,22 @@ while true:
 `router_e2e` проверяет body + `X-Test`, `http_owned_response` — копирование и
 lifetime. Ручное владение `Response` больше не нужно.
 
-### 3.4. Неполная таблица reason phrases
+### 3.4. Reason phrases — закрыто
 
-`reasonPhrase` знает 100/200/204/301/304/400/404/408/411/413/417/431/500/501/505
-([stdlib/core/http.conv:643](stdlib/core/http.conv)). Для `201`, `302`, `405`,
-`409`, `429` возвращается `"Error"`.
+`reasonPhrase` (экспортируется) знает стандартные IANA-коды 1xx–5xx:
+`201 Created`, `202 Accepted`, `204 No Content`, `206 Partial Content`,
+`301 Moved Permanently`, `302 Found`, `303 See Other`, `307 Temporary
+Redirect`, `308 Permanent Redirect`, `403 Forbidden`, `405 Method Not
+Allowed`, `409 Conflict`, `410 Gone`, `418 I'm a teapot`, `422 Unprocessable
+Entity`, `429 Too Many Requests`, `502 Bad Gateway`, `503 Service
+Unavailable`, `504 Gateway Timeout`, `507 Insufficient Storage` и т.д.
 
-Проверено curl'ом: ответ на 302 выглядит так:
+Неизвестный код по-прежнему даёт `"Error"`. `statusBody` получил тела для
+401/403/405/408/409/410/414/415/416/422/429/500/502/503/504.
 
-```text
-HTTP/1.1 302 Error
-Location: https://example.com
-```
-
-Код правильный, но reason phrase в status line нет. Для приёмки «302 и
-правильный Location» это стоит поправить в stdlib, а не обходить.
-
-Что добавить: расширить `reasonPhrase` (201 Created, 302 Found, 403 Forbidden,
-405 Method Not Allowed, 409 Conflict, 429 Too Many Requests) и `statusBody`.
+E2E `http_e2e` проверяет `HTTP/1.1 302 Found` + `Location:
+https://example.com`; `http_reasons` — таблицу и fallback. `302 Error` больше
+не воспроизводится.
 
 ### 3.5. Graceful shutdown: нет ожидания задач, отмены и таймаутов
 
@@ -413,8 +411,8 @@ pagination/поиска придётся писать циклы.
   directory`; `libsqlite3` в окружении нет.
 - Верхнеуровневые `var`/`let` не компилируются: `E-UNSUPPORTED` на
   `src/cvnc/parser.nim:916`.
-- HTTP 302 с `Location` отдаёт status line `HTTP/1.1 302 Error`
-  (`reasonPhrase` в `stdlib/core/http.conv:643`).
+- HTTP 302 с `Location` отдаёт `HTTP/1.1 302 Found`; reason phrases —
+  стандартные 1xx–5xx, неизвестный код — `Error`.
 - `core/time` добавлен: `Time`/`Span`/`Date`/`TimeOfDay`/`DateTime`, `now`,
   ISO-формат/разбор, календарь и `Span`-арифметика; поля — `uint16`/`uint8`/
   `uint32`/`int64`, `DateTime` — 12 байт; C-юнит `test_time`, фикстуры

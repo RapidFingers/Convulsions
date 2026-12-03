@@ -2270,6 +2270,14 @@ block:
     checkEq r.output, "http-parser-ok\n", "http parser: stdout"
 
 block:
+  let b = buildFixture("http_reasons.conv", "http_reasons", @["--debug"])
+  checkEq b.code, 0, "http reasons: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "http reasons: exit code (" & r.output & ")"
+    checkEq r.output, "http-reasons-ok\n", "http reasons: stdout"
+
+block:
   let b = buildFixture("http_e2e.conv", "http_e2e")
   checkEq b.code, 0, "http e2e: собирается (" & b.output & ")"
   if b.code == 0:

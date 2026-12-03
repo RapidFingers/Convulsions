@@ -686,6 +686,10 @@ while true:
 - `Response(status: ..., body: ...)` со static/borrowed body остаётся
   совместимым; `addHeader`/`setBody` на нём дают `error.Invalid`.
 - `header(req,"host")`, `headerInt`, `methodIs`, `targetIs`, `writeError`.
+- `reasonPhrase(status)` (экспортируется) знает стандартные 1xx–5xx
+  (`201 Created`, `302 Found`, `405 Method Not Allowed`, `429 Too Many
+  Requests`, …); неизвестный код — `"Error"`. `statusBody` даёт тела для
+  частых 4xx/5xx; `writeError` использует его.
 - Keep-alive, pipelining, `Content-Length`, chunked request body,
   `100-continue`; HEAD/204/304 без тела. Chunked request body должен помещаться
   в connection buffer (16 KiB), иначе 413. TE+CL и duplicate CL → 400.
