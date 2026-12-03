@@ -1,0 +1,76 @@
+{.profile: kernel.}
+import core/fs
+import core/file
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+# Рекурсивный поиск по basename-маске: '*', '?', регистрозависимо.
+
+proc writeText(a: Allocator, path: string, text: string): !void {.propagate.} =
+  var f = try openFile(a, path, "w+")
+  defer: f.destroy()
+  try writeFile(f, text.bytes())
+  try closeFile(f)
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "tests/tmp/cvn_fs_find"
+  if pathExists(root):
+    try removeTree(root)
+
+  let sub = try pathJoin(a, root, "sub")
+  defer: sub.destroy()
+  let deep = try pathJoin(a, sub, "deep")
+  defer: deep.destroy()
+  try createDirs(deep)
+
+  let aTxt = try pathJoin(a, root, "a.txt")
+  defer: aTxt.destroy()
+  let bMd = try pathJoin(a, root, "b.md")
+  defer: bMd.destroy()
+  let cTxt = try pathJoin(a, sub, "c.txt")
+  defer: cTxt.destroy()
+  let dTxt = try pathJoin(a, deep, "d.txt")
+  defer: dTxt.destroy()
+  let eLog = try pathJoin(a, sub, "e.log")
+  defer: eLog.destroy()
+  try writeText(a, aTxt, "a")
+  try writeText(a, bMd, "b")
+  try writeText(a, cTxt, "c")
+  try writeText(a, dTxt, "d")
+  try writeText(a, eLog, "e")
+
+  let txt = try findFiles(a, root, "*.txt")
+  defer: txt.destroy()
+  assert(txt.len == 3)
+
+  let md = try findFiles(a, root, "*.md")
+  defer: md.destroy()
+  assert(md.len == 1)
+
+  let upper = try findFiles(a, root, "*.TXT")
+  defer: upper.destroy()
+  assert(upper.len == 0)
+
+  let one = try findFiles(a, root, "?.txt")
+  defer: one.destroy()
+  assert(one.len == 3)
+
+  let every = try findFiles(a, root, "")
+  defer: every.destroy()
+  assert(every.len == 5)
+
+  let all = try walkDir(a, root)
+  defer: all.destroy()
+  assert(all.len == 7)
+
+  let base = try pathBase(a, txt.get(0))
+  defer: base.destroy()
+  assert(base.equal("a.txt"))
+
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("fs-find-ok")

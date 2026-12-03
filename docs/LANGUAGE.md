@@ -67,7 +67,8 @@ cvn version
 - `*` после имени — экспорт.
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
-  `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`.
+  `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
+  `core/fs`.
 
 ## 3. Типы
 
@@ -262,6 +263,53 @@ tracking, отчёт на exit и код 3. `--release` — `-O2 -DNDEBUG`, бе
   которую нельзя уничтожать или передавать обратно в `put`. Копия `Table` —
   поверхностная и делит хранилище; владелец один.
 
+### 8.1. Файловая система: каталоги, обход, поиск
+
+`core/fs` — синхронный слой поверх wide-API на Windows и POSIX-вызовов.
+Вызовы блокируют текущую фиберу/воркер, как синхронный `openFile`; async-версий
+и watcher-ов нет. Пути — UTF-8; на Windows runtime конвертирует их в UTF-16.
+Лимит пути — 1024 символа (длиннее — `error.Invalid`).
+
+```conv
+import core/fs
+
+try createDirs("data/cache")          # рекурсивно, идемпотентно
+let names = try listDir(a, "data")    # Seq[DirEntry], сортировка по имени
+defer: names.destroy()
+for e in names:
+  if e.kind == kindDir():
+    try println(e.path)
+
+let files = try findFiles(a, "data", "*.json")  # рекурсивно, basename-glob
+defer: files.destroy()
+try movePath("data/old.json", "data/new.json")
+try removeTree("data/cache")          # симлинки не раскрываются
+```
+
+Операции:
+- `createDir` — один каталог, существующий — ошибка; `createDirs`/`ensureDir` —
+  рекурсивно, существующий каталог — успех;
+- `movePath`/`renamePath` — одна операция (синонимы): файл или каталог,
+  `dst` не должен существовать, только в пределах тома;
+- `removePath` — файл/симлинк, `removeDir` — пустой каталог, `removeTree` —
+  рекурсивно; `removeTree` отказывается от корня, `.`, `..` и путей с
+  `..`-компонентом, симлинки удаляет как ссылки;
+- `statPath` (симлинк раскрывается) и `lstatPath` (нет): `kind`, `size`,
+  `mtime` (Unix seconds); `pathExists`/`pathIsFile`/`pathIsDir`/`pathIsLink` —
+  булевы проверки без ошибок;
+- `pathJoin`/`pathBase` — нативный разделитель, без нормализации;
+- `openDir`/`nextDir` — потоковый обход больших каталогов; конец — `error.Eof`;
+  `dirKind`/`dirSize` относятся к последнему имени.
+
+Владение: `Seq[DirEntry]`, `Seq[string]`, `Dir` и `DirEntry.name/path` —
+владеющие; `Seq`/`Dir` требуют `destroy()`. `DirEntry` — значение с двумя
+строками, копия поверхностная. `Dir` не копируется.
+
+Сортировка `listDir` — байтовая лексикографическая; `walkDir` — depth-first
+с сортировкой внутри каталога, симлинк-каталоги не раскрываются.
+`findFiles` ищет только обычные файлы; маска — basename, `*`/`?` байтовые,
+регистрозависимые, без `**`; пустая маска — все файлы.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -450,6 +498,11 @@ defer: copy.destroy()
 - Сокеты: TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
 - HTTP: нет TLS/HTTP2/WebSocket, chunked/streaming responses, middleware/
   route groups, таймаутов чтения.
+- `core/fs`: операции синхронные; `movePath` только в пределах тома и не
+  перезаписывает `dst`; `findFiles` — basename-glob без `**` и без
+  case-insensitive; пути >1024 символов не поддержаны; на Windows без
+  `\\?\` действует обычный `MAX_PATH`, а `statPath`/`lstatPath` и симлинки
+  зависят от wide-API и прав.
 - JSON: нет float/map/enum/union, custom names/skip/default/rename,
   JSON tree/streaming/pretty.
 - FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.

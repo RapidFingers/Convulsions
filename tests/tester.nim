@@ -408,6 +408,7 @@ block:
   check "cvnrt_file.c" notin r.output, "runtime: file не выбран"
   check "cvnrt_file_async.c" notin r.output,
         "runtime: file_async не выбран"
+  check "cvnrt_fs.c" notin r.output, "runtime: fs не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
@@ -436,6 +437,18 @@ block:
   check "cvnrt_file.c" in r.output, "runtime: file выбран для async"
   check "cvnrt_file_async.c" in r.output, "runtime: file_async выбран"
   check "cvnrt_fiber.c" in r.output, "runtime: fiber выбран для async"
+
+# ------------------------------------------------- гранулярность файловой системы
+block:
+  let exe = tmp / "fs_gran"
+  let r = run(cvn, @["build", fixtures / "fs_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "fs granularity: сборка (" & r.output & ")"
+  check "cvnrt_fs.c" in r.output, "runtime: fs выбран"
+  check "cvnrt_file.c" in r.output, "runtime: fs тянет file для тестового файла"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: fiber не нужен для sync-каталогов"
 
 # ------------------------------------------------ гранулярность логирования
 block:
@@ -901,6 +914,23 @@ block:
     checkEq r.code, 0, "c-file: запуск (" & r.output & ")"
     check "c-file-ok" in r.output, "c-file: маркер"
 
+# ------------------------------------------------- C-юнит файловая система
+block:
+  let ctest = tmp / ("test_fs" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_fs.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-fs: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-fs: запуск (" & r.output & ")"
+    check "c-fs-ok" in r.output, "c-fs: маркер"
+
 # ------------------------------------------------------------- C-юнит логи
 block:
   let ctest = tmp / ("test_log" & ExeSuffix)
@@ -1022,6 +1052,31 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "file errors: exit code (" & r.output & ")"
     checkEq r.output, "file-errors-ok\n", "file errors: stdout"
+
+# ------------------------------------------------------- e2e: файловая система
+block:
+  let b = buildFixture("fs_basic.conv", "fs_basic", @["--debug"])
+  checkEq b.code, 0, "fs basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "fs basic: exit code (" & r.output & ")"
+    checkEq r.output, "fs-basic-ok\n", "fs basic: stdout"
+
+block:
+  let b = buildFixture("fs_find.conv", "fs_find", @["--debug"])
+  checkEq b.code, 0, "fs find: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "fs find: exit code (" & r.output & ")"
+    checkEq r.output, "fs-find-ok\n", "fs find: stdout"
+
+block:
+  let b = buildFixture("fs_errors.conv", "fs_errors", @["--debug"])
+  checkEq b.code, 0, "fs errors: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "fs errors: exit code (" & r.output & ")"
+    checkEq r.output, "fs-errors-ok\n", "fs errors: stdout"
 
 # ---------------------------------------------------------------- e2e: логи
 block:
@@ -1872,6 +1927,13 @@ block:
             r.output & ")"
   checkEq r.output, "for-collections-ok\n",
           "for collections example: stdout"
+
+block:
+  let r = run(cvn, @["run", root / "examples" / "fs_walk.conv",
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq r.code, 0, "fs walk example: запуск (" & r.output & ")"
+  check "fs-walk-ok" in r.output, "fs walk example: stdout"
 
 block:
   let b = buildFixture("slice_basic.conv", "slice_basic")

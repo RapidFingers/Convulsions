@@ -1,0 +1,53 @@
+{.profile: kernel.}
+import core/fs
+import core/file
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+# Каталоги и поиск: createDirs -> файлы -> listDir/walkDir/findFiles -> removeTree.
+
+proc writeText(a: Allocator, path: string, text: string): !void {.propagate.} =
+  var f = try openFile(a, path, "w+")
+  defer: f.destroy()
+  try writeFile(f, text.bytes())
+  try closeFile(f)
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "cvn_fs_example"
+  if pathExists(root):
+    try removeTree(root)
+
+  let sub = try pathJoin(a, root, "sub")
+  defer: sub.destroy()
+  try createDirs(sub)
+
+  let readme = try pathJoin(a, root, "readme.txt")
+  defer: readme.destroy()
+  let data = try pathJoin(a, sub, "data.bin")
+  defer: data.destroy()
+  try writeText(a, readme, "hello fs")
+  try writeText(a, data, "bin")
+
+  let entries = try listDir(a, root)
+  defer: entries.destroy()
+  for e in entries:
+    try println(e.path)
+
+  let files = try findFiles(a, root, "*.txt")
+  defer: files.destroy()
+  for f in files:
+    try println(f)
+
+  let all = try walkDir(a, root)
+  defer: all.destroy()
+  try println("entries:")
+  for e in all:
+    try println(e.name)
+
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("fs-walk-ok")

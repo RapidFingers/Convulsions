@@ -1,0 +1,348 @@
+{.profile: kernel.}
+{.header: "<cvnrt_fs.h>".}
+
+# Файловая система: каталоги, метаданные, перемещение, обход и поиск.
+#
+# Операции синхронные: блокируют текущую фиберу/воркер, как синхронный
+# openFile. Пути — UTF-8; на Windows runtime вызывает wide-API.
+#
+# Владение: Seq[DirEntry], Seq[string] и Dir владеют памятью; вызывающий
+# обязан сделать destroy(). DirEntry — значение с двумя строками; копия
+# поверхностная, владелец один.
+
+import core/mem
+import core/string
+import core/slice
+import core/seq
+
+type
+  DirEntry* = object
+    name*: string
+    path*: string
+    kind*: int
+    size*: int
+
+  PathStat* = object
+    kind*: int
+    size*: int
+    mtime*: int
+
+  Dir* = object
+    state: pointer
+
+proc cvnFsMkdir(path: string, recursive: bool): !void
+  {.importc: "cvn_fs_mkdir", cdecl.}
+proc cvnFsRmdir(path: string): !void
+  {.importc: "cvn_fs_rmdir", cdecl.}
+proc cvnFsRemove(path: string): !void
+  {.importc: "cvn_fs_remove", cdecl.}
+proc cvnFsMove(src: string, dst: string): !void
+  {.importc: "cvn_fs_move", cdecl.}
+
+proc cvnFsDirOpen(a: Allocator, path: string): !pointer
+  {.importc: "cvn_fs_dir_open", cdecl.}
+proc cvnFsDirNext(state: pointer): !string
+  {.importc: "cvn_fs_dir_next", cdecl.}
+proc cvnFsDirKind(state: pointer): int
+  {.importc: "cvn_fs_dir_kind", cdecl.}
+proc cvnFsDirSize(state: pointer): int
+  {.importc: "cvn_fs_dir_size", cdecl.}
+proc cvnFsDirCount(state: pointer): int
+  {.importc: "cvn_fs_dir_count", cdecl.}
+proc cvnFsDirFree(state: pointer): void
+  {.importc: "cvn_fs_dir_free", cdecl.}
+
+proc cvnFsStatKind(path: string, follow: bool): !int
+  {.importc: "cvn_fs_stat_kind", cdecl.}
+proc cvnFsStatSize(path: string, follow: bool): !int
+  {.importc: "cvn_fs_stat_size", cdecl.}
+proc cvnFsStatMtime(path: string, follow: bool): !int
+  {.importc: "cvn_fs_stat_mtime", cdecl.}
+
+proc cvnFsPathJoin(a: Allocator, base: string, name: string): !string
+  {.importc: "cvn_fs_path_join", cdecl.}
+proc cvnFsPathBase(a: Allocator, path: string): !string
+  {.importc: "cvn_fs_path_base", cdecl.}
+
+# Виды путей. Enum в языке нет, поэтому процедуры.
+proc kindFile*(): int = return 1
+proc kindDir*(): int = return 2
+proc kindLink*(): int = return 3
+proc kindOther*(): int = return 4
+
+# ------------------------------------------------------------- каталоги ---
+
+# Создать один каталог; существующий — ошибка.
+proc createDir*(path: string): !void {.propagate.} =
+  cvnFsMkdir(path, false)
+
+# Создать каталог со всеми родителями; существующий каталог — успех.
+proc createDirs*(path: string): !void {.propagate.} =
+  cvnFsMkdir(path, true)
+
+# Синоним createDirs: «каталог должен существовать».
+proc ensureDir*(path: string): !void {.propagate.} =
+  cvnFsMkdir(path, true)
+
+# Удалить файл или симлинк; каталог — ошибка.
+proc removePath*(path: string): !void {.propagate.} =
+  cvnFsRemove(path)
+
+# Удалить пустой каталог.
+proc removeDir*(path: string): !void {.propagate.} =
+  cvnFsRmdir(path)
+
+# Переименовать/переместить файл или каталог. dst не должен существовать.
+proc movePath*(src: string, dst: string): !void {.propagate.} =
+  cvnFsMove(src, dst)
+
+# Синоним movePath.
+proc renamePath*(src: string, dst: string): !void {.propagate.} =
+  cvnFsMove(src, dst)
+
+# ---------------------------------------------------------- метаданные ---
+
+proc statOf(path: string, follow: bool): !PathStat =
+  let k = try cvnFsStatKind(path, follow)
+  let s = try cvnFsStatSize(path, follow)
+  let m = try cvnFsStatMtime(path, follow)
+  return PathStat(kind: k, size: s, mtime: m)
+
+# Метаданные; симлинк раскрывается.
+proc statPath*(path: string): !PathStat =
+  return statOf(path, true)
+
+# Метаданные самого симлинка.
+proc lstatPath*(path: string): !PathStat =
+  return statOf(path, false)
+
+# Существует ли путь (lstat; битый симлинк считается существующим).
+proc pathExists*(path: string): bool =
+  let st = lstatPath(path) catch:
+    else => return false
+  return true
+
+# Обычный файл (симлинк раскрывается).
+proc pathIsFile*(path: string): bool =
+  let st = statPath(path) catch:
+    else => return false
+  return st.kind == kindFile()
+
+# Каталог (симлинк раскрывается).
+proc pathIsDir*(path: string): bool =
+  let st = statPath(path) catch:
+    else => return false
+  return st.kind == kindDir()
+
+# Симлинк (без раскрытия).
+proc pathIsLink*(path: string): bool =
+  let st = lstatPath(path) catch:
+    else => return false
+  return st.kind == kindLink()
+
+# ------------------------------------------------------------- пути ------ 
+
+# Склейка с нативным разделителем; пустые части допустимы.
+proc pathJoin*(a: Allocator, base: string, name: string): !string {.propagate.} =
+  return cvnFsPathJoin(a, base, name)
+
+# Последний компонент пути; корень/диск дают пустую строку.
+proc pathBase*(a: Allocator, path: string): !string {.propagate.} =
+  return cvnFsPathBase(a, path)
+
+# ------------------------------------------------------------- обход -----
+
+proc openDir*(a: Allocator, path: string): !Dir =
+  let st = try cvnFsDirOpen(a, path)
+  return Dir(state: st)
+
+# Следующее имя; в конце — error.Eof. dirKind/dirSize относятся к нему.
+proc nextDir*(d: Dir): !string =
+  return cvnFsDirNext(d.state)
+
+proc dirKind*(d: Dir): int =
+  return cvnFsDirKind(d.state)
+
+proc dirSize*(d: Dir): int =
+  return cvnFsDirSize(d.state)
+
+proc dirCount*(d: Dir): int =
+  return cvnFsDirCount(d.state)
+
+proc dirDestroy(d: var Dir): void {.destructor.} =
+  cvnFsDirFree(d.state)
+  d = Dir()
+
+# Присоединить имя к базе; при ошибке освободить имя.
+proc joinOwned(a: Allocator, base: string, name: string): !string =
+  errdefer: name.destroy()
+  return try pathJoin(a, base, name)
+
+# Передать владение entry в Seq; при ошибке освободить.
+proc addEntry(out: var Seq[DirEntry], entry: DirEntry): !void =
+  errdefer: entry.destroy()
+  try out.add(entry)
+
+# Передать владение строкой в Seq; при ошибке освободить.
+proc addPath(out: var Seq[string], p: string): !void =
+  errdefer: p.destroy()
+  try out.add(p)
+
+# Непосредственные дети каталога, отсортированные по имени.
+proc listDir*(a: Allocator, path: string): !Seq[DirEntry] =
+  var d = try openDir(a, path)
+  defer: d.destroy()
+  var out = try newSeq[DirEntry](a, 0)
+  errdefer: out.destroy()
+  let n = dirCount(d)
+  if n > 0:
+    try out.reserve(n)
+  while true:
+    let name = nextDir(d) catch:
+      error.Eof => break
+      else => propagate
+    let full = try joinOwned(a, path, name)
+    let entry = DirEntry(name: name, path: full,
+                         kind: dirKind(d), size: dirSize(d))
+    try addEntry(out, entry)
+  return out
+
+# Глубокая копия DirEntry: результат не зависит от временного listDir.
+proc copyEntry(a: Allocator, e: DirEntry): !DirEntry =
+  let n = try concat(a, e.name, "")
+  errdefer: n.destroy()
+  let p = try concat(a, e.path, "")
+  return DirEntry(name: n, path: p, kind: e.kind, size: e.size)
+
+proc walkInto(a: Allocator, root: string, out: var Seq[DirEntry]): !void =
+  let entries = try listDir(a, root)
+  defer: entries.destroy()
+  for e in entries:
+    let copy = try copyEntry(a, e)
+    try addEntry(out, copy)
+    if e.kind == kindDir():
+      try walkInto(a, e.path, out)
+
+# Рекурсивный обход: depth-first, внутри каталога — по имени.
+# Симлинк-каталоги не раскрываются.
+proc walkDir*(a: Allocator, root: string): !Seq[DirEntry] =
+  var out = try newSeq[DirEntry](a, 0)
+  errdefer: out.destroy()
+  try walkInto(a, root, out)
+  return out
+
+# ------------------------------------------------------------- поиск -----
+
+# Итеративный байтовый glob: '*' — любая последовательность, '?' — байт.
+proc globMatch(pattern: string, text: string): bool =
+  let p = pattern.bytes()
+  let t = text.bytes()
+  var pi = 0
+  var ti = 0
+  var star = 0 - 1
+  var mark = 0
+  while ti < t.len:
+    var matched = false
+    var isStar = false
+    if pi < p.len:
+      if p.at(pi) == '?':
+        matched = true
+      elif p.at(pi) == t.at(ti):
+        matched = true
+      if p.at(pi) == '*':
+        isStar = true
+    if matched:
+      pi = pi + 1
+      ti = ti + 1
+    elif isStar:
+      star = pi
+      mark = ti
+      pi = pi + 1
+    elif star >= 0:
+      pi = star + 1
+      mark = mark + 1
+      ti = mark
+    else:
+      return false
+  while pi < p.len:
+    if p.at(pi) != '*':
+      break
+    pi = pi + 1
+  return pi == p.len
+
+# Рекурсивно найти обычные файлы, basename которых подходит под маску.
+# Пустая маска — все файлы. Регистрозависимо, '*'/'?' — байтовые.
+proc findFiles*(a: Allocator, root: string, pattern: string): !Seq[string] =
+  let all = try walkDir(a, root)
+  defer: all.destroy()
+  var out = try newSeq[string](a, 0)
+  errdefer: out.destroy()
+  for e in all:
+    if e.kind == kindFile():
+      if pattern.len == 0 or globMatch(pattern, e.name):
+        let p = try concat(a, e.path, "")
+        try addPath(out, p)
+  return out
+
+# ---------------------------------------------------------- удаление -----
+
+# Отказ от корня, '.', '..', любого '..'-компонента, drive-relative и UNC.
+proc unsafeTreePath(path: string): bool =
+  if path.len == 0:
+    return true
+  let b = path.bytes()
+  var n = path.len
+  while n > 0:
+    if b.at(n - 1) != '/' and b.at(n - 1) != '\\':
+      break
+    n = n - 1
+  if n == 0:
+    return true
+  if n == 1:
+    if b.at(0) == '.':
+      return true
+  if n == 2:
+    if b.at(0) == '.' and b.at(1) == '.':
+      return true
+    if b.at(1) == ':':
+      return true
+  if n >= 2:
+    let c0 = b.at(0)
+    let c1 = b.at(1)
+    if (c0 == '/' or c0 == '\\') and (c1 == '/' or c1 == '\\'):
+      return true
+  if n > 2:
+    if b.at(1) == ':':
+      let c2 = b.at(2)
+      if c2 != '/' and c2 != '\\':
+        return true
+  var i = 0
+  var compStart = 0
+  while i < n:
+    if b.at(i) == '/' or b.at(i) == '\\':
+      let clen = i - compStart
+      if clen == 2:
+        if b.at(compStart) == '.' and b.at(compStart + 1) == '.':
+          return true
+      compStart = i + 1
+    i = i + 1
+  let clen = n - compStart
+  if clen == 2:
+    if b.at(compStart) == '.' and b.at(compStart + 1) == '.':
+      return true
+  return false
+
+# Рекурсивно удалить дерево. Отсутствующий путь — ошибка. Симлинки не
+# раскрываются: удаляется сама ссылка. Для файла работает как removePath.
+proc removeTree*(path: string): !void =
+  if unsafeTreePath(path):
+    try fail[void](3)
+  let st = try lstatPath(path)
+  if st.kind != kindDir():
+    try removePath(path)
+    return
+  let entries = try listDir(cAllocator(), path)
+  defer: entries.destroy()
+  for e in entries:
+    try removeTree(e.path)
+  try removeDir(path)

@@ -1,0 +1,148 @@
+{.profile: kernel.}
+import core/fs
+import core/file
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+# Коды ошибок и защитные проверки каталогов.
+
+proc writeText(a: Allocator, path: string, text: string): !void {.propagate.} =
+  var f = try openFile(a, path, "w+")
+  defer: f.destroy()
+  try writeFile(f, text.bytes())
+  try closeFile(f)
+
+proc probeCreateDirs(path: string): !int {.propagate.} =
+  try createDirs(path)
+  return 2
+
+proc probeListDir(a: Allocator, path: string): !int {.propagate.} =
+  let d = try listDir(a, path)
+  d.destroy()
+  return 2
+
+proc probeStat(path: string): !int {.propagate.} =
+  let st = try statPath(path)
+  return 2
+
+proc probeRemoveTree(path: string): !int {.propagate.} =
+  try removeTree(path)
+  return 2
+
+proc probeRemoveDir(path: string): !int {.propagate.} =
+  try removeDir(path)
+  return 2
+
+proc probeMove(src: string, dst: string): !int {.propagate.} =
+  try movePath(src, dst)
+  return 2
+
+proc probeNextDir(d: Dir): !int {.propagate.} =
+  let s = try nextDir(d)
+  s.destroy()
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "tests/tmp/cvn_fs_errors"
+  if pathExists(root):
+    try removeTree(root)
+
+  let emptyCreate = probeCreateDirs("") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(emptyCreate == 1)
+
+  let emptyList = probeListDir(a, "") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(emptyList == 1)
+
+  let emptyStat = probeStat("") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(emptyStat == 1)
+
+  try createDir(root)
+
+  let missing = try pathJoin(a, root, "missing")
+  defer: missing.destroy()
+  let missingStat = probeStat(missing) catch:
+    error.Io => 1
+    else => propagate
+  assert(missingStat == 1)
+
+  let missingTree = probeRemoveTree(missing) catch:
+    error.Io => 1
+    else => propagate
+  assert(missingTree == 1)
+
+  let missingList = probeListDir(a, missing) catch:
+    error.Io => 1
+    else => propagate
+  assert(missingList == 1)
+
+  let src = try pathJoin(a, root, "src.txt")
+  defer: src.destroy()
+  let dst = try pathJoin(a, root, "dst.txt")
+  defer: dst.destroy()
+  try writeText(a, src, "s")
+  try writeText(a, dst, "d")
+
+  let listFile = probeListDir(a, src) catch:
+    error.Io => 1
+    else => propagate
+  assert(listFile == 1)
+
+  let rmdirFile = probeRemoveDir(src) catch:
+    error.Io => 1
+    else => propagate
+  assert(rmdirFile == 1)
+
+  let moveBusy = probeMove(src, dst) catch:
+    error.Io => 1
+    else => propagate
+  assert(moveBusy == 1)
+
+  let guardDot = probeRemoveTree(".") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(guardDot == 1)
+
+  let guardUp = probeRemoveTree("..") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(guardUp == 1)
+
+  let guardRoot = probeRemoveTree("/") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(guardRoot == 1)
+
+  let guardDrive = probeRemoveTree("C:\\") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(guardDrive == 1)
+
+  let guardParent = probeRemoveTree("a/../b") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(guardParent == 1)
+
+  assert(not pathExists(""))
+  assert(not pathIsFile(missing))
+  assert(not pathIsDir(missing))
+
+  var d = try openDir(a, root)
+  d.destroy()
+  let afterDestroy = probeNextDir(d) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(afterDestroy == 1)
+
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("fs-errors-ok")

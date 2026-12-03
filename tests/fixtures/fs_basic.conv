@@ -1,0 +1,131 @@
+{.profile: kernel.}
+import core/fs
+import core/file
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+# Каталоги: создание, list/walk, stat, move/rename, удаление.
+
+proc writeText(a: Allocator, path: string, text: string): !void {.propagate.} =
+  var f = try openFile(a, path, "w+")
+  defer: f.destroy()
+  try writeFile(f, text.bytes())
+  try closeFile(f)
+
+proc probeCreateDir(path: string): !int {.propagate.} =
+  try createDir(path)
+  return 2
+
+proc probeRemoveDir(path: string): !int {.propagate.} =
+  try removeDir(path)
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "tests/tmp/cvn_fs_basic"
+  if pathExists(root):
+    try removeTree(root)
+
+  let sub = try pathJoin(a, root, "sub")
+  defer: sub.destroy()
+  let deep = try pathJoin(a, sub, "deep")
+  defer: deep.destroy()
+  try createDirs(deep)
+  try createDirs(sub) # идемпотентно
+
+  let existing = probeCreateDir(root) catch:
+    error.Io => 1
+    else => propagate
+  assert(existing == 1)
+
+  let aJson = try pathJoin(a, root, "a.json")
+  defer: aJson.destroy()
+  let bTxt = try pathJoin(a, root, "b.txt")
+  defer: bTxt.destroy()
+  let cTxt = try pathJoin(a, sub, "c.txt")
+  defer: cTxt.destroy()
+  let dBin = try pathJoin(a, deep, "d.bin")
+  defer: dBin.destroy()
+  try writeText(a, aJson, "{\"x\":1}")
+  try writeText(a, bTxt, "b")
+  try writeText(a, cTxt, "ccc")
+  try writeText(a, dBin, "dddd")
+
+  let st = try statPath(dBin)
+  assert(st.kind == kindFile())
+  assert(st.size == 4)
+  assert(pathIsFile(dBin))
+  assert(pathIsDir(sub))
+  assert(not pathIsLink(dBin))
+
+  let base = try pathBase(a, dBin)
+  defer: base.destroy()
+  assert(base.equal("d.bin"))
+
+  let rootList = try listDir(a, root)
+  defer: rootList.destroy()
+  assert(rootList.len == 3)
+  let r0 = rootList.get(0)
+  let r1 = rootList.get(1)
+  let r2 = rootList.get(2)
+  assert(r0.name.equal("a.json"))
+  assert(r1.name.equal("b.txt"))
+  assert(r2.name.equal("sub"))
+  assert(r2.kind == kindDir())
+
+  let subList = try listDir(a, sub)
+  defer: subList.destroy()
+  assert(subList.len == 2)
+  let s0 = subList.get(0)
+  let s1 = subList.get(1)
+  assert(s0.name.equal("c.txt"))
+  assert(s1.name.equal("deep"))
+
+  let all = try walkDir(a, root)
+  defer: all.destroy()
+  assert(all.len == 6)
+
+  let moved = try pathJoin(a, sub, "b.txt")
+  defer: moved.destroy()
+  try movePath(bTxt, moved)
+  assert(not pathExists(bTxt))
+  assert(pathExists(moved))
+
+  let renamed = try pathJoin(a, sub, "c2.txt")
+  defer: renamed.destroy()
+  try renamePath(cTxt, renamed)
+  assert(not pathExists(cTxt))
+  assert(pathExists(renamed))
+
+  try removePath(aJson)
+  assert(not pathExists(aJson))
+
+  let single = try pathJoin(a, root, "single.txt")
+  defer: single.destroy()
+  try writeText(a, single, "s")
+  try removeTree(single)
+  assert(not pathExists(single))
+
+  let moveFrom = try pathJoin(a, root, "move-me")
+  defer: moveFrom.destroy()
+  let moveTo = try pathJoin(a, root, "moved-dir")
+  defer: moveTo.destroy()
+  try createDir(moveFrom)
+  try movePath(moveFrom, moveTo)
+  assert(not pathExists(moveFrom))
+  assert(pathIsDir(moveTo))
+  try removeDir(moveTo)
+
+  let nonEmpty = probeRemoveDir(sub) catch:
+    error.Io => 1
+    else => propagate
+  assert(nonEmpty == 1)
+
+  try removeTree(deep)
+  assert(not pathExists(deep))
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("fs-basic-ok")

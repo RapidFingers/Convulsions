@@ -165,6 +165,7 @@ $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/file_io.conv
+$ bin/cvn run examples/fs_walk.conv
 $ bin/cvn run examples/logging.conv
 $ bin/cvn run examples/regex.conv
 $ bin/cvn run examples/graceful_server.conv
@@ -209,6 +210,7 @@ proc main(): !void =
 | Файлы: sync `open/read/write/seek/flush/close` | да |
 | Файлы: async (Windows: overlapped + IOCP) | да |
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
+| Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
@@ -460,6 +462,7 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **seq / seq_slice** — последовательности и zero-copy срезы.
 - **table** — хеш-таблица.
 - **for_collections / iterator_for / iterator_break** — `for` и итераторы.
+- **fs_walk** — `createDirs`, `listDir`/`walkDir`, `findFiles`, `removeTree`.
 - **http_server** — HTTP/1.1 с роутером; `curl http://127.0.0.1:8080/hello`.
 - **json** — `{.derive: json.}`, кодирование/декодирование.
 - **sqlite** — `--ldflags="-lsqlite3"`.
