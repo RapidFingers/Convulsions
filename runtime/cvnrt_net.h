@@ -1,4 +1,10 @@
-/* Сетевые сокеты Convulsions: value-сокет, TCP IPv4, fibers. */
+/* Сетевые сокеты Convulsions: value-сокет, TCP IPv4, fibers, TLS-транспорт.
+ *
+ * TLS подключается через хуки (cvn_net_set_tls_hooks): сама сеть не знает
+ * про mbedtls, поэтому программа без core/tls не тянет TLS-единицу и не
+ * требует библиотеку. Если у сокета поднят TLS (поле `tls`), чтение, запись,
+ * закрытие и shutdown_write уходят в хуки.
+ */
 #ifndef CVNRT_NET_H
 #define CVNRT_NET_H
 
@@ -10,10 +16,22 @@ extern "C" {
 
 enum { CVN_SOCK_INVALID = 0, CVN_SOCK_LISTENER = 1, CVN_SOCK_CONN = 2 };
 
+/* Хуки TLS-транспорта. Коды — CVN_ERR_*, состояние принадлежит TLS-единице. */
+typedef struct cvn_tls_hooks {
+  /* >= 0 — прочитано байт; < 0 — -код CVN_ERR_* (конец потока — -CLOSED). */
+  int64_t (*read)(void *state, void *buf, int64_t max_bytes);
+  /* 0 — успех, иначе код CVN_ERR_*. */
+  int32_t (*write)(void *state, const void *buf, int64_t n);
+  /* Освобождает TLS-состояние (fd закрывает сеть). */
+  int32_t (*close)(void *state);
+  int32_t (*shutdown_write)(void *state);
+} cvn_tls_hooks;
+
 typedef struct cvn_socket {
   int64_t fd;
   int32_t kind;
   int32_t _pad;
+  void *tls; /* NULL — обычный TCP; иначе состояние TLS-транспорта */
 } cvn_socket;
 
 /* cgen ожидает именно это имя для !Socket (opaque object result). */
@@ -47,6 +65,9 @@ void              cvn_net_set_keepalive(cvn_socket s, bool on);
 void              cvn_net_close(cvn_socket s);
 void              cvn_net_shutdown_write(cvn_socket s);
 int64_t           cvn_net_local_port(cvn_socket s);
+
+/* Регистрация TLS-транспорта (вызывает core/tls при первом использовании). */
+void cvn_net_set_tls_hooks(const cvn_tls_hooks *hooks);
 
 #ifdef __cplusplus
 }

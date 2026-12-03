@@ -1,0 +1,50 @@
+{.profile: kernel.}
+import core/concurrency
+import core/mem
+import core/net
+import core/slice
+import core/tls
+import core/io
+
+# TLS-эхо: сервер и клиент в одном процессе, проверка сертификата включена
+# (CA — сам самоподписанный сертификат сервера, hostname "localhost").
+
+proc serve(l: Socket, srv: TlsServer): !void {.propagate.} =
+  let c = l.accept()
+  let sec = tlsAccept(srv, c)
+  defer: sec.close()
+  assert(tlsActive(sec))
+  let a = cAllocator()
+  let buf = newBuffer(a, 256)
+  defer: buf.destroy()
+  let n = readInto(sec, buf.slice())
+  write(sec, buf.view(n))
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let srv = tlsServerInit("tests/fixtures/tls/server.crt",
+                          "tests/fixtures/tls/server.key")
+  let l = listen("127.0.0.1", 0)
+  defer: l.close()
+  let t = spawn serve(l, srv)
+
+  let cli = tlsClientInit("tests/fixtures/tls/server.crt", true)
+  let s = tlsConnect(cli, "localhost", l.localPort())
+  defer: s.close()
+
+  assert(tlsActive(s))
+  assert(tlsVersion(s).len > 0)
+  assert(tlsCipher(s).len > 0)
+  assert(tlsPeerName(s).len > 0)
+
+  write(s, "tls-ping".bytes())
+  let buf = newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = readInto(s, buf.slice())
+  assert(n == 8)
+  let got = buf.view(n)
+  assert(got.at(0) == 't')
+  assert(got.at(7) == 'g')
+
+  try await t
+  try println("tls-echo-ok")

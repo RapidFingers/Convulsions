@@ -65,6 +65,51 @@ proc addFlags(args: var seq[string]; text: string) =
     if f.len > 0:
       args.add f
 
+# --- mbedtls: поиск библиотеки для core/tls ---------------------------------
+
+proc mbedtlsDirOk(dir: string): bool =
+  if not fileExists(dir / "include" / "mbedtls" / "ssl.h"):
+    return false
+  when defined(windows):
+    fileExists(dir / "lib" / "libmbedtls.a") or
+      fileExists(dir / "lib" / "libmbedtls.dll.a") or
+      fileExists(dir / "lib" / "mbedtls.lib")
+  else:
+    fileExists(dir / "lib" / "libmbedtls.a") or
+      fileExists(dir / "lib" / "libmbedtls.so")
+
+proc resolveMbedtlsDir(): string =
+  ## Каталог mbedtls: env CVN_MBEDTLS_DIR, затем стандартные места.
+  let fromEnv = getEnv("CVN_MBEDTLS_DIR")
+  if fromEnv.len > 0 and mbedtlsDirOk(fromEnv):
+    return fromEnv
+  var candidates: seq[string]
+  when defined(windows):
+    candidates = @["C:/msys64/mingw64", "C:/msys64/ucrt64", "C:/msys64/clang64",
+                   "C:/msys64/mingw32"]
+    let vcpkg = getEnv("VCPKG_ROOT")
+    if vcpkg.len > 0:
+      candidates.add(vcpkg / "installed" / "x64-windows")
+  else:
+    candidates = @["/usr/local", "/usr", "/opt/homebrew", "/opt/local"]
+  for c in candidates:
+    if mbedtlsDirOk(c):
+      return c
+  ""
+
+proc mbedtlsFlags(dir: string): tuple[cflags: string, ldflags: string] =
+  ## Флаги компиляции/линковки mbedtls. На Windows линкуем статически, чтобы
+  ## не зависеть от DLL в PATH (mbedtls собирается с -fstack-protector,
+  ## поэтому нужен libssp; -lwinpthread — для статической сборки).
+  result.cflags = "-I" & (dir / "include")
+  when defined(windows):
+    result.ldflags = "-L" & (dir / "lib") &
+      " -Wl,-Bstatic -lmbedtls -lmbedx509 -lmbedcrypto -lssp -lwinpthread" &
+      " -Wl,-Bdynamic -lbcrypt"
+  else:
+    result.ldflags = "-L" & (dir / "lib") &
+      " -lmbedtls -lmbedx509 -lmbedcrypto"
+
 proc runtimeHeadersHash(runtimeDir: string): string =
   var names: seq[string]
   for f in walkFiles(runtimeDir / "*.h"):
@@ -400,7 +445,8 @@ proc undefinedSymbols(output: string): seq[string] =
         result.add ident
   result.sort()
 
-proc build*(opts: BuildOptions): string =
+proc build*(opts0: BuildOptions): string =
+  var opts = opts0
   progress.header("сборка " & opts.entry)
   progress.verbose("entry: " & absolutePath(opts.entry))
   progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
@@ -414,6 +460,21 @@ proc build*(opts: BuildOptions): string =
   for m in mods:
     progress.verbose("модуль: " & (if m.path.len > 0: m.path else: "<entry>") &
                      " (" & m.file & ")")
+
+  # core/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
+  # открытия кэша, чтобы ключ объектов учитывал include-путь.
+  if mods.anyIt(it.path == "core/tls"):
+    if "mbedtls" notin opts.cflags and "mbedtls" notin opts.ldflags:
+      let dir = resolveMbedtlsDir()
+      if dir.len == 0:
+        fail("E-CLI", opts.entry, 0, 0,
+             "для core/tls не найден mbedtls (нужен 3.x)",
+             "установите mbedtls или укажите CVN_MBEDTLS_DIR / " &
+               "--cflags=... --ldflags=...")
+      let mf = mbedtlsFlags(dir)
+      opts.cflags = (opts.cflags & " " & mf.cflags).strip()
+      opts.ldflags = (opts.ldflags & " " & mf.ldflags).strip()
+      progress.verbose("mbedtls: " & dir)
 
   if opts.dumpAst:
     for m in mods:

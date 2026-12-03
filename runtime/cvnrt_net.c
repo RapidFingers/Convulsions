@@ -13,6 +13,7 @@
 
 #include "cvnrt_net.h"
 #include "cvnrt_internal.h"
+#include "cvnrt_net_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,8 +46,16 @@ static cvn_error net_err(int32_t code) {
   return cvn_error_make(code);
 }
 
-static cvn_result_obj_cvn_socket sock_ok(cvn_socket s) {
-  cvn_result_obj_cvn_socket r;
+/* TLS-транспорт регистрирует core/tls; без него сокеты остаются обычным TCP. */
+static const cvn_tls_hooks *g_tls_hooks = NULL;
+
+void cvn_net_set_tls_hooks(const cvn_tls_hooks *hooks) { g_tls_hooks = hooks; }
+
+static int tls_ready(cvn_socket s) {
+  return s.tls != NULL && g_tls_hooks != NULL;
+}
+
+static cvn_result_obj_cvn_socket sock_ok(cvn_socket s) {  cvn_result_obj_cvn_socket r;
   memset(&r, 0, sizeof r);
   r.tag = 0u;
   r.u.ok = s;
@@ -615,6 +624,7 @@ cvn_result_obj_cvn_socket cvn_net_listen_backlog(cvn_string host,
   s.fd = fd;
   s.kind = CVN_SOCK_LISTENER;
   s._pad = 0;
+  s.tls = NULL;
   return sock_ok(s);
 }
 
@@ -635,6 +645,7 @@ cvn_result_obj_cvn_socket cvn_net_accept(cvn_socket s) {
   out.fd = fd;
   out.kind = CVN_SOCK_CONN;
   out._pad = 0;
+  out.tls = NULL;
   return sock_ok(out);
 }
 
@@ -655,6 +666,7 @@ cvn_result_obj_cvn_socket cvn_net_connect(cvn_string host, int64_t port) {
   s.fd = fd;
   s.kind = CVN_SOCK_CONN;
   s._pad = 0;
+  s.tls = NULL;
   return sock_ok(s);
 }
 
@@ -663,6 +675,14 @@ cvn_result_i64 cvn_net_read_into(cvn_socket s, void *buf,
   int64_t n;
   if (!valid_socket(s, CVN_SOCK_CONN) || buf == NULL || max_bytes <= 0)
     return i64_err(CVN_ERR_INVALID);
+  if (tls_ready(s)) {
+    n = g_tls_hooks->read(s.tls, buf, max_bytes);
+    if (n < 0)
+      return i64_err((int32_t)(0 - n));
+    if (n == 0)
+      return i64_err(CVN_ERR_CLOSED);
+    return i64_ok(n);
+  }
   n = plat_read(s.fd, (char *)buf, max_bytes);
   if (n < 0)
     return i64_err(CVN_ERR_IO);
@@ -674,6 +694,7 @@ cvn_result_i64 cvn_net_read_into(cvn_socket s, void *buf,
 cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
                                int64_t max_bytes) {
   cvn_result_ptr pr;
+  cvn_result_i64 rr;
   char *buf;
   int64_t n;
   cvn_string out;
@@ -684,15 +705,12 @@ cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
   if (pr.tag != 0u)
     return str_err(pr.u.err.code);
   buf = (char *)pr.u.ok;
-  n = plat_read(s.fd, buf, max_bytes);
-  if (n < 0) {
+  rr = cvn_net_read_into(s, buf, max_bytes);
+  if (rr.tag != 0u) {
     cvn_free_bytes(a, buf, max_bytes + 1);
-    return str_err(CVN_ERR_IO);
+    return str_err(rr.u.err.code);
   }
-  if (n == 0) {
-    cvn_free_bytes(a, buf, max_bytes + 1);
-    return str_err(CVN_ERR_CLOSED);
-  }
+  n = rr.u.ok;
   buf[n] = '\0';
   out.ptr = buf;
   out.len = n;
@@ -704,6 +722,8 @@ cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
 cvn_error cvn_net_write_bytes(cvn_socket s, void *buf, int64_t n) {
   if (!valid_socket(s, CVN_SOCK_CONN) || (buf == NULL && n > 0) || n < 0)
     return net_err(CVN_ERR_INVALID);
+  if (tls_ready(s))
+    return net_err(g_tls_hooks->write(s.tls, buf, n));
   return plat_write_all(s.fd, (const char *)buf, n);
 }
 
@@ -727,12 +747,40 @@ cvn_error cvn_net_write(cvn_socket s, cvn_string data) {
   return cvn_net_write_bytes(s, data.ptr, data.len);
 }
 
-void cvn_net_close(cvn_socket s) { plat_close(s.fd); }
+void cvn_net_close(cvn_socket s) {
+  if (tls_ready(s))
+    (void)g_tls_hooks->close(s.tls);
+  plat_close(s.fd);
+}
 
 void cvn_net_shutdown_write(cvn_socket s) {
   if (!valid_socket(s, CVN_SOCK_CONN))
     return;
+  if (tls_ready(s)) {
+    (void)g_tls_hooks->shutdown_write(s.tls);
+    return;
+  }
   plat_shutdown_write(s.fd);
 }
 
 int64_t cvn_net_local_port(cvn_socket s) { return plat_local_port(s.fd); }
+
+/* --- «Сырой» ввод-вывод для TLS-транспорта ----------------------------- */
+
+int64_t cvn_net_raw_read(int64_t fd, void *buf, int64_t max_bytes) {
+  int64_t n;
+  if (fd < 0 || buf == NULL || max_bytes <= 0)
+    return -CVN_ERR_INVALID;
+  n = plat_read(fd, (char *)buf, max_bytes);
+  if (n < 0)
+    return -CVN_ERR_IO;
+  return n; /* 0 — конец потока */
+}
+
+int32_t cvn_net_raw_write(int64_t fd, const void *buf, int64_t n) {
+  cvn_error e;
+  if (fd < 0 || (buf == NULL && n > 0) || n < 0)
+    return CVN_ERR_INVALID;
+  e = plat_write_all(fd, (const char *)buf, n);
+  return e.code;
+}

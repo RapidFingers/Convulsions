@@ -169,6 +169,8 @@ $ bin/cvn run examples/logging.conv
 $ bin/cvn run examples/regex.conv
 $ bin/cvn run examples/graceful_server.conv
 $ bin/cvn run examples/cli.conv -- --verbose -o out.txt a.txt
+$ bin/cvn run examples/https_server.conv
+$ curl -k https://127.0.0.1:8443/hello
 ```
 
 По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор, проверка утечек
@@ -211,6 +213,7 @@ proc main(): !void =
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
 | Аргументы командной строки: флаги, опции, `--help`, UTF-8 | да |
+| TLS-сокеты и HTTPS (mbedtls 3.x) | да |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
@@ -359,6 +362,46 @@ if args.hasFlag("verbose"):
 - Отрицательные числа (`-5`) трактуются как опции — ставьте `--` перед ними.
 - Гранулярность: `cvnrt_args.c` линкуется только если аргументы используются.
 
+## TLS и HTTPS
+
+```conv
+import core/tls
+
+let srv = try tlsServerInit("cert.pem", "key.pem")
+let c = l.accept()
+let sec = try tlsAccept(srv, c)      # sec — тот же сокет, но с TLS
+var conn = try newHttpConn(a, sec, defaultHttpConfig())   # HTTP как обычно
+```
+
+- `core/tls` — TLS поверх обычных сокетов на **mbedtls 3.x**: сервер
+  (`tlsServerInit` + `tlsAccept`) и клиент (`tlsClientInit` + `tlsConnect` или
+  `tlsUpgradeClient`). HTTP-модуль про TLS не знает: `newHttpConn`,
+  `readRequest`, `writeResponse` работают без изменений — так получается HTTPS.
+- Рукопожатие и обмен идут на наших асинхронных операциях: колбэки mbedtls
+  паркуют фиберу до завершения overlapped/epoll-операции, блокирующих потоков
+  нет.
+- Проверка сертификата на клиенте: `tlsClientInit(caFile, verify)`; `caFile` —
+  PEM-бандл CA, `verify=false` — только для тестов и самоподписанных. Имя
+  проверяется по hostname (он же уходит в SNI).
+- `tlsVersion(s)` / `tlsCipher(s)` / `tlsPeerName(s)` — параметры соединения,
+  `tlsLastError()` — текст последней ошибки TLS (для логов).
+- Владение: `tlsAccept`/`tlsUpgradeClient` возвращают сокет с TLS; исходное
+  значение — копия того же соединения, закрывать её не нужно. `close` у TLS
+  отправляет `close_notify`; повторный `close` безопасен.
+- Требуется установленная mbedtls 3.x. Драйвер находит её сам
+  (`CVN_MBEDTLS_DIR`, затем стандартные пути вроде `C:/msys64/mingw64`); если
+  не нашёл — внятная ошибка. Свои пути можно задать флагами
+  `--cflags="-I<dir>/include" --ldflags="-L<dir>/lib -lmbedtls -lmbedx509 -lmbedcrypto"`.
+  Установка: `pacman -S mingw-w64-x86_64-mbedtls`.
+- Сертификаты — PEM-файлы: серверу нужны cert+key, клиенту CA. Системного
+  хранилища Windows у mbedtls нет, поэтому для реальных сайтов нужен PEM-бандл
+  (в msys2 — пакет `ca-certificates`).
+- Ограничения: нет ALPN, HTTP/2, session resumption, OCSP/CRL, mTLS
+  (клиентских сертификатов) и таймаутов рукопожатия/чтения. HTTP-клиента в
+  проекте нет — `core/tls` даёт TLS-сокет, поверх которого можно его построить.
+- Гранулярность: `cvnrt_tls.c` линкуется только если TLS используется;
+  программа без `core/tls` не требует mbedtls.
+
 ## CLI
 
 ```text
@@ -427,7 +470,8 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **regex** — поиск, захват групп, итерация по совпадениям.
 - **graceful_server** — эхо-сервер; Ctrl+C останавливает приём, дожидается
   клиента и выходит с кодом 0.
-- **cli** — флаги, опции и позиционные аргументы, `--help`, коды возврата.
+- **cli** — флаги, опции и позиционные аргументы, --help, коды возврата.
+- **https_server** — HTTP/1.1 поверх TLS; curl -k https://127.0.0.1:8443/hello.
 - **error_levels** — `!T`, `try:`, `catch:`, `propagate`.
 
 ## Документация

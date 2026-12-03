@@ -1,0 +1,85 @@
+{.profile: kernel.}
+import core/concurrency
+import core/http
+import core/mem
+import core/net
+import core/slice
+import core/tls
+import core/io
+
+# HTTPS: HTTP/1.1 поверх TLS. Сервер — core/http на TLS-сокете, клиент —
+# наш TLS-клиент, который отправляет обычный GET и разбирает ответ.
+# HTTP-модуль про TLS ничего не знает: tlsAccept поднимает TLS на сокете,
+# дальше newHttpConn/readRequest/writeResponse работают как обычно.
+
+proc sameText(a: Slice[byte], b: Slice[byte]): bool =
+  if a.len < b.len:
+    return false
+  var i = 0
+  while i < b.len:
+    if a.at(i) != b.at(i):
+      return false
+    i = i + 1
+  return true
+
+proc serveHttps(l: Socket, srv: TlsServer): !void {.propagate.} =
+  var c = l.accept()
+  # Сокетом владеет HttpConn: conn.destroy() закрывает его (для TLS — с
+  # close_notify). Отдельный close не нужен.
+  let sec = tlsAccept(srv, c)
+  c = sec
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: a.destroy()
+  var conn = newHttpConn(a, c, defaultHttpConfig())
+  defer: conn.destroy()
+  let req = readRequest(conn)
+  assert(req.status == 0)
+  var res = Response(status: 200)
+  res.body = "secure hello\n".bytes()
+  res.contentType = "text/plain".bytes()
+  writeResponse(conn, req, res)
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let srv = tlsServerInit("tests/fixtures/tls/server.crt",
+                          "tests/fixtures/tls/server.key")
+  let l = listen("127.0.0.1", 0)
+  defer: l.close()
+  let t = spawn serveHttps(l, srv)
+
+  let cli = tlsClientInit("tests/fixtures/tls/server.crt", true)
+  let s = tlsConnect(cli, "localhost", l.localPort())
+  defer: s.close()
+  assert(tlsVersion(s).len > 0)
+
+  write(s, "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".bytes())
+
+  let buf = newBuffer(a, 2048)
+  defer: buf.destroy()
+  let first = readInto(s, buf.slice())
+  assert(first >= 15)
+  assert(sameText(buf.view(first), "HTTP/1.1 200".bytes()))
+
+  # Дочитываем до закрытия. Чистый close_notify проверяется в C-юните
+  # детерминированно; здесь достаточно, что ответ получен целиком, а обрыв
+  # (RST от ОС при закрытии с невычитанными данными) не считается провалом.
+  var total = first
+  var closed = false
+  while not closed:
+    var got = 0
+    try:
+      got = readInto(s, buf.slice())
+    catch:
+      error.Closed =>
+        closed = true
+      error.Io =>
+        closed = true
+      else => propagate
+    if got == 0:
+      closed = true
+    else:
+      total = total + got
+  assert(total > first)
+
+  try await t
+  try println("https-get-ok")

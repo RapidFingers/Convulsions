@@ -1,0 +1,116 @@
+{.profile: kernel.}
+{.header: "<cvnrt_tls.h>".}
+import core/mem
+import core/net
+
+# TLS поверх сокетов на mbedtls (3.x).
+#
+#   let srv = try tlsServerInit("cert.pem", "key.pem")
+#   let c = l.accept()
+#   try tlsAccept(srv, c)          # дальше c — обычный Socket с TLS
+#   var conn = try newHttpConn(a, c, defaultHttpConfig())   # HTTP работает как есть
+#
+#   let cli = try tlsClientInit("ca.pem", true)   # verify=false — без проверки
+#   let s = try tlsConnect(cli, "example.com", 443)
+#
+# Контракт: одно соединение обслуживает одна фибра. Конфигурация роли (cert/key
+# или CA) — одна на процесс; повторный init её не меняет.
+
+type
+  TlsServer* = object
+    ready: bool
+
+  TlsClient* = object
+    ready: bool
+    verify: bool
+
+proc cvnTlsServerInit(certFile: string, keyFile: string): !void
+  {.importc: "cvn_tls_server_init", cdecl.}
+
+proc cvnTlsClientInit(caFile: string, verify: bool): !void
+  {.importc: "cvn_tls_client_init", cdecl.}
+
+proc cvnTlsAccept(s: var Socket): !void
+  {.importc: "cvn_tls_accept", cdecl.}
+
+proc cvnTlsUpgradeClient(s: var Socket, host: string): !void
+  {.importc: "cvn_tls_upgrade_client", cdecl.}
+
+proc cvnTlsActive(s: Socket): bool {.importc: "cvn_tls_active", cdecl.}
+proc cvnTlsVersion(s: Socket): string {.importc: "cvn_tls_version", cdecl.}
+proc cvnTlsCipher(s: Socket): string {.importc: "cvn_tls_cipher", cdecl.}
+proc cvnTlsPeerName(s: Socket): string
+  {.importc: "cvn_tls_peer_name", cdecl.}
+proc cvnTlsLastError(): string {.importc: "cvn_tls_last_error", cdecl.}
+
+# Серверная сторона: PEM-сертификат и ключ.
+proc tlsServerInit*(certFile: string, keyFile: string): !TlsServer {.propagate.} =
+  cvnTlsServerInit(certFile, keyFile)
+  return TlsServer(ready: true)
+
+# Клиентская сторона: PEM-бандл CA и режим проверки.
+# verify=false — только для тестов/самоподписанных сертификатов.
+proc tlsClientInit*(caFile: string, verify: bool): !TlsClient {.propagate.} =
+  cvnTlsClientInit(caFile, verify)
+  return TlsClient(ready: true, verify: verify)
+
+# Рукопожатие на уже принятом TCP-соединении (сервер). Возвращает сокет с
+# поднятым TLS: дальше работайте с ним, а исходное значение не закрывайте
+# (это копия того же соединения).
+proc tlsAccept*(srv: TlsServer, s: Socket): !Socket {.propagate.} =
+  assert(srv.ready)
+  var copy = s
+  cvnTlsAccept(copy)
+  return copy
+
+# Рукопожатие на уже установленном TCP-соединении (клиент); host — SNI
+# и проверка имени сертификата.
+proc tlsUpgradeClient*(cli: TlsClient, s: Socket,
+                       host: string): !Socket {.propagate.} =
+  assert(cli.ready)
+  var copy = s
+  cvnTlsUpgradeClient(copy, host)
+  return copy
+
+# Клиент целиком: TCP connect + TLS handshake. При неудачном рукопожатии
+# сокет закрывается — наружу уходит код ошибки TLS (Invalid/Io/Cancelled).
+proc tlsConnect*(cli: TlsClient, host: string, port: int): !Socket {.propagate.} =
+  let tcp = connect(host, port)
+  var copy = tcp
+  var ok = 0
+  var code = 0
+  try:
+    cvnTlsUpgradeClient(copy, host)
+    ok = 1
+  catch:
+    error.Invalid =>
+      code = 3
+    error.Io =>
+      code = 6
+    error.Cancelled =>
+      code = 8
+    else =>
+      code = 6
+  if ok == 0:
+    copy.close()
+    return fail[Socket](code)
+  return copy
+
+proc tlsActive*(s: Socket): bool =
+  return cvnTlsActive(s)
+
+# "TLSv1.2" / "TLSv1.3" для TLS-соединения, иначе пустая строка.
+proc tlsVersion*(s: Socket): string =
+  return cvnTlsVersion(s)
+
+# Имя согласованного шифра, иначе пустая строка.
+proc tlsCipher*(s: Socket): string =
+  return cvnTlsCipher(s)
+
+# Subject сертификата пира (для логов), иначе пустая строка.
+proc tlsPeerName*(s: Socket): string =
+  return cvnTlsPeerName(s)
+
+# Текст последней ошибки TLS: полезно для диагностики неудачных рукопожатий.
+proc tlsLastError*(): string =
+  return cvnTlsLastError()

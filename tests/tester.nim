@@ -90,6 +90,10 @@ createDir(tmp)
 putEnv("CVN_CACHE_DIR", tmp / "cache")
 var runtimeCs = toSeq(walkFiles(runtime / "*.c"))
 runtimeCs.sort()
+# TLS-единица требует mbedtls: в общий список C-юнитов не входит, чтобы
+# набор тестов проходил и без библиотеки. Её подключает отдельный TLS-тест.
+let runtimeCsAll = runtimeCs
+runtimeCs = runtimeCs.filterIt(not it.endsWith("cvnrt_tls.c"))
 
 # ---------------------------------------------------------- e2e: --profile=user
 block:
@@ -113,6 +117,35 @@ proc buildFixture(file, exeName: string;
   if b.code == 0 and not fileExists(result.exe) and
      fileExists(result.exe & ExeSuffix):
     result.exe.add ExeSuffix
+
+# --- mbedtls (для core/tls) --------------------------------------------------
+
+proc findMbedtlsDir(): string =
+  ## Зеркалит авто-обнаружение драйвера: env, затем известные каталоги.
+  proc ok(dir: string): bool =
+    fileExists(dir / "include" / "mbedtls" / "ssl.h") and
+      (fileExists(dir / "lib" / "libmbedtls.a") or
+       fileExists(dir / "lib" / "libmbedtls.dll.a"))
+  let fromEnv = getEnv("CVN_MBEDTLS_DIR")
+  if fromEnv.len > 0 and ok(fromEnv):
+    return fromEnv
+  for c in ["C:/msys64/mingw64", "C:/msys64/ucrt64", "C:/msys64/clang64",
+            "/usr/local", "/usr", "/opt/homebrew"]:
+    if ok(c):
+      return c
+  ""
+
+proc mbedtlsFlags(dir: string): seq[string] =
+  when defined(windows):
+    @["-I" & (dir / "include"), "-L" & (dir / "lib"),
+      "-Wl,-Bstatic", "-lmbedtls", "-lmbedx509", "-lmbedcrypto",
+      "-lssp", "-lwinpthread", "-Wl,-Bdynamic", "-lbcrypt"]
+  else:
+    @["-I" & (dir / "include"), "-L" & (dir / "lib"),
+      "-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
+
+let mbedtlsDir = findMbedtlsDir()
+let mbedtlsAvailable = mbedtlsDir.len > 0
 
 # ---------------------------------------------------------------- unit: lexer
 block:
@@ -379,6 +412,7 @@ block:
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
   check "cvnrt_args.c" notin r.output, "runtime: args не выбран"
+  check "runtime: cvnrt_tls.c" notin r.output, "runtime: tls не выбран"
 
 # --------------------------------------------- гранулярность файлового I/O
 block:
@@ -454,6 +488,21 @@ block:
         "runtime: аргументы не требуют executor"
   check "cvnrt_file.c" notin r.output,
         "runtime: file не нужен для аргументов"
+
+# ------------------------------------------------- гранулярность TLS и mbedtls
+block:
+  if not mbedtlsAvailable:
+    echo "TLS-тесты пропущены: mbedtls не найден (CVN_MBEDTLS_DIR не задан)"
+  else:
+    let exe = tmp / "tls_gran"
+    let r = run(cvn, @["build", fixtures / "tls_echo.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "tls granularity: сборка (" & r.output & ")"
+    check "cvnrt_tls.c" in r.output, "runtime: tls выбран"
+    check "cvnrt_net.c" in r.output, "runtime: tls требует net"
+    check "cvnrt_file.c" notin r.output,
+          "runtime: file не нужен для TLS"
 
 block:
   let exe = tmp / "progress_quiet"
@@ -920,6 +969,27 @@ block:
     checkEq r.code, 0, "c-args: запуск (" & r.output & ")"
     check "c-args-ok" in r.output, "c-args: маркер"
 
+# ------------------------------------------------------------- C-юнит TLS
+block:
+  if not mbedtlsAvailable:
+    echo "TLS-тесты пропущены: mbedtls не найден"
+  else:
+    let ctest = tmp / ("test_tls" & ExeSuffix)
+    var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+                 "-I", runtime, "-o", ctest,
+                 root / "tests" / "rt" / "test_tls.c"] & runtimeCsAll &
+               mbedtlsFlags(mbedtlsDir)
+    when defined(windows):
+      args.add "-lws2_32"
+    else:
+      args.add "-pthread"
+    let b = run("gcc", args)
+    checkEq b.code, 0, "c-tls: сборка (" & b.output & ")"
+    if b.code == 0:
+      let r = run(ctest, @[])
+      checkEq r.code, 0, "c-tls: запуск (" & r.output & ")"
+      check "c-tls-ok" in r.output, "c-tls: маркер"
+
 # ---------------------------------------------------------------- e2e: файлы
 block:
   let b = buildFixture("file_sync.conv", "file_sync")
@@ -1068,6 +1138,24 @@ block:
     let r = run(b.exe, @["привет"])
     checkEq r.code, 0, "args utf8: exit code (" & r.output & ")"
     checkEq r.output, "args-utf8-ok\n", "args utf8: stdout"
+
+# ------------------------------------------------------------- e2e: TLS/HTTPS
+block:
+  if not mbedtlsAvailable:
+    echo "TLS-фикстуры пропущены: mbedtls не найден"
+  else:
+    for item in [("tls_echo.conv", "tls_echo", "tls-echo-ok\n",
+                  "tls echo"),
+                 ("https_get.conv", "https_get", "https-get-ok\n",
+                  "https get"),
+                 ("tls_verify_fail.conv", "tls_verify_fail",
+                  "tls-verify-ok\n", "tls verify")]:
+      let b = buildFixture(item[0], item[1])
+      checkEq b.code, 0, item[3] & ": собирается (" & b.output & ")"
+      if b.code == 0:
+        let r = run(b.exe, @[])
+        checkEq r.code, 0, item[3] & ": exit code (" & r.output & ")"
+        checkEq r.output, item[2], item[3] & ": stdout"
 
 # ------------------------------------------------------------------ e2e: UTF-8
 block:

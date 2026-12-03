@@ -93,6 +93,14 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.cacheMaxSizeMb = parseInt(needValue(argv, i, a))
     elif a.startsWith("--workers="):
       result.opts.workers = parseInt(a["--workers=".len .. ^1])
+    elif a.startsWith("--cflags="):
+      result.opts.cflags = a["--cflags=".len .. ^1]
+    elif a == "--cflags":
+      result.opts.cflags = needValue(argv, i, a)
+    elif a.startsWith("--ldflags="):
+      result.opts.ldflags = a["--ldflags=".len .. ^1]
+    elif a == "--ldflags":
+      result.opts.ldflags = needValue(argv, i, a)
     elif a.startsWith("--stack-size="):
       result.opts.stackKb = parseInt(a["--stack-size=".len .. ^1])
     elif a.startsWith("--path="):

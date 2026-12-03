@@ -1,0 +1,59 @@
+{.profile: kernel.}
+import core/concurrency
+import core/mem
+import core/net
+import core/tls
+import core/io
+
+# Проверка сертификата: без CA и с verify=true рукопожатие обязано падать,
+# а с verify=false — проходить (самоподписанный сертификат).
+# Сервер терпит неудачные рукопожатия: для него это нормальный исход.
+
+proc serveOne(l: Socket, srv: TlsServer): !void {.propagate.} =
+  let c = l.accept()
+  var sec = c
+  var ok = 0
+  try:
+    sec = tlsAccept(srv, c)
+    ok = 1
+  catch:
+    error.Invalid =>
+      ok = 0
+    else =>
+      ok = 0
+  if ok == 1:
+    sec.close()
+  else:
+    c.close()
+
+proc serveLoop(l: Socket, srv: TlsServer): !void {.propagate.} =
+  try serveOne(l, srv)
+  try serveOne(l, srv)
+
+proc main(): !void {.propagate.} =
+  let srv = tlsServerInit("tests/fixtures/tls/server.crt",
+                          "tests/fixtures/tls/server.key")
+  let l = listen("127.0.0.1", 0)
+  defer: l.close()
+  let t = spawn serveLoop(l, srv)
+
+  # 1) Без проверки: самоподписанный сертификат принимается.
+  let off = tlsClientInit("", false)
+  let s1 = tlsConnect(off, "localhost", l.localPort())
+  s1.close()
+
+  # 2) С проверкой, но без загруженного CA: рукопожатие падает.
+  let on = tlsClientInit("", true)
+  var failed = 0
+  try:
+    let s2 = tlsConnect(on, "localhost", l.localPort())
+    s2.close()
+  catch:
+    error.Invalid =>
+      failed = 1
+    else =>
+      failed = 2
+  assert(failed == 1)
+
+  try await t
+  try println("tls-verify-ok")

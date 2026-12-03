@@ -1,0 +1,103 @@
+{.profile: kernel.}
+import core/concurrency
+import core/http
+import core/net
+import core/router
+import core/seq
+import core/slice
+import core/string
+import core/signals
+import core/mem
+import core/tls
+import core/io
+
+# HTTPS-сервер: HTTP/1.1 поверх TLS (mbedtls).
+#
+#   bin/cvn run examples/https_server.conv
+#   curl -k https://127.0.0.1:8443/hello
+#
+# Сертификат самоподписанный (tests/fixtures/tls) — поэтому curl с -k.
+# Ctrl+C останавливает приём, дожидается текущего клиента и выходит с кодом 0.
+# core/http про TLS не знает: tlsAccept поднимает TLS на сокете, дальше
+# newHttpConn/readRequest/writeResponse работают как с обычным TCP.
+
+proc handleRoot(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "convulsions over TLS\n".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc handleHello(req: Request, res: var Response): !void =
+  res.status = 200
+  res.body = "hello over TLS\n".bytes()
+  res.contentType = "text/plain".bytes()
+
+proc handleConn(c: Socket, router: Router, srv: TlsServer): !void {.propagate.} =
+  # Не-TLS клиент (или плохой сертификат) — закрываем молча.
+  var sec = c
+  var secure = 0
+  try:
+    sec = tlsAccept(srv, c)
+    secure = 1
+  catch:
+    error.Invalid =>
+      secure = 0
+    else =>
+      secure = 0
+  if secure == 0:
+    c.close()
+    return
+
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: a.destroy()
+  # HttpConn владеет сокетом: destroy закроет его и отправит close_notify.
+  var conn = newHttpConn(a, sec, defaultHttpConfig())
+  defer: conn.destroy()
+  var params = newSeq[Param](a, 0)
+  defer: params.destroy()
+
+  var open = true
+  while open:
+    let req = readRequest(conn) catch:
+      error.Closed => break
+      error.Invalid => break
+      else => propagate
+    if req.status != 0:
+      break
+    var res = Response(status: 404)
+    let status = try router.handle(req, res, params)
+    if status == 0:
+      try writeResponse(conn, req, res)
+    else:
+      try writeError(conn, status, false)
+    if req.close:
+      break
+
+proc serve(l: Socket, router: Router, srv: TlsServer): !void =
+  while true:
+    try:
+      let c = l.accept()
+      try handleConn(c, router, srv)
+    catch:
+      error.Cancelled => break
+      error.Closed => break
+      else => propagate
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var router = try newRouter(a)
+  defer: router.destroy()
+  try router.addRoute("GET", "/", handleRoot)
+  try router.addRoute("GET", "/hello", handleHello)
+
+  let srv = try tlsServerInit("tests/fixtures/tls/server.crt",
+                              "tests/fixtures/tls/server.key")
+  try installSignalHandlers()
+
+  let l = listen("127.0.0.1", 8443)
+  println("https server on https://127.0.0.1:8443")
+  let t = spawn serve(l, router, srv)
+
+  awaitShutdown()
+  l.close()
+  try await t
+  println("https-server-ok")
