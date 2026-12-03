@@ -68,7 +68,7 @@ cvn version
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
   `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
-  `core/fs`, `core/time`, `core/random`.
+  `core/fs`, `core/time`, `core/random`, `core/html`.
 
 ## 3. Типы
 
@@ -446,6 +446,61 @@ defer: code.destroy()
   отрицательная длина).
 - API потокобезопасен: общего состояния/seed нет.
 
+### 8.4. HTML: экранирование, builder, шаблоны
+
+`core/html` — чистый Convulsions-модуль:
+
+```conv
+import core/mem
+import core/table
+import core/html
+
+let safe = try escapeHtml(a, "<b>Tom & Jerry's</b>")
+# &lt;b&gt;Tom &amp; Jerry&#39;s&lt;/b&gt;
+
+var b = try newBuilder(a)
+defer: b.destroy()
+try b.write("<a href=\"")
+try b.writeEscaped("/x?a=1&b=2")
+try b.write("\">")
+try b.writeEscaped("<label>")
+try b.write("</a>")
+let html = try b.finish()
+defer: html.destroy()
+```
+
+Экранируются только `& < > " '`:
+`&amp; &lt; &gt; &quot; &#39;`. UTF-8 не декодируется и сохраняется
+байт-в-байт. Это text/attribute-escaping для quoted-атрибутов; JS/CSS/URL и
+unquoted-атрибуты — отдельная политика.
+
+- `Builder`: `newBuilder`, `write` (доверенная разметка), `writeEscaped`,
+  `writeSlice`, `finish`; `builderDestroy` освобождает `Seq[byte]`.
+  `finish` возвращает владеющую строку и не инвалидирует builder.
+- `escapeHtml(a, s)` — builder + escape за один проход.
+
+Минимальный шаблон:
+
+```conv
+let tpl = try compileTemplate(a,
+  "<a href=\"{{url}}\">{{label}}</a>")
+defer: tpl.destroy()
+
+var values = try newTable[string, string](a)
+defer: values.destroy()
+try values.put("url", "/abc?x=1&y=2")
+try values.put("label", "<код>")
+
+let html = try renderTemplate(a, tpl, values)
+# <a href="/abc?x=1&amp;y=2">&lt;код&gt;</a>
+```
+
+- `{{name}}` — escaped-подстановка; пробелы вокруг имени обрезаются.
+- Статический текст шаблона выводится как есть.
+- `{{` без `}}`, `{{}}` и отсутствующий ключ — `error.Invalid`.
+- Нет условий/циклов/partials/raw-подстановок; literal `{{` не экранируется.
+- `compileTemplate` владеет частями; `templateDestroy` освобождает их.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -647,6 +702,9 @@ defer: copy.destroy()
   поддержаны (только явный `offsetSeconds`); нет leap seconds; год 1..9999;
   переполнение больших `Span`/`totalNanos` не проверяется; точность
   wall clock зависит от ОС.
+- `core/html`: только text/attribute-escaping `& < > " '`; нет
+  JS/CSS/URL-политик и unquoted-атрибутов; шаблон не поддерживает условия,
+  циклы, partials, raw-подстановки; literal `{{` не экранируется.
 - `core/random`: CSPRNG без seed/детерминированного режима; алфавит
   `randomString` — байтовый; при отказе OS-источника ошибка, без fallback;
   нет `randomFloat64`, UUID и shuffle.

@@ -1,6 +1,8 @@
 {.profile: kernel.}
 {.header: "<cvnrt.h>".}
 
+import core/slice
+import core/seq
 from core/mem import Allocator
 
 proc concat*(a: Allocator, x: string, y: string): !string
@@ -35,3 +37,85 @@ proc toCString*(s: string): pointer
 
 proc equal*(x: string, y: string): bool
   {.importc: "cvn_str_equal", cdecl.}
+
+# --- байтовые helper'ы ------------------------------------------------------
+
+proc fromBytePtr*(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_str_from_byteptr", cdecl.}
+
+proc startsWith*(s: string, prefix: string): bool =
+  if prefix.len > s.len:
+    return false
+  let sb = s.bytes()
+  let pb = prefix.bytes()
+  var i = 0
+  while i < pb.len:
+    if sb.at(i) != pb.at(i):
+      return false
+    i = i + 1
+  return true
+
+proc indexOfFrom*(s: string, needle: string, start: int): int =
+  if start < 0 or start > s.len:
+    return 0 - 1
+  if needle.len == 0:
+    return start
+  if needle.len > s.len - start:
+    return 0 - 1
+  let sb = s.bytes()
+  let nb = needle.bytes()
+  var i = start
+  while i + nb.len <= sb.len:
+    var j = 0
+    var ok = true
+    while j < nb.len:
+      if sb.at(i + j) != nb.at(j):
+        ok = false
+      j = j + 1
+    if ok:
+      return i
+    i = i + 1
+  return 0 - 1
+
+proc indexOf*(s: string, needle: string): int =
+  return indexOfFrom(s, needle, 0)
+
+proc isTrimByte(ch: byte): bool =
+  return ch == ' ' or ch == '\t' or ch == '\r' or ch == '\n'
+
+proc trim*(s: string): Slice[byte] =
+  let b = s.bytes()
+  var start = 0
+  while start < b.len:
+    if not isTrimByte(b.at(start)):
+      break
+    start = start + 1
+  var end = b.len
+  while end > start:
+    if not isTrimByte(b.at(end - 1)):
+      break
+    end = end - 1
+  return b.sub(start, end - start)
+
+proc substring*(a: Allocator, s: string, start: int,
+                count: int): !string =
+  if start < 0 or count < 0 or start + count > s.len:
+    return fail[string](3)
+  let b = s.bytes()
+  return fromBytePtr(a, ptrOffset(b.data, start), count)
+
+proc split*(a: Allocator, s: string, sep: string): !Seq[string] =
+  if sep.len == 0:
+    return fail[Seq[string]](3)
+  var out = try newSeq[string](a, 0)
+  errdefer: out.destroy()
+  var start = 0
+  var idx = indexOfFrom(s, sep, start)
+  while idx >= 0:
+    let part = try substring(a, s, start, idx - start)
+    try out.add(part)
+    start = idx + sep.len
+    idx = indexOfFrom(s, sep, start)
+  let tail = try substring(a, s, start, s.len - start)
+  try out.add(tail)
+  return out

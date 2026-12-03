@@ -195,6 +195,8 @@ cvn_result_string cvn_str_concat(cvn_allocator a, cvn_string x, cvn_string y);
 cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p);
 cvn_result_string cvn_str_from_bytes_len(cvn_allocator a, const char *p,
                                          int64_t n);
+cvn_result_string cvn_str_from_byteptr(cvn_allocator a, const uint8_t *p,
+                                       int64_t n);
 void *            cvn_str_cstr(cvn_string s);
 void *            cvn_null_pointer(void);
 void              cvn_str_destroy(cvn_string *s);

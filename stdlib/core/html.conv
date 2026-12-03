@@ -1,0 +1,134 @@
+{.profile: kernel.}
+
+# HTML-экранирование и минимальный builder/шаблонизатор.
+#
+# Экранируются только & < > " '; UTF-8 не декодируется. Это text/attribute
+# escaping для quoted-атрибутов, не JS/CSS/URL-политика.
+
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/table
+import core/option
+
+type
+  Builder* = object
+    data: Seq[byte]
+    alloc: Allocator
+
+  TemplatePart = object
+    text: string
+    key: string
+    placeholder: bool
+
+  Template* = object
+    parts: Seq[TemplatePart]
+
+# --------------------------------------------------------------- builder ---
+
+proc newBuilder*(a: Allocator): !Builder =
+  let data = try newSeq[byte](a, 0)
+  return Builder(data: data, alloc: a)
+
+proc writeSlice*(b: var Builder, s: Slice[byte]): !void =
+  var i = 0
+  while i < s.len:
+    let v = s.at(i)
+    try b.data.add(v)
+    i = i + 1
+
+proc write*(b: var Builder, s: string): !void =
+  try b.writeSlice(s.bytes())
+
+proc writeEscaped*(b: var Builder, s: string): !void =
+  let sb = s.bytes()
+  var start = 0
+  var i = 0
+  while i < sb.len:
+    let ch = sb.at(i)
+    var ent = ""
+    if ch == '&':
+      ent = "&amp;"
+    elif ch == '<':
+      ent = "&lt;"
+    elif ch == '>':
+      ent = "&gt;"
+    elif ch == '"':
+      ent = "&quot;"
+    elif ch == '\'':
+      ent = "&#39;"
+    if ent.len > 0:
+      if start < i:
+        try b.writeSlice(sb.sub(start, i - start))
+      try b.write(ent)
+      start = i + 1
+    i = i + 1
+  if start < sb.len:
+    try b.writeSlice(sb.sub(start, sb.len - start))
+
+proc finish*(b: Builder): !string =
+  let sl = b.data.asSlice()
+  return fromBytePtr(b.alloc, sl.data, sl.len)
+
+proc builderDestroy*(b: var Builder): void {.destructor.} =
+  b.data.destroy()
+  b = Builder()
+
+proc escapeHtml*(a: Allocator, s: string): !string =
+  var b = try newBuilder(a)
+  defer: b.destroy()
+  try b.writeEscaped(s)
+  return b.finish()
+
+# -------------------------------------------------------------- template ---
+
+proc compileTemplate*(a: Allocator, source: string): !Template =
+  var parts = try newSeq[TemplatePart](a, 0)
+  errdefer: parts.destroy()
+  var pos = 0
+  while true:
+    let open = indexOfFrom(source, "{{", pos)
+    if open < 0:
+      break
+    let close = indexOfFrom(source, "}}", open + 2)
+    if close < 0:
+      return fail[Template](3)
+    if open > pos:
+      let lit = try substring(a, source, pos, open - pos)
+      try parts.add(TemplatePart(text: lit, key: "", placeholder: false))
+    let keyRaw = try substring(a, source, open + 2, close - open - 2)
+    let keySlice = trim(keyRaw)
+    if keySlice.len == 0:
+      keyRaw.destroy()
+      return fail[Template](3)
+    let keyRes = fromBytePtr(a, keySlice.data, keySlice.len)
+    keyRaw.destroy()
+    let key = try keyRes
+    try parts.add(TemplatePart(text: "", key: key, placeholder: true))
+    pos = close + 2
+  if pos < source.len:
+    let lit = try substring(a, source, pos, source.len - pos)
+    try parts.add(TemplatePart(text: lit, key: "", placeholder: false))
+  return Template(parts: parts)
+
+proc renderTemplate*(a: Allocator, tpl: Template,
+                     values: Table[string, string]): !string =
+  var b = try newBuilder(a)
+  defer: b.destroy()
+  var i = 0
+  while i < tpl.parts.len:
+    let part = tpl.parts.get(i)
+    if part.placeholder:
+      let v = values.lookup(part.key)
+      if not v.has:
+        return fail[string](3)
+      try b.writeEscaped(v.value)
+    else:
+      try b.write(part.text)
+    i = i + 1
+  return b.finish()
+
+proc templateDestroy*(t: var Template): void {.destructor.} =
+  t.parts.destroy()
+  t = Template()

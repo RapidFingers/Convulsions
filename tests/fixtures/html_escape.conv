@@ -1,0 +1,44 @@
+{.profile: kernel.}
+import core/mem
+import core/string
+import core/io
+import core/html
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let e = try escapeHtml(a, "<a href=\"x\">Tom & Jerry's</a>")
+  defer: e.destroy()
+  assert(equal(e, "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;"))
+
+  let u = try escapeHtml(a, "привет & <x>")
+  defer: u.destroy()
+  assert(equal(u, "привет &amp; &lt;x&gt;"))
+
+  let plain = try escapeHtml(a, "plain text 123")
+  defer: plain.destroy()
+  assert(equal(plain, "plain text 123"))
+
+  let empty = try escapeHtml(a, "")
+  defer: empty.destroy()
+  assert(empty.len == 0)
+
+  var b = try newBuilder(a)
+  defer: b.destroy()
+  try b.write("<p>")
+  try b.writeEscaped("a&b")
+  try b.write("</p>")
+  let out = try b.finish()
+  defer: out.destroy()
+  assert(equal(out, "<p>a&amp;b</p>"))
+  let again = try b.finish()
+  defer: again.destroy()
+  assert(equal(again, out))
+
+  var emptyB = try newBuilder(a)
+  defer: emptyB.destroy()
+  let emptyOut = try emptyB.finish()
+  defer: emptyOut.destroy()
+  assert(emptyOut.len == 0)
+
+  try println("html-escape-ok")

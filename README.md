@@ -215,6 +215,7 @@ proc main(): !void =
 | Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |
 | Дата/время/интервалы: Time, Date, DateTime, Span | да (`core/time`; DateTime 12 байт) |
 | Случайность: CSPRNG, base62-коды | да (`core/random`) |
+| HTML: экранирование, builder, шаблоны | да (`core/html`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |

@@ -11,12 +11,11 @@ Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-03.
 
 **MVP на языке написать можно, но не «из коробки».** HTTP/1.1, роутер, JSON,
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
-ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`) и CSPRNG
-(`core/random`) уже есть. Не хватает двух вещей, без которых ТЗ не выполнить
-без обходов:
+ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`), CSPRNG
+(`core/random`) и HTML (`core/html`) уже есть. Не хватает одной вещи, без
+которой ТЗ не выполнить без обходов:
 
-1. HTML-экранирования и шаблонов (страница `/`);
-2. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
+1. форматирования/разбора целых чисел (`201`, `12ms`, `--port`).
 
 Плюс архитектурные ограничения: **в языке нет глобальных переменных**, у
 router-хендлера **нет контекста и аллокатора**, а `Response` требует ручного
@@ -105,20 +104,23 @@ UTC, без базы зон/DST (только явный offset), год 1..9999
 C-юнит `test_random`, e2e `random_basic`, granularity и полный tester
 проходят. SQLite `random()`, `srand`/`rand` и LCG больше не нужны.
 
-### 2.4. Нет HTML-экранирования и шаблонов
+### 2.4. HTML/шаблоны — закрыто `core/html`
 
-В stdlib нет ни `escapeHtml`, ни шаблонизатора, ни `StringBuilder`.
-`core/string` — это 37 строк: `concat`, `rune*`, `validate`, `from/toCString`,
-`equal` ([stdlib/core/string.conv](stdlib/core/string.conv)). Нет
-`startsWith`, `indexOf`, `split`, `trim`, `replace`, `toLower`.
+Добавлен `core/html` и байтовые helper'ы в `core/string`:
 
-Следствие: страница `/` с формой и 20 ссылками собирается вручную; экранирование
-`& < > " '` надо писать самому; склейка через `concat` копирует строку на каждом
-шаге (O(n²)), поэтому нужен `Seq[byte]`/`Buffer` как билдер и
-`fromCStringLen` в конце.
+- `escapeHtml(a, s)` экранирует `& < > " '` (`&amp; &lt; &gt; &quot; &#39;`);
+- `Builder` (`newBuilder`, `write`, `writeEscaped`, `writeSlice`, `finish`)
+  собирает HTML в `Seq[byte]` за O(n), без `concat` и O(n²);
+- `Template` (`compileTemplate`, `renderTemplate`) с `{{name}}` и
+  escaped-подстановками; missing key/битый шаблон — `error.Invalid`;
+- `core/string`: `startsWith`, `indexOf`/`indexOfFrom`, `trim`, `substring`,
+  `split`, `fromBytePtr`.
 
-Что добавить: `core/html`: `escapeHtml(a, s): !string`, простой
-`Template`/builder; `core/string`: `startsWith`, `indexOf`, `split`, `trim`.
+Страница `/` с формой и 20 ссылками теперь собирается builder'ом/шаблоном;
+ручное экранирование не нужно. Ограничение: только quoted text/attribute
+контекст, без JS/CSS/URL-политик и без условий/циклов в шаблоне.
+
+E2E `html_escape`, `html_template`, `string_helpers` и полный tester проходят.
 
 ### 2.5. Нет форматирования и разбора чисел
 
@@ -326,8 +328,8 @@ pagination/поиска придётся писать циклы.
    Unix seconds из `toUnix(now())`.
 3. **Коды**: `randomBase62(a, 7)` из `core/random`; при `UNIQUE`-коллизии
    повторять с новым кодом. Для request-id — `randomU64`/`randomBytes`.
-4. **HTML**: `escapeHtml` вручную, сборка в `Seq[byte]`, в конце
-   `fromCStringLen`; `toJson` для JSON-ответов.
+4. **HTML**: `core/html` — `escapeHtml`, `Builder.writeEscaped` или
+   `compileTemplate`/`renderTemplate`; `toJson` для JSON-ответов.
 5. **Числа**: `toJson(v)` для быстрого `int→string` или рекурсивный
    `intToStr`; `atoi` через FFI для `--port`.
 6. **Контекст**: `main` создаёт `ptr App` (`Db`, `dataDir`, `staticDir`,
@@ -356,7 +358,7 @@ pagination/поиска придётся писать циклы.
 - `core/random`: `randomBytes`, `randomBytesSeq`, `randomU64`/`randomU32`,
   `randomInt`, `randomRange`, `randomString`, `randomBase62` (OS CSPRNG) —
   **выполнено**;
-- `core/html`: `escapeHtml`, простой builder/template;
+- `core/html`: `escapeHtml`, `Builder`, `Template` — **выполнено**;
 - `core/fmt`: `formatInt`, `parseInt`.
 
 **P1 (качество и архитектура):**
@@ -397,9 +399,10 @@ pagination/поиска придётся писать циклы.
 - `fromJson[Req]` с `Option[int]` и `toJson(42)` работают.
 - `core/random` добавлен: OS CSPRNG, `randomBytes`/`randomInt`/`randomBase62`;
   C-юнит `test_random`, фикстура `random_basic` и granularity проходят.
-- В stdlib нет `html/escape/template`, `formatInt/parseInt`
-  (grep по `stdlib/` и `docs/LANGUAGE.md`). `mkdir/stat/rename` теперь есть
-  в `core/fs`.
+- `core/html` добавлен: `escapeHtml`, `Builder`, `Template`; e2e
+  `html_escape`/`html_template`/`string_helpers` проходят.
+- В stdlib нет `formatInt/parseInt` (grep по `stdlib/` и
+  `docs/LANGUAGE.md`). `mkdir/stat/rename` теперь есть в `core/fs`.
 - `tests/tester.nim` не содержит SQLite-тестов; HTTP/router/signals покрыты.
 - `README.md` ссылается на `docs/HTTP.md`, `docs/SQLITE.md`, `docs/JSON.md`,
   `docs/FFI.md`, `docs/DESIGN.md`, `docs/MVP.md`, `docs/BUILD.md`,
@@ -410,11 +413,10 @@ pagination/поиска придётся писать циклы.
 ## 8. Итог
 
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
-SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`) и CSPRNG
-(`core/random`) уже есть. Но ТЗ в текущем виде требует двух отсутствующих
-примитивов (HTML-экранирование, форматирование/разбор чисел) и обхода
+SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`), CSPRNG
+(`core/random`) и HTML (`core/html`) уже есть. Но ТЗ в текущем виде требует
+одного отсутствующего примитива — форматирования/разбора чисел — и обхода
 архитектурных ограничений (нет глобалов, нет контекста в router, ручное
 владение `Response`). MVP можно собрать за счёт FFI и SQLite, но это будет не
 «только стандартная библиотека», а «stdlib + libc/SQLite». Для честного MVP
-без хаков нужно закрыть оставшиеся
-P0 и хотя бы P1 из раздела 6.
+без хаков нужно закрыть оставшийся P0 и хотя бы P1 из раздела 6.

@@ -292,11 +292,19 @@ block:
   checkEq prog.entryMain.typ.ret.elem.kind, tyVoid, "sema: main это !void"
   check prog.procs.len >= 4, "sema: stdlib-процедуры собраны"
   let hirs = lowerProgram(prog)
-  check hirs.len == 1, "lower: одна не-external процедура"
+  check hirs.len >= 1, "lower: есть не-external процедуры"
+  var mainHir: HirProc
+  var hasMain = false
+  for hp in hirs:
+    if hp.symId == prog.entryMain.id:
+      mainHir = hp
+      hasMain = true
+  check hasMain, "lower: main понижен"
   var hasDestroy = false
-  for ins in hirs[0].instrs:
-    if ins.op in {hiDestroy, hiPathDestroy}:
-      hasDestroy = true
+  if hasMain:
+    for ins in mainHir.instrs:
+      if ins.op in {hiDestroy, hiPathDestroy}:
+        hasDestroy = true
   check hasDestroy, "lower: destroy понижен"
   checkEq prog.strings.len, 2, "lower: два строковых литерала"
   let csrc = emitC(prog, hirs)
@@ -1193,6 +1201,17 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "random basic: exit code (" & r.output & ")"
     checkEq r.output, "random-basic-ok\n", "random basic: stdout"
+
+# ------------------------------------------------------- e2e: HTML и строки
+for item in [("html_escape.conv", "html_escape", "html-escape-ok\n"),
+             ("html_template.conv", "html_template", "html-template-ok\n"),
+             ("string_helpers.conv", "string_helpers", "string-helpers-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
 
 # ---------------------------------------------------------------- e2e: логи
 block:

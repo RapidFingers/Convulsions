@@ -1,0 +1,85 @@
+{.profile: kernel.}
+import core/mem
+import core/table
+import core/string
+import core/io
+import core/html
+
+proc compileBad(a: Allocator, src: string): !int =
+  let t = try compileTemplate(a, src)
+  t.destroy()
+  return 0
+
+proc renderMissing(a: Allocator): !int =
+  let t = try compileTemplate(a, "{{x}}")
+  defer: t.destroy()
+  var v = try newTable[string, string](a)
+  defer: v.destroy()
+  let s = try renderTemplate(a, t, v)
+  s.destroy()
+  return 0
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let tpl = try compileTemplate(a,
+    "<a href=\"{{url}}\">{{label}}</a>")
+  defer: tpl.destroy()
+  var vals = try newTable[string, string](a)
+  defer: vals.destroy()
+  try vals.put("url", "/x?a=1&b=2")
+  try vals.put("label", "<код>")
+  let html = try renderTemplate(a, tpl, vals)
+  defer: html.destroy()
+  assert(equal(html, "<a href=\"/x?a=1&amp;b=2\">&lt;код&gt;</a>"))
+
+  let spaced = try compileTemplate(a, "<b>{{ label }}</b>")
+  defer: spaced.destroy()
+  let spacedOut = try renderTemplate(a, spaced, vals)
+  defer: spacedOut.destroy()
+  assert(equal(spacedOut, "<b>&lt;код&gt;</b>"))
+
+  let staticTpl = try compileTemplate(a, "<p>static</p>")
+  defer: staticTpl.destroy()
+  let staticOut = try renderTemplate(a, staticTpl, vals)
+  defer: staticOut.destroy()
+  assert(equal(staticOut, "<p>static</p>"))
+
+  let emptyTpl = try compileTemplate(a, "")
+  defer: emptyTpl.destroy()
+  let emptyOut = try renderTemplate(a, emptyTpl, vals)
+  defer: emptyOut.destroy()
+  assert(emptyOut.len == 0)
+
+  let badOpen = compileBad(a, "{{x") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badOpen == 1)
+
+  let badEmpty = compileBad(a, "{{}}") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badEmpty == 1)
+
+  let missing = renderMissing(a) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(missing == 1)
+
+  var page = try newBuilder(a)
+  defer: page.destroy()
+  var i = 0
+  while i < 20:
+    try page.write("<a href=\"")
+    try page.writeEscaped("/x?a=1&b=2")
+    try page.write("\">")
+    try page.writeEscaped("<x>")
+    try page.write("</a>")
+    i = i + 1
+  let pageOut = try page.finish()
+  defer: pageOut.destroy()
+  assert(pageOut.len > 0)
+  assert(indexOf(pageOut, "&amp;") >= 0)
+  assert(indexOf(pageOut, "<x>") < 0)
+
+  try println("html-template-ok")

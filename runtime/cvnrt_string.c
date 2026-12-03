@@ -62,6 +62,11 @@ cvn_result_string cvn_str_from_bytes_len(cvn_allocator a, const char *p,
   return r;
 }
 
+cvn_result_string cvn_str_from_byteptr(cvn_allocator a, const uint8_t *p,
+                                       int64_t n) {
+  return cvn_str_from_bytes_len(a, (const char *)p, n);
+}
+
 cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p) {
   if (p == NULL)
     return error_result(make_error(CVN_ERR_INVALID, 0));
