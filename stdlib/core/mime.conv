@@ -1,0 +1,99 @@
+{.profile: kernel.}
+
+# MIME-таблица по расширению для статики.
+#
+# Возвращаются static-литералы: аллокатор не нужен, destroy() не требуется.
+# Сравнение расширений — ASCII case-insensitive; неизвестное расширение,
+# отсутствие расширения и dotfile (.env) дают application/octet-stream.
+
+import core/slice
+
+proc sameExtAt(s: string, start: int, literal: string): bool =
+  let b = s.bytes()
+  let l = literal.bytes()
+  if s.len - start != l.len:
+    return false
+  var i = 0
+  while i < l.len:
+    var c = int(b.at(start + i))
+    if c >= 65 and c <= 90:
+      c = c + 32
+    if c != int(l.at(i)):
+      return false
+    i = i + 1
+  return true
+
+proc mimeForExtAt(s: string, start: int): string =
+  if sameExtAt(s, start, "html") or sameExtAt(s, start, "htm"):
+    return "text/html; charset=utf-8"
+  if sameExtAt(s, start, "css"):
+    return "text/css; charset=utf-8"
+  if sameExtAt(s, start, "js") or sameExtAt(s, start, "mjs"):
+    return "text/javascript; charset=utf-8"
+  if sameExtAt(s, start, "json") or sameExtAt(s, start, "map"):
+    return "application/json; charset=utf-8"
+  if sameExtAt(s, start, "txt"):
+    return "text/plain; charset=utf-8"
+  if sameExtAt(s, start, "md"):
+    return "text/markdown; charset=utf-8"
+  if sameExtAt(s, start, "csv"):
+    return "text/csv; charset=utf-8"
+  if sameExtAt(s, start, "xml"):
+    return "application/xml; charset=utf-8"
+  if sameExtAt(s, start, "svg"):
+    return "image/svg+xml"
+  if sameExtAt(s, start, "png"):
+    return "image/png"
+  if sameExtAt(s, start, "jpg") or sameExtAt(s, start, "jpeg"):
+    return "image/jpeg"
+  if sameExtAt(s, start, "gif"):
+    return "image/gif"
+  if sameExtAt(s, start, "webp"):
+    return "image/webp"
+  if sameExtAt(s, start, "avif"):
+    return "image/avif"
+  if sameExtAt(s, start, "ico"):
+    return "image/x-icon"
+  if sameExtAt(s, start, "woff"):
+    return "font/woff"
+  if sameExtAt(s, start, "woff2"):
+    return "font/woff2"
+  if sameExtAt(s, start, "ttf"):
+    return "font/ttf"
+  if sameExtAt(s, start, "otf"):
+    return "font/otf"
+  if sameExtAt(s, start, "wasm"):
+    return "application/wasm"
+  if sameExtAt(s, start, "pdf"):
+    return "application/pdf"
+  if sameExtAt(s, start, "zip"):
+    return "application/zip"
+  if sameExtAt(s, start, "gz"):
+    return "application/gzip"
+  return "application/octet-stream"
+
+# Расширение без точки; регистр не важен.
+proc mimeForExtension*(ext: string): string =
+  if ext.len == 0:
+    return "application/octet-stream"
+  return mimeForExtAt(ext, 0)
+
+# MIME по пути/имени файла. Dotfile (.env) считается файлом без расширения.
+proc mimeForPath*(path: string): string =
+  let b = path.bytes()
+  var base = 0
+  var i = 0
+  while i < b.len:
+    let c = b.at(i)
+    if c == '/' or c == '\\':
+      base = i + 1
+    i = i + 1
+  var dot = 0 - 1
+  i = base
+  while i < b.len:
+    if b.at(i) == '.':
+      dot = i
+    i = i + 1
+  if dot < 0 or dot == base:
+    return "application/octet-stream"
+  return mimeForExtAt(path, dot + 1)

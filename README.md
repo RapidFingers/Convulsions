@@ -211,6 +211,8 @@ proc main(): !void =
 | FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}` | да |
 | SQLite: binding + системный runtime без dev-пакета | да |
 | Файлы: sync `open/read/write/seek/flush/close` | да |
+| Файлы: `readFile`/`writeFileAll` (целиком, бинарно) | да (`core/file`) |
+| MIME и traversal-safe статика | да (`core/mime`, `core/http`) |
 | Файлы: async (Windows: overlapped + IOCP) | да |
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |

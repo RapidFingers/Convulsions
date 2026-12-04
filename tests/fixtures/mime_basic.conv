@@ -1,0 +1,35 @@
+{.profile: kernel.}
+import core/mime
+import core/string
+import core/io
+
+proc main(): !void =
+  assert(equal(mimeForPath("index.html"), "text/html; charset=utf-8"))
+  assert(equal(mimeForPath("index.HTM"), "text/html; charset=utf-8"))
+  assert(equal(mimeForPath("dir/app.css"), "text/css; charset=utf-8"))
+  assert(equal(mimeForPath("app.js"), "text/javascript; charset=utf-8"))
+  assert(equal(mimeForPath("app.mjs"), "text/javascript; charset=utf-8"))
+  assert(equal(mimeForPath("data.json"), "application/json; charset=utf-8"))
+  assert(equal(mimeForPath("data.map"), "application/json; charset=utf-8"))
+  assert(equal(mimeForPath("readme.txt"), "text/plain; charset=utf-8"))
+  assert(equal(mimeForPath("doc.md"), "text/markdown; charset=utf-8"))
+  assert(equal(mimeForPath("data.csv"), "text/csv; charset=utf-8"))
+  assert(equal(mimeForPath("icon.svg"), "image/svg+xml"))
+  assert(equal(mimeForPath("logo.png"), "image/png"))
+  assert(equal(mimeForPath("photo.JPEG"), "image/jpeg"))
+  assert(equal(mimeForPath("font.woff2"), "font/woff2"))
+  assert(equal(mimeForPath("app.wasm"), "application/wasm"))
+  assert(equal(mimeForPath("archive.tar.gz"), "application/gzip"))
+
+  assert(equal(mimeForPath("noext"), "application/octet-stream"))
+  assert(equal(mimeForPath(".env"), "application/octet-stream"))
+  assert(equal(mimeForPath("dir.d/noext"), "application/octet-stream"))
+  assert(equal(mimeForPath("weird.zzz"), "application/octet-stream"))
+  assert(equal(mimeForPath(""), "application/octet-stream"))
+
+  assert(equal(mimeForExtension("html"), "text/html; charset=utf-8"))
+  assert(equal(mimeForExtension("HTML"), "text/html; charset=utf-8"))
+  assert(equal(mimeForExtension(""), "application/octet-stream"))
+  assert(equal(mimeForExtension("unknown"), "application/octet-stream"))
+
+  try println("mime-basic-ok")

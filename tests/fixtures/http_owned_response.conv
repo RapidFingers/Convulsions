@@ -53,4 +53,19 @@ proc main(): !void =
   try res2.setBody("new")
   assert(res2.body.len == 3)
 
+  let ra = responseAllocator(res2)
+  let fromArena = try concat(ra, "a", "b")
+  defer: fromArena.destroy()
+  assert(equal(fromArena, "ab"))
+
+  var owned = try newSeq[byte](ra, 4)
+  owned.set(0, byte(111))
+  owned.set(1, byte(119))
+  owned.set(2, byte(110))
+  owned.set(3, byte(100))
+  try res2.setBodyOwned(owned)
+  assert(res2.body.len == 4)
+  assert(res2.body.at(0) == 'o')
+  assert(res2.body.at(3) == 'd')
+
   try println("http-owned-response-ok")

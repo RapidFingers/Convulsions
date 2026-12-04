@@ -624,6 +624,68 @@ if search.has:
 - Нет `;`-разделителей, массивов (`a[]=1`) и вложенных ключей. Размер query
   ограничен лимитом head HTTP-парсера (16 KiB).
 
+### 8.9. Файлы, MIME и статика
+
+`core/file` — path-хелперы поверх синхронного `File`:
+
+```conv
+import core/file
+
+var data = try readFile(a, "data/app.bin")   # Seq[byte], бинарно-безопасно
+defer: data.destroy()
+try writeFileAll(a, "data/out.bin", data.asSlice())
+```
+
+- `readFile` читает файл целиком чанками, возвращает владеющий `Seq[byte]`;
+  NUL и произвольные байты допустимы, пустой файл — пустой `Seq`.
+- `writeFileAll` создаёт/усекает файл, пишет все байты, делает `flush`;
+  родительские каталоги не создаёт (`createDirs` — отдельно), атомарности нет.
+- Обе операции синхронные, блокируют текущую фиберу/воркер; существующий
+  handle-API `openFile`/`readIntoFile`/`writeFile` не меняется.
+
+`core/mime` — MIME по расширению, без аллокаций:
+
+```conv
+import core/mime
+
+let ct = mimeForPath("static/app.css")   # text/css; charset=utf-8
+let raw = mimeForPath("img/photo.bin")   # application/octet-stream
+```
+
+- `mimeForPath`/`mimeForExtension` возвращают static-литералы; `destroy()`
+  не нужен. Сравнение расширений — ASCII case-insensitive; dotfile (`.env`)
+  считается файлом без расширения.
+- Известны html/htm, css, js/mjs, json/map, txt/md/csv/xml, svg/png/jpg/gif/
+  webp/avif/ico, woff/woff2/ttf/otf, wasm, pdf, zip, gz; остальное —
+  `application/octet-stream`.
+
+`core/http` — traversal-safe статика:
+
+```conv
+import core/http
+
+proc hStatic(req: Request, res: var Response): !void =
+  discard try serveStatic(res, "public", req.target, 8 * 1024 * 1024)
+```
+
+- `serveStatic(res, root, urlPath, maxBytes)` всегда ставит `res.status`:
+  `200` — body/`Content-Type` заполнены, `404` — нет/небезопасно/каталог/
+  symlink, `413` — больше `maxBytes`; `maxBytes <= 0` — без лимита.
+- `urlPath` — `Request.target` или путь относительно `root`; ведущий `/`
+  отбрасывается, `?query`/`#fragment` отрезаются до percent-decode.
+- `resolveStaticPath(a, root, urlPath)` отдаёт `Option[string]` для
+  собственной обработки: `none` — пусто, битый escape, `..`/`.`,
+  dotfile, `\`, `:`, управляющие байты, symlink-компонент или путь > 1024.
+  Файл существовать не обязан; строка владеющая (`destroy()`).
+- `serveStatic` читает файл в arena запроса через `responseAllocator(res)`
+  и передаёт body через `setBodyOwned` — без второго копирования.
+- `setBodyOwned(res, body: Seq[byte])` забирает владение `Seq`; после успеха
+  `body.destroy()` не вызывается. `setBodyBytes` по-прежнему копирует.
+- Ограничения: нет streaming/Range/ETag/Last-Modified и авто-`index.html`;
+  файл целиком в памяти, размер ограничивается `maxBytes`; dotfiles и
+  symlink-компоненты не отдаются; проверка symlink не устраняет TOCTOU —
+  `root` должен быть доверенным каталогом.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -797,6 +859,11 @@ while true:
   `newResponse`/`addHeader`/`setBody`/`setBodyBytes`/`setContentType`
   копируют данные в `respA`; handler не вызывает `destroy` для body/headers.
   `arenaReset` — только после `writeResponse`.
+- `setBodyOwned(res, seq)` передаёт владение готовым `Seq[byte]` без копии:
+  после успеха `seq.destroy()` не вызывается. `responseAllocator(res)` даёт
+  arena запроса — так `serveStatic`/`readFile` читают файл сразу в неё.
+- `serveStatic(res, root, req.target, maxBytes)` — traversal-safe отдача
+  статики, см. §8.9; `resolveStaticPath` доступен отдельно.
 - `Response(status: ..., body: ...)` со static/borrowed body остаётся
   совместимым; `addHeader`/`setBody` на нём дают `error.Invalid`.
 - `header(req,"host")`, `headerInt`, `methodIs`, `targetIs`, `writeError`.
@@ -928,6 +995,15 @@ defer: copy.destroy()
 - `core/query`: разделитель только `&`; нет `;`, массивов и вложенных ключей;
   duplicate — last wins для `queryGet`; getters возвращают заимствованные
   значения.
+- `core/file`: `readFile` держит файл целиком в памяти; `writeFileAll` не
+  атомарен (temp + `renamePath` — отдельный рецепт), не создаёт каталоги и не
+  умеет append; обе операции синхронные.
+- `core/mime`: фиксированная таблица расширений, без content sniffing;
+  незнакомое расширение — `application/octet-stream`.
+- `core/http` статика: нет streaming/Range/ETag/Last-Modified и авто-index;
+  файл целиком в памяти, `maxBytes` ограничивает размер; dotfiles и
+  symlink-компоненты не отдаются; проверка symlink не устраняет TOCTOU, `root`
+  должен быть доверенным; URL-путь ограничен 1024 байтами.
 - `core/panic`: recovery — только handler `proc(ctx:pointer): !void`; `defer`
   внутри handler при panic не выполняется; без `recover` panic завершает
   процесс с кодом 2.
@@ -941,8 +1017,8 @@ defer: copy.destroy()
 - `core/http`: `readTimeoutMs` покрывает чтение, не write; keep-alive/partial
   header закрываются без 408 (v1).
 - `core/http`: `Response` body/headers владеет per-request arena; `Response`
-  без `newResponse` не поддерживает `addHeader`/`setBody`; lifetime — до
-  `writeResponse`/`arenaReset`.
+  без `newResponse` не поддерживает `addHeader`/`setBody`/`setBodyOwned`;
+  lifetime — до `writeResponse`/`arenaReset`.
 - `core/router`: контекст — `pointer` без проверки типа/lifetime; `ptr T ->
   pointer` разрешён только в аргументах вызова; closures/типизированного
   generic-context нет.

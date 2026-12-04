@@ -1,0 +1,126 @@
+{.profile: kernel.}
+import core/http
+import core/file
+import core/fs
+import core/net
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+proc contains(hay: Slice[byte], needle: string): bool =
+  let n = needle.bytes()
+  if n.len > hay.len:
+    return false
+  var i = 0
+  while i + n.len <= hay.len:
+    var j = 0
+    var ok = true
+    while j < n.len:
+      if hay.at(i + j) != n.at(j):
+        ok = false
+        break
+      j = j + 1
+    if ok:
+      return true
+    i = i + 1
+  return false
+
+proc serve(l: Socket, root: string): !void {.propagate.} =
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: a.destroy()
+  let respA = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: respA.destroy()
+
+  let c = l.accept()
+  var conn = try newHttpConn(a, c, defaultHttpConfig())
+  defer: conn.destroy()
+
+  while true:
+    arenaReset(respA)
+    let req = try readRequest(conn)
+    if req.status != 0:
+      return
+    var res = try newResponse(respA, 404)
+    discard try serveStatic(res, root, req.target, 1024)
+    try writeResponse(conn, req, res)
+    if req.close:
+      return
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "tests/tmp/cvn_static_basic"
+  if pathExists(root):
+    try removeTree(root)
+  try createDirs(root)
+
+  let index = try pathJoin(a, root, "index.html")
+  defer: index.destroy()
+  try writeFileAll(a, index, "<h1>ok</h1>".bytes())
+  let style = try pathJoin(a, root, "style.css")
+  defer: style.destroy()
+  try writeFileAll(a, style, "body{color:red}".bytes())
+  let spaced = try pathJoin(a, root, "a b.txt")
+  defer: spaced.destroy()
+  try writeFileAll(a, spaced, "space".bytes())
+  let hidden = try pathJoin(a, root, ".hidden")
+  defer: hidden.destroy()
+  try writeFileAll(a, hidden, "hiddenbody".bytes())
+  let big = try pathJoin(a, root, "big.bin")
+  defer: big.destroy()
+  var bigData = try newSeq[byte](a, 2048)
+  defer: bigData.destroy()
+  var i = 0
+  while i < bigData.len:
+    bigData.set(i, byte(i % 251))
+    i = i + 1
+  try writeFileAll(a, big, bigData.asSlice())
+
+  let outside = try pathJoin(a, "tests/tmp", "cvn_static_secret.txt")
+  defer: outside.destroy()
+  try writeFileAll(a, outside, "TOPSECRET".bytes())
+
+  let l = listen("127.0.0.1", 0)
+  defer: l.close()
+  let port = l.localPort()
+  let t = spawn serve(l, root)
+  let c = connect("127.0.0.1", port)
+  defer: c.close()
+
+  let req = "GET /index.html HTTP/1.1\r\nHost: x\r\n\r\nGET /style.css?v=1 HTTP/1.1\r\nHost: x\r\n\r\nGET /a%20b.txt HTTP/1.1\r\nHost: x\r\n\r\nGET /../cvn_static_secret.txt HTTP/1.1\r\nHost: x\r\n\r\nGET /%2e%2e/cvn_static_secret.txt HTTP/1.1\r\nHost: x\r\n\r\nGET /.hidden HTTP/1.1\r\nHost: x\r\n\r\nGET /big.bin HTTP/1.1\r\nHost: x\r\n\r\nGET /missing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"
+  try write(c, req.bytes())
+
+  let buf = try newBuffer(a, 4096)
+  defer: buf.destroy()
+  var out = try newSeq[byte](a, 0)
+  defer: out.destroy()
+  while true:
+    let n = readInto(c, buf.slice()) catch:
+      error.Closed => break
+      else => propagate
+    let bv = buf.slice()
+    var k = 0
+    while k < n:
+      let b = bv.at(k)
+      try out.add(b)
+      k = k + 1
+
+  assert(contains(out.asSlice(), "HTTP/1.1 200 OK"))
+  assert(contains(out.asSlice(), "Content-Type: text/html; charset=utf-8"))
+  assert(contains(out.asSlice(), "<h1>ok</h1>"))
+  assert(contains(out.asSlice(), "Content-Length: 11"))
+  assert(contains(out.asSlice(), "Content-Type: text/css; charset=utf-8"))
+  assert(contains(out.asSlice(), "body{color:red}"))
+  assert(contains(out.asSlice(), "Content-Type: text/plain; charset=utf-8"))
+  assert(contains(out.asSlice(), "space"))
+  assert(contains(out.asSlice(), "HTTP/1.1 404 Not Found"))
+  assert(contains(out.asSlice(), "HTTP/1.1 413 Payload Too Large"))
+  assert(not contains(out.asSlice(), "TOPSECRET"))
+  assert(not contains(out.asSlice(), "hiddenbody"))
+
+  discard await t
+  try removePath(outside)
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("static-basic-ok")

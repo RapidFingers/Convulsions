@@ -1,0 +1,79 @@
+{.profile: kernel.}
+import core/http
+import core/file
+import core/fs
+import core/mem
+import core/slice
+import core/string
+import core/io
+
+proc rejects(a: Allocator, root: string, raw: string): !int =
+  let o = try resolveStaticPath(a, root, raw.bytes())
+  if o.has:
+    o.value.destroy()
+    return 0
+  return 1
+
+proc expectPath(a: Allocator, root: string, raw: string, want: string): !void =
+  let o = try resolveStaticPath(a, root, raw.bytes())
+  assert(o.has)
+  defer: o.value.destroy()
+  assert(equal(o.value, want))
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "tests/tmp/cvn_static_security"
+  if pathExists(root):
+    try removeTree(root)
+  try createDirs(root)
+
+  let aDir = try pathJoin(a, root, "a")
+  defer: aDir.destroy()
+  try createDirs(aDir)
+  let bFile = try pathJoin(a, aDir, "b.txt")
+  defer: bFile.destroy()
+  try writeFileAll(a, bFile, "b".bytes())
+  let spaced = try pathJoin(a, root, "a b.txt")
+  defer: spaced.destroy()
+  try writeFileAll(a, spaced, "s".bytes())
+
+  let index = try pathJoin(a, root, "index.html")
+  defer: index.destroy()
+  try writeFileAll(a, index, "<h1>x</h1>".bytes())
+  let style = try pathJoin(a, root, "style.css")
+  defer: style.destroy()
+  try writeFileAll(a, style, "body{}".bytes())
+
+  try expectPath(a, root, "index.html", index)
+  try expectPath(a, root, "/index.html", index)
+  try expectPath(a, root, "/a/b.txt", bFile)
+  try expectPath(a, root, "/a//b.txt", bFile)
+  try expectPath(a, root, "/a%20b.txt", spaced)
+  try expectPath(a, root, "/style.css?v=1", style)
+  try expectPath(a, root, "/style.css#frag", style)
+
+  assert(try rejects(a, root, "") == 1)
+  assert(try rejects(a, root, "/") == 1)
+  assert(try rejects(a, root, "///") == 1)
+  assert(try rejects(a, root, "/../x") == 1)
+  assert(try rejects(a, root, "/%2e%2e/x") == 1)
+  assert(try rejects(a, root, "/%2E%2E/x") == 1)
+  assert(try rejects(a, root, "/a/../../x") == 1)
+  assert(try rejects(a, root, "/a/./b.txt") == 1)
+  assert(try rejects(a, root, "/%2e/b.txt") == 1)
+  assert(try rejects(a, root, "/a%5Cb") == 1)
+  assert(try rejects(a, root, "/a\\b") == 1)
+  assert(try rejects(a, root, "/C:/x") == 1)
+  assert(try rejects(a, root, "/C%3A/x") == 1)
+  assert(try rejects(a, root, "/a/%00b") == 1)
+  assert(try rejects(a, root, "/%GG") == 1)
+  assert(try rejects(a, root, "/.env") == 1)
+  assert(try rejects(a, root, "/a/.git/config") == 1)
+  assert(try rejects(a, root, "/.well-known/x") == 1)
+
+  let emptyRoot = try resolveStaticPath(a, "", "/index.html".bytes())
+  assert(not emptyRoot.has)
+
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("static-security-ok")

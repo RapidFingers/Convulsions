@@ -1,0 +1,86 @@
+{.profile: kernel.}
+import core/file
+import core/fs
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+
+proc writeText(a: Allocator, path: string, text: string): !void =
+  try writeFileAll(a, path, text.bytes())
+
+proc probeRead(a: Allocator, path: string): !int =
+  let data = try readFile(a, path)
+  data.destroy()
+  return 2
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let root = "tests/tmp/cvn_file_helpers"
+  if pathExists(root):
+    try removeTree(root)
+  try createDirs(root)
+
+  let textPath = try pathJoin(a, root, "text.txt")
+  defer: textPath.destroy()
+  try writeText(a, textPath, "hello\n")
+
+  var text = try readFile(a, textPath)
+  defer: text.destroy()
+  assert(text.len == 6)
+  assert(text.get(0) == 'h')
+  assert(text.get(5) == '\n')
+
+  let binPath = try pathJoin(a, root, "bin.dat")
+  defer: binPath.destroy()
+  let bin = b"\x00\x01\x7Fabc\x00"
+  try writeFileAll(a, binPath, bin.bytes())
+  var binCopy = try readFile(a, binPath)
+  defer: binCopy.destroy()
+  assert(binCopy.len == 7)
+  assert(binCopy.get(0) == 0)
+  assert(binCopy.get(1) == 1)
+  assert(binCopy.get(2) == 127)
+  assert(binCopy.get(6) == 0)
+
+  let emptyPath = try pathJoin(a, root, "empty.bin")
+  defer: emptyPath.destroy()
+  try writeFileAll(a, emptyPath, "".bytes())
+  var empty = try readFile(a, emptyPath)
+  defer: empty.destroy()
+  assert(empty.len == 0)
+
+  let bigPath = try pathJoin(a, root, "big.bin")
+  defer: bigPath.destroy()
+  var big = try newSeq[byte](a, 100000)
+  defer: big.destroy()
+  var i = 0
+  while i < big.len:
+    big.set(i, byte(i % 251))
+    i = i + 1
+  try writeFileAll(a, bigPath, big.asSlice())
+
+  var bigCopy = try readFile(a, bigPath)
+  defer: bigCopy.destroy()
+  assert(bigCopy.len == big.len)
+  assert(bigCopy.get(0) == big.get(0))
+  assert(bigCopy.get(65535) == big.get(65535))
+  assert(bigCopy.get(99999) == big.get(99999))
+
+  try writeText(a, textPath, "x")
+  var short = try readFile(a, textPath)
+  defer: short.destroy()
+  assert(short.len == 1)
+  assert(short.get(0) == 'x')
+
+  let missing = try pathJoin(a, root, "missing.txt")
+  defer: missing.destroy()
+  let missingRead = probeRead(a, missing) catch:
+    error.Io => 1
+    else => propagate
+  assert(missingRead == 1)
+
+  try removeTree(root)
+  assert(not pathExists(root))
+  try println("file-helpers-ok")

@@ -7,6 +7,9 @@ import core/seq
 import core/option
 import core/string
 import core/time
+import core/file
+import core/fs
+import core/mime
 
 type
   Header* = object
@@ -100,6 +103,10 @@ proc newResponse*(a: Allocator, status: int): !Response =
   return Response(status: status, headers: headers, headerStrings: strings,
                   bodyBuf: body, contentTypeBuf: ct, alloc: a, ready: true)
 
+# Arena/аллокатор Response: static helper читает файл сразу в него.
+proc responseAllocator*(res: Response): Allocator =
+  return res.alloc
+
 proc addHeader*(res: var Response, name: string, value: string): !void =
   if not res.ready:
     try fail[void](3)
@@ -127,6 +134,16 @@ proc setBodyBytes*(res: var Response, body: Slice[byte]): !void =
 proc setBody*(res: var Response, body: string): !void =
   let b = body.bytes()
   try res.setBodyBytes(b)
+
+# Передать владение готовым Seq[byte] без копирования. После успеха
+# вызывающий не делает body.destroy(): им владеет Response. При error.Invalid
+# (Response не из newResponse) владение остаётся у вызывающего.
+proc setBodyOwned*(res: var Response, body: Seq[byte]): !void =
+  if not res.ready:
+    try fail[void](3)
+  res.bodyBuf.destroy()
+  res.bodyBuf = body
+  res.body = res.bodyBuf.asSlice()
 
 proc setContentType*(res: var Response, contentType: string): !void =
   if not res.ready:
@@ -953,3 +970,153 @@ proc writeError*(c: var HttpConn, status: int, close: bool): !void {.propagate.}
   let res = Response(status: status, body: body, contentType: "text/plain".bytes(), close: close)
   try writeResponse(c, req, res)
 
+# ------------------------------------------------------------ static files ---
+
+proc staticNotFound(res: var Response): int =
+  res.status = 404
+  return 404
+
+proc staticTooLarge(res: var Response): int =
+  res.status = 413
+  return 413
+
+proc joinStatic(a: Allocator, base: string, name: string): !string =
+  errdefer: name.destroy()
+  return try pathJoin(a, base, name)
+
+# Безопасный URL-путь -> путь внутри root. none: пусто, битый escape,
+# '..' или dotfile, backslash, ':' (диск/ADS), управляющие байты,
+# symlink-компонент, путь длиннее 1024. Файл существовать не обязан;
+# some-строка владеющая (destroy()).
+proc resolveStaticPath*(a: Allocator, root: string,
+                        urlPath: Slice[byte]): !Option[string] =
+  if root.len == 0:
+    return none[string]()
+
+  # query/fragment отрезаются до percent-decode
+  var end = urlPath.len
+  var i = 0
+  while i < urlPath.len:
+    let c = urlPath.at(i)
+    if c == '?' or c == '#':
+      end = i
+      break
+    i = i + 1
+
+  var start = 0
+  while start < end:
+    if urlPath.at(start) != '/':
+      break
+    start = start + 1
+  if start >= end:
+    return none[string]()
+
+  let raw = urlPath.sub(start, end - start)
+  let decoded = percentDecodeSlice(a, raw) catch:
+    error.Invalid => return none[string]()
+    else => propagate
+  defer: decoded.destroy()
+  let db = decoded.bytes()
+
+  if db.len == 0 or db.len > 1024:
+    return none[string]()
+
+  i = 0
+  while i < db.len:
+    let c = db.at(i)
+    let v = int(c)
+    if c == '\\' or c == ':':
+      return none[string]()
+    if v < 32 or v == 127:
+      return none[string]()
+    i = i + 1
+
+  # Проверка компонентов: пустые схлопываются, '.', '..' и dotfiles — нет.
+  var saw = false
+  i = 0
+  var compStart = 0
+  while i < db.len:
+    if db.at(i) == '/':
+      let clen = i - compStart
+      if clen > 0:
+        if db.at(compStart) == '.':
+          return none[string]()
+        saw = true
+      compStart = i + 1
+    i = i + 1
+  let tailLen = db.len - compStart
+  if tailLen > 0:
+    if db.at(compStart) == '.':
+      return none[string]()
+    saw = true
+  if not saw:
+    return none[string]()
+
+  # Сборка нативными разделителями + отказ от symlink-компонентов.
+  var full = try concat(a, root, "")
+  errdefer: full.destroy()
+
+  i = 0
+  compStart = 0
+  while i < db.len:
+    if db.at(i) == '/':
+      let clen = i - compStart
+      if clen > 0:
+        let comp = try substring(a, decoded, compStart, clen)
+        let next = try joinStatic(a, full, comp)
+        comp.destroy()
+        full.destroy()
+        full = next
+        if pathIsLink(full):
+          full.destroy()
+          return none[string]()
+      compStart = i + 1
+    i = i + 1
+  let lastLen = db.len - compStart
+  if lastLen > 0:
+    let comp = try substring(a, decoded, compStart, lastLen)
+    let next = try joinStatic(a, full, comp)
+    comp.destroy()
+    full.destroy()
+    full = next
+    if pathIsLink(full):
+      full.destroy()
+      return none[string]()
+  return some(full)
+
+# Отдать статический файл в Response. Возвращает HTTP-код и всегда ставит
+# res.status: 200 — body/content-type заполнены, 404 — нет/небезопасно,
+# 413 — больше maxBytes (maxBytes <= 0 — без лимита).
+proc serveStatic*(res: var Response, root: string, urlPath: Slice[byte],
+                  maxBytes: int): !int =
+  let a = responseAllocator(res)
+  let resolved = try resolveStaticPath(a, root, urlPath)
+  if not resolved.has:
+    return staticNotFound(res)
+  let full = resolved.value
+  defer: full.destroy()
+
+  let st = lstatPath(full) catch:
+    error.Io => return staticNotFound(res)
+    error.Invalid => return staticNotFound(res)
+    else => propagate
+  if st.kind != kindFile():
+    return staticNotFound(res)
+  if maxBytes > 0:
+    if st.size > maxBytes:
+      return staticTooLarge(res)
+
+  var body = readFile(a, full) catch:
+    error.Io => return staticNotFound(res)
+    error.Invalid => return staticNotFound(res)
+    else => propagate
+  errdefer: body.destroy()
+  if maxBytes > 0:
+    if body.len > maxBytes:
+      body.destroy()
+      return staticTooLarge(res)
+
+  try res.setContentType(mimeForPath(full))
+  try res.setBodyOwned(body)
+  res.status = 200
+  return 200

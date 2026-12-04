@@ -12,8 +12,8 @@ Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-04.
 **MVP на языке написать можно, но не «из коробки».** HTTP/1.1, роутер, JSON,
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
 ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`), CSPRNG
-(`core/random`), HTML (`core/html`), числа (`core/fmt`) и query-параметры
-(`core/query`) уже есть.
+(`core/random`), HTML (`core/html`), числа (`core/fmt`), query-параметры
+(`core/query`) и статика (`core/http.serveStatic`) уже есть.
 **P0-блокеров больше нет** — остаются архитектурные ограничения P1.
 
 Плюс архитектурные ограничения: глобальных переменных нет, но это больше не
@@ -40,7 +40,7 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 | CLI `--port`, `--data` | `core/args`: флаги, опции, значения по умолчанию вручную, `--help` | есть |
 | Логи в stdout | `core/log`: `logSetTarget("stdout")`, `logFlush`, `logAccess` | есть access-log |
 | Дата/время/TTL/лог | `core/time`: `now`, `formatTime`, `parseTime`, `Time`/`DateTime`/`Span` | есть |
-| Статика | `core/file`: `openFile`, `readIntoFile`, `seekFile`, `tellFile`; `core/fs`: `statPath`, `listDir`, `walkDir` | есть, без MIME |
+| Статика | `core/http`: `serveStatic`, `resolveStaticPath`; `core/mime`: `mimeForPath`; `core/file`: `readFile` | есть, traversal-safe |
 | Регулярки/валидация | `core/regex` (NFA, байтовый режим), `string.bytes()` | есть |
 | UTF-8 | `runeAt`, `runeLen`, `validate` | есть |
 | Ошибки как значения | `!T`, `try`, `catch:`, `{.propagate.}` | есть |
@@ -61,6 +61,8 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 - `movePath` / `renamePath`, `removePath` / `removeDir` / `removeTree`;
 - `listDir`, `walkDir`, `findFiles`, `statPath` / `lstatPath`;
 - `pathExists` / `pathIsFile` / `pathIsDir` / `pathIsLink`, `pathJoin` / `pathBase`.
+
+Для файлов целиком добавлены `readFile`/`writeFileAll` (см. 3.10).
 
 Следствие для LinkBox: `--data ./data` создаётся до `openDb`, а `removeTree`
 позволяет безопасно чистить данные. Ограничения: операции синхронные,
@@ -374,18 +376,43 @@ percent-decode — для base62-кодов это не нужно.
 
 E2E `query_basic` и обновлённый `string_helpers` проходят.
 
-### 3.10. Файлы и статика
+### 3.10. Файлы и статика — закрыто
 
-Каталоги, `stat`, `rename`, `list` закрыты `core/fs` (см. 2.1). Остаются
-`readFile`/`writeFile`-хелперы, MIME-таблица и traversal-safe static helper:
-статику придётся отдавать так — `openFile`, читать в `Buffer` до EOF,
-`Content-Type` по расширению вручную, `..`/`%2e%2e` проверять вручную.
-`Response.body` всегда с `Content-Length`, streaming/chunked responses нет
-([docs/LANGUAGE.md](docs/LANGUAGE.md)), поэтому большой файл целиком
-держится в памяти.
+Каталоги, `stat`, `rename`, `list` закрыты `core/fs` (см. 2.1). Добавлены
+path-хелперы в `core/file`, MIME в `core/mime` и traversal-safe статика прямо
+в `core/http`:
 
-`rename`/`move` теперь есть, поэтому атомарная запись «temp + rename» возможна
-через `core/fs`; для SQLite это не нужно (атомарность внутри БД).
+```conv
+# handler GET /static/*
+var data = try readFile(responseAllocator(res), "public/index.html")
+defer: data.destroy()                       # arena: no-op; или writeFileAll
+
+discard try serveStatic(res, "public", req.target, 8 * 1024 * 1024)
+# 200 — body/Content-Type, 404 — нет/небезопасно, 413 — больше maxBytes
+```
+
+- `readFile(a, path)` — `Seq[byte]` целиком, бинарно-безопасно (NUL можно);
+  `writeFileAll(a, path, data)` — создать/усечь, записать, `flush`.
+- `mimeForPath(path)` / `mimeForExtension(ext)` — static-литералы:
+  `text/html; charset=utf-8`, `text/css`, `image/png`, …; неизвестное —
+  `application/octet-stream`.
+- `resolveStaticPath(a, root, urlPath)` — только безопасный путь:
+  `?`/`#` отрезаются, `%XX` декодируется, `..`/`.`/dotfiles/`\`/`:`/
+  управляющие байты/symlink-компоненты/путь > 1024 → `none`.
+- `serveStatic(res, root, urlPath, maxBytes)` сам ставит `res.status`,
+  `Content-Type` и body; читает файл в arena запроса через
+  `responseAllocator(res)` + `setBodyOwned` (без второго копирования).
+- 404 не раскрывает структуру: отсутствие, каталог, symlink, traversal и
+  dotfile неразличимы. `maxBytes <= 0` — без лимита.
+
+Ограничения: `Response` не умеет streaming/Range/ETag/Last-Modified, поэтому
+файл целиком в памяти (ограничивайте `maxBytes`); авто-`index.html` и SPA
+fallback нет; проверка symlink не устраняет TOCTOU — `root` должен быть
+доверенным. `writeFileAll` не атомарен: атомарная запись остаётся
+«temp + `renamePath`» через `core/fs`; для SQLite это не нужно (атомарность
+внутри БД).
+
+E2E `file_helpers`, `mime_basic`, `static_security`, `static_basic` проходят.
 
 ### 3.11. Нет условной компиляции под ОС
 
@@ -425,20 +452,24 @@ E2E `query_basic` и обновлённый `string_helpers` проходят.
 6. **Query**: `var q = try parseTargetQueryBytes(a, req.target)`,
    `defer: q.destroy()`; `queryInt(q,"limit",20)`, `queryGet(q,"q")`;
    percent-decoding и `+` уже внутри.
-7. **Контекст**: `main` держит `App` (`Db`, `dataDir`, `staticDir`, конфиг)
+7. **Статика**: `discard try serveStatic(res, app.staticDir, req.target,
+   8*1024*1024)` — код/`Content-Type`/body выставляются сами; 404 для
+   traversal/dotfile/symlink, 413 при превышении `maxBytes`.
+8. **Контекст**: `main` держит `App` (`Db`, `dataDir`, `staticDir`, конфиг)
    в `Seq[App]`/арене, берёт `ptr App` и передаёт его в `spawn serve(l, router,
    app)`. Хендлеры регистрируются через `router.addRouteCtx(...)` и получают
    `ptrCast[App](ctx)`; собственный `dispatch` не нужен.
-8. **Память ответа**: на соединение — `arenaAllocator`; на запрос — отдельная
+9. **Память ответа**: на соединение — `arenaAllocator`; на запрос — отдельная
    `respArena`; `var res = try newResponse(respA, 404)`, `writeResponse`,
-   затем `arenaReset(respA)`. Не делать `defer: destroy()` на body/headers.
-9. **Заголовки/body**: `res.addHeader("Location", "/x")`,
-   `res.setContentType(...)`, `res.setBody(...)`/`setBodyBytes(...)`; всё
-   копируется в `respArena`.
-10. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
+   затем `arenaReset(respA)`. Не делать `defer: destroy()` на body/headers;
+   для готового `Seq[byte]` используйте `setBodyOwned` (без копии).
+10. **Заголовки/body**: `res.addHeader("Location", "/x")`,
+    `res.setContentType(...)`, `res.setBody(...)`/`setBodyBytes(...)`; всё
+    копируется в `respArena` (кроме `setBodyOwned`).
+11. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
     `res.close = true`; для дренажа — `Channel`-семафор; помнить, что медленный
     клиент может задержать выход.
-11. **Логи**: `logSetTarget("stdout")` + `logAccess(method,target,status,
+12. **Логи**: `logSetTarget("stdout")` + `logAccess(method,target,status,
     latencyMs)`; формат готовый, `logFlush` в конце.
 
 ## 6. Минимальный план доработки stdlib
@@ -458,6 +489,8 @@ E2E `query_basic` и обновлённый `string_helpers` проходят.
 - `core/string`/`core/query`: `toLower`/`toUpper`, `endsWith`,
   `percentDecode`/`formDecode`, `parseQuery`/`parseTargetQuery`, `queryInt` —
   **выполнено**;
+- `core/file`/`core/mime`/`core/http`: `readFile`/`writeFileAll`, `mimeForPath`,
+  `resolveStaticPath`/`serveStatic`, `setBodyOwned` — **выполнено**;
 
 **P1 (качество и архитектура):**
 - `core/http`: reason phrases 201/302/405/409/429; `newResponse` +
@@ -476,7 +509,6 @@ E2E `query_basic` и обновлённый `string_helpers` проходят.
 **P2 (бонусы):**
 - `core/websocket` (или хотя бы SHA-1/base64 и доступ к сокету);
 - JSON/structured error responses (recover для паники — **выполнено**);
-- `core/file`: `readFile`, MIME, traversal-safe static helper;
 - Docker/CI-сборка Linux-бинарника.
 
 ## 7. Проверенные факты (чтобы не быть голословным)
@@ -508,6 +540,10 @@ E2E `query_basic` и обновлённый `string_helpers` проходят.
   `+`/`%XX`-декодирование, `error.Invalid` на битый escape; `core/string`
   получил `toLower`/`toUpper`/`endsWith`/`percentDecode`/`formDecode`.
   e2e `query_basic` и `string_helpers` проходят.
+- `core/file`/`core/mime`/`core/http` статика: `readFile`/`writeFileAll`,
+  `mimeForPath`, `resolveStaticPath`/`serveStatic`, `setBodyOwned`;
+  traversal/`%2e%2e`/dotfile/symlink → 404, лимит → 413. E2E
+  `file_helpers`/`mime_basic`/`static_security`/`static_basic` проходят.
 - `core/panic`: `recover(handler, ctx)` ловит `panic`/`assert` как
   `error.Panic` (13), `panicMessage` даёт текст; работает и после `sleep` в
   фибере; e2e `panic_recovery`, C-юнит `test_panic` проходят.
@@ -530,8 +566,8 @@ E2E `query_basic` и обновлённый `string_helpers` проходят.
 
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
 SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`), CSPRNG
-(`core/random`), HTML (`core/html`), числа (`core/fmt`) и query
-(`core/query`) уже есть.
+(`core/random`), HTML (`core/html`), числа (`core/fmt`), query
+(`core/query`) и статика (`core/http.serveStatic`) уже есть.
 P0-блокеров не осталось; контекст приложения решён через
 `ContextHandler`/`addRouteCtx` без глобальных переменных. Остаются
 архитектурные P1: per-request allocator для прочих нужд хендлера, rate limit

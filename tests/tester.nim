@@ -1166,6 +1166,14 @@ block:
     checkEq r.code, 0, "file errors: exit code (" & r.output & ")"
     checkEq r.output, "file-errors-ok\n", "file errors: stdout"
 
+block:
+  let b = buildFixture("file_helpers.conv", "file_helpers", @["--debug"])
+  checkEq b.code, 0, "file helpers: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "file helpers: exit code (" & r.output & ")"
+    checkEq r.output, "file-helpers-ok\n", "file helpers: stdout"
+
 # ------------------------------------------------------- e2e: файловая система
 block:
   let b = buildFixture("fs_basic.conv", "fs_basic", @["--debug"])
@@ -1252,13 +1260,25 @@ block:
 for item in [("html_escape.conv", "html_escape", "html-escape-ok\n"),
              ("html_template.conv", "html_template", "html-template-ok\n"),
              ("string_helpers.conv", "string_helpers", "string-helpers-ok\n"),
-             ("query_basic.conv", "query_basic", "query-basic-ok\n")]:
+             ("query_basic.conv", "query_basic", "query-basic-ok\n"),
+             ("mime_basic.conv", "mime_basic", "mime-basic-ok\n"),
+             ("static_security.conv", "static_security",
+              "static-security-ok\n")]:
   let b = buildFixture(item[0], item[1], @["--debug"])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
   if b.code == 0:
     let r = run(b.exe, @[])
     checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
     checkEq r.output, item[2], item[0] & ": stdout"
+
+# ------------------------------------------------------- e2e: static files
+block:
+  let b = buildFixture("static_basic.conv", "static_basic", @["--debug"])
+  checkEq b.code, 0, "static basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "static basic: exit code (" & r.output & ")"
+    checkEq r.output, "static-basic-ok\n", "static basic: stdout"
 
 # ---------------------------------------------------- e2e: owned response
 block:

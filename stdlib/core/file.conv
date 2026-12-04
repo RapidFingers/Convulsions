@@ -2,6 +2,7 @@
 {.header: "<cvnrt_file.h>".}
 import core/mem
 import core/slice
+import core/seq
 
 type
   File* = object
@@ -70,6 +71,36 @@ proc closeFile*(f: File): !void {.propagate.} =
 
 proc removeFile*(path: string): !void {.propagate.} =
   cvnFileRemove(path)
+
+# Прочитать файл целиком в бинарно-безопасный Seq[byte].
+# Синхронно; блокирует текущую фиберу/воркер. Пустой файл — пустой Seq.
+proc readFile*(a: Allocator, path: string): !Seq[byte] =
+  var f = try openFile(a, path, "rb")
+  defer: f.destroy()
+  var out = try newSeq[byte](a, 0)
+  errdefer: out.destroy()
+  let chunk = 64 * 1024
+  while true:
+    let old = out.len
+    try out.reserve(old + chunk)
+    out.len = old + chunk
+    let view = out.asSlice()
+    let n = try readIntoFile(f, view.sub(old, chunk))
+    out.len = old + n
+    if n == 0:
+      break
+  return out
+
+# Записать файл целиком: создать/усечь, записать data, сбросить на диск.
+# Родительские каталоги не создаются; атомарности нет (temp + renamePath —
+# отдельный рецепт).
+proc writeFileAll*(a: Allocator, path: string, data: Slice[byte]): !void =
+  var f = try openFile(a, path, "wb")
+  defer: f.destroy()
+  if data.len > 0:
+    try writeFile(f, data)
+  try flushFile(f)
+  try closeFile(f)
 
 proc fileDestroy(f: var File): void {.destructor.} =
   cvnFileFree(f.state)
