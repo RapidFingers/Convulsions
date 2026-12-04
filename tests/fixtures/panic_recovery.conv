@@ -1,0 +1,59 @@
+{.profile: kernel.}
+import core/panic
+import core/mem
+import core/string
+import core/io
+import core/concurrency
+
+proc boom(ctx: pointer): !void =
+  discard ctx
+  panic("boom")
+
+proc trip(ctx: pointer): !void =
+  discard ctx
+  assert(false)
+
+proc quiet(ctx: pointer): !void =
+  discard ctx
+
+proc nested(ctx: pointer): !void =
+  discard ctx
+  recover(boom, nullPointer()) catch:
+    error.Panic => try quiet(nullPointer())
+
+proc sleepyBoom(ctx: pointer): !void =
+  discard ctx
+  sleep(10)
+  panic("fiber-boom")
+
+proc main(): !void =
+  let a = cAllocator()
+  # Форсируем executor: main становится задачей, проверяем и fiber-панику.
+  let warm = spawn quiet(nullPointer())
+  try await warm
+
+  recover(boom, nullPointer()) catch:
+    error.Panic => try println("caught-boom")
+    else => propagate
+  let msg = try panicMessage(a)
+  defer: msg.destroy()
+  assert(equal(msg, "boom"))
+
+  recover(trip, nullPointer()) catch:
+    error.Panic => try quiet(nullPointer())
+    else => propagate
+  let amsg = try panicMessage(a)
+  defer: amsg.destroy()
+  assert(amsg.len > 0)
+
+  try recover(quiet, nullPointer())
+  try recover(nested, nullPointer())
+
+  recover(sleepyBoom, nullPointer()) catch:
+    error.Panic => try quiet(nullPointer())
+    else => propagate
+  let fmsg = try panicMessage(a)
+  defer: fmsg.destroy()
+  assert(equal(fmsg, "fiber-boom"))
+
+  try println("panic-recovery-ok")

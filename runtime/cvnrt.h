@@ -32,6 +32,7 @@ enum {
   CVN_ERR_CLOSED     = 10,
   CVN_ERR_WOULD_BLOCK = 11,
   CVN_ERR_TIMEOUT    = 12,
+  CVN_ERR_PANIC      = 13,
   CVN_ERR_CUSTOM     = 0x1000
 };
 
@@ -191,6 +192,8 @@ cvn_error cvn_error_make(int32_t code);
 int       cvn_task_wait_fd(int fd, uint32_t events);
 void      cvn_task_notify_fd_close(int fd);
 cvn_task *cvn_task_current(void);
+void     *cvn_task_panic_top(void);
+void      cvn_task_panic_set_top(void *frame);
 
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
 

@@ -3,6 +3,7 @@
 
 #include "cvnrt.h"
 #include "cvnrt_internal.h"
+#include "cvnrt_panic.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -49,6 +50,7 @@ struct cvn_task {
   int worker_id;
   int queued;
   int io_ready;
+  void *panic_top; /* cvn_panic_frame текущей фибры */
   int64_t io_bytes;
   int32_t io_code;
   uint32_t io_events;
@@ -789,6 +791,8 @@ static void free_task_fiber(cvn_fiber *f) {
 }
 
 static void switch_to_sched(void) {
+  if (tls_task != NULL)
+    tls_task->panic_top = cvn_panic_top_take();
 #ifdef _WIN32
   SwitchToFiber(tls_worker->sched->handle);
 #else
@@ -1051,6 +1055,15 @@ cvn_task *cvn_task_current(void) {
   return tls_task;
 }
 
+void *cvn_task_panic_top(void) {
+  return tls_task != NULL ? tls_task->panic_top : NULL;
+}
+
+void cvn_task_panic_set_top(void *frame) {
+  if (tls_task != NULL)
+    tls_task->panic_top = frame;
+}
+
 void cvn_io_set_shutdown_hook(void (*fn)(void)) {
   g_io_shutdown_hook = fn;
 }
@@ -1101,6 +1114,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   tls_task = t;
   t->state = CVN_TASK_RUNNING;
   t->worker_id = w->id;
+  cvn_panic_top_restore(t->panic_top);
 #ifdef _WIN32
   SwitchToFiber(t->fiber->handle);
 #else

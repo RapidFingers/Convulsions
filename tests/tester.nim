@@ -1010,6 +1010,23 @@ block:
     checkEq r.code, 0, "c-sync: запуск (" & r.output & ")"
     check "c-sync-ok" in r.output, "c-sync: маркер"
 
+# ------------------------------------------------------------ C-юнит panic
+block:
+  let ctest = tmp / ("test_panic" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_panic.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-panic: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-panic: запуск (" & r.output & ")"
+    check "c-panic-ok" in r.output, "c-panic: маркер"
+
 # ---------------------------------------------------------- C-юнит случайность
 block:
   let ctest = tmp / ("test_random" & ExeSuffix)
@@ -1252,6 +1269,17 @@ block:
     checkEq r.code, 0, "http owned response: exit code (" & r.output & ")"
     checkEq r.output, "http-owned-response-ok\n",
              "http owned response: stdout"
+
+# -------------------------------------------------------- e2e: recover panic
+block:
+  let b = buildFixture("panic_recovery.conv", "panic_recovery", @["--debug"])
+  checkEq b.code, 0, "panic recovery: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "panic recovery: exit code (" & r.output & ")"
+    check "caught-boom\n" in r.output, "panic recovery: panic caught"
+    check r.output.endsWith("panic-recovery-ok\n"),
+          "panic recovery: stdout tail"
 
 # ----------------------------------------------------- e2e: shutdown/timeout
 for item in [("shutdown_basic.conv", "shutdown_basic", "shutdown-basic-ok\n"),

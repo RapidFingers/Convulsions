@@ -19,24 +19,6 @@ cvn_error cvn_error_make(int32_t code) {
   return cvn_make_error_payload(code, 0);
 }
 
-void cvn_rt_assert_fail(const char *where, const char *msg) {
-  fprintf(stderr, "assertion failed: %s", where != NULL ? where : "?");
-  if (msg != NULL && msg[0] != '\0')
-    fprintf(stderr, ": %s", msg);
-  fputc('\n', stderr);
-  fflush(stderr);
-  exit(2);
-}
-
-void cvn_panic(cvn_string msg) {
-  fprintf(stderr, "panic: ");
-  if (msg.ptr != NULL && msg.len > 0)
-    fwrite(msg.ptr, 1, (size_t)msg.len, stderr);
-  fputc('\n', stderr);
-  fflush(stderr);
-  exit(2);
-}
-
 void cvn_rt_init(void) {
 #ifdef CVN_DEBUG_ALLOC
   cvn_debug_global_init();
@@ -62,6 +44,7 @@ const char *cvn_error_message(int32_t code) {
     case CVN_ERR_CLOSED: return "closed";
     case CVN_ERR_WOULD_BLOCK: return "would block";
     case CVN_ERR_TIMEOUT: return "timeout";
+    case CVN_ERR_PANIC: return "panic";
     default: return "error";
   }
 }

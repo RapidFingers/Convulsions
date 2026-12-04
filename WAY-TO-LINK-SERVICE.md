@@ -21,7 +21,7 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 аллокатор для прочих нужд хендлера, rate limit и другие P1.
 
 Часть бонусных уровней недоступна принципиально: per-IP rate limit (нет адреса
-клиента), recovery после паники (паника завершает процесс), WebSocket (нет
+клиента), WebSocket (нет
 модуля, SHA-1/base64 и доступа к сокету из `HttpConn`).
 
 ## 1. Что уже есть и закрывает ТЗ
@@ -306,12 +306,33 @@ logAccess("POST", "/api/links", 201, 12)
 кольце/потоке-logger. E2E `log_access` проверяет точный формат. Отдельный
 `println`/`fflush` для access-log больше не нужен.
 
-### 3.8. Паника/assert не ловятся
+### 3.8. Паника/assert — закрыто `core/panic.recover`
 
-`panic(msg)` завершает процесс с кодом 2; `assert` (в том числе проверки
-границ `Slice.at`) тоже аварийный. Нет `recover`/`catch panic`. Значит,
-middleware «recovery после паники» не реализуем: один выход за границу в
-хендлере убивает весь сервер. Для MVP надо валидировать всё до `at()`.
+`core/panic` добавляет границу восстановления:
+
+```conv
+recover(guardedHandler, ctx)
+catch:
+  error.Panic => ...
+  else => propagate
+```
+
+- handler — `proc(ctx: pointer): !void` (function values поддерживают `!void`);
+- `panic`/`assert` внутри handler делают `longjmp` в `setjmp`-рамку
+  `recover` и возвращают `error.Panic` (13);
+- `panicMessage(a)` даёт текст паники;
+- рамка привязана к фибере и сохраняется при `sleep`/`await`/I/O;
+- без `recover` паника по-прежнему завершает процесс с кодом 2.
+
+Это позволяет сделать middleware-обёртку вокруг route handler: поймать
+`error.Panic`, записать 500/закрыть соединение и продолжить сервер.
+
+Важно: `defer` внутри handler при `longjmp` не выполняется. Очистку
+соединения/арены держите снаружи `recover`, а внутри — только вычисления.
+Это ограничение задокументировано в `docs/LANGUAGE.md`.
+
+Тесты: `panic_recovery` (panic, assert, вложенный recover, panic после
+`sleep` в фибере) и C-юнит `test_panic` проходят.
 
 ### 3.9. Строковые утилиты и query
 
@@ -350,7 +371,7 @@ pagination/поиска придётся писать циклы.
 | Rate limit 10/мин с IP | **нет** | нет `remoteAddr`/`getpeername`; `Socket` — opaque, `net.conv` даёт только `localPort`. Обход: `X-Forwarded-For` за прокси (подделывается) или глобальный лимит |
 | request-id | да, вручную | `randomU64`/`randomBytes` из `core/random`; UUID нет |
 | CORS | да, вручную | `res.headers` + `OPTIONS`-роут |
-| recovery после паники | **нет** | `panic`/`assert` завершают процесс |
+| recovery после паники | да | `core/panic.recover` → `error.Panic` |
 | SQLite-хранилище | да | системный runtime через `cvnrt_sqlite.c`; см. 3.6 |
 | WebSocket `/ws` | **нет** | нет модуля, SHA-1/base64, а `HttpConn.sock` приватный — после `newHttpConn` сокет не забрать; только свой raw-парсер до `newHttpConn` |
 | Dockerfile + healthcheck | возможно | нужен Linux-бинарник `cvn` (собирается Nim'ом), runtime `libsqlite3.so.0`; `bin/cvn.exe` — Windows |
@@ -416,7 +437,7 @@ pagination/поиска придётся писать циклы.
 
 **P2 (бонусы):**
 - `core/websocket` (или хотя бы SHA-1/base64 и доступ к сокету);
-- `recover` для паники;
+- JSON/structured error responses (recover для паники — **выполнено**);
 - `core/file`: `readFile`, MIME, traversal-safe static helper;
 - query-парсер/percent-decode;
 - Docker/CI-сборка Linux-бинарника.
@@ -446,6 +467,9 @@ pagination/поиска придётся писать циклы.
   `html_escape`/`html_template`/`string_helpers` проходят.
 - `core/fmt` добавлен: `formatInt`/`formatU64`/`parseInt`/`parseU64` и
   fixed-ширины; e2e `fmt_basic` проходит.
+- `core/panic`: `recover(handler, ctx)` ловит `panic`/`assert` как
+  `error.Panic` (13), `panicMessage` даёт текст; работает и после `sleep` в
+  фибере; e2e `panic_recovery`, C-юнит `test_panic` проходят.
 - `core/log`: `logAccess` даёт `TIMESTAMP METHOD TARGET STATUS LATENCYms`
   (UTC-секунды, без уровня/тега); e2e `log_access` проходит.
 - `core/sync` и таймауты: `WaitGroup`/`Cancel`, `acceptTimeout`/

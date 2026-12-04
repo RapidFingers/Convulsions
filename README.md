@@ -224,6 +224,7 @@ proc main(): !void =
 | Graceful shutdown: WaitGroup, Cancel, read timeout | да (`core/sync`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Access-log: `METHOD TARGET STATUS LATENCYms` | да (`logAccess`) |
+| Восстановление после panic/assert (`recover`) | да (`core/panic`) |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
 | Аргументы командной строки: флаги, опции, `--help`, UTF-8 | да |

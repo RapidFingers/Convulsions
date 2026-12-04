@@ -149,6 +149,7 @@ proc errorCodeFor(name: string): int32 =
   of "Closed", "closed": 10'i32
   of "WouldBlock", "wouldBlock": 11'i32
   of "Timeout", "timeout": 12'i32
+  of "Panic", "panic": 13'i32
   else: -1'i32
 
 proc push(s: Sema) =

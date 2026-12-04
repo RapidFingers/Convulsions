@@ -68,7 +68,8 @@ cvn version
 - Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
   `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
-  `core/fs`, `core/time`, `core/random`, `core/html`, `core/fmt`.
+  `core/fs`, `core/time`, `core/random`, `core/html`, `core/fmt`,
+  `core/log`, `core/panic`.
 
 ## 3. Типы
 
@@ -234,7 +235,7 @@ let n = readInto(c, buf.slice()) catch:
 - В `void`-функции `else` обязателен и должен быть `panic(...)`/дивергентным.
 - `else => propagate` допустим только в `!T`-функции.
 - Коды: `OutOfMemory`, `NoAllocator`, `Invalid`, `BadAlignment`, `Bounds`,
-  `Io`, `Eof`, `Cancelled`, `Task`, `Closed`, `WouldBlock`, `Timeout`.
+  `Io`, `Eof`, `Cancelled`, `Task`, `Closed`, `WouldBlock`, `Timeout`, `Panic`.
   Принимаются написания `error.Closed` и `error.closed`.
 - `errdefer:` выполняется при ошибочном выходе, LIFO вместе с `defer`.
 - `panic(msg)` завершает процесс с кодом 2.
@@ -546,6 +547,43 @@ logAccess("POST", "/api/links", 201, 12)
 - Цвета к access-строкам не применяются.
 - Строка неблокирующая: попадает в кольцо; при переполнении — `logDropped`.
 
+### 8.7. Восстановление после panic/assert
+
+`core/panic` добавляет границу восстановления:
+
+```conv
+import core/panic
+import core/mem
+
+proc guarded(ctx: pointer): !void =
+  let app = ptrCast[App](ctx)
+  handle(app)          # может panic/assert
+
+proc main(): !void =
+  let app = try newApp()
+  try recover(guarded, ptrCast[pointer](app))
+  catch:
+    error.Panic =>
+      let msg = try panicMessage(cAllocator())
+      logError(msg)
+      msg.destroy()
+    else => propagate
+```
+
+- `PanicHandler` — `proc(ctx: pointer): !void` (function values в языке
+  поддерживают только `!void`).
+- `recover` вызывает handler в `setjmp`-рамке; `panic`/`assert` делают
+  `longjmp` и возвращают `error.Panic` (13).
+- `panicMessage(a)` — текст последней паники (thread-local, копируется в
+  строку).
+- Рамка привязана к фибере: при `sleep`/`await`/I/O она сохраняется и
+  восстанавливается планировщиком.
+- Без `recover` паника по-прежнему завершает процесс с кодом 2.
+- `defer` внутри handler при `longjmp` **не выполняется**: очистку соединения
+  и арены держите снаружи, в вызывающем коде; внутри handler — только
+  вычисления, которые не владеют ресурсами.
+- `assert` внутри handler также ловится.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -843,6 +881,9 @@ defer: copy.destroy()
   wall clock зависит от ОС.
 - `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
   пробелов и локали; `parse` не делает `trim`.
+- `core/panic`: recovery — только handler `proc(ctx:pointer): !void`; `defer`
+  внутри handler при panic не выполняется; без `recover` panic завершает
+  процесс с кодом 2.
 - `core/log`: access-log — текстовый формат, не JSON; latency задаёт
   вызывающий; `logSetTimestamps(false)`/`logSetLevel` на access не влияют.
 - `core/sync`: `WaitGroup.waitTimeout` — polling 1ms; отмена кооперативная

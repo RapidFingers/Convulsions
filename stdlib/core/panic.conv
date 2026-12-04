@@ -1,0 +1,31 @@
+{.profile: kernel.}
+{.header: "<cvnrt_panic.h>".}
+
+import core/mem
+import core/string
+
+# Восстановление после panic/assert на границе вызова.
+#
+# handler обязан иметь тип proc(ctx: pointer): !void и не должен быть
+# замыканием (function values в языке — только !void).
+# Если panic случится внутри handler, recover вернёт error.Panic;
+# panicMessage() даст текст. defer внутри самого handler при longjmp не
+# выполняется — держите очистку снаружи (в вызывающем коде).
+
+type
+  PanicHandler* = proc (ctx: pointer): !void
+
+proc cvnRecoverCall(fn: PanicHandler, ctx: pointer): !void
+  {.importc: "cvn_recover_call", cdecl.}
+
+proc recover*(fn: PanicHandler, ctx: pointer): !void =
+  try cvnRecoverCall(fn, ctx)
+
+proc cvnLastPanic(): pointer
+  {.importc: "cvn_last_panic", cdecl.}
+
+proc panicMessage*(a: Allocator): !string =
+  let p = cvnLastPanic()
+  if isNull(p):
+    return ""
+  return fromCString(a, p)
