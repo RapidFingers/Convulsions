@@ -1,0 +1,147 @@
+{.profile: kernel.}
+
+# Query-строки: разбор `a=1&b=two`, percent-decoding и типизированные getters.
+#
+# Синтаксис: пары через `&`, имя и значение — через первый `=`. Пустые сегменты
+# (`&&`, хвостовой `&`) пропускаются; `a` без `=` даёт пустое значение.
+# `+` в имени/значении — пробел (application/x-www-form-urlencoded).
+# Нет `;`-разделителей, вложенных структур и массивов.
+#
+# Владение: Query владеет декодированными именами/значениями; destroy()
+# освобождает всё. queryGet/queryAt возвращают заимствованные значения —
+# их нельзя destroy() или передавать во владение.
+
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/option
+import core/fmt
+
+type
+  QueryParam* = object
+    name*: string
+    value*: string
+
+  Query* = object
+    params: Seq[QueryParam]
+
+proc findByte(data: Slice[byte], start: int, ch: byte): int =
+  var i = start
+  while i < data.len:
+    if data.at(i) == ch:
+      return i
+    i = i + 1
+  return (0 - 1)
+
+# Отрезать необязательный `?` и всё после `#`.
+proc queryPart(raw: Slice[byte]): Slice[byte] =
+  var start = 0
+  if raw.len > 0:
+    if raw.at(0) == '?':
+      start = 1
+  var end = raw.len
+  var i = start
+  while i < raw.len:
+    if raw.at(i) == '#':
+      end = i
+      break
+    i = i + 1
+  return raw.sub(start, end - start)
+
+proc decodePair(a: Allocator, name: Slice[byte],
+                value: Slice[byte]): !QueryParam =
+  let n = try formDecodeSlice(a, name)
+  errdefer: n.destroy()
+  let v = try formDecodeSlice(a, value)
+  return QueryParam(name: n, value: v)
+
+proc addParam(out: var Seq[QueryParam], p: QueryParam): !void =
+  errdefer: p.destroy()
+  try out.add(p)
+
+proc parseBody(a: Allocator, raw: Slice[byte]): !Query =
+  var out = try newSeq[QueryParam](a, 0)
+  errdefer: out.destroy()
+  var start = 0
+  while start <= raw.len:
+    let amp = findByte(raw, start, '&')
+    var end = raw.len
+    if amp >= 0:
+      end = amp
+    if end > start:
+      let pair = raw.sub(start, end - start)
+      let eq = findByte(pair, 0, '=')
+      var name = pair
+      var value = pair.sub(pair.len, 0)
+      if eq >= 0:
+        name = pair.sub(0, eq)
+        value = pair.sub(eq + 1, pair.len - eq - 1)
+      let p = try decodePair(a, name, value)
+      try addParam(out, p)
+    if amp < 0:
+      break
+    start = amp + 1
+  return Query(params: out)
+
+# Разобрать query-компонент; необязательный ведущий `?` допускается.
+proc parseQuery*(a: Allocator, raw: string): !Query =
+  return parseBody(a, queryPart(raw.bytes()))
+
+proc parseQueryBytes*(a: Allocator, raw: Slice[byte]): !Query =
+  return parseBody(a, queryPart(raw))
+
+# Разобрать полный request-target (`/path?query#frag`); `?` может не быть.
+proc parseTargetQuery*(a: Allocator, target: string): !Query =
+  return parseTargetQueryBytes(a, target.bytes())
+
+proc emptyQuery(a: Allocator): !Query =
+  let empty = try newSeq[QueryParam](a, 0)
+  return Query(params: empty)
+
+proc parseTargetQueryBytes*(a: Allocator, target: Slice[byte]): !Query =
+  let q = findByte(target, 0, '?')
+  if q < 0:
+    return emptyQuery(a)
+  let h = findByte(target, 0, '#')
+  if h >= 0 and h < q:
+    return emptyQuery(a)
+  return parseBody(a, queryPart(target.sub(q, target.len - q)))
+
+proc queryDestroy(q: var Query): void {.destructor.} =
+  q.params.destroy()
+  q = Query()
+
+proc queryLen*(q: Query): int =
+  return q.params.len
+
+proc queryIsEmpty*(q: Query): bool =
+  return q.params.len == 0
+
+# Заимствованная пара по индексу; порядок — как в строке.
+proc queryAt*(q: Query, i: int): QueryParam =
+  return q.params.get(i)
+
+# Последнее значение с таким именем (как в HTML form: duplicate — last wins).
+proc queryGet*(q: Query, name: string): Option[string] =
+  var found = Option[string]()
+  var i = 0
+  while i < q.params.len:
+    let p = q.params.get(i)
+    if equal(p.name, name):
+      found = Option[string](has: true, value: p.value)
+    i = i + 1
+  return found
+
+proc queryHas*(q: Query, name: string): bool =
+  let found = queryGet(q, name)
+  return found.has
+
+# Отсутствующее имя даёт fallback; нечисловое значение — error.Invalid,
+# переполнение — error.Bounds. Пробелы не обрезаются (parseInt строгий);
+# знак/диапазон (limit > 0) проверяет вызывающий.
+proc queryInt*(q: Query, name: string, fallback: int): !int =
+  let value = queryGet(q, name)
+  if not value.has:
+    return fallback
+  return parseInt(value.value)

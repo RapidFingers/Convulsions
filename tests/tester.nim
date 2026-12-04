@@ -1251,7 +1251,8 @@ block:
 # ------------------------------------------------------- e2e: HTML и строки
 for item in [("html_escape.conv", "html_escape", "html-escape-ok\n"),
              ("html_template.conv", "html_template", "html-template-ok\n"),
-             ("string_helpers.conv", "string_helpers", "string-helpers-ok\n")]:
+             ("string_helpers.conv", "string_helpers", "string-helpers-ok\n"),
+             ("query_basic.conv", "query_basic", "query-basic-ok\n")]:
   let b = buildFixture(item[0], item[1], @["--debug"])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
   if b.code == 0:

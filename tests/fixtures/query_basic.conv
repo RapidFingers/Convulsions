@@ -1,0 +1,112 @@
+{.profile: kernel.}
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/option
+import core/query
+import core/io
+
+proc badInt(a: Allocator, raw: string): !int =
+  var q = try parseQuery(a, raw)
+  defer: q.destroy()
+  let v = try queryInt(q, "limit", 20)
+  return v
+
+proc checkAt(q: Query, i: int, name: string, value: string): void =
+  let p = queryAt(q, i)
+  assert(equal(p.name, name))
+  assert(equal(p.value, value))
+
+proc main(): !void =
+  let a = cAllocator()
+
+  var q = try parseQuery(a, "?a=1&b=two+words&a=3&empty=&noval&plus=%2B&utf=%D0%BA%D0%BE%D0%B4")
+  defer: q.destroy()
+  assert(queryLen(q) == 7)
+  checkAt(q, 0, "a", "1")
+  checkAt(q, 1, "b", "two words")
+  checkAt(q, 2, "a", "3")
+  checkAt(q, 3, "empty", "")
+  checkAt(q, 4, "noval", "")
+  checkAt(q, 5, "plus", "+")
+  checkAt(q, 6, "utf", "код")
+
+  let last = queryGet(q, "a")
+  assert(last.has)
+  assert(last.value == "3")
+  let absent = queryGet(q, "missing")
+  assert(not absent.has)
+  assert(queryHas(q, "noval"))
+  assert(not queryHas(q, "noval2"))
+
+  var spaced = try parseQuery(a, "a+b=1&&next=%2Fx%3Fa%3D1%26b%3D2&")
+  defer: spaced.destroy()
+  assert(queryLen(spaced) == 2)
+  checkAt(spaced, 0, "a b", "1")
+  checkAt(spaced, 1, "next", "/x?a=1&b=2")
+
+  var emptyName = try parseQuery(a, "=x")
+  defer: emptyName.destroy()
+  assert(queryLen(emptyName) == 1)
+  checkAt(emptyName, 0, "", "x")
+
+  var repeated = try parseQuery(a, "x=1&x=2&x=3")
+  defer: repeated.destroy()
+  let repeatedX = queryGet(repeated, "x")
+  assert(repeatedX.value == "3")
+
+  var page = try parseQuery(a, "%6c%69%6d%69%74=50&offset=10")
+  defer: page.destroy()
+  let pageLimit = try queryInt(page, "limit", 20)
+  let pageOffset = try queryInt(page, "offset", 0)
+  let pageMissing = try queryInt(page, "missing", 20)
+  assert(pageLimit == 50)
+  assert(pageOffset == 10)
+  assert(pageMissing == 20)
+
+  let target = "/api/links?limit=50&offset=10".bytes()
+  var fromTarget = try parseTargetQueryBytes(a, target)
+  defer: fromTarget.destroy()
+  assert(queryLen(fromTarget) == 2)
+  let targetLimit = try queryInt(fromTarget, "limit", 20)
+  assert(targetLimit == 50)
+
+  var noQuery = try parseTargetQueryBytes(a, "/api/links".bytes())
+  defer: noQuery.destroy()
+  assert(queryLen(noQuery) == 0)
+  assert(queryIsEmpty(noQuery))
+
+  var fragment = try parseTargetQuery(a, "/x?y=1#frag")
+  defer: fragment.destroy()
+  assert(queryLen(fragment) == 1)
+  let fragmentY = queryGet(fragment, "y")
+  assert(fragmentY.value == "1")
+
+  var fragmentOnlyTarget = try parseTargetQuery(a, "/x#f?y=1")
+  defer: fragmentOnlyTarget.destroy()
+  assert(queryLen(fragmentOnlyTarget) == 0)
+
+  var empty = try parseQuery(a, "")
+  defer: empty.destroy()
+  assert(queryLen(empty) == 0)
+
+  var onlyQ = try parseQuery(a, "?")
+  defer: onlyQ.destroy()
+  assert(queryLen(onlyQ) == 0)
+
+  var fragmentOnly = try parseQuery(a, "#x")
+  defer: fragmentOnly.destroy()
+  assert(queryLen(fragmentOnly) == 0)
+
+  let badValue = badInt(a, "limit=abc") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badValue == 1)
+
+  let badPercent = badInt(a, "limit=%GG") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(badPercent == 1)
+
+  try println("query-basic-ok")

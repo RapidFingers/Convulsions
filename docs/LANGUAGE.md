@@ -290,6 +290,10 @@ tracking, отчёт на exit и код 3. `--release` — `-O2 -DNDEBUG`, бе
 - UTF-8 API: `runeAt`, `runeOffset`, `runeLen`, `validate`, `fromRune`,
   `Rune(char)`, `int(char/Rune)`. Невалидный байт/границы — `error.Invalid`/
   `error.Bounds`; `runeOffset(s, runeLen(s)) == s.len`.
+- `core/string` byte helpers: `startsWith`/`endsWith`, `indexOf`/`indexOfFrom`,
+  `trim` (возвращает `Slice[byte]`), `substring`, `split`,
+  `toLower`/`toUpper` (только ASCII), `percentDecode`/`formDecode`
+  (NUL и битый escape — `error.Invalid`).
 - `Slice[T].sub(start,count)`, `.at(i)` проверяют границы через `assert`.
   Срез не продлевает жизнь backing storage.
 - `Buffer`: `newBuffer(a, capacity)`, `.slice()`, `.view(n)`, `.destroy()`.
@@ -584,6 +588,42 @@ proc main(): !void =
   вычисления, которые не владеют ресурсами.
 - `assert` внутри handler также ловится.
 
+### 8.8. Query-строки и percent-decoding
+
+`core/query` разбирает query-компонент и полный request-target:
+
+```conv
+import core/query
+
+var q = try parseTargetQueryBytes(a, req.target)
+defer: q.destroy()
+
+let limit = try queryInt(q, "limit", 20)   # нет параметра -> 20
+let offset = try queryInt(q, "offset", 0)
+let search = queryGet(q, "q")              # Option[string], заимствовано
+if search.has:
+  use(search.value)
+```
+
+- `parseQuery`/`parseQueryBytes` — query-компонент (ведущий `?` необязателен);
+  `parseTargetQuery`/`parseTargetQueryBytes` — полный `/path?query#frag`.
+- Пары разделяются `&`, первый `=` отделяет имя; пустые сегменты (`&&`,
+  хвостовой `&`) пропускаются; `a` без `=` даёт пустое значение; при
+  дубликатах `queryGet` возвращает последнее.
+- `+` в имени/значении — пробел; `%XX` — байт. NUL (raw или `%00`) и битый
+  escape (`%`, `%2`, не-hex) — `error.Invalid`. Остальные байты копируются как
+  есть, UTF-8 не валидируется (проверяйте `core/string.validate` при
+  необходимости).
+- `queryLen`/`queryIsEmpty`/`queryAt` — доступ по порядку; `queryGet`/
+  `queryHas` — поиск по имени; `queryInt(q, name, fallback)` — отсутствие даёт
+  fallback, нечисловое значение — `Invalid`, переполнение — `Bounds`.
+  Знак/диапазон (`limit > 0`) `queryInt` не проверяет — это делает вызывающий.
+- `queryAt`/`queryGet` возвращают **заимствованные** значения: их нельзя
+  `destroy()` и нельзя передавать во владение. `Query.destroy()` освобождает
+  все имена/значения; копия `Query` поверхностная, владелец один.
+- Нет `;`-разделителей, массивов (`a[]=1`) и вложенных ключей. Размер query
+  ограничен лимитом head HTTP-парсера (16 KiB).
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -789,7 +829,8 @@ let status = try router.handle(req, res, params)  # 0/404/405
 ```
 
 - Exact, `:param` (один сегмент), `*` (остаток); query отрезается,
-  percent-decoding нет.
+  path-параметры не percent-decode; query разбирается `core/query`
+  (`parseTargetQueryBytes`).
 - Routes — порядок регистрации, первый match; HEAD fallback на GET; `*` method.
 - `Request.params`/`param(req,"id")` — borrowed slices.
 - 405, если path совпал, method — нет. Middleware/групп/regex нет.
@@ -881,6 +922,12 @@ defer: copy.destroy()
   wall clock зависит от ОС.
 - `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
   пробелов и локали; `parse` не делает `trim`.
+- `core/string`: `toLower`/`toUpper` — только ASCII, UTF-8 не декодируется;
+  `trim` обрезает ASCII-пробелы и возвращает невладеющий `Slice`; percent-decode
+  не валидирует UTF-8 и отвергает только `%00`/битый escape.
+- `core/query`: разделитель только `&`; нет `;`, массивов и вложенных ключей;
+  duplicate — last wins для `queryGet`; getters возвращают заимствованные
+  значения.
 - `core/panic`: recovery — только handler `proc(ctx:pointer): !void`; `defer`
   внутри handler при panic не выполняется; без `recover` panic завершает
   процесс с кодом 2.

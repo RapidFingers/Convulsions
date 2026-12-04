@@ -80,6 +80,51 @@ proc indexOfFrom*(s: string, needle: string, start: int): int =
 proc indexOf*(s: string, needle: string): int =
   return indexOfFrom(s, needle, 0)
 
+proc endsWith*(s: string, suffix: string): bool =
+  if suffix.len > s.len:
+    return false
+  let sb = s.bytes()
+  let fb = suffix.bytes()
+  let base = s.len - suffix.len
+  var i = 0
+  while i < fb.len:
+    if sb.at(base + i) != fb.at(i):
+      return false
+    i = i + 1
+  return true
+
+# ASCII-регистр; байты >= 0x80 не меняются (UTF-8 не декодируется).
+proc toLower*(a: Allocator, s: string): !string =
+  let b = s.bytes()
+  var out = try newSeq[byte](a, b.len)
+  defer: out.destroy()
+  var i = 0
+  while i < b.len:
+    let c = b.at(i)
+    var x = c
+    if c >= 'A' and c <= 'Z':
+      x = byte(int(c) + 32)
+    out.set(i, x)
+    i = i + 1
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+# ASCII-регистр; байты >= 0x80 не меняются (UTF-8 не декодируется).
+proc toUpper*(a: Allocator, s: string): !string =
+  let b = s.bytes()
+  var out = try newSeq[byte](a, b.len)
+  defer: out.destroy()
+  var i = 0
+  while i < b.len:
+    let c = b.at(i)
+    var x = c
+    if c >= 'a' and c <= 'z':
+      x = byte(int(c) - 32)
+    out.set(i, x)
+    i = i + 1
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
 proc isTrimByte(ch: byte): bool =
   return ch == ' ' or ch == '\t' or ch == '\r' or ch == '\n'
 
@@ -119,3 +164,61 @@ proc split*(a: Allocator, s: string, sep: string): !Seq[string] =
   let tail = try substring(a, s, start, s.len - start)
   try out.add(tail)
   return out
+
+# --- percent-decoding -------------------------------------------------------
+
+proc hexValue(ch: byte): int =
+  if ch >= '0' and ch <= '9':
+    return int(ch) - int('0')
+  if ch >= 'a' and ch <= 'f':
+    return int(ch) - int('a') + 10
+  if ch >= 'A' and ch <= 'F':
+    return int(ch) - int('A') + 10
+  return 0 - 1
+
+# `%XX` -> байт; `+` -> пробел при plusAsSpace. NUL (raw или `%00`) и битый
+# escape — error.Invalid. Остальные байты (включая невалидный UTF-8) копируются
+# как есть.
+proc decodeBytes(a: Allocator, s: Slice[byte],
+                 plusAsSpace: bool): !string =
+  var out = try newSeq[byte](a, 0)
+  defer: out.destroy()
+  var i = 0
+  while i < s.len:
+    let ch = s.at(i)
+    if ch == 0:
+      return fail[string](3)
+    if ch == '%':
+      if i + 2 >= s.len:
+        return fail[string](3)
+      let hi = hexValue(s.at(i + 1))
+      let lo = hexValue(s.at(i + 2))
+      if hi < 0 or lo < 0:
+        return fail[string](3)
+      let value = hi * 16 + lo
+      if value == 0:
+        return fail[string](3)
+      try out.add(byte(value))
+      i = i + 3
+    elif plusAsSpace and ch == '+':
+      try out.add(' ')
+      i = i + 1
+    else:
+      try out.add(ch)
+      i = i + 1
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+# Percent-decoding без form-семантики: `+` остаётся плюсом.
+proc percentDecode*(a: Allocator, s: string): !string =
+  return decodeBytes(a, s.bytes(), false)
+
+proc percentDecodeSlice*(a: Allocator, s: Slice[byte]): !string =
+  return decodeBytes(a, s, false)
+
+# application/x-www-form-urlencoded: `+` -> пробел, затем `%XX`.
+proc formDecode*(a: Allocator, s: string): !string =
+  return decodeBytes(a, s.bytes(), true)
+
+proc formDecodeSlice*(a: Allocator, s: Slice[byte]): !string =
+  return decodeBytes(a, s, true)

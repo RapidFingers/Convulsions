@@ -5,14 +5,15 @@
 shutdown).
 
 Проверялся checkout `Langs/Convulsions`, `bin/cvn version` → `cvn 0.30.0`,
-Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-03.
+Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-04.
 
 ## Вердикт
 
 **MVP на языке написать можно, но не «из коробки».** HTTP/1.1, роутер, JSON,
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
 ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`), CSPRNG
-(`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
+(`core/random`), HTML (`core/html`), числа (`core/fmt`) и query-параметры
+(`core/query`) уже есть.
 **P0-блокеров больше нет** — остаются архитектурные ограничения P1.
 
 Плюс архитектурные ограничения: глобальных переменных нет, но это больше не
@@ -30,6 +31,7 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 |---|---|---|
 | HTTP-сервер, парсер, keep-alive | `core/net`, `core/http`: `listen`, `accept`, `readRequest`, `writeResponse` | есть |
 | Роутинг `GET/POST/DELETE`, `:param`, `*` | `core/router`, `requestPath` отрезает query | есть |
+| Query `limit`/`offset`, поиск | `core/query`: `parseTargetQueryBytes`, `queryInt`, `queryGet` | есть |
 | Лимит тела 8 КБ и 413 | `HttpConfig.maxBodyBytes`; `defaultHttpConfig()` = 8 МиБ, нужное значение задаётся полями | есть |
 | JSON-запрос/ответ | `{.derive: json.}`, `toJson`, `fromJson`, `Option[T]`; проверено на `{"url":...,"ttl_seconds":3600}` | есть |
 | SQLite | `core/sqlite`: `openDb`, `prepare`, `bindText/Int`, `step`, `exec`, `busyTimeout` | binding + системный runtime |
@@ -111,8 +113,9 @@ C-юнит `test_random`, e2e `random_basic`, granularity и полный tester
   собирает HTML в `Seq[byte]` за O(n), без `concat` и O(n²);
 - `Template` (`compileTemplate`, `renderTemplate`) с `{{name}}` и
   escaped-подстановками; missing key/битый шаблон — `error.Invalid`;
-- `core/string`: `startsWith`, `indexOf`/`indexOfFrom`, `trim`, `substring`,
-  `split`, `fromBytePtr`.
+- `core/string`: `startsWith`, `endsWith`, `indexOf`/`indexOfFrom`, `trim`,
+  `substring`, `split`, `toLower`/`toUpper` (ASCII), `percentDecode`/
+  `formDecode`, `fromBytePtr`.
 
 Страница `/` с формой и 20 ссылками теперь собирается builder'ом/шаблоном;
 ручное экранирование не нужно. Ограничение: только quoted text/attribute
@@ -334,13 +337,42 @@ catch:
 Тесты: `panic_recovery` (panic, assert, вложенный recover, panic после
 `sleep` в фибере) и C-юнит `test_panic` проходят.
 
-### 3.9. Строковые утилиты и query
+### 3.9. Строковые утилиты и query — закрыто
 
-Нет `startsWith`/`indexOf`/`split`/`trim`/`toLower`, нет percent-decoding.
-`Request.target` содержит query, router его отрезает, но параметры
-`limit`/`offset` надо парсить вручную (и декодировать `%XX`, если нужно).
-Для кодов `[a-zA-Z0-9]` это не критично, для `my-link` — тоже, но для
-pagination/поиска придётся писать циклы.
+`core/string` даёт `startsWith`/`endsWith`, `indexOf`/`indexOfFrom`, `trim`,
+`substring`, `split`, `toLower`/`toUpper` (ASCII) и percent-decoding
+(`percentDecode`/`formDecode`). Для запросов добавлен `core/query`:
+
+```conv
+var q = try parseTargetQueryBytes(a, req.target)
+defer: q.destroy()
+
+let limit = try queryInt(q, "limit", 20)    # нет параметра -> 20
+let offset = try queryInt(q, "offset", 0)
+let search = queryGet(q, "q")               # Option[string]
+if search.has:
+  findLinks(app, search.value, limit, offset)
+```
+
+- `parseQuery`/`parseQueryBytes` — query-компонент; `parseTargetQuery`/
+  `parseTargetQueryBytes` — полный `/path?query#frag`;
+- `&`-разделители, первый `=`; пустые сегменты пропускаются, `a` без `=` —
+  пустое значение, duplicate — `queryGet` берёт последнее;
+- `+` → пробел, `%XX` → байт; NUL (raw или `%00`) и битый escape —
+  `error.Invalid`;
+- `queryInt(q, name, fallback)` — отсутствие даёт fallback, нечисловое —
+  `Invalid`, переполнение — `Bounds`; знак/диапазон (`limit > 0`) проверяет
+  вызывающий;
+- getters возвращают заимствованные значения (`destroy()` запрещён);
+  `Query.destroy()` освобождает всё.
+
+Следствия для LinkBox: `limit`/`offset`, поиск по `q` и любые фильтры
+разбираются без ручных циклов; `+`/`%XX` в поисковой строке работают.
+Ограничения: только `&` (нет `;`), нет массивов (`a[]=1`), декодированные
+байты не валидируются как UTF-8, path-параметры (`:code`) по-прежнему не
+percent-decode — для base62-кодов это не нужно.
+
+E2E `query_basic` и обновлённый `string_helpers` проходят.
 
 ### 3.10. Файлы и статика
 
@@ -367,7 +399,7 @@ pagination/поиска придётся писать циклы.
 | Бонус | Возможность | Комментарий |
 |---|---|---|
 | `/api/links/{code}/stats` | да | SQLite-запрос; поля `hits`, `created_at`, `last_access_at` |
-| Пагинация `limit/offset` | да, вручную | query парсить самому; SQL `LIMIT/OFFSET` |
+| Пагинация `limit/offset` | да | `core/query`: `queryInt`; SQL `LIMIT/OFFSET` |
 | Rate limit 10/мин с IP | **нет** | нет `remoteAddr`/`getpeername`; `Socket` — opaque, `net.conv` даёт только `localPort`. Обход: `X-Forwarded-For` за прокси (подделывается) или глобальный лимит |
 | request-id | да, вручную | `randomU64`/`randomBytes` из `core/random`; UUID нет |
 | CORS | да, вручную | `res.headers` + `OPTIONS`-роут |
@@ -390,20 +422,23 @@ pagination/поиска придётся писать циклы.
    `compileTemplate`/`renderTemplate`; `toJson` для JSON-ответов.
 5. **Числа**: `formatInt`/`formatU64` и `parseInt`/`parseU64` из
    `core/fmt`; без `toJson`/`atoi`.
-6. **Контекст**: `main` держит `App` (`Db`, `dataDir`, `staticDir`, конфиг)
+6. **Query**: `var q = try parseTargetQueryBytes(a, req.target)`,
+   `defer: q.destroy()`; `queryInt(q,"limit",20)`, `queryGet(q,"q")`;
+   percent-decoding и `+` уже внутри.
+7. **Контекст**: `main` держит `App` (`Db`, `dataDir`, `staticDir`, конфиг)
    в `Seq[App]`/арене, берёт `ptr App` и передаёт его в `spawn serve(l, router,
    app)`. Хендлеры регистрируются через `router.addRouteCtx(...)` и получают
    `ptrCast[App](ctx)`; собственный `dispatch` не нужен.
-7. **Память ответа**: на соединение — `arenaAllocator`; на запрос — отдельная
+8. **Память ответа**: на соединение — `arenaAllocator`; на запрос — отдельная
    `respArena`; `var res = try newResponse(respA, 404)`, `writeResponse`,
    затем `arenaReset(respA)`. Не делать `defer: destroy()` на body/headers.
-8. **Заголовки/body**: `res.addHeader("Location", "/x")`,
+9. **Заголовки/body**: `res.addHeader("Location", "/x")`,
    `res.setContentType(...)`, `res.setBody(...)`/`setBodyBytes(...)`; всё
    копируется в `respArena`.
-9. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
-   `res.close = true`; для дренажа — `Channel`-семафор; помнить, что медленный
-   клиент может задержать выход.
-10. **Логи**: `logSetTarget("stdout")` + `logAccess(method,target,status,
+10. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
+    `res.close = true`; для дренажа — `Channel`-семафор; помнить, что медленный
+    клиент может задержать выход.
+11. **Логи**: `logSetTarget("stdout")` + `logAccess(method,target,status,
     latencyMs)`; формат готовый, `logFlush` в конце.
 
 ## 6. Минимальный план доработки stdlib
@@ -419,6 +454,9 @@ pagination/поиска придётся писать циклы.
   **выполнено**;
 - `core/html`: `escapeHtml`, `Builder`, `Template` — **выполнено**;
 - `core/fmt`: `formatInt`, `formatU64`, `parseInt`, `parseU64`, fixed-ширины —
+  **выполнено**;
+- `core/string`/`core/query`: `toLower`/`toUpper`, `endsWith`,
+  `percentDecode`/`formDecode`, `parseQuery`/`parseTargetQuery`, `queryInt` —
   **выполнено**;
 
 **P1 (качество и архитектура):**
@@ -439,7 +477,6 @@ pagination/поиска придётся писать циклы.
 - `core/websocket` (или хотя бы SHA-1/base64 и доступ к сокету);
 - JSON/structured error responses (recover для паники — **выполнено**);
 - `core/file`: `readFile`, MIME, traversal-safe static helper;
-- query-парсер/percent-decode;
 - Docker/CI-сборка Linux-бинарника.
 
 ## 7. Проверенные факты (чтобы не быть голословным)
@@ -467,6 +504,10 @@ pagination/поиска придётся писать циклы.
   `html_escape`/`html_template`/`string_helpers` проходят.
 - `core/fmt` добавлен: `formatInt`/`formatU64`/`parseInt`/`parseU64` и
   fixed-ширины; e2e `fmt_basic` проходит.
+- `core/query` добавлен: `parseTargetQueryBytes`/`queryInt`/`queryGet`,
+  `+`/`%XX`-декодирование, `error.Invalid` на битый escape; `core/string`
+  получил `toLower`/`toUpper`/`endsWith`/`percentDecode`/`formDecode`.
+  e2e `query_basic` и `string_helpers` проходят.
 - `core/panic`: `recover(handler, ctx)` ловит `panic`/`assert` как
   `error.Panic` (13), `panicMessage` даёт текст; работает и после `sleep` в
   фибере; e2e `panic_recovery`, C-юнит `test_panic` проходят.
@@ -489,7 +530,8 @@ pagination/поиска придётся писать циклы.
 
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
 SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`), CSPRNG
-(`core/random`), HTML (`core/html`) и числа (`core/fmt`) уже есть.
+(`core/random`), HTML (`core/html`), числа (`core/fmt`) и query
+(`core/query`) уже есть.
 P0-блокеров не осталось; контекст приложения решён через
 `ContextHandler`/`addRouteCtx` без глобальных переменных. Остаются
 архитектурные P1: per-request allocator для прочих нужд хендлера, rate limit

@@ -218,6 +218,8 @@ proc main(): !void =
 | Случайность: CSPRNG, base62-коды | да (`core/random`) |
 | HTML: экранирование, builder, шаблоны | да (`core/html`) |
 | Числа: formatInt/parseInt, fixed-ширины | да (`core/fmt`) |
+| Строки: byte helpers, регистр ASCII, percent-decoding | да (`core/string`) |
+| Query: разбор, `queryInt`/`queryGet`, `+`/`%XX` | да (`core/query`) |
 | Router-контекст без глобальных переменных | да (`addRouteCtx`) |
 | HTTP Response: owned body/headers через arena | да (`newResponse`) |
 | HTTP reason phrases: стандартные 1xx–5xx | да (`reasonPhrase`) |

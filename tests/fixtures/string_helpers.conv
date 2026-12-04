@@ -15,6 +15,16 @@ proc badSplit(a: Allocator): !int =
   p.destroy()
   return 0
 
+proc badPercent(a: Allocator, s: string): !int =
+  let p = try percentDecode(a, s)
+  p.destroy()
+  return 0
+
+proc badPercentSlice(a: Allocator, s: Slice[byte]): !int =
+  let p = try percentDecodeSlice(a, s)
+  p.destroy()
+  return 0
+
 proc main(): !void =
   let a = cAllocator()
 
@@ -78,5 +88,57 @@ proc main(): !void =
   let copy = try fromBytePtr(a, sb.data, sb.len)
   defer: copy.destroy()
   assert(equal(copy, "ell"))
+
+  assert(endsWith("hello", "lo"))
+  assert(endsWith("hello", ""))
+  assert(not endsWith("hello", "hellos"))
+  assert(not endsWith("hello", "he"))
+
+  let lower = try toLower(a, "HeLLo-Я")
+  defer: lower.destroy()
+  assert(equal(lower, "hello-Я"))
+
+  let upper = try toUpper(a, "Hello-я")
+  defer: upper.destroy()
+  assert(equal(upper, "HELLO-я"))
+
+  let lowerEmpty = try toLower(a, "")
+  defer: lowerEmpty.destroy()
+  assert(lowerEmpty.len == 0)
+
+  let decoded = try percentDecode(a, "a%20b%2Bc")
+  defer: decoded.destroy()
+  assert(equal(decoded, "a b+c"))
+
+  let form = try formDecode(a, "a+b%21")
+  defer: form.destroy()
+  assert(equal(form, "a b!"))
+
+  let percentLiteral = try percentDecode(a, "100%25")
+  defer: percentLiteral.destroy()
+  assert(equal(percentLiteral, "100%"))
+
+  let percentBad = badPercent(a, "%00") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(percentBad == 1)
+
+  let percentShort = badPercent(a, "a%2") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(percentShort == 1)
+
+  let percentHex = badPercent(a, "%GG") catch:
+    error.Invalid => 1
+    else => propagate
+  assert(percentHex == 1)
+
+  var nul = try newSeq[byte](a, 1)
+  defer: nul.destroy()
+  nul.set(0, byte(0))
+  let rawNul = badPercentSlice(a, nul.asSlice()) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(rawNul == 1)
 
   try println("string-helpers-ok")
