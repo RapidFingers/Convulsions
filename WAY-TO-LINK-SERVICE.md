@@ -12,10 +12,10 @@
 **MVP (пп. 1–6 задания) реализуем полностью, без FFI-обходов и внешних
 библиотек.** Все обязательные проверки пройдены (см. §1).
 
-**Не хватает** трёх вещей из stdlib и нескольких эксплуатационных мелочей
-(§2): адреса клиента (per-IP rate limit), `Mutex`/атомиков (разделяемые
-счётчики в памяти) и SHA-1/base64 + доступа к сокету (WebSocket). Плюс
-ловушки с логом, debug-сборкой и путём для `serveStatic`.
+**Не хватает** двух вещей из stdlib и нескольких эксплуатационных мелочей
+(§2): адреса клиента (per-IP rate limit) и `Mutex`/атомиков (разделяемые
+счётчики в памяти). WebSocket-блокер снят: SHA-1/base64 и доступ к сокету
+есть (§2.3). Плюс ловушки с логом, debug-сборкой и путём для `serveStatic`.
 
 ## 1. Что проверено на прототипе
 
@@ -68,12 +68,35 @@ SQLite. Нужен `remoteAddr(): string` в `core/net`/`Request`.
 данные живут в SQLite — работает, но in-memory rate limiter, hot-cache и
 счётчики метрик без `Mutex`/`AtomicInt` не сделать.
 
-### 2.3. WebSocket — нет (принципиально)
+### 2.3. WebSocket — решено: SHA-1/base64 и сокет доступны
 
-Нет SHA-1 и base64 (ни модуля, ни C-хелпера), а `HttpConn.sock` после
-`newHttpConn` недоступен из другого модуля. Значит `/ws` требует своего
-raw-парсера HTTP до `newHttpConn` **и** собственных SHA-1 + base64 на
-Convulsions. Бонусный уровень в текущем виде недостижим.
+Раньше не было SHA-1/base64 (ни модуля, ни C-хелпера), а `HttpConn.sock`
+после `newHttpConn` был недоступен из другого модуля; `/ws` требовал своего
+raw-парсера HTTP и собственной криптографии. Теперь в языке/stdlib есть:
+
+- `core/crypto` (`runtime/cvnrt_crypto.c`) — `sha1`, `sha1Text`, `sha1Hex`,
+  `sha1HexText`; модуль рассчитан на будущие SHA-256/HMAC, а не «модуль на
+  каждый хэш»;
+- `core/base64` (`runtime/cvnrt_base64.c`) — `base64Encode`/`base64Decode`
+  (строгий RFC 4648, binary-safe);
+- `runtime/cvnrt_ws.c` — кадровый кодек: разбор/сборка заголовка, canonical
+  длины, маскирование, проверки RSV/opcode/control-кадров;
+- `core/http`: `Request.sock`, `Request.leftover`, `Response.hijacked`,
+  `httpConnSock`/`httpConnLeftover` и серверный WebSocket — `wsIsUpgrade`,
+  `wsAccept` (пишет `101` и `Sec-WebSocket-Accept`), `wsRead`
+  (фрагменты, ping→pong, close, UTF-8-проверка), `wsSendText/Binary/Ping/
+  Close`, `wsEnd`, `wsEncodeFrame`.
+
+Доказательство: `tests/fixtures/websocket_e2e.conv` (handshake с вектором
+RFC 6455 `dGhlIHNhbXBsZSBub25jZQ==` → `s3pPLMBiTxaQ9kYGzzhZRbK+xOo=`,
+text/binary-эхо, фрагменты, ping/pong, close, отказ на unmasked-кадр с 1002)
+и `examples/ws_echo.conv`; дополнительно проверено клиентом
+`System.Net.WebSockets.ClientWebSocket` (.NET): handshake, текстовое эхо,
+корректный close. Гранулярность: `cvnrt_ws.c`/`cvnrt_crypto.c`/
+`cvnrt_base64.c` линкуются только при использовании.
+
+Осталось только для «чата»: broadcast между соединениями требует `Mutex`
+(§2.2); сам `/ws`-транспорт (в т.ч. эхо) доступен.
 
 ### 2.4. Access-log теряет строки под нагрузкой
 
@@ -163,7 +186,7 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 | recovery после паники | да: `core/panic.recover` |
 | CORS | да: `res.addHeader` + `OPTIONS`-роут |
 | SQLite | да: `core/sqlite` поверх системного runtime |
-| WebSocket `/ws` | **нет** — нет SHA-1/base64 и доступа к сокету (§2.3) |
+| WebSocket `/ws` | **да**: транспорт и эхо (`core/http` + `core/crypto`/`core/base64`); broadcast-чат — только с `Mutex` (§2.2) |
 | Dockerfile + healthcheck | вне языка: нужен Linux-бинарник `cvn` (Nim) и `libsqlite3.so.0` |
 | Нагрузочный тест 1000/100 | да, см. §1 и §2.8 |
 
@@ -173,12 +196,15 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
    логирование IP, CORS по origin-политикам.
 2. `core/sync`: `Mutex` + `AtomicInt`/`AtomicBool` — in-memory лимитеры,
    метрики, кэши без похода в SQLite.
-3. `core/crypto` (`sha1`, `base64`, `sha256`) или хотя бы первые два —
-   вместе с публичным доступом к сокету это даёт WebSocket.
+3. ~~`core/crypto` (`sha1`, `base64`, `sha256`) и доступ к сокету~~ —
+   **выполнено**: `core/crypto`, `core/base64`, `Request.sock`/`leftover`,
+   `Response.hijacked`, серверный WebSocket в `core/http` (§2.3). Остаётся
+   SHA-256/HMAC в том же `core/crypto` при необходимости.
 4. Гарантия доставки access-log (или явный контракт «дропаем и считаем»,
    уже есть `logDropped`).
-5. Экспорт `HttpConn.sock`/`peerAddr`, чтобы middleware мог видеть
-   соединение.
+5. ~~Экспорт `HttpConn.sock`/`peerAddr`~~ — сокет и остаток буфера
+   экспортированы (`Request.sock`/`Request.leftover`, `httpConnSock`/
+   `httpConnLeftover`); `peerAddr` по-прежнему нет (§2.1).
 6. Streaming/Range в `Response` — статика без чтения файла в память.
 
 ## 5. Чего я не проверял
@@ -187,6 +213,9 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 - Docker/Linux-сборку (`bin/cvn.exe` — Windows; Linux-бинарник собирается
   из Nim-исходников).
 - TLS/HTTPS (`core/tls` есть, но заданию не нужен).
+- WSS (WebSocket-over-TLS): транспорт прозрачен для TLS-обёрнутого сокета,
+  но отдельного e2e нет.
+- Многоclientный broadcast-чат: требует `Mutex` (§2.2).
 - `SIGTERM` в Windows не существует: проверял CTRL_BREAK; на POSIX
   `SIGINT`/`SIGTERM` ставятся одним и тем же кодом
   (`runtime/cvnrt_signal.c:177`).

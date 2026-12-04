@@ -1,0 +1,31 @@
+{.profile: kernel.}
+{.header: "<cvnrt_crypto.h>".}
+
+# Криптографические хэши. Сейчас SHA-1; SHA-256/HMAC появятся здесь же,
+# без отдельного модуля на каждый алгоритм.
+
+import core/mem
+import core/slice
+import core/string
+
+proc cvnSha1(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_sha1", cdecl.}
+
+proc cvnSha1Hex(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_sha1_hex", cdecl.}
+
+# SHA-1: 20 байт дайджеста (binary-safe, NUL внутри допустим).
+proc sha1*(a: Allocator, data: Slice[byte]): !string =
+  return cvnSha1(a, data.data, data.len)
+
+proc sha1Text*(a: Allocator, text: string): !string =
+  let b = text.bytes()
+  return cvnSha1(a, b.data, b.len)
+
+# SHA-1 в lowercase-hex: 40 символов.
+proc sha1Hex*(a: Allocator, data: Slice[byte]): !string =
+  return cvnSha1Hex(a, data.data, data.len)
+
+proc sha1HexText*(a: Allocator, text: string): !string =
+  let b = text.bytes()
+  return cvnSha1Hex(a, b.data, b.len)

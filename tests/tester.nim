@@ -488,6 +488,11 @@ block:
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
   check "cvnrt_args.c" notin r.output, "runtime: args не выбран"
   check "runtime: cvnrt_tls.c" notin r.output, "runtime: tls не выбран"
+  check "runtime: cvnrt_crypto.c" notin r.output,
+        "runtime: crypto не выбран"
+  check "runtime: cvnrt_base64.c" notin r.output,
+        "runtime: base64 не выбран"
+  check "runtime: cvnrt_ws.c" notin r.output, "runtime: ws не выбран"
 
 # --------------------------------------------- гранулярность файлового I/O
 block:
@@ -546,6 +551,38 @@ block:
   check "cvnrt_random.c" in r.output, "runtime: random выбран"
   check "cvnrt_fs.c" notin r.output, "runtime: random не тянет fs"
   check "cvnrt_time.c" notin r.output, "runtime: random не тянет time"
+
+# -------------------------------------------------- гранулярность crypto/base64
+block:
+  let exe = tmp / "crypto_gran"
+  let r = run(cvn, @["build", fixtures / "crypto_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "crypto granularity: сборка (" & r.output & ")"
+  check "cvnrt_crypto.c" in r.output, "runtime: crypto выбран"
+  check "cvnrt_base64.c" notin r.output, "runtime: crypto не тянет base64"
+  check "cvnrt_ws.c" notin r.output, "runtime: crypto не тянет ws"
+
+block:
+  let exe = tmp / "base64_gran"
+  let r = run(cvn, @["build", fixtures / "base64_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "base64 granularity: сборка (" & r.output & ")"
+  check "cvnrt_base64.c" in r.output, "runtime: base64 выбран"
+  check "cvnrt_crypto.c" notin r.output, "runtime: base64 не тянет crypto"
+  check "cvnrt_ws.c" notin r.output, "runtime: base64 не тянет ws"
+
+block:
+  let exe = tmp / "ws_gran"
+  let r = run(cvn, @["build", fixtures / "websocket_e2e.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "ws granularity: сборка (" & r.output & ")"
+  check "cvnrt_ws.c" in r.output, "runtime: ws выбран"
+  check "cvnrt_crypto.c" in r.output, "runtime: ws тянет crypto"
+  check "cvnrt_base64.c" in r.output, "runtime: ws тянет base64"
+  check "cvnrt_net.c" in r.output, "runtime: ws тянет net"
 
 # ---------------------------------------------------- гранулярность SQLite
 block:
@@ -1140,6 +1177,57 @@ block:
     checkEq r.code, 0, "c-regex: запуск (" & r.output & ")"
     check "c-regex-ok" in r.output, "c-regex: маркер"
 
+# --------------------------------------------------------- C-юнит crypto (SHA-1)
+block:
+  let ctest = tmp / ("test_crypto" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_crypto.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-crypto: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-crypto: запуск (" & r.output & ")"
+    check "c-crypto-ok" in r.output, "c-crypto: маркер"
+
+# ------------------------------------------------------------- C-юнит base64
+block:
+  let ctest = tmp / ("test_base64" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_base64.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-base64: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-base64: запуск (" & r.output & ")"
+    check "c-base64-ok" in r.output, "c-base64: маркер"
+
+# ----------------------------------------------------- C-юнит WebSocket-кодека
+block:
+  let ctest = tmp / ("test_ws" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_ws.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-ws: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-ws: запуск (" & r.output & ")"
+    check "c-ws-ok" in r.output, "c-ws: маркер"
+
 # -------------------------------------------------- C-юнит сигналов и shutdown
 block:
   let ctest = tmp / ("test_signal" & ExeSuffix)
@@ -1475,6 +1563,24 @@ block:
     checkEq r.code, 0, "case control test: exit code (" & r.output & ")"
     checkEq r.output, "control-test\ncase-control-ok\n",
              "case control test: stdout"
+
+# ------------------------------------------- e2e: crypto, base64 и WebSocket
+for item in [("crypto_basic.conv", "crypto_basic", "crypto-basic-ok\n"),
+             ("base64_basic.conv", "base64_basic", "base64-basic-ok\n"),
+             ("websocket_e2e.conv", "websocket_e2e", "websocket-e2e-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let b = run(cvn, @["build", root / "examples" / "ws_echo.conv",
+                     "-o", tmp / ("ws_echo" & ExeSuffix),
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"])
+  checkEq b.code, 0, "ws echo example: собирается (" & b.output & ")"
 
 # ---------------------------------------------------- e2e: owned response
 block:

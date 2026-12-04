@@ -237,6 +237,8 @@ proc main(): !void =
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
 | Аргументы командной строки: флаги, опции, `--help`, UTF-8 | да |
 | TLS-сокеты и HTTPS (mbedtls 3.x) | да |
+| SHA-1 и base64 (`core/crypto`, `core/base64`) | да |
+| WebSocket: handshake, кадры, ping/pong, close | да (`core/http`) |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
@@ -424,6 +426,45 @@ var conn = try newHttpConn(a, sec, defaultHttpConfig())   # HTTP как обыч
   проекте нет — `core/tls` даёт TLS-сокет, поверх которого можно его построить.
 - Гранулярность: `cvnrt_tls.c` линкуется только если TLS используется;
   программа без `core/tls` не требует mbedtls.
+
+## WebSocket
+
+```conv
+import core/http
+
+proc hWs(ctx: pointer, req: Request, res: var Response): !void =
+  if not wsIsUpgrade(req):
+    res.status = 400
+    return
+  var ws = try wsAccept(responseAllocator(res), req, res, 1024 * 1024)
+  defer: ws.destroy()
+  defer: wsEnd(ws)
+  while true:
+    let f = try wsRead(ws)
+    if not f.has:
+      break
+    if f.value.opcode == wsOpText:
+      try wsSendText(ws, f.value.payload)
+```
+
+- Серверная сторона RFC 6455 в `core/http`: `wsIsUpgrade`, `wsAccept`,
+  `wsRead`, `wsSendText`/`wsSendBinary`/`wsSendPing`/`wsSendClose`, `wsEnd`,
+  `wsEncodeFrame` (для клиентов/тестов). Handshake сам пишет
+  `101 Switching Protocols` с `Sec-WebSocket-Accept`.
+- `Request.sock` отдаёт сырой сокет соединения, `Request.leftover` — уже
+  прочитанные байты; `Response.hijacked` сообщает циклу, что соединение
+  забрал хендлер (`writeResponse` после этого — no-op, а `wsEnd` делает
+  `shutdown`, поэтому сокет закрывается ровно один раз).
+- Кадры: сборка фрагментов, ping → pong автоматически, close-handshake,
+  UTF-8-проверка text, отказ на unmasked-кадр (1002) и на payload больше
+  `maxPayload` (1009). Серверные кадры без маски.
+- `core/crypto` (SHA-1) и `core/base64` — отдельные модули;
+  `wsAcceptKey(a, key)` считает accept-ключ.
+- Гранулярность: `cvnrt_ws.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`
+  линкуются только при использовании; без фрагментов и расширений.
+- Ограничения: только серверный handshake, нет permessage-deflate и
+  subprotocol negotiation; broadcast-чат требует `Mutex` (`core/sync`);
+  WSS — через TLS-обёрнутый сокет (`core/tls`), отдельно не тестировался.
 
 ## CLI
 

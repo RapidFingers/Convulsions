@@ -1,5 +1,6 @@
 {.profile: kernel.}
 {.header: "<cvnrt.h>".}
+{.header: "<cvnrt_ws.h>".}
 import core/net
 import core/slice
 import core/mem
@@ -10,6 +11,8 @@ import core/time
 import core/file
 import core/fs
 import core/mime
+import core/base64
+import core/crypto
 
 type
   Header* = object
@@ -32,6 +35,12 @@ type
     contentLength*: int
     chunked*: bool
     status*: int
+    # Сырой сокет соединения: нужен для протоколов поверх HTTP (WebSocket,
+    # SSE/raw). Владелец — цикл соединения; хендлер не закрывает сокет.
+    sock*: Socket
+    # Байты, уже прочитанные из сокета сверх этого запроса (pipelining).
+    # Валидны до следующего readRequest/закрытия соединения.
+    leftover*: Slice[byte]
 
   Response* = object
     status*: int
@@ -39,6 +48,9 @@ type
     contentType*: Slice[byte]
     headers*: Seq[Header]
     close*: bool
+    # Хендлер забрал соединение (WebSocket/upgrade): writeResponse ничего
+    # не пишет, цикл соединения должен завершиться.
+    hijacked*: bool
     alloc: Allocator
     ready: bool
     headerStrings: Seq[string]
@@ -463,6 +475,18 @@ proc httpConnDestroy(c: var HttpConn): void {.destructor.} =
 proc lastStatus*(c: HttpConn): int =
   return c.errorStatus
 
+# Сырой сокет соединения и уже прочитанный остаток буфера: нужны протоколам
+# поверх HTTP, которые работают не через Request (свой цикл соединения).
+proc httpConnSock*(c: HttpConn): Socket =
+  return c.sock
+
+proc httpConnLeftover*(c: HttpConn): Slice[byte] =
+  let buf = c.buf.slice()
+  let rem = c.stop - c.start
+  if rem <= 0:
+    return buf.sub(0, 0)
+  return buf.sub(c.start, rem)
+
 proc compact(c: var HttpConn): void =
   if c.start != 0:
     let full = c.buf.slice()
@@ -655,7 +679,7 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
                   version: headBytes.sub(0, 0), headers: c.headers,
                   body: headBytes.sub(0, 0), keepAlive: hi.keepAlive,
                   close: not hi.keepAlive, contentLength: hi.contentLength,
-                  chunked: hi.chunked, status: hi.status)
+                  chunked: hi.chunked, status: hi.status, sock: c.sock)
   if hi.status != 0:
     c.errorStatus = hi.status
     try emitError(c, hi.status)
@@ -711,6 +735,9 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
       r.body = c.bodyBuf.asSlice()
   else:
     c.start = bodyStart
+  let restBytes = c.stop - c.start
+  if restBytes > 0:
+    r.leftover = bufView.sub(c.start, restBytes)
   return r
 
 proc appendString(w: var Seq[byte], s: string): !void {.propagate.} =
@@ -914,6 +941,8 @@ proc statusBody(status: int): string =
 
 proc writeResponse*(c: var HttpConn, req: Request,
                     res: Response): !void {.propagate.} =
+  if res.hijacked:
+    return
   c.wire.clear()
   try appendString(c.wire, "HTTP/1.1 ")
   try appendInt(c.wire, res.status)
@@ -1120,3 +1149,470 @@ proc serveStatic*(res: var Response, root: string, urlPath: Slice[byte],
   try res.setBodyOwned(body)
   res.status = 200
   return 200
+
+# ---------------------------------------------------------------- websocket ---
+#
+# Серверная сторона WebSocket (RFC 6455). Handshake и цикл кадров работают
+# через Request.sock; после wsAccept хендлер владеет соединением:
+#   - wsAccept пишет 101 в сокет и ставит res.status = 101, res.hijacked = true;
+#   - writeResponse при hijacked ничего не пишет;
+#   - wsEnd шлёт close и делает shutdown; close делает владелец соединения.
+#
+# Пример:
+#   proc hWs(ctx: pointer, req: Request, res: var Response): !void =
+#     if not wsIsUpgrade(req):
+#       try badRequest(res, "websocket expected")
+#       return
+#     var ws = try wsAccept(responseAllocator(res), req, res, 1024 * 1024)
+#     defer: ws.destroy()
+#     defer: wsEnd(ws)
+#     while true:
+#       let f = try wsRead(ws)
+#       if not f.has:
+#         break
+#       if f.value.opcode == wsOpText:
+#         try wsSendText(ws, f.value.payload)
+
+type
+  WsOpcode* = enum
+    wsOpContinuation = 0
+    wsOpText = 1
+    wsOpBinary = 2
+    wsOpClose = 8
+    wsOpPing = 9
+    wsOpPong = 10
+
+  WsFrame* = object
+    opcode*: WsOpcode
+    payload*: string        # binary-safe
+
+  WsConn* = object
+    sock: Socket
+    pending: Seq[byte]
+    pendingPos: int
+    hdr: Seq[byte]
+    frameBuf: Seq[byte]
+    closed: bool
+    maxPayload: int
+    alloc: Allocator
+
+proc cvnWsHeadLen(h: ptr byte, n: int): int
+  {.importc: "cvn_ws_head_len", cdecl.}
+proc cvnWsHeadPayload(h: ptr byte, n: int): int
+  {.importc: "cvn_ws_head_payload", cdecl.}
+proc cvnWsHeadFin(h: ptr byte): int
+  {.importc: "cvn_ws_head_fin", cdecl.}
+proc cvnWsHeadOpcode(h: ptr byte): int
+  {.importc: "cvn_ws_head_opcode", cdecl.}
+proc cvnWsHeadMasked(h: ptr byte): int
+  {.importc: "cvn_ws_head_masked", cdecl.}
+proc cvnWsApplyMask(p: ptr byte, n: int, h: ptr byte, headLen: int): !void
+  {.importc: "cvn_ws_apply_mask", cdecl.}
+proc cvnWsPutHead(out: ptr byte, cap: int, opcode: int, len: int,
+                  fin: int, masked: int, mask4: ptr byte): int
+  {.importc: "cvn_ws_put_head", cdecl.}
+
+proc wsLowerByte(c: byte): int =
+  let v = int(c)
+  if v >= 65 and v <= 90:
+    return v + 32
+  return v
+
+# a[start..end) == token без учёта ASCII-регистра.
+proc wsTokenEq(a: Slice[byte], start: int, finish: int, token: string): bool =
+  let tb = token.bytes()
+  if finish - start != tb.len:
+    return false
+  var i = 0
+  while i < tb.len:
+    if wsLowerByte(a.at(start + i)) != wsLowerByte(tb.at(i)):
+      return false
+    i = i + 1
+  return true
+
+proc wsHasToken(value: Slice[byte], token: string): bool =
+  ## Токен в списке через запятую (Upgrade/Connection), регистр не важен.
+  var i = 0
+  while i < value.len:
+    var skipping = true
+    while skipping and i < value.len:
+      let c = value.at(i)
+      if c == ' ' or c == '\t' or c == ',':
+        i = i + 1
+      else:
+        skipping = false
+    let start = i
+    while i < value.len:
+      let c = value.at(i)
+      if c == ',':
+        break
+      i = i + 1
+    var finish = i
+    var trimming = true
+    while trimming and finish > start:
+      let c = value.at(finish - 1)
+      if c == ' ' or c == '\t':
+        finish = finish - 1
+      else:
+        trimming = false
+    if finish > start and wsTokenEq(value, start, finish, token):
+      return true
+  return false
+
+proc wsSliceString(a: Allocator, s: Slice[byte]): !string =
+  return fromBytePtr(a, s.data, s.len)
+
+proc wsAcceptKey*(a: Allocator, key: string): !string =
+  ## Sec-WebSocket-Accept: base64(sha1(key + GUID)).
+  let joined = try concat(a, key, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+  defer: joined.destroy()
+  let digest = try sha1Text(a, joined)
+  defer: digest.destroy()
+  return base64EncodeText(a, digest)
+
+proc wsIsUpgrade*(req: Request): bool =
+  if not methodIs(req, "GET"):
+    return false
+  let up = header(req, "Upgrade")
+  if not up.has:
+    return false
+  if not wsHasToken(up.value, "websocket"):
+    return false
+  let conn = header(req, "Connection")
+  if not conn.has:
+    return false
+  if not wsHasToken(conn.value, "upgrade"):
+    return false
+  let key = header(req, "Sec-WebSocket-Key")
+  return key.has
+
+proc wsAccept*(a: Allocator, req: Request, res: var Response,
+               maxPayload: int): !WsConn =
+  if maxPayload <= 0:
+    try fail[void](3)
+  if not wsIsUpgrade(req):
+    try fail[void](3)
+  let ver = header(req, "Sec-WebSocket-Version")
+  if not ver.has:
+    try fail[void](3)
+  if not wsTokenEq(ver.value, 0, ver.value.len, "13"):
+    try fail[void](3)
+  let keyOpt = header(req, "Sec-WebSocket-Key")
+  if not keyOpt.has:
+    try fail[void](3)
+  let key = try wsSliceString(a, keyOpt.value)
+  defer: key.destroy()
+
+  # Ключ обязан быть base64 ровно из 16 байт.
+  var raw = base64Decode(a, key) catch:
+    error.Invalid => return fail[WsConn](3)
+    else => propagate
+  if raw.len != 16:
+    raw.destroy()
+    return fail[WsConn](3)
+  raw.destroy()
+
+  let accept = try wsAcceptKey(a, key)
+  defer: accept.destroy()
+  let line1 = try concat(a, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ", accept)
+  defer: line1.destroy()
+  let head = try concat(a, line1, "\r\n\r\n")
+  defer: head.destroy()
+  let headBytes = head.bytes()
+  try write(req.sock, headBytes)
+
+  res.status = 101
+  res.hijacked = true
+  var pending = try newSeq[byte](a, 0)
+  var i = 0
+  while i < req.leftover.len:
+    let b = req.leftover.at(i)
+    try pending.add(b)
+    i = i + 1
+  let hdr = try newSeq[byte](a, 14)
+  let frameBuf = try newSeq[byte](a, 0)
+  return WsConn(sock: req.sock, pending: pending, pendingPos: 0, hdr: hdr,
+                frameBuf: frameBuf, closed: false, maxPayload: maxPayload,
+                alloc: a)
+
+proc wsDestroy(ws: var WsConn): void {.destructor.} =
+  ws.pending.destroy()
+  ws.hdr.destroy()
+  ws.frameBuf.destroy()
+  ws = WsConn()
+
+proc wsEncodeFrame*(a: Allocator, opcode: WsOpcode, payload: Slice[byte],
+                    fin: bool, masked: bool, maskKey: uint32): !Seq[byte] =
+  var hdr = try newSeq[byte](a, 14)
+  defer: hdr.destroy()
+  var mask4 = try newSeq[byte](a, 4)
+  defer: mask4.destroy()
+  let key = int(maskKey)
+  mask4.set(0, byte((key / 16777216) % 256))
+  mask4.set(1, byte((key / 65536) % 256))
+  mask4.set(2, byte((key / 256) % 256))
+  mask4.set(3, byte(key % 256))
+  var finI = 0
+  if fin:
+    finI = 1
+  var maskedI = 0
+  if masked:
+    maskedI = 1
+  let hdrSlice = hdr.asSlice()
+  let maskSlice = mask4.asSlice()
+  let hl = cvnWsPutHead(hdrSlice.data, 14, int(opcode), payload.len,
+                        finI, maskedI, maskSlice.data)
+  if hl < 0:
+    return fail[Seq[byte]](3)
+  var out = try newSeq[byte](a, hl + payload.len)
+  var i = 0
+  while i < hl:
+    let hb = hdr.get(i)
+    out.set(i, hb)
+    i = i + 1
+  i = 0
+  while i < payload.len:
+    let pb = payload.at(i)
+    out.set(hl + i, pb)
+    i = i + 1
+  if masked:
+    let outSlice = out.asSlice()
+    let body = outSlice.sub(hl, payload.len)
+    try cvnWsApplyMask(body.data, body.len, hdrSlice.data, hl)
+  return out
+
+proc wsWriteFrame(ws: var WsConn, opcode: WsOpcode,
+                  payload: Slice[byte]): !void =
+  if ws.closed:
+    try fail[void](10)
+  let frame = try wsEncodeFrame(ws.alloc, opcode, payload, true, false,
+                                uint32(0))
+  defer: frame.destroy()
+  try write(ws.sock, frame.asSlice())
+
+proc wsSendText*(ws: var WsConn, text: string): !void =
+  try wsWriteFrame(ws, wsOpText, text.bytes())
+
+proc wsSendBinary*(ws: var WsConn, data: Slice[byte]): !void =
+  try wsWriteFrame(ws, wsOpBinary, data)
+
+proc wsSendPing*(ws: var WsConn, data: Slice[byte]): !void =
+  if data.len > 125:
+    try fail[void](5)
+  try wsWriteFrame(ws, wsOpPing, data)
+
+proc wsSendPong(ws: var WsConn, data: Slice[byte]): void =
+  if data.len <= 125:
+    wsWriteFrame(ws, wsOpPong, data) catch:
+      else =>
+        ws.closed = true
+
+proc wsSendClose*(ws: var WsConn, code: int, reason: string): !void =
+  if ws.closed:
+    return
+  var payload = try newSeq[byte](ws.alloc, 0)
+  defer: payload.destroy()
+  if code > 0:
+    try payload.add(byte((code / 256) % 256))
+    try payload.add(byte(code % 256))
+    let rb = reason.bytes()
+    var i = 0
+    while i < rb.len and i < 123:
+      let b = rb.at(i)
+      try payload.add(b)
+      i = i + 1
+  let body = payload.asSlice()
+  wsWriteFrame(ws, wsOpClose, body) catch:
+    else =>
+      ws.closed = true
+  ws.closed = true
+
+proc wsEnd*(ws: var WsConn): void =
+  ## Завершить WS-сессию: close-кадр (если ещё не закрыто) и shutdown.
+  ## Сокет закрывает владелец соединения (HttpConn/цикл), не WS.
+  if not ws.closed:
+    wsSendClose(ws, 1000, "") catch:
+      else =>
+        ws.closed = true
+  ws.closed = true
+  shutdown(ws.sock)
+
+proc wsCompact(ws: var WsConn): !void =
+  if ws.pendingPos == 0:
+    return
+  let rest = ws.pending.len - ws.pendingPos
+  if rest == 0:
+    ws.pending.clear()
+    ws.pendingPos = 0
+    return
+  var np = try newSeq[byte](ws.alloc, rest)
+  var i = 0
+  while i < rest:
+    let b = ws.pending.get(ws.pendingPos + i)
+    np.set(i, b)
+    i = i + 1
+  ws.pending.destroy()
+  ws.pending = np
+  ws.pendingPos = 0
+
+proc wsFill(ws: var WsConn): !bool =
+  if (ws.pendingPos > 0 and
+      (ws.pendingPos == ws.pending.len or ws.pendingPos >= 8192)):
+    try wsCompact(ws)
+  var tmp = try newSeq[byte](ws.alloc, 4096)
+  defer: tmp.destroy()
+  let n = readInto(ws.sock, tmp.asSlice()) catch:
+    error.Closed => 0
+    error.Cancelled => 0
+    else => propagate
+  if n <= 0:
+    return false
+  var i = 0
+  while i < n:
+    let b = tmp.get(i)
+    try ws.pending.add(b)
+    i = i + 1
+  return true
+
+proc wsNeed(ws: var WsConn, n: int): !bool =
+  while ws.pending.len - ws.pendingPos < n:
+    if not (try wsFill(ws)):
+      return false
+  return true
+
+proc wsSkip(ws: var WsConn, n: int): void =
+  ws.pendingPos = ws.pendingPos + n
+
+proc wsCopyPending(ws: WsConn, dst: var Seq[byte], dstAt: int,
+                   srcAt: int, count: int): void =
+  var i = 0
+  while i < count:
+    let b = ws.pending.get(ws.pendingPos + srcAt + i)
+    dst.set(dstAt + i, b)
+    i = i + 1
+
+proc wsAppend(dst: var Seq[byte], src: Slice[byte]): !void =
+  var i = 0
+  while i < src.len:
+    let b = src.at(i)
+    try dst.add(b)
+    i = i + 1
+
+proc wsProtocolFail(ws: var WsConn, code: int): !Option[WsFrame] =
+  wsSendClose(ws, code, "") catch:
+    else =>
+      ws.closed = true
+  ws.closed = true
+  return fail[Option[WsFrame]](3)
+
+proc wsMakeFrame(ws: var WsConn, opcode: int,
+                 data: Slice[byte]): !Option[WsFrame] =
+  let s = try fromBytePtr(ws.alloc, data.data, data.len)
+  if opcode == int(wsOpText):
+    if not validate(s):
+      s.destroy()
+      return try wsProtocolFail(ws, 1007)
+    return some(WsFrame(opcode: wsOpText, payload: s))
+  return some(WsFrame(opcode: wsOpBinary, payload: s))
+
+proc wsCloseReplyCode(ws: WsConn): int =
+  if ws.frameBuf.len >= 2:
+    let code = int(ws.frameBuf.get(0)) * 256 + int(ws.frameBuf.get(1))
+    if code >= 1000 and code <= 4999:
+      return code
+  return 1000
+
+proc wsRead*(ws: var WsConn): !Option[WsFrame] =
+  ## Прочитать одно полное сообщение (фрагменты собираются).
+  ## none — соединение закрыто; ping обрабатывается автоматически.
+  if ws.closed:
+    return none[WsFrame]()
+  var acc = try newSeq[byte](ws.alloc, 0)
+  defer: acc.destroy()
+  var inFrag = false
+  var fragOp = int(wsOpText)
+  while true:
+    if not (try wsNeed(ws, 2)):
+      ws.closed = true
+      return none[WsFrame]()
+    wsCopyPending(ws, ws.hdr, 0, 0, 2)
+    let b1 = int(ws.hdr.get(1))
+    let len7 = b1 % 128
+    var headNeed = 2
+    if len7 == 126:
+      headNeed = 4
+    elif len7 == 127:
+      headNeed = 10
+    if b1 >= 128:
+      headNeed = headNeed + 4
+    if not (try wsNeed(ws, headNeed)):
+      ws.closed = true
+      return none[WsFrame]()
+    if headNeed > 2:
+      wsCopyPending(ws, ws.hdr, 2, 2, headNeed - 2)
+    let hs = ws.hdr.asSlice()
+    let hl = cvnWsHeadLen(hs.data, headNeed)
+    let payloadLen = cvnWsHeadPayload(hs.data, headNeed)
+    if hl != headNeed:
+      return try wsProtocolFail(ws, 1002)
+    if payloadLen < 0:
+      return try wsProtocolFail(ws, 1002)
+    if cvnWsHeadMasked(hs.data) == 0:
+      return try wsProtocolFail(ws, 1002)
+    let fin = cvnWsHeadFin(hs.data) != 0
+    let opcode = cvnWsHeadOpcode(hs.data)
+    let isControl = opcode >= 8
+    if not isControl and acc.len + payloadLen > ws.maxPayload:
+      return try wsProtocolFail(ws, 1009)
+    wsSkip(ws, hl)
+    ws.frameBuf.clear()
+    if payloadLen > 0:
+      if not (try wsNeed(ws, payloadLen)):
+        ws.closed = true
+        return none[WsFrame]()
+      try ws.frameBuf.reserve(payloadLen)
+      var k = 0
+      while k < payloadLen:
+        let b = ws.pending.get(ws.pendingPos + k)
+        try ws.frameBuf.add(b)
+        k = k + 1
+      wsSkip(ws, payloadLen)
+      let body = ws.frameBuf.asSlice()
+      try cvnWsApplyMask(body.data, body.len, hs.data, hl)
+
+    if opcode == int(wsOpClose):
+      let code = wsCloseReplyCode(ws)
+      wsSendClose(ws, code, "") catch:
+        else =>
+          ws.closed = true
+      ws.closed = true
+      return none[WsFrame]()
+    if opcode == int(wsOpPing):
+      let body = ws.frameBuf.asSlice()
+      wsSendPong(ws, body)
+      continue
+    if opcode == int(wsOpPong):
+      continue
+    if opcode == int(wsOpContinuation):
+      if not inFrag:
+        return try wsProtocolFail(ws, 1002)
+      let body = ws.frameBuf.asSlice()
+      try wsAppend(acc, body)
+      if fin:
+        inFrag = false
+        let asl = acc.asSlice()
+        return try wsMakeFrame(ws, fragOp, asl)
+      continue
+    if opcode == int(wsOpText) or opcode == int(wsOpBinary):
+      if inFrag:
+        return try wsProtocolFail(ws, 1002)
+      let body = ws.frameBuf.asSlice()
+      if fin:
+        return try wsMakeFrame(ws, opcode, body)
+      inFrag = true
+      fragOp = opcode
+      acc.clear()
+      try wsAppend(acc, body)
+      continue
+    return try wsProtocolFail(ws, 1002)
+  return none[WsFrame]()

@@ -1,0 +1,57 @@
+{.profile: kernel.}
+import core/base64
+import core/io
+import core/mem
+import core/seq
+import core/string
+
+proc decodes(a: Allocator, text: string): !bool =
+  let s = try base64Decode(a, text)
+  defer: s.destroy()
+  return true
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let e1 = try base64EncodeText(a, "foobar")
+  defer: e1.destroy()
+  assert(equal(e1, "Zm9vYmFy"))
+
+  let e2 = try base64EncodeText(a, "f")
+  defer: e2.destroy()
+  assert(equal(e2, "Zg=="))
+
+  let d1 = try base64Decode(a, "Zm9vYmFy")
+  defer: d1.destroy()
+  assert(equal(d1, "foobar"))
+
+  let d2 = try base64Decode(a, "Zg==")
+  defer: d2.destroy()
+  assert(d2.len == 1)
+
+  # Бинарные данные с NUL и 0xFF.
+  var raw = try newSeq[byte](a, 4)
+  defer: raw.destroy()
+  raw.set(0, byte(0))
+  raw.set(1, byte(1))
+  raw.set(2, byte(2))
+  raw.set(3, byte(255))
+  let e3 = try base64Encode(a, raw.asSlice())
+  defer: e3.destroy()
+  assert(equal(e3, "AAEC/w=="))
+
+  let d3 = try base64Decode(a, "AAEC/w==")
+  defer: d3.destroy()
+  assert(d3.len == 4)
+
+  let ok1 = decodes(a, "****") catch:
+    error.Invalid => false
+    else => propagate
+  assert(not ok1)
+
+  let ok2 = decodes(a, "AAA") catch:
+    error.Invalid => false
+    else => propagate
+  assert(not ok2)
+
+  try println("base64-basic-ok")

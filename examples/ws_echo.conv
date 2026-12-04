@@ -1,0 +1,94 @@
+{.profile: kernel.}
+import core/concurrency
+import core/http
+import core/io
+import core/log
+import core/mem
+import core/net
+import core/router
+import core/seq
+import core/slice
+
+# WebSocket-эхо-сервер: GET /ws переключает соединение на WebSocket (RFC 6455),
+# GET / и /healthz — обычные HTTP-ответы.
+#
+#   let l = listen("127.0.0.1", 8090)
+#   ...
+#   ws://127.0.0.1:8090/ws
+
+proc hRoot(req: Request, res: var Response): !void =
+  res.status = 200
+  try res.setContentType("text/plain; charset=utf-8")
+  try res.setBody("ws echo: connect to ws://127.0.0.1:8090/ws\n")
+
+proc hHealth(req: Request, res: var Response): !void =
+  res.status = 200
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody("{\"status\":\"ok\"}")
+
+proc hWs(ctx: pointer, req: Request, res: var Response): !void =
+  if not wsIsUpgrade(req):
+    res.status = 400
+    try res.setContentType("text/plain; charset=utf-8")
+    try res.setBody("websocket upgrade required\n")
+    return
+  var ws = try wsAccept(responseAllocator(res), req, res, 1024 * 1024)
+  defer: ws.destroy()
+  defer: wsEnd(ws)
+  logInfo("ws open")
+  while true:
+    let f = try wsRead(ws)
+    if not f.has:
+      break
+    if f.value.opcode == wsOpText:
+      try wsSendText(ws, f.value.payload)
+    else:
+      let body = f.value.payload.bytes()
+      try wsSendBinary(ws, body)
+  logInfo("ws closed")
+
+proc handleConn(c: Socket, router: Router): !void =
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: a.destroy()
+  let respA = arenaAllocator(cAllocator(), 32 * 1024)
+  defer: respA.destroy()
+  var conn = try newHttpConn(a, c, defaultHttpConfig())
+  defer: conn.destroy()
+  var params = try newSeq[Param](a, 0)
+  defer: params.destroy()
+  while true:
+    arenaReset(respA)
+    let req = readRequest(conn) catch:
+      error.Closed => break
+      error.Invalid => break
+      error.Timeout => break
+      error.Cancelled => break
+      else => propagate
+    if req.status != 0:
+      break
+    var res = try newResponse(respA, 404)
+    let status = try router.handle(req, res, params)
+    if status == 0:
+      try writeResponse(conn, req, res)
+      if res.hijacked:
+        break
+    else:
+      try writeError(conn, status, false)
+    if req.close:
+      break
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var router = try newRouter(a)
+  defer: router.destroy()
+  try router.addRoute("GET", "/", hRoot)
+  try router.addRoute("GET", "/healthz", hHealth)
+  try router.addRouteCtx("GET", "/ws", hWs, nullPointer())
+
+  logSetLevel(logLevelInfo())
+  try logSetTarget("stdout")
+  let l = try listen("127.0.0.1", 8090)
+  println("ws echo on ws://127.0.0.1:8090/ws")
+  while true:
+    let c = try l.accept()
+    discard spawn handleConn(c, router)

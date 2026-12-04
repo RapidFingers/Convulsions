@@ -1,0 +1,38 @@
+{.profile: kernel.}
+import core/crypto
+import core/io
+import core/mem
+import core/seq
+import core/slice
+import core/string
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let e1 = try sha1HexText(a, "")
+  defer: e1.destroy()
+  assert(equal(e1, "da39a3ee5e6b4b0d3255bfef95601890afd80709"))
+
+  let e2 = try sha1Hex(a, "abc".bytes())
+  defer: e2.destroy()
+  assert(equal(e2, "a9993e364706816aba3e25717850c26c9cd0d89d"))
+
+  let e3 = try sha1HexText(a, "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")
+  defer: e3.destroy()
+  assert(equal(e3, "84983e441c3bd26ebaae4aa1f95129e5e54670f1"))
+
+  let d = try sha1(a, "abc".bytes())
+  defer: d.destroy()
+  assert(d.len == 20)
+
+  # NUL внутри входа: длина задаётся явно, строка не обрезается.
+  var raw = try newSeq[byte](a, 3)
+  defer: raw.destroy()
+  raw.set(0, byte(0x61))
+  raw.set(1, byte(0))
+  raw.set(2, byte(0x62))
+  let e4 = try sha1Hex(a, raw.asSlice())
+  defer: e4.destroy()
+  assert(equal(e4, "4a3dec2d1f8245280855c42db0ee4239f917fdb8"))
+
+  try println("crypto-basic-ok")

@@ -1,0 +1,27 @@
+{.profile: kernel.}
+{.header: "<cvnrt_base64.h>".}
+
+# Base64 (RFC 4648): стандартный алфавит, '=' padding, без переносов.
+# Декодер строгий: длина кратна 4, только алфавит, padding только в конце.
+
+import core/mem
+import core/slice
+import core/string
+
+proc cvnBase64Encode(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_base64_encode", cdecl.}
+
+proc cvnBase64Decode(a: Allocator, p: ptr byte, n: int): !string
+  {.importc: "cvn_base64_decode", cdecl.}
+
+proc base64Encode*(a: Allocator, data: Slice[byte]): !string =
+  return cvnBase64Encode(a, data.data, data.len)
+
+proc base64EncodeText*(a: Allocator, text: string): !string =
+  let b = text.bytes()
+  return cvnBase64Encode(a, b.data, b.len)
+
+# Сырые байты результата — в string (binary-safe).
+proc base64Decode*(a: Allocator, text: string): !string =
+  let b = text.bytes()
+  return cvnBase64Decode(a, b.data, b.len)

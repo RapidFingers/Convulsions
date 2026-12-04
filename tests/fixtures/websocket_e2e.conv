@@ -1,0 +1,237 @@
+{.profile: kernel.}
+import core/concurrency
+import core/http
+import core/mem
+import core/net
+import core/seq
+import core/slice
+import core/string
+import core/io
+
+# E2E WebSocket: сервер на core/http + независимый raw-клиент.
+# Проверяем handshake (вектор RFC 6455), text/binary, фрагменты, ping/pong,
+# close и протокольную ошибку на unmasked-кадр.
+
+type
+  ClientBuf = object
+    data: Seq[byte]
+    pos: int
+
+  ClientFrame = object
+    opcode: int
+    payload: string
+
+proc cbFill(c: Socket, b: var ClientBuf, a: Allocator): !bool {.propagate.} =
+  var tmp = try newSeq[byte](a, 4096)
+  defer: tmp.destroy()
+  let got = readInto(c, tmp.asSlice())
+  if got <= 0:
+    return false
+  var i = 0
+  while i < got:
+    let x = tmp.get(i)
+    try b.data.add(x)
+    i = i + 1
+  return true
+
+proc cbEnsure(c: Socket, b: var ClientBuf, a: Allocator,
+              n: int): !bool {.propagate.} =
+  while b.data.len - b.pos < n:
+    if not (try cbFill(c, b, a)):
+      return false
+  return true
+
+proc cbTake(c: Socket, b: var ClientBuf, a: Allocator,
+            n: int): !Seq[byte] {.propagate.} =
+  if not (try cbEnsure(c, b, a, n)):
+    try fail[void](10)
+  var out = try newSeq[byte](a, n)
+  var i = 0
+  while i < n:
+    let x = b.data.get(b.pos + i)
+    out.set(i, x)
+    i = i + 1
+  b.pos = b.pos + n
+  return out
+
+proc cbHead(c: Socket, b: var ClientBuf, a: Allocator): !string {.propagate.} =
+  ## Читать до конца заголовков (CRLFCRLF) и вернуть их строкой.
+  while true:
+    let avail = b.data.len - b.pos
+    if avail > 4:
+      let view = b.data.asSlice()
+      var i = 0
+      while i + 3 < avail:
+        if (view.at(b.pos + i) == '\r' and view.at(b.pos + i + 1) == '\n' and
+            view.at(b.pos + i + 2) == '\r' and view.at(b.pos + i + 3) == '\n'):
+          let total = i + 4
+          let raw = try cbTake(c, b, a, total)
+          let rawSlice = raw.asSlice()
+          return fromBytePtr(a, rawSlice.data, rawSlice.len)
+        i = i + 1
+    if not (try cbFill(c, b, a)):
+      try fail[void](10)
+
+proc readFrame(c: Socket, b: var ClientBuf, a: Allocator): !ClientFrame {.propagate.} =
+  if not (try cbEnsure(c, b, a, 2)):
+    try fail[void](10)
+  let view = b.data.asSlice()
+  let b0 = int(view.at(b.pos))
+  let b1 = int(view.at(b.pos + 1))
+  let opcode = b0 % 16
+  let fin = b0 / 128
+  if fin != 1:
+    try fail[void](3)
+  if b1 >= 128:
+    try fail[void](3)   # сервер не маскирует
+  let len7 = b1 % 128
+  var headLen = 2
+  var payloadLen = len7
+  if len7 == 126:
+    headLen = 4
+    if not (try cbEnsure(c, b, a, 4)):
+      try fail[void](10)
+    let v = b.data.asSlice()
+    let hi = v.at(b.pos + 2)
+    let lo = v.at(b.pos + 3)
+    payloadLen = int(hi) * 256 + int(lo)
+  let all = try cbTake(c, b, a, headLen + payloadLen)
+  let allSlice = all.asSlice()
+  var body = try newSeq[byte](a, payloadLen)
+  var i = 0
+  while i < payloadLen:
+    let x = allSlice.at(headLen + i)
+    body.set(i, x)
+    i = i + 1
+  let bodySlice = body.asSlice()
+  let text = fromBytePtr(a, bodySlice.data, bodySlice.len)
+  return ClientFrame(opcode: opcode, payload: text)
+
+proc handshake(c: Socket, a: Allocator, key: string): !void {.propagate.} =
+  let p1 = try concat(a, "GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ", key)
+  let p2 = try concat(a, p1, "\r\nSec-WebSocket-Version: 13\r\n\r\n")
+  let raw = p2.bytes()
+  try write(c, raw)
+
+proc sendFrame(c: Socket, a: Allocator, opcode: WsOpcode, payload: string,
+               fin: bool, masked: bool): !void {.propagate.} =
+  let body = payload.bytes()
+  var frame = try wsEncodeFrame(a, opcode, body, fin, masked, uint32(0x11223344))
+  defer: frame.destroy()
+  try write(c, frame.asSlice())
+
+proc serveOne(a: Allocator, c: Socket): !void {.propagate.} =
+  arenaReset(a)
+  var conn = try newHttpConn(a, c, defaultHttpConfig())
+  defer: conn.destroy()
+  let req = try readRequest(conn)
+  assert(req.status == 0)
+  assert(wsIsUpgrade(req))
+  var res = try newResponse(a, 404)
+  var ws = try wsAccept(a, req, res, 64 * 1024)
+  defer: ws.destroy()
+  defer: wsEnd(ws)
+  assert(res.hijacked)
+  assert(res.status == 101)
+  while true:
+    let f = wsRead(ws) catch:
+      error.Invalid => return
+      error.Closed => return
+      else => propagate
+    if not f.has:
+      return
+    let frame = f.value
+    if frame.opcode == wsOpText:
+      try wsSendText(ws, frame.payload)
+    elif frame.opcode == wsOpBinary:
+      let body = frame.payload.bytes()
+      try wsSendBinary(ws, body)
+
+proc serve(l: Socket): !void {.propagate.} =
+  let a = arenaAllocator(cAllocator(), 32 * 1024)
+  defer: a.destroy()
+  var i = 0
+  while i < 2:
+    let c = try l.accept()
+    try serveOne(a, c)
+    i = i + 1
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let ca = arenaAllocator(cAllocator(), 64 * 1024)
+  defer: ca.destroy()
+
+  let l = try listen("127.0.0.1", 0)
+  defer: l.close()
+  let port = l.localPort()
+  let t = spawn serve(l)
+
+  # --- соединение 1: handshake, text, binary, фрагменты, ping, close ---
+  let c = try connect("127.0.0.1", port)
+  try handshake(c, ca, "dGhlIHNhbXBsZSBub25jZQ==")
+  var cb = ClientBuf(data: try newSeq[byte](ca, 0), pos: 0)
+  let head = try cbHead(c, cb, ca)
+  assert(indexOf(head, "HTTP/1.1 101") >= 0)
+  assert(indexOf(head, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=") >= 0)
+
+  try sendFrame(c, ca, wsOpText, "hello", true, true)
+  let f1 = try readFrame(c, cb, ca)
+  assert(f1.opcode == int(wsOpText), "client: first frame is text echo")
+  assert(equal(f1.payload, "hello"))
+
+  # binary с NUL
+  var bin = try newSeq[byte](ca, 3)
+  bin.set(0, byte(0))
+  bin.set(1, byte(1))
+  bin.set(2, byte(255))
+  var binFrame = try wsEncodeFrame(ca, wsOpBinary, bin.asSlice(), true, true,
+                                   uint32(0x11223344))
+  defer: binFrame.destroy()
+  try write(c, binFrame.asSlice())
+  let f2 = try readFrame(c, cb, ca)
+  assert(f2.opcode == int(wsOpBinary))
+  assert(f2.payload.len == 3)
+
+  # фрагменты: FIN=0 text "hel" + FIN=1 continuation "lo" -> "hello"
+  try sendFrame(c, ca, wsOpText, "hel", false, true)
+  try sendFrame(c, ca, wsOpContinuation, "lo", true, true)
+  let f3 = try readFrame(c, cb, ca)
+  assert(f3.opcode == int(wsOpText))
+  assert(equal(f3.payload, "hello"))
+
+  # ping -> pong
+  try sendFrame(c, ca, wsOpPing, "p", true, true)
+  let f4 = try readFrame(c, cb, ca)
+  assert(f4.opcode == int(wsOpPong))
+  assert(equal(f4.payload, "p"))
+
+  # close 1000 -> ответный close
+  var closeBody = try newSeq[byte](ca, 2)
+  closeBody.set(0, byte(0x03))
+  closeBody.set(1, byte(0xE8))
+  var closeFrame = try wsEncodeFrame(ca, wsOpClose, closeBody.asSlice(), true,
+                                     true, uint32(0x11223344))
+  defer: closeFrame.destroy()
+  try write(c, closeFrame.asSlice())
+  let f5 = try readFrame(c, cb, ca)
+  assert(f5.opcode == int(wsOpClose))
+  assert(f5.payload.len >= 2)
+  c.close()
+
+  # --- соединение 2: unmasked-кадр -> close 1002 ---
+  let c2 = try connect("127.0.0.1", port)
+  defer: c2.close()
+  try handshake(c2, ca, "dGhlIHNhbXBsZSBub25jZQ==")
+  var cb2 = ClientBuf(data: try newSeq[byte](ca, 0), pos: 0)
+  let head2 = try cbHead(c2, cb2, ca)
+  assert(indexOf(head2, "HTTP/1.1 101") >= 0)
+  try sendFrame(c2, ca, wsOpText, "bad", true, false)
+  let f6 = try readFrame(c2, cb2, ca)
+  assert(f6.opcode == int(wsOpClose))
+  assert(f6.payload.len >= 2)
+  let pb = f6.payload.bytes()
+  let code = int(pb.at(0)) * 256 + int(pb.at(1))
+  assert(code == 1002)
+
+  discard await t
+  try println("websocket-e2e-ok")

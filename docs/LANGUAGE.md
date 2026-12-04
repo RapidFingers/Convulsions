@@ -766,6 +766,72 @@ proc hStatic(req: Request, res: var Response): !void =
   symlink-компоненты не отдаются; проверка symlink не устраняет TOCTOU —
   `root` должен быть доверенным каталогом.
 
+### 8.10. Криптографические хэши, base64 и WebSocket
+
+`core/crypto` — хэши (сейчас SHA-1; SHA-256/HMAC появятся в этом же модуле):
+
+```conv
+import core/crypto
+
+let hex = try sha1Hex(a, "abc".bytes())   # 40 hex-символов
+defer: hex.destroy()
+let raw = try sha1(a, data.asSlice())     # 20 байт, binary-safe
+```
+
+- `sha1`/`sha1Text` — 20-байтовый дайджест в `string` (NUL внутри допустим);
+  `sha1Hex`/`sha1HexText` — lowercase-hex из 40 символов.
+- C-рантайм `cvnrt_crypto.c` линкуется только при использовании.
+
+`core/base64` — стандартный алфавит RFC 4648:
+
+```conv
+import core/base64
+
+let enc = try base64Encode(a, bytes.asSlice())   # с '=' padding
+let dec = try base64Decode(a, enc)               # сырые байты в string
+```
+
+- Декодер строгий: длина кратна 4, только алфавит, padding только в конце;
+  иначе `error.Invalid`. Пробелы и переводы строк не допускаются.
+
+Серверный WebSocket (RFC 6455) — в `core/http`:
+
+```conv
+proc hWs(ctx: pointer, req: Request, res: var Response): !void =
+  if not wsIsUpgrade(req):
+    res.status = 400
+    return
+  var ws = try wsAccept(responseAllocator(res), req, res, 1024 * 1024)
+  defer: ws.destroy()
+  defer: wsEnd(ws)
+  while true:
+    let f = try wsRead(ws)
+    if not f.has:
+      break
+    if f.value.opcode == wsOpText:
+      try wsSendText(ws, f.value.payload)
+```
+
+- `Request.sock` — сырой сокет соединения для протоколов поверх HTTP.
+- `Request.leftover` — уже прочитанные байты сверх запроса (pipelining);
+  валидны до следующего `readRequest`/закрытия.
+- `wsAccept` проверяет handshake (`Upgrade`, `Connection`, версия 13, ключ =
+  base64 из 16 байт), сам пишет `101 Switching Protocols`, ставит
+  `res.status = 101` и `res.hijacked = true`; при ошибке — `error.Invalid`.
+- После hijack `writeResponse` ничего не пишет. Цикл соединения должен
+  завершиться: проверять `res.hijacked` или полагаться на то, что `wsEnd`
+  делает `shutdown` (следующий `readRequest` даст `error.Closed`).
+- `wsEnd` шлёт close 1000 (если сессия ещё открыта) и делает `shutdown`;
+  сокет закрывает владелец соединения (`HttpConn`/цикл) — двойного `close` нет.
+- `wsRead` собирает фрагменты, автоматически отвечает на ping, отдаёт
+  `none` после close/EOF; text валидируется как UTF-8 (иначе close 1007),
+  unmasked-кадр — close 1002, payload больше `maxPayload` — close 1009.
+- `wsEncodeFrame(a, opcode, payload, fin, masked, maskKey)` — низкоуровневая
+  сборка кадра (клиенты/тесты); серверные `wsSendText/Binary/Ping/Close`
+  отправляют без маски.
+- `httpConnSock(c)`/`httpConnLeftover(c)` — то же для кода, который работает
+  с `HttpConn` напрямую (свой цикл соединения).
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -964,6 +1030,15 @@ while true:
 - `write2` — два write-вызова с `TCP_NODELAY`; `Date` кэшируется.
 - `readTimeoutMs` закрывает slowloris/idle keep-alive; отдельного write
   timeout нет — при shutdown активные записи прерывает `SocketSet.shutdownAll`.
+- `Request.sock`/`Request.leftover` дают сырой сокет и уже прочитанный остаток
+  буфера — для WebSocket/upgrade и протоколов поверх HTTP (§8.10).
+- `Response.hijacked` говорит, что хендлер забрал соединение: `writeResponse`
+  ничего не пишет; цикл должен завершиться (`if req.close or res.hijacked:
+  break`) либо дождаться `error.Closed` после `shutdown`.
+- `httpConnSock(c)`/`httpConnLeftover(c)` — доступ к тем же данным из кода,
+  который владеет `HttpConn` (без `Request`).
+- `wsIsUpgrade`/`wsAccept`/`wsRead`/`wsSend*`/`wsEnd` — серверный WebSocket,
+  см. §8.10. Handshake — только серверный (клиентского `wsConnect` нет).
 
 Router:
 
@@ -1022,8 +1097,8 @@ defer: copy.destroy()
   `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
   `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
   `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_hash.c`,
-  `cvnrt_json.c`; выбираются по вызванным `cvn_*`-символам с учётом
-  препроцессора.
+  `cvnrt_json.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`, `cvnrt_ws.c`;
+  выбираются по вызванным `cvn_*`-символам с учётом препроцессора.
 - `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
   убирают неиспользуемые функции/данные.
 - Объектные файлы кэшируются по содержимому и deps заголовков. `cvn clean`
@@ -1067,8 +1142,17 @@ defer: copy.destroy()
   инвалидируются при `add`/`reserve`/`.destroy()`.
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
 - Сокеты: TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
-- HTTP: нет TLS/HTTP2/WebSocket, chunked/streaming responses, middleware/
-  route groups, отдельного write timeout.
+- HTTP: нет HTTP/2, chunked/streaming responses, middleware/route groups,
+  отдельного write timeout; TLS — через `core/tls`, не в `core/http`.
+- WebSocket: только серверный handshake (клиентского `wsConnect` нет),
+  без permessage-deflate/расширений и subprotocol negotiation; один
+  writer-фибер на соединение, broadcast-чат требует `Mutex`; 64-битные
+  длины ограничены `maxPayload`; WSS возможен через TLS-обёрнутый сокет,
+  но отдельно не тестировался.
+- `core/crypto`: только SHA-1 (без streaming-состояния наружу, без HMAC);
+  `core/base64`: стандартный алфавит, без URL-safe и без переносов строк,
+  декодер отвергает пробелы/неканоничный padding, но не проверяет
+  незначащие биты последней четвёрки.
 - `core/fs`: операции синхронные; `movePath` только в пределах тома и не
   перезаписывает `dst`; `findFiles` — basename-glob без `**` и без
   case-insensitive; пути >1024 символов не поддержаны; на Windows без
