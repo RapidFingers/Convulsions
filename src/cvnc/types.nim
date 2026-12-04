@@ -6,7 +6,7 @@ type
   TypeKind* = enum
     tyVoid, tyInt, tyBool, tyChar, tyString, tyRune, tyPointer, tyPtr,
     tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode, tyConcept,
-    tyIntN, tyFloat, tyDistinct, tyUnknown
+    tyIntN, tyFloat, tyDistinct, tyEnum, tyUnknown
 
   Field* = object
     name*: string
@@ -36,6 +36,7 @@ type
     intBits*: int
     intSigned*: bool
     floatBits*: int
+    enumItems*: seq[tuple[name: string, value: int64]]
 
 proc newType*(kind: TypeKind; name = ""): Type =
   Type(kind: kind, name: name)
@@ -70,6 +71,17 @@ proc unwrapDistinct*(t: Type): Type =
     return t.elem
   t
 
+proc isEnum*(t: Type): bool =
+  t != nil and t.kind == tyEnum
+
+proc isScalarComparable*(t: Type): bool =
+  ## Типы, для которых есть `==`/`!=` и пригоден селектор `case`.
+  if t == nil:
+    return false
+  if t.kind == tyDistinct:
+    return isScalarComparable(t.elem)
+  t.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool, tyString, tyEnum}
+
 proc cSanitize*(s: string): string =
   for c in s:
     if c in {'a'..'z', 'A'..'Z', '0'..'9', '_'}:
@@ -99,6 +111,8 @@ proc typeKey*(t: Type): string =
   of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
   of tyFloat: "f" & $t.floatBits
   of tyDistinct: "d_" & cSanitize(if t.cname.len > 0: t.cname else: t.name)
+  of tyEnum:
+    "e_" & cSanitize(if t.cname.len > 0: t.cname else: t.name)
   of tyProc:
     var parts: seq[string]
     for i, p in t.params:
@@ -143,6 +157,8 @@ proc sameType*(a, b: Type): bool =
     result = a.floatBits == b.floatBits
   of tyDistinct:
     result = a.cname == b.cname and a.cname.len > 0
+  of tyEnum:
+    result = a.cname == b.cname and a.cname.len > 0
   of tyProc:
     if a.params.len != b.params.len:
       return false
@@ -182,6 +198,8 @@ proc typeName*(t: Type): string =
     if t.name.len > 0: t.name else: "float" & $t.floatBits
   of tyDistinct:
     if t.name.len > 0: t.name else: "<distinct>"
+  of tyEnum:
+    if t.name.len > 0: t.name else: "<enum>"
   of tyObject:
     if t.name.len > 0: t.name else: "<object>"
   of tyProc:

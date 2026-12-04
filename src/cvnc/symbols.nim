@@ -5,7 +5,11 @@ import ast, types
 
 type
   SymKind* = enum
-    skProc, skVar, skLet, skParam, skType, skModule, skBuiltin, skConcept
+    skProc, skVar, skLet, skParam, skType, skModule, skBuiltin, skConcept,
+    skConst
+
+  ConstKind* = enum
+    ckInt, ckFloat, ckString, ckBool
 
   Symbol* = ref object
     id*: int
@@ -33,6 +37,12 @@ type
     conceptSelf*: string
     conceptReqs*: seq[AstNode]
     typeEnv*: Table[string, Type]
+    constKind*: ConstKind
+    constInt*: int64
+    constUInt*: uint64
+    constFloat*: float64
+    constStr*: string
+    constBool*: bool
 
   Scope* = ref object
     parent*: Scope

@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/io
+import core/json
+import core/mem
+
+type
+  E = enum
+    red
+  O = object {.derive: json.}
+    e: E
+
+proc main(): !void =
+  let m = cAllocator()
+  let o = O(e: red)
+  let s = try toJson(o, m)
+  defer: s.destroy()
+  try println(s)

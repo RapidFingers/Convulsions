@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/io
+import emod/colors
+
+proc main(): !void =
+  let c: Color = green
+  assert(c == green)
+  assert(Color.red != green)
+  assert(int(Level.high) == 20)
+  assert(high > low)
+  case c:
+  of red:
+    try println("bad")
+  of green:
+    try println("enum-module-ok")
+  else:
+    try println("bad2")

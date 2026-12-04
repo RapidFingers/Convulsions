@@ -1,0 +1,54 @@
+{.profile: kernel.}
+import core/io
+
+type
+  Color* = enum
+    red
+    green = 5
+    blue
+  Mode = enum fast, slow
+  Holder = object
+    c: Color
+    n: int
+
+const
+  Default*: Color = green
+
+proc describe(c: Color): !string =
+  case c:
+  of red:
+    return "red"
+  of green:
+    return "green"
+  else:
+    return "other"
+
+proc pick(): !Color =
+  return blue
+
+proc main(): !void =
+  assert(int(red) == 0)
+  assert(int(green) == 5)
+  assert(int(blue) == 6)
+  assert(green > red)
+  assert(blue != green)
+  assert(Color.blue == blue)
+  assert(int(Mode.slow) == 1)
+  assert(sizeof(Color) == 8)
+  assert(Default == green)
+
+  var c: Color = blue
+  c = green
+  assert(c == green)
+
+  var h = Holder(c: blue, n: 1)
+  assert(h.c == blue)
+  assert(int(h.c) == 6)
+
+  let s = try describe(blue)
+  defer: s.destroy()
+  assert(s.len == 5)
+
+  let p = try pick()
+  assert(p == blue)
+  try println("enum-basic-ok")

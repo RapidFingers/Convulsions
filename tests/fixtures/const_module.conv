@@ -1,0 +1,9 @@
+{.profile: kernel.}
+import core/io
+from cmod/consts import Greeting, MaxPort, Answer
+
+proc main(): !void =
+  assert(Greeting.len == 5)
+  assert(MaxPort == 8080)
+  assert(Answer == 42)
+  try println("const-module-ok")

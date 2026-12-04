@@ -83,6 +83,40 @@ proc withLabel(ins: HirInstr; label: int): HirInstr =
   result = ins
   result.label = label
 
+proc isUnsignedConstType(t: Type): bool =
+  let b = unwrapDistinct(t)
+  if b == nil:
+    return false
+  case b.kind
+  of tyChar, tyRune: true
+  of tyIntN: not b.intSigned
+  else: false
+
+proc lowerConstValue(l: Lower; n: AstNode; t: Type): int =
+  ## Compile-time константа инлайнится литералом в слоте типа использования.
+  let sym = l.prog.syms[n.symId]
+  result = l.newSlot(t)
+  var ins = newInstr(hiConstInt)
+  case sym.constKind
+  of ckInt:
+    if isUnsignedConstType(t):
+      ins = newInstr(hiConstU64)
+      ins.uimm = sym.constUInt
+    else:
+      ins = newInstr(hiConstInt)
+      ins.imm = sym.constInt
+  of ckFloat:
+    ins = newInstr(hiConstFloat)
+    ins.fimm = sym.constFloat
+  of ckString:
+    ins = newInstr(hiConstStr)
+    ins.strIdx = l.internString(sym.constStr)
+  of ckBool:
+    ins = newInstr(hiConstInt)
+    ins.imm = (if sym.constBool: 1 else: 0)
+  ins.dst = result
+  l.emit(ins)
+
 proc lowerExpr(l: Lower; n: AstNode): int
 proc lowerStmt(l: Lower; n: AstNode)
 proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
@@ -228,6 +262,8 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     l.emit(ins)
   of nkIdent:
     let sym0 = l.prog.syms[n.symId]
+    if sym0.kind == skConst:
+      return l.lowerConstValue(n, n.typ)
     if sym0.kind == skProc:
       result = l.newSlot(n.typ)
       var ins = newInstr(hiFuncRef)
@@ -248,6 +284,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     else:
       result = l.symSlots[n.symId]
   of nkField:
+    if n.symId >= 0 and n.symId < l.prog.syms.len and
+       l.prog.syms[n.symId].kind == skConst:
+      return l.lowerConstValue(n, n.typ)
     if n.obj.typ != nil and n.obj.typ.kind == tyString and
        n.fieldName == "len":
       let a = l.lowerExpr(n.obj)
@@ -741,6 +780,9 @@ proc lowerStmt(l: Lower; n: AstNode) =
   of nkBlock:
     for st in n.stmts:
       l.lowerStmt(st)
+  of nkConst:
+    # compile-time значение: кода не генерируется
+    discard
   of nkLet, nkVar:
     let src = l.lowerExpr(n.init)
     let dst = l.newSlot(n.typ)
@@ -946,6 +988,51 @@ proc lowerStmt(l: Lower; n: AstNode) =
       jb.label = startL
       l.emit(jb)
       l.emit(newInstr(hiLabel).withLabel(endL))
+  of nkCase:
+    let selType = n.caseSelector.typ
+    let sel = l.lowerExpr(n.caseSelector)
+    let endL = l.newLabel()
+    for arm in n.caseArms:
+      if arm.armIsElse:
+        l.lowerStmt(arm.armBody)
+      else:
+        let bodyL = l.newLabel()
+        let nextL = l.newLabel()
+        for pat in arm.armPatterns:
+          let pv = l.lowerExpr(pat)
+          let cmpDst = l.newSlot(newType(tyBool, "bool"))
+          if selType != nil and selType.kind == tyString:
+            var eq = newInstr(hiStrEqual)
+            eq.dst = cmpDst
+            eq.a = sel
+            eq.b = pv
+            l.emit(eq)
+          else:
+            var bin = newInstr(hiBinary)
+            bin.dst = cmpDst
+            bin.a = sel
+            bin.b = pv
+            bin.text = "=="
+            l.emit(bin)
+          let skipL = l.newLabel()
+          var jf = newInstr(hiJmpIfFalse)
+          jf.a = cmpDst
+          jf.label = skipL
+          l.emit(jf)
+          var jb = newInstr(hiJmp)
+          jb.label = bodyL
+          l.emit(jb)
+          l.emit(newInstr(hiLabel).withLabel(skipL))
+        var jn = newInstr(hiJmp)
+        jn.label = nextL
+        l.emit(jn)
+        l.emit(newInstr(hiLabel).withLabel(bodyL))
+        l.lowerStmt(arm.armBody)
+        var je = newInstr(hiJmp)
+        je.label = endL
+        l.emit(je)
+        l.emit(newInstr(hiLabel).withLabel(nextL))
+    l.emit(newInstr(hiLabel).withLabel(endL))
   of nkBreak:
     if l.breakLabels.len == 0:
       fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,

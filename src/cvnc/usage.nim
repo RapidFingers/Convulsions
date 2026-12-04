@@ -99,6 +99,12 @@ proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
       jsonTypes.add t
   prog.jsonTypes = jsonTypes
 
+  var enumTypes: seq[Type]
+  for t in prog.enumTypes:
+    if typeKey(t) in seenTypes:
+      enumTypes.add t
+  prog.enumTypes = enumTypes
+
   # Строковые литералы: оставить только индексы, используемые reachable HIR.
   var usedIdx = initHashSet[int]()
   for hp in result:

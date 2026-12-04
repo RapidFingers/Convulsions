@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/io
+
+type
+  E = enum
+    a = 1
+    b = 1
+
+proc main(): !void =
+  try println("x")

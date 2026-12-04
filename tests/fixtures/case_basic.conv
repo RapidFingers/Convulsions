@@ -1,0 +1,72 @@
+{.profile: kernel.}
+import core/io
+
+type
+  Color = enum
+    red
+    green
+
+proc classify(n: int): int =
+  case n:
+  of 0, 1, 2:
+    return 100
+  of 3:
+    return 200
+  else:
+    return 300
+
+proc main(): !void =
+  assert(classify(0) == 100)
+  assert(classify(2) == 100)
+  assert(classify(3) == 200)
+  assert(classify(9) == 300)
+
+  case 'z':
+  of 'a', 'b':
+    try println("bad")
+  of 'z':
+    try println("char-ok")
+  else:
+    try println("bad2")
+
+  case "linkbox":
+  of "linkbox":
+    try println("string-ok")
+  of "other":
+    try println("bad3")
+
+  case true:
+  of false:
+    try println("bad4")
+  of true:
+    try println("bool-ok")
+
+  let c: Color = green
+  case c:
+  of red:
+    try println("bad5")
+  of green:
+    try println("enum-ok")
+  else:
+    try println("bad6")
+
+  case 1:
+  of 1:
+    case 2:
+    of 2:
+      try println("nested-ok")
+    else:
+      try println("bad7")
+  else:
+    try println("bad8")
+
+  case 42:
+  of 1:
+    try println("bad9")
+
+  case 1:
+  of 1:
+    try println("dup-first")
+  of 1:
+    try println("bad10")
+  try println("case-basic-ok")

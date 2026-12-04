@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/io
+
+const X = 1
+
+proc main(): !void =
+  X = 2
+  try println("x")

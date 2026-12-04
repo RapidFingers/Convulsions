@@ -18,6 +18,7 @@ type
     objectTypes*: seq[Type]
     procTypes*: seq[Type]
     jsonTypes*: seq[Type]
+    enumTypes*: seq[Type]
     entryMain*: Symbol
     strings*: seq[string]
     opts*: BuildOptions
@@ -166,6 +167,10 @@ proc lookup(s: Sema; name: string): Symbol =
     let sym = s.scopes[i].lookup(name)
     if sym != nil:
       return sym
+  # На этапе объявлений модуля (const/enum) стек scope ещё не заведён;
+  # символы модуля живут в curMod.scope.
+  if s.curMod != nil:
+    return s.curMod.scope.lookup(name)
   nil
 
 proc sanitizeIdent(s: string): string =
@@ -436,6 +441,35 @@ proc declareTypeShell(s: Sema; n: AstNode) =
       s.curMod.addExport(sym)
     n.symId = sym.id
     return
+  if n.declEnum:
+    if n.genericParams.len > 0:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "generic-enum не поддерживается в v0.30",
+           "объявите конкретный enum")
+    if pragmaVal(n.declPragmas, "importc").len > 0:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "importc-enum не поддерживается в v0.30",
+           "объявите enum в Convulsions")
+    if pragmaVal(n.declPragmas, "derive").len > 0:
+      fail("E-DERIVE-JSON", s.curMod.file, n.line, n.col,
+           "derive json не поддерживается для enum",
+           "JSON для enum появится позже")
+    let t = newType(tyEnum, n.declName)
+    t.ownerModule = s.curMod.path
+    t.declLine = n.line
+    t.declCol = n.col
+    t.declFile = s.curMod.file
+    t.cname = "cvn_e_" & cSanitize(s.curMod.path) & "_" &
+              cSanitize(n.declName)
+    let sym = Symbol(kind: skType, name: n.declName, typ: t, node: n,
+                     exported: n.exportedDecl, modulePath: s.curMod.path)
+    discard s.addSym(sym)
+    s.curMod.scope.define(sym)
+    if n.exportedDecl:
+      s.curMod.addExport(sym)
+    n.symId = sym.id
+    s.prog.enumTypes.add t
+    return
   let importC = pragmaVal(n.declPragmas, "importc")
   let isConcept = n.declConcept
   let t = newType(if isConcept: tyConcept else: tyObject, n.declName)
@@ -523,11 +557,500 @@ proc resolveTypeFields(s: Sema; n: AstNode) =
     return
   if n.declDistinct:
     return
+  if n.declEnum:
+    return
   let sym = s.prog.syms[n.symId]
   let t = sym.typ
   if t.opaque or t.isGeneric:
     return
   s.resolveFieldsInto(t, n.typeFields, n)
+
+# ------------------------------------------------- const и enum (compile-time) ---
+
+type
+  ConstValue = object
+    kind: ConstKind
+    intVal: int64
+    uintVal: uint64
+    floatVal: float64
+    strVal: string
+    boolVal: bool
+    typ: Type
+
+proc constIntResult(cv: var ConstValue; v: int64; typ: Type) =
+  cv.kind = ckInt
+  cv.intVal = v
+  cv.uintVal = uint64(v)
+  cv.typ = typ
+
+proc constCopy(cv: var ConstValue; sym: Symbol) =
+  cv.kind = sym.constKind
+  cv.intVal = sym.constInt
+  cv.uintVal = sym.constUInt
+  cv.floatVal = sym.constFloat
+  cv.strVal = sym.constStr
+  cv.boolVal = sym.constBool
+  cv.typ = sym.typ
+
+proc constAdd(a, b: int64; res: var int64): bool =
+  if b > 0 and a > high(int64) - b:
+    return false
+  if b < 0 and a < low(int64) - b:
+    return false
+  res = a + b
+  true
+
+proc constSub(a, b: int64; res: var int64): bool =
+  if b > 0 and a < low(int64) + b:
+    return false
+  if b < 0 and a > high(int64) + b:
+    return false
+  res = a - b
+  true
+
+proc constMul(a, b: int64; res: var int64): bool =
+  if a == 0 or b == 0:
+    res = 0
+    return true
+  if a == 1:
+    res = b
+    return true
+  if b == 1:
+    res = a
+    return true
+  if a == -1:
+    if b == low(int64):
+      return false
+    res = -b
+    return true
+  if b == -1:
+    if a == low(int64):
+      return false
+    res = -a
+    return true
+  let ua = if a < 0: uint64(-(a + 1)) + 1'u64 else: uint64(a)
+  let ub = if b < 0: uint64(-(b + 1)) + 1'u64 else: uint64(b)
+  if ua != 0 and ub > high(uint64) div ua:
+    return false
+  let prod = ua * ub
+  if (a < 0) xor (b < 0):
+    if prod > 1'u64 shl 63:
+      return false
+    if prod == 1'u64 shl 63:
+      res = low(int64)
+    else:
+      res = -int64(prod)
+  else:
+    if prod > uint64(high(int64)):
+      return false
+    res = int64(prod)
+  true
+
+proc constOverflow(s: Sema; where: AstNode) {.noreturn.} =
+  fail("E-CONST-EXPR", s.curMod.file, where.line, where.col,
+       "переполнение при вычислении const",
+       "const-арифметика считается в int64")
+
+proc constFitsInt(v: int64; bits: int; signed: bool): bool =
+  if signed:
+    if bits >= 64:
+      return true
+    let maxv = (1'i64 shl (bits - 1)) - 1'i64
+    return v >= -maxv - 1'i64 and v <= maxv
+  else:
+    if v < 0:
+      return false
+    if bits >= 64:
+      return true
+    let maxv = (1'i64 shl bits) - 1'i64
+    return v <= maxv
+
+proc sameConstType(l, r: ConstValue): bool =
+  if l.typ == nil or r.typ == nil:
+    return true
+  sameType(l.typ, r.typ)
+
+proc commonConstType(l, r: ConstValue): Type =
+  if l.typ != nil:
+    return l.typ
+  if r.typ != nil:
+    return r.typ
+  nil
+
+proc coerceConstValue(s: Sema; cv: var ConstValue; target: Type;
+                      where: AstNode)
+
+proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue) =
+  if n == nil:
+    fail("E-CONST-EXPR", s.curMod.file, 0, 0, "пустое значение const")
+  case n.kind
+  of nkIntLit:
+    var v: int64
+    if not parseI64(literalText(n), v):
+      fail("E-LITERAL-RANGE", s.curMod.file, n.line, n.col,
+           "литерал " & literalText(n) & " не помещается в int",
+           "const-арифметика считается в int64")
+    constIntResult(cv, v, nil)
+  of nkFloatLit:
+    cv.kind = ckFloat
+    cv.floatVal = n.floatVal
+  of nkStrLit:
+    cv.kind = ckString
+    cv.strVal = n.strVal
+  of nkCharLit:
+    constIntResult(cv, int64(n.charVal), s.builtins["char"])
+  of nkBoolLit:
+    cv.kind = ckBool
+    cv.boolVal = n.boolVal
+    cv.typ = s.builtins["bool"]
+  of nkIdent:
+    let sym = s.lookup(n.name)
+    if sym == nil:
+      fail("E-UNDEF", s.curMod.file, n.line, n.col,
+           "неизвестное имя: " & n.name)
+    if sym.kind != skConst:
+      fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+           "'" & n.name & "' не является compile-time константой",
+           "в const допустимы литералы, арифметика, другие const и enum")
+    n.symId = sym.id
+    n.typ = sym.typ
+    constCopy(cv, sym)
+  of nkField:
+    if n.obj != nil and n.obj.kind == nkIdent:
+      let tsym = s.lookup(n.obj.name)
+      if tsym != nil and tsym.kind == skType and tsym.typ.kind == tyEnum:
+        var found = false
+        for it in tsym.typ.enumItems:
+          if it.name == n.fieldName:
+            found = true
+        if not found:
+          fail("E-FIELD", s.curMod.file, n.line, n.col,
+               "у enum " & tsym.name & " нет члена " & n.fieldName)
+        let msym = s.lookup(n.fieldName)
+        if msym == nil or msym.kind != skConst:
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "член enum " & n.obj.name & "." & n.fieldName &
+               " не найден как константа")
+        n.symId = msym.id
+        n.typ = msym.typ
+        constCopy(cv, msym)
+        return
+    fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+         "в const допустимы только константы и члены enum, не поля объектов")
+  of nkUnary:
+    s.evalConstExpr(n.a, cv)
+    case n.op
+    of "-":
+      if cv.kind == ckInt:
+        if cv.intVal == low(int64):
+          s.constOverflow(n)
+        constIntResult(cv, -cv.intVal, cv.typ)
+      elif cv.kind == ckFloat:
+        cv.floatVal = -cv.floatVal
+      else:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "унарный '-' в const применим только к числам")
+    of "+":
+      discard
+    of "not":
+      if cv.kind != ckBool:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "'not' в const требует bool")
+      cv.boolVal = not cv.boolVal
+    else:
+      fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+           "унарный оператор '" & n.op & "' в const не поддерживается")
+  of nkBinary:
+    var l: ConstValue
+    var r: ConstValue
+    s.evalConstExpr(n.a, l)
+    s.evalConstExpr(n.b, r)
+    if not sameConstType(l, r):
+      fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+           "в const нельзя смешивать " & typeName(l.typ) & " и " &
+           typeName(r.typ))
+    case n.op
+    of "+", "-", "*", "/", "%":
+      if l.kind == ckInt and r.kind == ckInt:
+        let ct = commonConstType(l, r)
+        if ct != nil and (ct.kind == tyEnum or
+            (ct.kind == tyDistinct and ct.elem.kind == tyEnum)):
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "арифметика над enum запрещена")
+        var res: int64 = 0
+        if n.op == "/" or n.op == "%":
+          if r.intVal == 0:
+            fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+                 "деление на ноль в const")
+          if l.intVal == low(int64) and r.intVal == -1:
+            s.constOverflow(n)
+          if n.op == "/":
+            res = l.intVal div r.intVal
+          else:
+            res = l.intVal mod r.intVal
+        else:
+          var ok = true
+          if n.op == "+":
+            ok = constAdd(l.intVal, r.intVal, res)
+          elif n.op == "-":
+            ok = constSub(l.intVal, r.intVal, res)
+          else:
+            ok = constMul(l.intVal, r.intVal, res)
+          if not ok:
+            s.constOverflow(n)
+        constIntResult(cv, res, ct)
+      elif l.kind == ckFloat and r.kind == ckFloat:
+        var res = 0.0
+        case n.op
+        of "+": res = l.floatVal + r.floatVal
+        of "-": res = l.floatVal - r.floatVal
+        of "*": res = l.floatVal * r.floatVal
+        of "/":
+          if r.floatVal == 0.0:
+            fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+                 "деление на ноль в const")
+          res = l.floatVal / r.floatVal
+        else:
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "'%' не поддерживается для float64")
+        cv.kind = ckFloat
+        cv.floatVal = res
+        cv.typ = s.builtins["float64"]
+      else:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "арифметика в const требует числовые значения")
+    of "==", "!=", "<", "<=", ">", ">=":
+      var res = false
+      if l.kind == ckInt and r.kind == ckInt:
+        case n.op
+        of "==": res = l.intVal == r.intVal
+        of "!=": res = l.intVal != r.intVal
+        of "<": res = l.intVal < r.intVal
+        of "<=": res = l.intVal <= r.intVal
+        of ">": res = l.intVal > r.intVal
+        else: res = l.intVal >= r.intVal
+      elif l.kind == ckFloat and r.kind == ckFloat:
+        case n.op
+        of "==": res = l.floatVal == r.floatVal
+        of "!=": res = l.floatVal != r.floatVal
+        of "<": res = l.floatVal < r.floatVal
+        of "<=": res = l.floatVal <= r.floatVal
+        of ">": res = l.floatVal > r.floatVal
+        else: res = l.floatVal >= r.floatVal
+      elif l.kind == ckString and r.kind == ckString and
+           n.op in ["==", "!="]:
+        res = l.strVal == r.strVal
+        if n.op == "!=":
+          res = not res
+      elif l.kind == ckBool and r.kind == ckBool and n.op in ["==", "!="]:
+        res = l.boolVal == r.boolVal
+        if n.op == "!=":
+          res = not res
+      else:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "сравнение '" & n.op & "' в const не поддерживается")
+      cv.kind = ckBool
+      cv.boolVal = res
+      cv.typ = s.builtins["bool"]
+    of "and", "or":
+      if l.kind != ckBool or r.kind != ckBool:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "'" & n.op & "' в const требует bool")
+      if n.op == "and":
+        cv.boolVal = l.boolVal and r.boolVal
+      else:
+        cv.boolVal = l.boolVal or r.boolVal
+      cv.kind = ckBool
+      cv.typ = s.builtins["bool"]
+    else:
+      fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+           "оператор '" & n.op & "' в const не поддерживается")
+  of nkCall:
+    # Приведение типа в const: `const X: UserId = UserId(5)`.
+    if n.callee != nil and n.callee.kind == nkIdent and n.args.len == 1:
+      let tsym = s.lookup(n.callee.name)
+      if tsym != nil and tsym.kind == skType:
+        var inner = ConstValue()
+        s.evalConstExpr(n.args[0], inner)
+        s.coerceConstValue(inner, tsym.typ, n)
+        cv = inner
+        return
+    fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+         "вызовы процедур в const не поддерживаются",
+         "допустимо только приведение типа к скаляру/enum: T(<константа>)")
+  else:
+    fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+         "значение const должно быть compile-time выражением",
+         "допустимы литералы, арифметика/сравнения, другие const и enum")
+
+proc enumOrdinalOf(s: Sema; n: AstNode): int64 =
+  var cv = ConstValue()
+  s.evalConstExpr(n, cv)
+  if cv.kind != ckInt:
+    fail("E-ENUM-VALUE", s.curMod.file, n.line, n.col,
+         "значение члена enum должно быть целым",
+         "например: failed = 5")
+  if cv.typ != nil and cv.typ.kind notin {tyInt, tyIntN}:
+    fail("E-ENUM-VALUE", s.curMod.file, n.line, n.col,
+         "значение члена enum должно быть целым, получен " &
+         typeName(cv.typ))
+  cv.intVal
+
+proc resolveEnumMembers(s: Sema; n: AstNode) =
+  let tsym = s.prog.syms[n.symId]
+  let t = tsym.typ
+  var seen = initTable[string, bool]()
+  var used = initTable[int64, bool]()
+  var next: int64 = 0
+  for item in n.enumItems:
+    if seen.hasKey(item.enumItemName):
+      fail("E-DUP-SYMBOL", s.curMod.file, item.line, item.col,
+           "повторный член enum: " & item.enumItemName)
+    if s.builtins.hasKey(item.enumItemName):
+      fail("E-ENUM-NAME", s.curMod.file, item.line, item.col,
+           "имя члена enum совпадает со встроенным типом: " &
+           item.enumItemName,
+           "выберите другое имя")
+    if s.curMod.scope.hasOwn(item.enumItemName):
+      fail("E-DUP-SYMBOL", s.curMod.file, item.line, item.col,
+           "имя уже объявлено в модуле: " & item.enumItemName)
+    var v = next
+    if item.enumValueNode != nil:
+      v = s.enumOrdinalOf(item.enumValueNode)
+    if used.hasKey(v):
+      fail("E-ENUM-VALUE", s.curMod.file, item.line, item.col,
+           "значение " & $v & " уже занято в enum " & n.declName,
+           "задайте разные ординалы")
+    t.enumItems.add((name: item.enumItemName, value: v))
+    let csym = Symbol(kind: skConst, name: item.enumItemName, typ: t,
+                      node: item, constKind: ckInt, constInt: v,
+                      constUInt: uint64(v),
+                      exported: n.exportedDecl or item.enumItemExported,
+                      modulePath: s.curMod.path)
+    discard s.addSym(csym)
+    s.curMod.scope.define(csym)
+    if csym.exported:
+      s.curMod.addExport(csym)
+    item.symId = csym.id
+    seen[item.enumItemName] = true
+    used[v] = true
+    if v == high(int64):
+      fail("E-ENUM-VALUE", s.curMod.file, item.line, item.col,
+           "ординал enum переполнен")
+    next = v + 1
+
+proc coerceConstValue(s: Sema; cv: var ConstValue; target: Type;
+                      where: AstNode) =
+  if target.kind == tyDistinct:
+    s.coerceConstValue(cv, target.elem, where)
+    cv.typ = target
+    return
+  case target.kind
+  of tyEnum:
+    if cv.kind != ckInt:
+      fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+           "для enum " & typeName(target) & " нужно целое значение")
+    var found = false
+    for it in target.enumItems:
+      if it.value == cv.intVal:
+        found = true
+    if not found:
+      fail("E-ENUM-VALUE", s.curMod.file, where.line, where.col,
+           "значение " & $cv.intVal & " не объявлено в enum " &
+           typeName(target),
+           "используйте имя члена enum")
+    cv.typ = target
+  of tyInt, tyIntN, tyChar, tyRune:
+    if cv.kind != ckInt:
+      fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+           "тип " & typeName(target) & " требует целого значения")
+    var bits: int
+    var signed: bool
+    if not intTarget(target, bits, signed):
+      fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+           "тип " & typeName(target) & " не поддерживается для const")
+    if not constFitsInt(cv.intVal, bits, signed):
+      fail("E-LITERAL-RANGE", s.curMod.file, where.line, where.col,
+           "значение " & $cv.intVal & " не помещается в " & typeName(target))
+    cv.typ = target
+  of tyBool:
+    if cv.kind != ckBool:
+      fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+           "тип const должен быть bool")
+    cv.typ = target
+  of tyFloat:
+    if cv.kind != ckFloat:
+      fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+           "тип const должен быть float64")
+    cv.typ = target
+  of tyString:
+    if cv.kind != ckString:
+      fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+           "тип const должен быть string")
+    cv.typ = target
+  else:
+    fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+         "тип const должен быть скаляром или enum, получен " &
+         typeName(target),
+         "поддержаны int/intN/char/Rune/bool/float64/string/enum/distinct")
+
+proc inferConstType(s: Sema; cv: ConstValue): Type =
+  if cv.typ != nil:
+    return cv.typ
+  case cv.kind
+  of ckInt: s.builtins["int"]
+  of ckFloat: s.builtins["float64"]
+  of ckString: s.builtins["string"]
+  of ckBool: s.builtins["bool"]
+
+proc declareConstDecl(s: Sema; n: AstNode; moduleLevel: bool) =
+  if not moduleLevel and n.constExported:
+    fail("E-PARSE", s.curMod.file, n.line, n.col,
+         "локальную константу нельзя экспортировать")
+  let scope = if moduleLevel: s.curMod.scope else: s.scopes[^1]
+  if scope.hasOwn(n.varName):
+    fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
+         "повторное объявление: " & n.varName)
+  var expected: Type = nil
+  if n.varTypeNode != nil:
+    expected = s.typeFromNode(n.varTypeNode)
+  var cv = ConstValue()
+  s.evalConstExpr(n.init, cv)
+  if expected != nil:
+    s.coerceConstValue(cv, expected, n.init)
+  cv.typ = s.inferConstType(cv)
+  let sym = Symbol(kind: skConst, name: n.varName, typ: cv.typ, node: n,
+                   constKind: cv.kind, constInt: cv.intVal,
+                   constUInt: cv.uintVal, constFloat: cv.floatVal,
+                   constStr: cv.strVal, constBool: cv.boolVal,
+                   exported: moduleLevel and n.constExported,
+                   modulePath: s.curMod.path)
+  discard s.addSym(sym)
+  scope.define(sym)
+  if moduleLevel and n.constExported:
+    s.curMod.addExport(sym)
+  n.symId = sym.id
+  n.typ = s.builtins["void"]
+
+proc isConstPattern(s: Sema; n: AstNode): bool =
+  if n == nil:
+    return false
+  case n.kind
+  of nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit:
+    true
+  of nkUnary:
+    n.op in ["-", "+"] and n.a != nil and
+      n.a.kind in {nkIntLit, nkFloatLit}
+  of nkIdent:
+    n.symId >= 0 and n.symId < s.prog.syms.len and
+      s.prog.syms[n.symId].kind == skConst
+  of nkField:
+    n.symId >= 0 and n.symId < s.prog.syms.len and
+      s.prog.syms[n.symId].kind == skConst
+  of nkCall:
+    n.convTo != nil and n.args.len == 1 and s.isConstPattern(n.args[0])
+  else:
+    false
 
 proc declareProc(s: Sema; n: AstNode) =
   if s.curMod.scope.hasOwn(n.procName):
@@ -740,6 +1263,13 @@ proc setupModule(s: Sema; m: ModuleInfo) =
   for stmt in m.ast.stmts:
     if stmt.kind == nkTypeDecl:
       s.declareTypeShell(stmt)
+  # enum-члены и const — в порядке исходника: const может ссылаться на ранее
+  # объявленный enum, а явное значение члена — на ранее объявленный const.
+  for stmt in m.ast.stmts:
+    if stmt.kind == nkTypeDecl and stmt.declEnum:
+      s.resolveEnumMembers(stmt)
+    elif stmt.kind == nkConst:
+      s.declareConstDecl(stmt, true)
   for stmt in m.ast.stmts:
     if stmt.kind == nkTypeDecl:
       s.resolveTypeFields(stmt)
@@ -1246,7 +1776,7 @@ proc analCall(s: Sema; n: AstNode): Type =
       if tsym.isNil and s.builtins.hasKey(cname):
         target = s.builtins[cname]
       elif not tsym.isNil and tsym.kind == skType and
-           tsym.typ.kind == tyDistinct:
+           tsym.typ.kind in {tyDistinct, tyEnum}:
         target = tsym.typ
       if target.isNil:
         break conversion
@@ -1255,7 +1785,12 @@ proc analCall(s: Sema; n: AstNode): Type =
              "преобразование " & cname & " ожидает ровно 1 аргумент")
       let arg = n.args[0]
       var st: Type
-      if arg.kind == nkIntLit and target.kind != tyRune:
+      if arg.kind == nkIntLit and target.kind == tyEnum:
+        if s.coerceLiteralTo(arg, target):
+          st = target
+        else:
+          st = s.analExpr(arg)
+      elif arg.kind == nkIntLit and target.kind != tyRune:
         let base = unwrapDistinct(target)
         var bits: int
         var signed: bool
@@ -1581,6 +2116,21 @@ proc coerceLiteralTo(s: Sema; node: AstNode; target: Type): bool =
   if node.kind != nkIntLit:
     return false
   let base = unwrapDistinct(target)
+  if base.kind == tyEnum:
+    var v: int64
+    if not parseI64(literalText(node), v):
+      return false
+    var found = false
+    for it in base.enumItems:
+      if it.value == v:
+        found = true
+    if not found:
+      fail("E-ENUM-VALUE", s.curMod.file, node.line, node.col,
+           "значение " & literalText(node) & " не объявлено в enum " &
+           typeName(base),
+           "используйте имя члена enum")
+    node.typ = target
+    return true
   var bits: int
   var signed: bool
   if base.kind == tyFloat:
@@ -1602,6 +2152,13 @@ proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type =
 
 proc conversionAllowed(src, target: Type): bool =
   if sameType(src, target):
+    return true
+  if src.kind == tyEnum:
+    if target.kind in {tyInt, tyIntN, tyChar, tyRune}:
+      return true
+    if target.kind == tyEnum:
+      return sameType(src, target)
+  if target.kind == tyEnum and src.kind in {tyInt, tyIntN, tyChar, tyRune}:
     return true
   if src.kind == tyDistinct or target.kind == tyDistinct:
     let sb = unwrapDistinct(src)
@@ -1644,6 +2201,10 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     let sym = s.lookup(n.name)
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.line, n.col, "неизвестное имя: " & n.name)
+    if sym.kind == skConst:
+      n.symId = sym.id
+      n.typ = sym.typ
+      return n.typ
     if sym.kind == skProc and sym.isGeneric:
       fail("E-GENERIC-VALUE", s.curMod.file, n.line, n.col,
            "generic-процедура '" & n.name & "' не существует без конкретизации",
@@ -1758,6 +2319,8 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       elif ta.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool, tyFloat,
                        tyPtr, tyPointer}:
         comparable = true
+      elif ta.kind == tyEnum:
+        comparable = true
       elif ta.kind == tyString and n.op in ["==", "!="]:
         comparable = true
       if not comparable:
@@ -1797,6 +2360,16 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
   of nkCall:
     discard s.analCall(n)
   of nkField:
+    if n.obj.kind == nkIdent:
+      let tsym = s.lookup(n.obj.name)
+      if tsym != nil and tsym.kind == skType and tsym.typ.kind == tyEnum:
+        let msym = s.lookup(n.fieldName)
+        if msym != nil and msym.kind == skConst and sameType(msym.typ, tsym.typ):
+          n.symId = msym.id
+          n.typ = msym.typ
+          return n.typ
+        fail("E-FIELD", s.curMod.file, n.line, n.col,
+             "у enum " & tsym.name & " нет члена " & n.fieldName)
     if n.obj.kind == nkIdent and n.obj.name == "error" and
        s.lookup("error") == nil:
       let code = errorCodeFor(n.fieldName)
@@ -1863,6 +2436,8 @@ proc analStmt(s: Sema; n: AstNode) =
     for st in n.stmts:
       s.analStmt(st)
     s.pop()
+  of nkConst:
+    s.declareConstDecl(n, false)
   of nkLet, nkVar:
     var typ: Type
     var initType: Type
@@ -1935,6 +2510,38 @@ proc analStmt(s: Sema; n: AstNode) =
     dec s.loopDepth
     s.pop()
     n.typ = s.builtins["void"]
+  of nkCase:
+    let selType = s.analExpr(n.caseSelector)
+    if not isScalarComparable(selType):
+      fail("E-CASE-TYPE", s.curMod.file, n.caseSelector.line,
+           n.caseSelector.col,
+           "case не поддерживает тип " & typeName(selType),
+           "допустимы int/intN/char/Rune/bool/string/enum")
+    var seenElse = false
+    for arm in n.caseArms:
+      if arm.armIsElse:
+        if seenElse:
+          fail("E-PARSE", s.curMod.file, arm.line, arm.col,
+               "повторный 'else' в case")
+        seenElse = true
+      else:
+        if seenElse:
+          fail("E-PARSE", s.curMod.file, arm.line, arm.col,
+               "ветка 'of' после 'else' в case")
+        for pat in arm.armPatterns:
+          let pt = s.analExprExpected(pat, selType)
+          if not sameType(pt, selType):
+            fail("E-CASE-TYPE", s.curMod.file, pat.line, pat.col,
+                 "значение ветки типа " & typeName(pt) &
+                 " не совпадает с селектором " & typeName(selType))
+          if not s.isConstPattern(pat):
+            fail("E-CASE-PATTERN", s.curMod.file, pat.line, pat.col,
+                 "значение ветки case должно быть константой",
+                 "допустимы литералы, const и члены enum")
+      inc s.controlDepth
+      s.analStmt(arm.armBody)
+      dec s.controlDepth
+    n.typ = s.builtins["void"]
   of nkBreak, nkContinue:
     if s.loopDepth == 0:
       fail("E-LOOP-CONTROL", s.curMod.file, n.line, n.col,
@@ -1971,7 +2578,7 @@ proc analStmt(s: Sema; n: AstNode) =
       var msg = "слева от '=' должно быть изменяемое место"
       if r != nil and r.symId >= 0 and r.symId < s.prog.syms.len:
         let rs = s.prog.syms[r.symId]
-        if rs.kind in {skLet, skParam} and not rs.byRef:
+        if rs.kind in {skLet, skParam, skConst} and not rs.byRef:
           code = "E-IMMUTABLE"
           msg = "нельзя изменять неизменяемое значение: " & rs.name
       fail(code, s.curMod.file, n.line, n.col, msg)

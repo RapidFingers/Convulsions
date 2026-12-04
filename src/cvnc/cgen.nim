@@ -21,6 +21,7 @@ proc resultSuffix(t: Type): string =
   of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
   of tyFloat: "f" & $t.floatBits
   of tyDistinct: "d_" & cSanitize(t.cname)
+  of tyEnum: "e_" & cSanitize(t.cname)
   else: "x"
 
 proc resultName(t: Type): string =
@@ -66,6 +67,7 @@ proc cType(t: Type): string =
       "int64_t"
   of tyFloat: "double"
   of tyDistinct: cType(t.elem)
+  of tyEnum: t.cname
   else: "void"
 
 proc jsonDescName(t: Type): string =
@@ -511,6 +513,12 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
   for inc in collectIncludes(prog):
     acc.add "#include " & inc & "\n"
   acc.add "\n"
+
+  # Enum-типы: целочисленные typedef, нужны до структур и result-типов.
+  for t in prog.enumTypes:
+    acc.add "typedef int64_t " & t.cname & ";\n"
+  if prog.enumTypes.len > 0:
+    acc.add "\n"
 
   # Объекты: forward-декларации, proc-типы, определения.
   for t in prog.objectTypes:

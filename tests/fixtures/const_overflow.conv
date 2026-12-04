@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/io
+
+const Big = 9223372036854775807
+const TooBig = Big + 1
+
+proc main(): !void =
+  try println("x")

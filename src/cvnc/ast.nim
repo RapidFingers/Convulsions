@@ -14,7 +14,8 @@ type
     nkTypeName, nkPtrType, nkResultType, nkFieldDecl, nkNamedField, nkAssign,
     nkDeref, nkTypeApply, nkSpawn, nkAwait, nkBoolLit, nkIf, nkWhile,
     nkBreak, nkContinue, nkTryBlock, nkCatch, nkCatchArm, nkErrdefer,
-    nkPropagate, nkConceptReq, nkFor, nkProcType
+    nkPropagate, nkConceptReq, nkFor, nkProcType, nkConst, nkEnumItem,
+    nkCase, nkCaseArm
 
   AstNode* = ref object
     line*: int
@@ -85,6 +86,8 @@ type
       cNameDecl*: string
       declPragmas*: seq[AstNode]
       typeFields*: seq[AstNode]
+      declEnum*: bool
+      enumItems*: seq[AstNode]
     of nkParam:
       paramName*: string
       paramVar*: bool
@@ -96,10 +99,11 @@ type
       retTypeNode*: AstNode
       body*: AstNode
       procPragmas*: seq[AstNode]
-    of nkLet, nkVar:
+    of nkLet, nkVar, nkConst:
       varName*: string
       varTypeNode*: AstNode
       init*: AstNode
+      constExported*: bool
     of nkModule, nkBlock:
       stmts*: seq[AstNode]
     of nkDefer:
@@ -112,6 +116,18 @@ type
       declFieldName*: string
       declFieldExported*: bool
       declFieldType*: AstNode
+    of nkEnumItem:
+      enumItemName*: string
+      enumItemExported*: bool
+      enumValueNode*: AstNode
+    of nkCase:
+      caseSelector*: AstNode
+      caseArms*: seq[AstNode]
+      caseHasElse*: bool
+    of nkCaseArm:
+      armPatterns*: seq[AstNode]
+      armIsElse*: bool
+      armBody*: AstNode
     of nkNamedField:
       namedName*: string
       namedValue*: AstNode
@@ -185,6 +201,13 @@ proc dumpAst*(n: AstNode; indent = 0): string =
     if n.importAll: result.add " *"
   of nkTypeDecl: result.add " " & n.declName
   of nkFieldDecl: result.add " " & n.declFieldName
+  of nkEnumItem: result.add " " & n.enumItemName
+  of nkConst: result.add " " & n.varName
+  of nkCaseArm:
+    if n.armIsElse:
+      result.add " else"
+    else:
+      result.add " of[" & $n.armPatterns.len & "]"
   of nkNamedField: result.add " " & n.namedName
   of nkAssign: result.add " ="
   of nkProcDecl: result.add " " & n.procName
@@ -214,6 +237,21 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkTypeDecl:
     for f in n.typeFields:
       result.add dumpAst(f, indent + 1)
+    for e in n.enumItems:
+      result.add dumpAst(e, indent + 1)
+  of nkEnumItem:
+    result.add dumpAst(n.enumValueNode, indent + 1)
+  of nkConst:
+    result.add dumpAst(n.varTypeNode, indent + 1)
+    result.add dumpAst(n.init, indent + 1)
+  of nkCase:
+    result.add dumpAst(n.caseSelector, indent + 1)
+    for arm in n.caseArms:
+      result.add dumpAst(arm, indent + 1)
+  of nkCaseArm:
+    for pat in n.armPatterns:
+      result.add dumpAst(pat, indent + 1)
+    result.add dumpAst(n.armBody, indent + 1)
   of nkTry:
     result.add dumpAst(n.operand, indent + 1)
   of nkBinary, nkUnary:
@@ -310,9 +348,19 @@ proc children*(n: AstNode): seq[AstNode] =
     addIf n.b
   of nkTry:
     addIf n.operand
-  of nkLet, nkVar:
+  of nkLet, nkVar, nkConst:
     addIf n.varTypeNode
     addIf n.init
+  of nkCase:
+    addIf n.caseSelector
+    for arm in n.caseArms:
+      result.add arm
+  of nkCaseArm:
+    for pat in n.armPatterns:
+      result.add pat
+    addIf n.armBody
+  of nkEnumItem:
+    addIf n.enumValueNode
   of nkAssign:
     addIf n.lhs
     addIf n.rhs
@@ -427,10 +475,17 @@ proc cloneAst*(n: AstNode): AstNode =
     result.importedDecl = n.importedDecl
     result.cNameDecl = n.cNameDecl
     result.genericParams = n.genericParams
+    result.declEnum = n.declEnum
     for p in n.declPragmas:
       result.declPragmas.add cloneAst(p)
     for f in n.typeFields:
       result.typeFields.add cloneAst(f)
+    for e in n.enumItems:
+      result.enumItems.add cloneAst(e)
+  of nkEnumItem:
+    result.enumItemName = n.enumItemName
+    result.enumItemExported = n.enumItemExported
+    result.enumValueNode = cloneAst(n.enumValueNode)
   of nkParam:
     result.paramName = n.paramName
     result.paramVar = n.paramVar
@@ -445,10 +500,11 @@ proc cloneAst*(n: AstNode): AstNode =
     result.body = cloneAst(n.body)
     for p in n.procPragmas:
       result.procPragmas.add cloneAst(p)
-  of nkLet, nkVar:
+  of nkLet, nkVar, nkConst:
     result.varName = n.varName
     result.varTypeNode = cloneAst(n.varTypeNode)
     result.init = cloneAst(n.init)
+    result.constExported = n.constExported
   of nkModule, nkBlock:
     for s in n.stmts:
       result.stmts.add cloneAst(s)
@@ -485,6 +541,16 @@ proc cloneAst*(n: AstNode): AstNode =
     result.whileBody = cloneAst(n.whileBody)
   of nkBreak, nkContinue:
     discard
+  of nkCase:
+    result.caseSelector = cloneAst(n.caseSelector)
+    result.caseHasElse = n.caseHasElse
+    for arm in n.caseArms:
+      result.caseArms.add cloneAst(arm)
+  of nkCaseArm:
+    result.armIsElse = n.armIsElse
+    result.armBody = cloneAst(n.armBody)
+    for pat in n.armPatterns:
+      result.armPatterns.add cloneAst(pat)
   of nkTryBlock:
     result.tryBody = cloneAst(n.tryBody)
   of nkCatch:

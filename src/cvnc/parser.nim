@@ -160,6 +160,8 @@ proc parseImport(p: var Parser): AstNode =
 
 proc parseTypeExpr(p: var Parser): AstNode
 proc parseStmt(p: var Parser): AstNode
+proc parseExpr(p: var Parser): AstNode
+proc parseEnumBody(p: var Parser): seq[AstNode]
 
 proc parseGenericParams(p: var Parser; what: string): seq[string] =
   if not p.at(tkLBracket):
@@ -207,6 +209,42 @@ proc parseConceptReq(p: var Parser): AstNode =
   result.reqSelf = selfName
   result.reqName = methodName
   result.reqRet = ret
+
+proc parseEnumItem(p: var Parser): AstNode =
+  if not p.at(tkIdent):
+    p.failTok("E-PARSE", "ожидалось имя члена enum")
+  let nt = p.cur
+  discard p.advance()
+  let exported = p.accept(tkStar)
+  var valueNode: AstNode = nil
+  if p.atOp("="):
+    discard p.advance()
+    valueNode = p.parseExpr()
+  result = newNode(nkEnumItem, nt.line, nt.col)
+  result.enumItemName = nt.text
+  result.enumItemExported = exported
+  result.enumValueNode = valueNode
+
+proc parseEnumBody(p: var Parser): seq[AstNode] =
+  ## Члены enum: либо блок с отступом (по одному на строку), либо список
+  ## через запятую на одной строке.
+  if p.at(tkNewline):
+    discard p.advance()
+    discard p.expect(tkIndent, "члены enum")
+    p.skipNewlines()
+    while not p.at(tkDedent) and not p.at(tkEof):
+      result.add p.parseEnumItem()
+      if p.cur.kind notin {tkNewline, tkDedent, tkEof}:
+        p.failTok("E-PARSE", "ожидался конец строки с членом enum")
+      p.skipNewlines()
+    discard p.expect(tkDedent, "конец enum")
+  else:
+    while true:
+      result.add p.parseEnumItem()
+      if p.at(tkComma):
+        discard p.advance()
+        continue
+      break
 
 proc parseTypeBody(p: var Parser): AstNode =
   if not p.at(tkIdent):
@@ -266,6 +304,19 @@ proc parseTypeBody(p: var Parser): AstNode =
     result.declConcept = true
     result.conceptSelf = selfName
     result.conceptReqs = reqs
+    return
+  if p.atKw(kwEnum):
+    discard p.advance()
+    let items = p.parseEnumBody()
+    if items.len == 0:
+      p.failTok("E-PARSE", "enum без членов")
+    result = newNode(nkTypeDecl, nt.line, nt.col)
+    result.declName = name
+    result.exportedDecl = exported
+    result.declPragmas = pragmas
+    result.genericParams = gparams
+    result.declEnum = true
+    result.enumItems = items
     return
   discard p.expectKw(kwObject, "object")
   while p.at(tkPragmaOpen):
@@ -418,7 +469,7 @@ proc parseBlock(p: var Parser): AstNode =
       p.consumedBlock = false
       if not consumed and
          st.kind notin {nkDefer, nkErrdefer, nkIf, nkWhile, nkFor,
-                        nkTryBlock, nkCatch} and
+                        nkTryBlock, nkCatch, nkCase, nkConst} and
          p.cur.kind notin {tkNewline, tkDedent, tkEof}:
         p.failTok("E-PARSE", "ожидался конец строки")
       p.skipNewlines()
@@ -433,6 +484,103 @@ proc parseBodyAfterColon(p: var Parser): AstNode =
 proc parseBodyAfterEq(p: var Parser): AstNode =
   discard p.expectOp("=")
   result = p.parseBlock()
+
+proc parseConstItem(p: var Parser): AstNode =
+  if not p.at(tkIdent):
+    p.failTok("E-PARSE", "ожидалось имя константы")
+  let nt = p.cur
+  discard p.advance()
+  let exported = p.accept(tkStar)
+  var typeNode: AstNode = nil
+  if p.at(tkColon):
+    discard p.advance()
+    typeNode = p.parseTypeExpr()
+  if not p.atOp("="):
+    p.failTok("E-PARSE", "у константы " & nt.text & " нет '='")
+  discard p.advance()
+  let value = p.parseExpr()
+  result = newNode(nkConst, nt.line, nt.col)
+  result.varName = nt.text
+  result.constExported = exported
+  result.varTypeNode = typeNode
+  result.init = value
+
+proc parseConstSection(p: var Parser): seq[AstNode] =
+  ## `const X = 1` или блок `const` с отступом.
+  discard p.advance() # const
+  if p.at(tkNewline):
+    discard p.advance()
+    discard p.expect(tkIndent, "блок const")
+    p.skipNewlines()
+    while not p.at(tkDedent) and not p.at(tkEof):
+      result.add p.parseConstItem()
+      if p.cur.kind notin {tkNewline, tkDedent, tkEof}:
+        p.failTok("E-PARSE", "ожидался конец строки с константой")
+      p.skipNewlines()
+    discard p.expect(tkDedent, "конец блока const")
+    p.consumedBlock = true
+  else:
+    result.add p.parseConstItem()
+
+proc parseCaseArmBody(p: var Parser): AstNode =
+  result = p.parseBodyAfterColon()
+
+proc parseCase(p: var Parser): AstNode =
+  ## `case expr:` + ветки `of v1, v2:` / `else:` в Nim-стиле (на одном уровне
+  ## с case) или полностью отступным блоком.
+  let start = p.cur
+  discard p.advance() # case
+  let selector = p.parseExpr()
+  discard p.expect(tkColon, ":")
+  discard p.expect(tkNewline, "перевод строки после case")
+  var arms: seq[AstNode]
+  var hasElse = false
+  var indented = false
+  if p.at(tkIndent):
+    indented = true
+    discard p.advance()
+  p.skipNewlines()
+  while not p.at(tkDedent) and not p.at(tkEof):
+    let at = p.cur
+    if p.atKw(kwOf):
+      if hasElse:
+        p.failTok("E-PARSE", "ветка 'of' после 'else' в case")
+      discard p.advance()
+      var patterns: seq[AstNode]
+      while true:
+        patterns.add p.parseExpr()
+        if p.at(tkComma):
+          discard p.advance()
+          continue
+        break
+      let body = p.parseCaseArmBody()
+      var arm = newNode(nkCaseArm, at.line, at.col)
+      arm.armPatterns = patterns
+      arm.armBody = body
+      arms.add arm
+    elif p.atKw(kwElse):
+      if hasElse:
+        p.failTok("E-PARSE", "повторный 'else' в case")
+      discard p.advance()
+      let body = p.parseCaseArmBody()
+      var arm = newNode(nkCaseArm, at.line, at.col)
+      arm.armIsElse = true
+      arm.armBody = body
+      arms.add arm
+      hasElse = true
+    else:
+      # Nim-стиль: следующая строка на том же отступе — уже вне case.
+      break
+    p.skipNewlines()
+  if indented:
+    discard p.expect(tkDedent, "конец case")
+    p.consumedBlock = true
+  if arms.len == 0:
+    p.failTok("E-PARSE", "case без ветвей")
+  result = newNode(nkCase, start.line, start.col)
+  result.caseSelector = selector
+  result.caseArms = arms
+  result.caseHasElse = hasElse
 
 proc parseTypeContinuation(p: var Parser; pragmas: var seq[AstNode]) =
   ## Продолжение заголовка процедуры прагмами на следующей строке с отступом.
@@ -498,7 +646,6 @@ proc parseProc(p: var Parser): AstNode =
   result.procPragmas = pragmas
   result.genericParams = gparams
 
-proc parseExpr(p: var Parser): AstNode
 proc parseUnary(p: var Parser): AstNode
 proc parsePostfix(p: var Parser): AstNode
 
@@ -575,6 +722,9 @@ proc parseAtom(p: var Parser): AstNode =
       discard p.advance()
       result = newNode(nkBoolLit, t.line, t.col)
       result.boolVal = false
+    of kwCase:
+      p.failTok("E-UNSUPPORTED",
+                "case — оператор ветвления, а не выражение")
     else:
       p.unsupported("выражение с '" & t.text & "'", versionFor(t.kw))
   else:
@@ -919,6 +1069,17 @@ proc parseStmt(p: var Parser): AstNode =
       result.value = p.parseExpr()
     of kwTry:
       result = p.parseExpr()
+    of kwConst:
+      let items = p.parseConstSection()
+      if items.len == 1:
+        result = items[0]
+      else:
+        result = newNode(nkBlock, t.line, t.col)
+        result.stmts = items
+    of kwCase:
+      result = p.parseCase()
+    of kwOf:
+      p.failTok("E-PARSE", "'of' допустим только внутри case")
     of kwProc, kwType, kwFrom, kwImport:
       p.failTok("E-UNSUPPORTED",
                 "объявления внутри процедуры не поддерживаются в v0.1 (v0.2)")
@@ -998,6 +1159,8 @@ proc parseModuleItems(p: var Parser; allowPragma: bool): seq[AstNode] =
     result.add p.parseModuleWhen()
   of kwType:
     result = p.parseTypeSection()
+  of kwConst:
+    result = p.parseConstSection()
   of kwProc:
     result.add p.parseProc()
   else:

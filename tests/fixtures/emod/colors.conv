@@ -1,0 +1,9 @@
+{.profile: kernel.}
+
+type
+  Color* = enum
+    red
+    green
+  Level* = enum
+    low = 10
+    high = 20

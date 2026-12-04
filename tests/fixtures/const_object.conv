@@ -1,0 +1,11 @@
+{.profile: kernel.}
+import core/io
+
+type
+  O = object
+    a: int
+
+const X: O = 1
+
+proc main(): !void =
+  try println("x")

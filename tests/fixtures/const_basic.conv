@@ -1,0 +1,46 @@
+{.profile: kernel.}
+import core/io
+
+const Seed = 5
+
+type
+  Color* = enum
+    red
+    green = Seed
+    blue
+
+const
+  Base = 1024
+  Doubled = Base * 2
+  Name = "linkbox"
+  Enabled = true
+  Letter = 'k'
+  Ratio = 2.5
+  Port: uint16 = 8080
+  Count: int8 = 10 - 3
+  Neg = 0 - 5
+  IsName = Name == "linkbox"
+  NotName = Name != "other"
+  Off = not Enabled
+  First: Color = red
+
+proc main(): !void =
+  const Local = 7
+  assert(Base == 1024)
+  assert(Doubled == 2048)
+  assert(Name.len == 7)
+  assert(Enabled)
+  assert(Letter == 'k')
+  assert(Ratio > 2.0)
+  assert(Port == 8080)
+  assert(Count == 7)
+  assert(Neg == 0 - 5)
+  assert(IsName)
+  assert(NotName)
+  assert(not Off)
+  assert(First == red)
+  assert(Local == 7)
+  # enum-значение ссылается на const, объявленный выше (Seed = 5)
+  assert(int(green) == 5)
+  assert(green == Color(Seed))
+  try println("const-basic-ok")

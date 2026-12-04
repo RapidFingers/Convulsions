@@ -200,6 +200,9 @@ proc main(): !void =
 | UTF-8-строки, `Rune` | да |
 | `!T`, `try:`, `{.propagate.}`, `catch:`, регион `try:`…`catch:` | да |
 | `when defined(OS)`: условная компиляция, `--define`/`--target-os` | да |
+| `const`: модульные и локальные compile-time значения | да |
+| `enum`: ординалы, явные значения, `Type.member` | да |
+| `case`/`of`/`else`: ветвление по int/char/bool/string/enum | да |
 | Fibers, `spawn`/`await`, `sleep` | да |
 | `Channel` (ограниченный, строки) | да |
 | TCP IPv4-сокеты (Windows: IOCP, POSIX: epoll) | да |
@@ -237,7 +240,7 @@ proc main(): !void =
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
-| `class`, `union`/`enum` | нет |
+| `class`, `union` | нет |
 | `thread`-исполнитель, TLS/DNS | нет |
 
 ## Логирование

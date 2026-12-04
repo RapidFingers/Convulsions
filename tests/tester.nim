@@ -277,6 +277,68 @@ block:
   check mono >= 2, "sema: generic-процедуры мономорфизированы"
 
 block:
+  let src = "const A = 1\nconst\n  B: uint16 = 2\n\n" &
+            "type\n  Color* = enum\n    red\n    green = 5\n" &
+            "  Mode = enum fast, slow\n\n" &
+            "proc main(): !void =\n  case A:\n  of 1, 2:\n    discard A\n" &
+            "  else:\n    discard B\n"
+  let m = parseModule(lex(src, "t.conv"), "t.conv")
+  var consts = 0
+  var enums = 0
+  var enumItems = 0
+  var caseNode: AstNode = nil
+  for s in m.stmts:
+    if s.kind == nkConst:
+      inc consts
+    if s.kind == nkTypeDecl and s.declEnum:
+      inc enums
+      enumItems += s.enumItems.len
+    if s.kind == nkProcDecl and s.procName == "main":
+      for st in s.body.stmts:
+        if st.kind == nkCase:
+          caseNode = st
+  checkEq consts, 2, "parser: const"
+  checkEq enums, 2, "parser: enum"
+  checkEq enumItems, 4, "parser: члены enum"
+  check caseNode != nil, "parser: case"
+  if caseNode != nil:
+    checkEq caseNode.caseArms.len, 2, "parser: ветви case"
+    check caseNode.caseHasElse, "parser: else в case"
+    checkEq caseNode.caseArms[0].armPatterns.len, 2, "parser: список of"
+
+block:
+  let entry = fixtures / "enum_basic.conv"
+  let opts = BuildOptions(entry: entry, profile: "kernel",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  var hasEnum = false
+  for t in prog.enumTypes:
+    if t.name == "Color":
+      hasEnum = true
+      checkEq t.enumItems.len, 3, "sema: члены enum в типе"
+      checkEq t.enumItems[1].value, 5, "sema: явный ординал enum"
+  check hasEnum, "sema: enum-тип зарегистрирован"
+
+block:
+  let entry = fixtures / "case_basic.conv"
+  let opts = BuildOptions(entry: entry, profile: "kernel",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  let hirs = lowerProgram(prog)
+  var hasJump = false
+  var hasConst = false
+  for hp in hirs:
+    for ins in hp.instrs:
+      if ins.op == hiJmpIfFalse:
+        hasJump = true
+      if ins.op in {hiConstInt, hiConstStr}:
+        hasConst = true
+  check hasJump, "lower: case понижен в ветвления"
+  check hasConst, "lower: литералы case в HIR"
+
+block:
   expectCvnError("E-NO-RETTYPE", proc () =
     discard parseModule(lex("proc f()\n  discard 1\n", "t.conv"), "t.conv"))
 
@@ -1242,7 +1304,22 @@ for item in [("types_range.conv", "E-LITERAL-RANGE"),
              ("types_float_mod.conv", "E-TYPE"),
              ("distinct_errors.conv", "E-TYPE"),
              ("distinct_mix.conv", "E-TYPE"),
-             ("distinct_base_errors.conv", "E-DISTINCT-BASE")]:
+             ("distinct_base_errors.conv", "E-DISTINCT-BASE"),
+             ("const_dup.conv", "E-DUP-SYMBOL"),
+             ("const_assign.conv", "E-IMMUTABLE"),
+             ("const_nonconst.conv", "E-CONST-EXPR"),
+             ("const_object.conv", "E-CONST-TYPE"),
+             ("const_range.conv", "E-LITERAL-RANGE"),
+             ("const_overflow.conv", "E-CONST-EXPR"),
+             ("enum_dup_name.conv", "E-DUP-SYMBOL"),
+             ("enum_dup_value.conv", "E-ENUM-VALUE"),
+             ("enum_json.conv", "E-JSON-TYPE"),
+             ("enum_generic.conv", "E-UNSUPPORTED"),
+             ("enum_builtin.conv", "E-ENUM-NAME"),
+             ("case_type.conv", "E-CASE-TYPE"),
+             ("case_pattern.conv", "E-CASE-PATTERN"),
+             ("case_mismatch.conv", "E-CASE-TYPE"),
+             ("case_syntax.conv", "E-PARSE")]:
   let b = buildFixture(item[0], item[0].splitFile.name)
   checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"
@@ -1371,6 +1448,33 @@ for item in [("when_bad_cond.conv", "E-WHEN-COND"),
   let b = buildFixture(item[0], item[0].splitFile.name)
   checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"
+
+# -------------------------------------------------------- e2e: const/enum/case
+for item in [("const_basic.conv", "const_basic", "const-basic-ok\n"),
+             ("const_module.conv", "const_module", "const-module-ok\n"),
+             ("enum_basic.conv", "enum_basic", "enum-basic-ok\n"),
+             ("enum_module.conv", "enum_module", "enum-module-ok\n"),
+             ("case_basic.conv", "case_basic",
+              "char-ok\nstring-ok\nbool-ok\nenum-ok\nnested-ok\n" &
+              "dup-first\ncase-basic-ok\n"),
+             ("case_control.conv", "case_control",
+              "control-default\ncase-control-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let b = buildFixture("case_control.conv", "case_control_test",
+                       @["--debug", "--define=cvn_test"])
+  checkEq b.code, 0, "case control test: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "case control test: exit code (" & r.output & ")"
+    checkEq r.output, "control-test\ncase-control-ok\n",
+             "case control test: stdout"
 
 # ---------------------------------------------------- e2e: owned response
 block:

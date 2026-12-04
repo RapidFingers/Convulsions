@@ -95,6 +95,11 @@ proc resolveNode(n: AstNode; defines: seq[string]; file: string) =
     resolveNode(n.whileBody, defines, file)
   of nkFor:
     resolveNode(n.forBody, defines, file)
+  of nkCase:
+    for arm in n.caseArms:
+      resolveNode(arm.armBody, defines, file)
+  of nkConst:
+    discard
   of nkDefer:
     resolveNode(n.deferBody, defines, file)
   of nkErrdefer:

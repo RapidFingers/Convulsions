@@ -1,0 +1,6 @@
+{.profile: kernel.}
+
+const Greeting* = "hello"
+const MaxPort*: uint16 = 8080
+const Answer* = 42
+const Hidden = 1

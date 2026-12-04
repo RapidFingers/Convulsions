@@ -1,0 +1,36 @@
+{.profile: kernel.}
+import core/io
+
+proc find(v: int): int =
+  case v:
+  of 5:
+    return 50
+  else:
+    return 0
+
+proc main(): !void =
+  var i = 0
+  var total = 0
+  while i < 10:
+    case i:
+    of 1, 2, 3:
+      i = i + 1
+      continue
+    of 8:
+      break
+    total = total + i
+    i = i + 1
+  assert(total == 0 + 4 + 5 + 6 + 7)
+  assert(find(5) == 50)
+  assert(find(6) == 0)
+
+  when defined(cvn_test):
+    case 1:
+    of 1:
+      try println("control-test")
+  else:
+    case 1:
+    of 1:
+      try println("control-default")
+
+  try println("case-control-ok")

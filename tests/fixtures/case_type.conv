@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/io
+
+proc main(): !void =
+  let x = 1.5
+  case x:
+  of 1.5:
+    try println("a")
+  else:
+    try println("b")
