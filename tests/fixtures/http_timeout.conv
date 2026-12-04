@@ -1,0 +1,35 @@
+{.profile: kernel.}
+import core/http
+import core/net
+import core/slice
+import core/mem
+import core/io
+
+proc probeRead(conn: var HttpConn): !int =
+  let r = try conn.readRequest()
+  discard r
+  return 0
+
+proc main(): !void =
+  let l = try listen("127.0.0.1", 0)
+  defer: l.close()
+  let port = l.localPort()
+  let c = try connect("127.0.0.1", port)
+  defer: c.close()
+  let s = try l.acceptTimeout(1000)
+  defer: s.close()
+
+  let a = cAllocator()
+  let cfg = HttpConfig(maxHeaderBytes: 16384, maxBodyBytes: 1048576,
+                       maxHeaders: 100, readTimeoutMs: 100)
+  var conn = try newHttpConn(a, s, cfg)
+  defer: conn.destroy()
+
+  # Половина заголовка: соединение не закрывается, сервер должен сработать
+  # по readTimeoutMs, а не ждать slowloris.
+  try c.write("GET / HTTP/1.1\r\nHost: x\r\n".bytes())
+  let r = probeRead(conn) catch:
+    error.Timeout => 1
+    else => propagate
+  assert(r == 1)
+  try println("http-timeout-ok")

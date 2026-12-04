@@ -5,6 +5,11 @@ import core/slice
 type
   Socket* {.importc: "cvn_socket", header: "<cvnrt_net.h>".} = object
 
+  # Реестр активных соединений для graceful shutdown. shutdownAll делает
+  # shutdown(SHUT_RDWR), а не close; handler сам делает remove+close.
+  SocketSet* = object
+    state: pointer
+
 proc listen*(host: string, port: int): !Socket
   {.importc: "cvn_net_listen", cdecl.}
 
@@ -13,6 +18,9 @@ proc listenBacklog*(host: string, port: int, backlog: int): !Socket
 
 proc accept*(s: Socket): !Socket
   {.importc: "cvn_net_accept", cdecl.}
+
+proc acceptTimeout*(s: Socket, ms: int): !Socket
+  {.importc: "cvn_net_accept_timeout", cdecl.}
 
 proc connect*(host: string, port: int): !Socket
   {.importc: "cvn_net_connect", cdecl.}
@@ -30,6 +38,13 @@ proc cvnNetWrite2(s: Socket, a: ptr byte, an: int, b: ptr byte,
 proc readInto*(s: Socket, buf: Slice[byte]): !int =
   return cvnNetReadInto(s, buf.data, buf.len)
 
+proc cvnNetReadIntoTimeout(s: Socket, buf: ptr byte, maxBytes: int,
+                           ms: int): !int
+  {.importc: "cvn_net_read_into_timeout", cdecl.}
+
+proc readIntoTimeout*(s: Socket, buf: Slice[byte], ms: int): !int =
+  return cvnNetReadIntoTimeout(s, buf.data, buf.len, ms)
+
 proc write*(s: Socket, data: Slice[byte]): !void {.propagate.} =
   cvnNetWriteBytes(s, data.data, data.len)
 
@@ -45,8 +60,46 @@ proc setKeepAlive*(s: Socket, on: bool): void
 proc close*(s: Socket): void
   {.importc: "cvn_net_close", cdecl.}
 
+proc shutdown*(s: Socket): void
+  {.importc: "cvn_net_shutdown", cdecl.}
+
 proc shutdownWrite*(s: Socket): void
   {.importc: "cvn_net_shutdown_write", cdecl.}
 
 proc localPort*(s: Socket): int
   {.importc: "cvn_net_local_port", cdecl.}
+
+proc cvnSocketSetNew(): pointer
+  {.importc: "cvn_net_socketset_new", cdecl.}
+proc cvnSocketSetFree(state: pointer): void
+  {.importc: "cvn_net_socketset_free", cdecl.}
+proc cvnSocketSetAdd(state: pointer, s: Socket): !void
+  {.importc: "cvn_net_socketset_add", cdecl.}
+proc cvnSocketSetRemove(state: pointer, s: Socket): void
+  {.importc: "cvn_net_socketset_remove", cdecl.}
+proc cvnSocketSetShutdownAll(state: pointer): void
+  {.importc: "cvn_net_socketset_shutdown_all", cdecl.}
+proc cvnSocketSetCount(state: pointer): int32
+  {.importc: "cvn_net_socketset_count", cdecl.}
+
+proc newSocketSet*(): !SocketSet =
+  let st = cvnSocketSetNew()
+  if isNull(st):
+    return fail[SocketSet](1)
+  return SocketSet(state: st)
+
+proc addSocket*(set: SocketSet, s: Socket): !void =
+  try cvnSocketSetAdd(set.state, s)
+
+proc removeSocket*(set: SocketSet, s: Socket): void =
+  cvnSocketSetRemove(set.state, s)
+
+proc shutdownAll*(set: SocketSet): void =
+  cvnSocketSetShutdownAll(set.state)
+
+proc socketCount*(set: SocketSet): int =
+  return int(cvnSocketSetCount(set.state))
+
+proc socketSetDestroy(set: var SocketSet): void {.destructor.} =
+  cvnSocketSetFree(set.state)
+  set = SocketSet()

@@ -6,6 +6,7 @@ import core/mem
 import core/seq
 import core/option
 import core/string
+import core/time
 
 type
   Header* = object
@@ -45,6 +46,7 @@ type
     maxHeaderBytes*: int
     maxBodyBytes*: int
     maxHeaders*: int
+    readTimeoutMs*: int   # 0 = без таймаута
 
   HeadInfo* = object
     status*: int
@@ -69,6 +71,7 @@ type
     bodyBuf: Seq[byte]
     wire: Seq[byte]
     errorStatus: int
+    deadline: int64
 
 proc httpDate(): string
   {.importc: "cvn_http_date", cdecl.}
@@ -453,13 +456,22 @@ proc compact(c: var HttpConn): void =
     c.start = 0
     c.stop = n
 
+proc readDeadline(c: var HttpConn, dst: Slice[byte]): !int =
+  if c.deadline <= 0:
+    return readInto(c.sock, dst)
+  let rem = c.deadline - int64(monotonicMillis())
+  if rem <= 0:
+    c.errorStatus = 408
+    return failInt(12)
+  return readIntoTimeout(c.sock, dst, int(rem))
+
 proc readMore(c: var HttpConn): !int {.propagate.} =
   compact(c)
   let full = c.buf.slice()
   if c.stop >= full.len:
     c.errorStatus = 431
     return failInt(3)
-  let n = try readInto(c.sock, full.sub(c.stop, full.len - c.stop))
+  let n = try readDeadline(c, full.sub(c.stop, full.len - c.stop))
   if n <= 0:
     c.errorStatus = 400
     return failInt(10)
@@ -484,7 +496,7 @@ proc readHead(c: var HttpConn): !int {.propagate.} =
 proc readExact(c: var HttpConn, dst: Slice[byte]): !int {.propagate.} =
   var got = 0
   while got < dst.len:
-    let n = try readInto(c.sock, dst.sub(got, dst.len - got))
+    let n = try readDeadline(c, dst.sub(got, dst.len - got))
     got = got + n
   return got
 
@@ -615,6 +627,9 @@ proc emitError(c: var HttpConn, status: int): !void {.propagate.} =
   try write(c.sock, c.wire.asSlice())
 
 proc readRequest*(c: var HttpConn): !Request {.propagate.} =
+  c.deadline = 0
+  if c.cfg.readTimeoutMs > 0:
+    c.deadline = int64(monotonicMillis()) + int64(c.cfg.readTimeoutMs)
   let headEnd = try readHead(c)
   let bufView = c.buf.slice()
   let headBytes = bufView.sub(c.start, headEnd - c.start)

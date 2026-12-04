@@ -49,12 +49,15 @@ cvn_result_obj_cvn_socket cvn_net_listen_backlog(cvn_string host,
                                                   int64_t port,
                                                   int64_t backlog);
 cvn_result_obj_cvn_socket cvn_net_accept(cvn_socket s);
+cvn_result_obj_cvn_socket cvn_net_accept_timeout(cvn_socket s, int64_t ms);
 cvn_result_obj_cvn_socket cvn_net_connect(cvn_string host, int64_t port);
 
 cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
                                int64_t max_bytes);
 cvn_result_i64    cvn_net_read_into(cvn_socket s, void *buf,
                                     int64_t max_bytes);
+cvn_result_i64    cvn_net_read_into_timeout(cvn_socket s, void *buf,
+                                            int64_t max_bytes, int64_t ms);
 cvn_error         cvn_net_write(cvn_socket s, cvn_string data);
 cvn_error         cvn_net_write_bytes(cvn_socket s, void *buf, int64_t n);
 cvn_error         cvn_net_write2(cvn_socket s, void *a, int64_t an,
@@ -63,8 +66,19 @@ void              cvn_net_set_nodelay(cvn_socket s, bool on);
 void              cvn_net_set_keepalive(cvn_socket s, bool on);
 
 void              cvn_net_close(cvn_socket s);
+void              cvn_net_shutdown(cvn_socket s);
 void              cvn_net_shutdown_write(cvn_socket s);
 int64_t           cvn_net_local_port(cvn_socket s);
+
+/* Реестр активных соединений для graceful shutdown. */
+typedef struct cvn_socket_set cvn_socket_set;
+
+cvn_socket_set   *cvn_net_socketset_new(void);
+void              cvn_net_socketset_free(cvn_socket_set *set);
+cvn_error         cvn_net_socketset_add(cvn_socket_set *set, cvn_socket s);
+void              cvn_net_socketset_remove(cvn_socket_set *set, cvn_socket s);
+void              cvn_net_socketset_shutdown_all(cvn_socket_set *set);
+int32_t           cvn_net_socketset_count(cvn_socket_set *set);
 
 /* Регистрация TLS-транспорта (вызывает core/tls при первом использовании). */
 void cvn_net_set_tls_hooks(const cvn_tls_hooks *hooks);

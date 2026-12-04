@@ -1,0 +1,73 @@
+{.profile: kernel.}
+import core/mem
+import core/slice
+import core/net
+import core/sync
+import core/concurrency
+import core/io
+
+proc worker(wg: WaitGroup): !void =
+  defer: wg.waitGroupDone()
+  sleep(10)
+
+proc probeAccept(l: Socket): !int =
+  let s = try l.acceptTimeout(50)
+  s.close()
+  return 0
+
+proc blockedReader(s: Socket): !int =
+  let a = cAllocator()
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = s.readInto(buf.slice()) catch:
+    error.Closed => 0
+    error.Cancelled => 0
+    error.Io => 0
+    else => propagate
+  return n
+
+proc main(): !void =
+  let wg = try newWaitGroup()
+  defer: wg.destroy()
+  wg.waitGroupAdd(1)
+  let t = spawn worker(wg)
+  assert(wg.waitTimeout(1000))
+  try await t
+
+  let cxl = try newCancel()
+  defer: cxl.destroy()
+  assert(not cxl.isCancelled())
+  cxl.cancel()
+  assert(cxl.isCancelled())
+
+  let l = try listen("127.0.0.1", 0)
+  defer: l.close()
+  let port = l.localPort()
+
+  let no = probeAccept(l) catch:
+    error.Timeout => 1
+    else => propagate
+  assert(no == 1)
+
+  let c = try connect("127.0.0.1", port)
+  defer: c.close()
+  let s = try l.acceptTimeout(1000)
+  defer: s.close()
+
+  let a = cAllocator()
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let r = s.readIntoTimeout(buf.slice(), 50) catch:
+    error.Timeout => 1
+    else => propagate
+  assert(r == 1)
+
+  let set = try newSocketSet()
+  defer: set.destroy()
+  try set.addSocket(s)
+  assert(set.socketCount() == 1)
+  set.shutdownAll()
+  set.removeSocket(s)
+  assert(set.socketCount() == 0)
+
+  try println("shutdown-basic-ok")

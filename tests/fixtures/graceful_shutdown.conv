@@ -1,0 +1,69 @@
+{.profile: kernel.}
+import core/concurrency
+import core/signals
+import core/net
+import core/sync
+import core/slice
+import core/mem
+import core/io
+
+# Graceful shutdown без глобальных переменных:
+# WaitGroup считает handlers, SocketSet shutdownAll будит keep-alive reads.
+
+proc handleClient(c: Socket, wg: WaitGroup, conns: SocketSet): !void =
+  defer: wg.waitGroupDone()
+  defer: conns.removeSocket(c)
+  defer: c.close()
+  let a = cAllocator()
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  while true:
+    let n = c.readIntoTimeout(buf.slice(), 30000) catch:
+      error.Closed => 0
+      error.Cancelled => 0
+      error.Timeout => 0
+      else => propagate
+    if n == 0:
+      return
+    try c.write(buf.view(n))
+
+proc serve(l: Socket, wg: WaitGroup, conns: SocketSet): !void =
+  while true:
+    let c = l.accept() catch:
+      error.Closed => break
+      error.Cancelled => break
+      else => propagate
+    try conns.addSocket(c)
+    wg.waitGroupAdd(1)
+    discard spawn handleClient(c, wg, conns)
+
+proc main(): !void =
+  try installSignalHandlers()
+  let wg = try newWaitGroup()
+  defer: wg.destroy()
+  let conns = try newSocketSet()
+  defer: conns.destroy()
+
+  let l = try listen("127.0.0.1", 0)
+  let port = l.localPort()
+  let srv = spawn serve(l, wg, conns)
+
+  let c = try connect("127.0.0.1", port)
+  defer: c.close()
+  try c.write("hi".bytes())
+
+  let a = cAllocator()
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = try c.readIntoTimeout(buf.slice(), 2000)
+  assert(n == 2)
+  let got = buf.view(n)
+  assert(got.at(0) == 'h')
+
+  requestShutdown()
+  l.close()
+  assert(conns.socketCount() == 1)
+  conns.shutdownAll()
+  assert(wg.waitTimeout(2000))
+  try await srv
+  try println("graceful-shutdown-ok")

@@ -18,6 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdatomic.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <winsock2.h>
@@ -34,6 +36,7 @@ typedef SOCKET cvn_fd_t;
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/socket.h>
+#include <poll.h>
 #include <unistd.h>
 typedef int cvn_fd_t;
 #define CVN_INVALID_FD (-1)
@@ -122,6 +125,75 @@ static int host_to_addr(cvn_string host, struct sockaddr_in *addr) {
 
 static bool valid_socket(cvn_socket s, int kind) {
   return s.fd >= 0 && s.kind == kind;
+}
+
+#ifdef _WIN32
+static int win_set_nonblock(SOCKET s) {
+  u_long mode = 1;
+  return ioctlsocket(s, FIONBIO, &mode) == 0 ? 0 : -1;
+}
+#endif
+
+/* -------- cooperative readiness polling (timeout path) -------------------- */
+
+static int64_t net_now_ms(void) {
+#ifdef _WIN32
+  return (int64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
+/* 0 — timeout, 1 — ready, -1 — error/closed. */
+static int wait_ready_timeout(cvn_socket s, int reading, int64_t ms) {
+  int64_t deadline = net_now_ms() + ms;
+  int backoff = 1;
+  for (;;) {
+    int revents = 0;
+#ifdef _WIN32
+    fd_set fds;
+    struct timeval tv;
+    int r;
+    FD_ZERO(&fds);
+    FD_SET((SOCKET)(uintptr_t)s.fd, &fds);
+    tv.tv_sec = 0;
+    tv.tv_usec = 0;
+    r = select(0, reading ? &fds : NULL, reading ? NULL : &fds, NULL, &tv);
+    if (r > 0)
+      return 1;
+    if (r < 0) {
+      int e = WSAGetLastError();
+      if (e != WSAEINTR)
+        return -1;
+    }
+    (void)revents;
+#else
+    struct pollfd p;
+    int r;
+    memset(&p, 0, sizeof p);
+    p.fd = (int)s.fd;
+    p.events = reading ? POLLIN : POLLOUT;
+    r = poll(&p, 1, 0);
+    if (r > 0) {
+      revents = p.revents;
+      if (revents & (short)p.events)
+        return 1;
+      if (revents & (POLLERR | POLLHUP | POLLNVAL))
+        return -1;
+    } else if (r < 0) {
+      return -1;
+    }
+#endif
+    if (net_now_ms() >= deadline)
+      return 0;
+    cvn_sleep_ms(backoff);
+    if (backoff < 10)
+      backoff = backoff * 2;
+    if (backoff > 10)
+      backoff = 10;
+  }
 }
 
 /* ===================================================================== Windows */
@@ -499,6 +571,8 @@ static cvn_error plat_accept(int64_t s, int64_t *out) {
       (void)cvn_task_wait_fd((int)listener, CVN_IO_READ);
       continue;
     }
+    if (errno == EBADF || errno == ENOTSOCK)
+      return net_err(CVN_ERR_CLOSED);
     return net_err(CVN_ERR_IO);
   }
 }
@@ -649,6 +723,55 @@ cvn_result_obj_cvn_socket cvn_net_accept(cvn_socket s) {
   return sock_ok(out);
 }
 
+cvn_result_obj_cvn_socket cvn_net_accept_timeout(cvn_socket s, int64_t ms) {
+  int r;
+  if (!valid_socket(s, CVN_SOCK_LISTENER) || ms <= 0)
+    return sock_err(CVN_ERR_INVALID);
+  (void)r;
+#ifdef _WIN32
+  {
+    SOCKET listener = (SOCKET)(uintptr_t)s.fd;
+    int64_t deadline = net_now_ms() + ms;
+    if (win_set_nonblock(listener) != 0)
+      return sock_err(CVN_ERR_IO);
+    for (;;) {
+      SOCKET c = accept(listener, NULL, NULL);
+      if (c != INVALID_SOCKET) {
+        cvn_socket out;
+        if (win_set_nonblock(c) != 0 || !associate((int64_t)c)) {
+          closesocket(c);
+          return sock_err(CVN_ERR_IO);
+        }
+        out.fd = (int64_t)(uintptr_t)c;
+        out.kind = CVN_SOCK_CONN;
+        out._pad = 0;
+        out.tls = NULL;
+        return sock_ok(out);
+      }
+      {
+        int e = WSAGetLastError();
+        if (e == WSAEWOULDBLOCK || e == WSAEINTR) {
+          if (net_now_ms() >= deadline)
+            return sock_err(CVN_ERR_TIMEOUT);
+          cvn_sleep_ms(1);
+          continue;
+        }
+        if (e == WSAENOTSOCK || e == WSAEINVAL)
+          return sock_err(CVN_ERR_CLOSED);
+        return sock_err(CVN_ERR_IO);
+      }
+    }
+  }
+#else
+  r = wait_ready_timeout(s, 1, ms);
+  if (r == 0)
+    return sock_err(CVN_ERR_TIMEOUT);
+  if (r < 0)
+    return sock_err(CVN_ERR_CLOSED);
+  return cvn_net_accept(s);
+#endif
+}
+
 cvn_result_obj_cvn_socket cvn_net_connect(cvn_string host, int64_t port) {
   struct sockaddr_in addr;
   int64_t fd = -1;
@@ -689,6 +812,48 @@ cvn_result_i64 cvn_net_read_into(cvn_socket s, void *buf,
   if (n == 0)
     return i64_err(CVN_ERR_CLOSED);
   return i64_ok(n);
+}
+
+cvn_result_i64 cvn_net_read_into_timeout(cvn_socket s, void *buf,
+                                         int64_t max_bytes, int64_t ms) {
+  int r;
+  if (!valid_socket(s, CVN_SOCK_CONN) || buf == NULL || max_bytes <= 0 ||
+      ms <= 0)
+    return i64_err(CVN_ERR_INVALID);
+#ifdef _WIN32
+  if (!tls_ready(s)) {
+    SOCKET sock = (SOCKET)(uintptr_t)s.fd;
+    int64_t deadline = net_now_ms() + ms;
+    if (win_set_nonblock(sock) != 0)
+      return i64_err(CVN_ERR_IO);
+    for (;;) {
+      int n = recv(sock, (char *)buf, (int)max_bytes, 0);
+      if (n > 0)
+        return i64_ok((int64_t)n);
+      if (n == 0)
+        return i64_err(CVN_ERR_CLOSED);
+      {
+        int e = WSAGetLastError();
+        if (e == WSAEWOULDBLOCK || e == WSAEINTR) {
+          if (net_now_ms() >= deadline)
+            return i64_err(CVN_ERR_TIMEOUT);
+          cvn_sleep_ms(1);
+          continue;
+        }
+        if (e == WSAENOTSOCK || e == WSAEINVAL)
+          return i64_err(CVN_ERR_CLOSED);
+        return i64_err(CVN_ERR_IO);
+      }
+    }
+  }
+#endif
+  (void)r;
+  r = wait_ready_timeout(s, 1, ms);
+  if (r == 0)
+    return i64_err(CVN_ERR_TIMEOUT);
+  if (r < 0)
+    return i64_err(CVN_ERR_CLOSED);
+  return cvn_net_read_into(s, buf, max_bytes);
 }
 
 cvn_result_string cvn_net_read(cvn_socket s, cvn_allocator a,
@@ -748,9 +913,22 @@ cvn_error cvn_net_write(cvn_socket s, cvn_string data) {
 }
 
 void cvn_net_close(cvn_socket s) {
+#ifndef _WIN32
+  cvn_task_notify_fd_close((int)s.fd);
+#endif
   if (tls_ready(s))
     (void)g_tls_hooks->close(s.tls);
   plat_close(s.fd);
+}
+
+void cvn_net_shutdown(cvn_socket s) {
+  if (s.fd < 0)
+    return;
+#ifdef _WIN32
+  (void)shutdown((SOCKET)(uintptr_t)s.fd, SD_BOTH);
+#else
+  (void)shutdown((cvn_fd_t)s.fd, SHUT_RDWR);
+#endif
 }
 
 void cvn_net_shutdown_write(cvn_socket s) {
@@ -764,6 +942,109 @@ void cvn_net_shutdown_write(cvn_socket s) {
 }
 
 int64_t cvn_net_local_port(cvn_socket s) { return plat_local_port(s.fd); }
+
+/* ------------------------------------------------------- SocketSet --- */
+
+struct cvn_socket_set {
+  atomic_flag lock;
+  cvn_socket *items;
+  int32_t count;
+  int32_t cap;
+};
+
+static void socketset_lock(cvn_socket_set *set) {
+  while (atomic_flag_test_and_set(&set->lock)) {
+  }
+}
+
+static void socketset_unlock(cvn_socket_set *set) {
+  atomic_flag_clear(&set->lock);
+}
+
+cvn_socket_set *cvn_net_socketset_new(void) {
+  cvn_socket_set *set = (cvn_socket_set *)calloc(1, sizeof *set);
+  if (set == NULL)
+    return NULL;
+  atomic_flag_clear(&set->lock);
+  return set;
+}
+
+void cvn_net_socketset_free(cvn_socket_set *set) {
+  if (set == NULL)
+    return;
+  free(set->items);
+  free(set);
+}
+
+cvn_error cvn_net_socketset_add(cvn_socket_set *set, cvn_socket s) {
+  int32_t i;
+  if (set == NULL || s.fd < 0)
+    return make_error(CVN_ERR_INVALID, 0);
+  socketset_lock(set);
+  for (i = 0; i < set->count; i++) {
+    if (set->items[i].fd == s.fd) {
+      socketset_unlock(set);
+      return make_error(CVN_OK, 0);
+    }
+  }
+  if (set->count == set->cap) {
+    int32_t nc = set->cap == 0 ? 16 : set->cap * 2;
+    cvn_socket *items = (cvn_socket *)realloc(
+        set->items, (size_t)nc * sizeof(cvn_socket));
+    if (items == NULL) {
+      socketset_unlock(set);
+      return make_error(CVN_ERR_OOM, 0);
+    }
+    set->items = items;
+    set->cap = nc;
+  }
+  set->items[set->count++] = s;
+  socketset_unlock(set);
+  return make_error(CVN_OK, 0);
+}
+
+void cvn_net_socketset_remove(cvn_socket_set *set, cvn_socket s) {
+  int32_t i;
+  if (set == NULL)
+    return;
+  socketset_lock(set);
+  for (i = 0; i < set->count; i++) {
+    if (set->items[i].fd == s.fd) {
+      set->items[i] = set->items[set->count - 1];
+      set->count--;
+      break;
+    }
+  }
+  socketset_unlock(set);
+}
+
+void cvn_net_socketset_shutdown_all(cvn_socket_set *set) {
+  int32_t i;
+  if (set == NULL)
+    return;
+  socketset_lock(set);
+  for (i = 0; i < set->count; i++) {
+    cvn_socket s = set->items[i];
+    if (s.fd >= 0) {
+#ifdef _WIN32
+      (void)shutdown((SOCKET)(uintptr_t)s.fd, SD_BOTH);
+#else
+      (void)shutdown((cvn_fd_t)s.fd, SHUT_RDWR);
+#endif
+    }
+  }
+  socketset_unlock(set);
+}
+
+int32_t cvn_net_socketset_count(cvn_socket_set *set) {
+  int32_t n;
+  if (set == NULL)
+    return 0;
+  socketset_lock(set);
+  n = set->count;
+  socketset_unlock(set);
+  return n;
+}
 
 /* --- «Сырой» ввод-вывод для TLS-транспорта ----------------------------- */
 

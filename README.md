@@ -208,7 +208,8 @@ proc main(): !void =
 | `Option[T]`, концепт `Iterator[T]`, `for` по коллекциям | да |
 | HTTP/1.1 (keep-alive, pipelining, chunked, router) | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
-| FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}`, SQLite | да |
+| FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}` | да |
+| SQLite: binding + системный runtime без dev-пакета | да |
 | Файлы: sync `open/read/write/seek/flush/close` | да |
 | Файлы: async (Windows: overlapped + IOCP) | да |
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
@@ -220,6 +221,7 @@ proc main(): !void =
 | Router-контекст без глобальных переменных | да (`addRouteCtx`) |
 | HTTP Response: owned body/headers через arena | да (`newResponse`) |
 | HTTP reason phrases: стандартные 1xx–5xx | да (`reasonPhrase`) |
+| Graceful shutdown: WaitGroup, Cancel, read timeout | да (`core/sync`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
@@ -475,7 +477,8 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **time_demo** — `now`, ISO-формат, календарь и `Span`.
 - **http_server** — HTTP/1.1 с роутером; `curl http://127.0.0.1:8080/hello`.
 - **json** — `{.derive: json.}`, кодирование/декодирование.
-- **sqlite** — `--ldflags="-lsqlite3"`.
+- **sqlite** — системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`), без
+  `sqlite3.h` и `-lsqlite3`.
 - **fibers / producer_consumer** — `spawn`/`await`, канал.
 - **echo_client** — нужен запущенный `echo_server`.
 - **file_io** — синхронный и асинхронный файловый ввод-вывод в одной программе.

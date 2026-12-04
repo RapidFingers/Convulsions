@@ -93,7 +93,8 @@ runtimeCs.sort()
 # TLS-единица требует mbedtls: в общий список C-юнитов не входит, чтобы
 # набор тестов проходил и без библиотеки. Её подключает отдельный TLS-тест.
 let runtimeCsAll = runtimeCs
-runtimeCs = runtimeCs.filterIt(not it.endsWith("cvnrt_tls.c"))
+runtimeCs = runtimeCs.filterIt(not it.endsWith("cvnrt_tls.c") and
+                               not it.endsWith("cvnrt_sqlite.c"))
 
 # ---------------------------------------------------------- e2e: --profile=user
 block:
@@ -419,6 +420,7 @@ block:
   check "cvnrt_fs.c" notin r.output, "runtime: fs не выбран"
   check "cvnrt_time.c" notin r.output, "runtime: time не выбран"
   check "cvnrt_random.c" notin r.output, "runtime: random не выбран"
+  check "cvnrt_sqlite.c" notin r.output, "runtime: sqlite не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
@@ -482,6 +484,16 @@ block:
   check "cvnrt_random.c" in r.output, "runtime: random выбран"
   check "cvnrt_fs.c" notin r.output, "runtime: random не тянет fs"
   check "cvnrt_time.c" notin r.output, "runtime: random не тянет time"
+
+# ---------------------------------------------------- гранулярность SQLite
+block:
+  let exe = tmp / "sqlite_gran"
+  let r = run(cvn, @["build", fixtures / "sqlite_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "sqlite granularity: сборка (" & r.output & ")"
+  check "cvnrt_sqlite.c" in r.output, "runtime: sqlite выбран"
+  check "cvnrt_fs.c" notin r.output, "runtime: sqlite не тянет fs"
 
 # ------------------------------------------------ гранулярность логирования
 block:
@@ -981,6 +993,23 @@ block:
     checkEq r.code, 0, "c-time: запуск (" & r.output & ")"
     check "c-time-ok" in r.output, "c-time: маркер"
 
+# ------------------------------------------------------------- C-юнит sync
+block:
+  let ctest = tmp / ("test_sync" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_sync.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-sync: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-sync: запуск (" & r.output & ")"
+    check "c-sync-ok" in r.output, "c-sync: маркер"
+
 # ---------------------------------------------------------- C-юнит случайность
 block:
   let ctest = tmp / ("test_random" & ExeSuffix)
@@ -1224,6 +1253,18 @@ block:
     checkEq r.output, "http-owned-response-ok\n",
              "http owned response: stdout"
 
+# ----------------------------------------------------- e2e: shutdown/timeout
+for item in [("shutdown_basic.conv", "shutdown_basic", "shutdown-basic-ok\n"),
+             ("http_timeout.conv", "http_timeout", "http-timeout-ok\n"),
+             ("graceful_shutdown.conv", "graceful_shutdown",
+              "graceful-shutdown-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
 # ------------------------------------------------------- e2e: router context
 block:
   let b = buildFixture("router_context.conv", "router_context", @["--debug"])
@@ -1241,6 +1282,26 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "fmt basic: exit code (" & r.output & ")"
     checkEq r.output, "fmt-basic-ok\n", "fmt basic: stdout"
+
+# ---------------------------------------------------------------- e2e: SQLite
+block:
+  let b = buildFixture("sqlite_basic.conv", "sqlite_basic", @["--debug"])
+  checkEq b.code, 0, "sqlite basic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "sqlite basic: exit code (" & r.output & ")"
+    checkEq r.output, "sqlite-basic-ok\n", "sqlite basic: stdout"
+
+block:
+  let exe = tmp / "sqlite_example"
+  let b = run(cvn, @["build", root / "examples" / "sqlite.conv",
+                     "-o", exe, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--quiet"])
+  checkEq b.code, 0, "sqlite example: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(exe, @[])
+    checkEq r.code, 0, "sqlite example: exit code (" & r.output & ")"
+    check "sqlite-ok" in r.output, "sqlite example: маркер"
 
 # ---------------------------------------------------------------- e2e: логи
 block:

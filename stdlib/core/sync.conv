@@ -1,0 +1,77 @@
+{.profile: kernel.}
+{.header: "<cvnrt_sync.h>".}
+
+# WaitGroup/Cancel для graceful shutdown. Никаких глобальных переменных:
+# state живёт в объекте, который передаётся в spawn/контекст приложения.
+
+type
+  WaitGroup* = object
+    state: pointer
+
+  Cancel* = object
+    state: pointer
+
+proc cvnWaitGroupNew(): pointer
+  {.importc: "cvn_waitgroup_new", cdecl.}
+proc cvnWaitGroupFree(state: pointer): void
+  {.importc: "cvn_waitgroup_free", cdecl.}
+proc cvnWaitGroupAdd(state: pointer, n: int32): void
+  {.importc: "cvn_waitgroup_add", cdecl.}
+proc cvnWaitGroupDone(state: pointer): void
+  {.importc: "cvn_waitgroup_done", cdecl.}
+proc cvnWaitGroupCount(state: pointer): int32
+  {.importc: "cvn_waitgroup_count", cdecl.}
+proc cvnWaitGroupWait(state: pointer, ms: int64): bool
+  {.importc: "cvn_waitgroup_wait", cdecl.}
+
+proc cvnCancelNew(): pointer
+  {.importc: "cvn_cancel_new", cdecl.}
+proc cvnCancelFree(state: pointer): void
+  {.importc: "cvn_cancel_free", cdecl.}
+proc cvnCancelRequest(state: pointer): void
+  {.importc: "cvn_cancel_request", cdecl.}
+proc cvnCancelRequested(state: pointer): bool
+  {.importc: "cvn_cancel_requested", cdecl.}
+
+proc newWaitGroup*(): !WaitGroup =
+  let st = cvnWaitGroupNew()
+  if isNull(st):
+    return fail[WaitGroup](1)
+  return WaitGroup(state: st)
+
+proc waitGroupAdd*(wg: WaitGroup, n: int): void =
+  assert(n > 0)
+  cvnWaitGroupAdd(wg.state, int32(n))
+
+proc waitGroupDone*(wg: WaitGroup): void =
+  cvnWaitGroupDone(wg.state)
+
+proc count*(wg: WaitGroup): int =
+  return int(cvnWaitGroupCount(wg.state))
+
+# ms < 0 — ждать без deadline.
+proc waitTimeout*(wg: WaitGroup, ms: int): bool =
+  return cvnWaitGroupWait(wg.state, int64(ms))
+
+proc wait*(wg: WaitGroup): void =
+  discard cvnWaitGroupWait(wg.state, int64(0 - 1))
+
+proc waitGroupDestroy(wg: var WaitGroup): void {.destructor.} =
+  cvnWaitGroupFree(wg.state)
+  wg = WaitGroup()
+
+proc newCancel*(): !Cancel =
+  let st = cvnCancelNew()
+  if isNull(st):
+    return fail[Cancel](1)
+  return Cancel(state: st)
+
+proc cancel*(c: Cancel): void =
+  cvnCancelRequest(c.state)
+
+proc isCancelled*(c: Cancel): bool =
+  return cvnCancelRequested(c.state)
+
+proc cancelDestroy(c: var Cancel): void {.destructor.} =
+  cvnCancelFree(c.state)
+  c = Cancel()

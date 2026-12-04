@@ -2,6 +2,7 @@
 import core/concurrency
 import core/signals
 import core/net
+import core/sync
 import core/slice
 import core/mem
 import core/log
@@ -10,54 +11,57 @@ import core/io
 # Эхо-сервер с graceful shutdown.
 #
 # Ctrl+C (или SIGTERM) не убивает процесс: сервер перестаёт принимать
-# соединения, дожидается текущего клиента, пишет лог и выходит с кодом 0.
+# соединения, дожидается/будит текущие, пишет лог и выходит с кодом 0.
 #
-# Проверка вручную:
-#   bin/cvn run examples/graceful_server.conv
-#   (в другом терминале) printf 'hi' | nc 127.0.0.1 8080
-#   Ctrl+C в первом терминале -> "graceful-server-ok", код 0
+# WaitGroup считает in-flight handlers, SocketSet даёт shutdownAll для
+# застрявших read/write. Глобальных переменных нет: wg/conns живут в main.
 
-proc handleClient(c: Socket): !void {.propagate.} =
+proc handleClient(c: Socket, wg: WaitGroup, conns: SocketSet): !void =
+  defer: wg.waitGroupDone()
+  defer: conns.removeSocket(c)
   defer: c.close()
   let a = cAllocator()
-  let buf = newBuffer(a, 4096)
+  let buf = try newBuffer(a, 4096)
   defer: buf.destroy()
   var open = true
   while open:
-    # Частичный catch: только две ошибки перехватываем, остальные — наверх.
-    let n = c.readInto(buf.slice()) catch:
+    let n = c.readIntoTimeout(buf.slice(), 30000) catch:
       error.Closed => 0
       error.Cancelled => 0
+      error.Timeout => 0
       else => propagate
     if n == 0:
       open = false
     else:
-      c.write(buf.view(n)) # в {.propagate.} ошибка уходит из процедуры
+      try c.write(buf.view(n))
 
-proc serve(l: Socket): !void =
+proc serve(l: Socket, wg: WaitGroup, conns: SocketSet): !void =
   while true:
-    # Регион: всё !T внутри разворачивается в обработчик, поэтому отдельные
-    # try у accept/handleClient не нужны — их ошибки приходят в catch ниже.
-    try:
-      let c = l.accept()
-      logInfo("client connected")
-      handleClient(c)
-      logInfo("client disconnected")
-    catch:
-      error.Cancelled => break
+    let c = l.accept() catch:
       error.Closed => break
+      error.Cancelled => break
       else => propagate
+    try conns.addSocket(c)
+    wg.waitGroupAdd(1)
+    discard spawn handleClient(c, wg, conns)
 
 proc main(): !void {.propagate.} =
   logSetLevel(logLevelInfo())
   installSignalHandlers()
-  let l = listen("127.0.0.1", 8080)
+  let wg = try newWaitGroup()
+  defer: wg.destroy()
+  let conns = try newSocketSet()
+  defer: conns.destroy()
+
+  let l = try listen("127.0.0.1", 8080)
   logInfo("listening on 127.0.0.1:8080")
-  let srv = spawn serve(l)
+  let srv = spawn serve(l, wg, conns)
 
   awaitShutdown()
   logWarn("shutdown requested")
-  l.close() # будит accept
+  l.close()                 # будит accept
+  conns.shutdownAll()       # будит активные read/write
+  discard wg.waitTimeout(5000)
   try await srv
   logInfo("server stopped")
   logFlush()

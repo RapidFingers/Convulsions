@@ -234,7 +234,7 @@ let n = readInto(c, buf.slice()) catch:
 - В `void`-функции `else` обязателен и должен быть `panic(...)`/дивергентным.
 - `else => propagate` допустим только в `!T`-функции.
 - Коды: `OutOfMemory`, `NoAllocator`, `Invalid`, `BadAlignment`, `Bounds`,
-  `Io`, `Eof`, `Cancelled`, `Task`, `Closed`, `WouldBlock`.
+  `Io`, `Eof`, `Cancelled`, `Task`, `Closed`, `WouldBlock`, `Timeout`.
   Принимаются написания `error.Closed` и `error.closed`.
 - `errdefer:` выполняется при ошибочном выходе, LIFO вместе с `defer`.
 - `panic(msg)` завершает процесс с кодом 2.
@@ -542,10 +542,21 @@ sleep(20)
 - `Channel` — bounded, строковый: `newChannel(a, cap)`, `send`, `recv`,
   `closeChannel`, `.destroy()`. `send` передаёт владение, `recv` возвращает;
   закрытие/EOF — `error.Closed`. Ожидание — cooperative yield.
+- `core/sync`: `WaitGroup` (`newWaitGroup`, `waitGroupAdd`,
+  `waitGroupDone`, `waitTimeout`) для in-flight задач и `Cancel`
+  (`newCancel`, `cancel`, `isCancelled`). Без глобальных переменных.
 - Сокеты — TCP IPv4, nonblocking: `listen(host,port)`, `accept`, `connect`,
   `readInto(s, Slice[byte])`, `write(s, Slice[byte])`, `close`,
-  `shutdownWrite`, `localPort`. Одна незавершённая операция на сокет;
-  `close` во время ожидания не поддержан.
+  `shutdown`, `shutdownWrite`, `localPort`.
+- `acceptTimeout(s, ms)`/`readIntoTimeout(s, buf, ms)` — кооперативный
+  таймаут; `error.Timeout`. `ms <= 0` — `Invalid`; обычные `accept`/`readInto`
+  без таймаута.
+- `SocketSet` (`newSocketSet`, `addSocket`, `removeSocket`, `shutdownAll`,
+  `socketCount`) — потокобезопасный реестр активных соединений для
+  graceful shutdown; `shutdownAll` делает `SHUT_RDWR`, handler после этого
+  делает `removeSocket`+`close`.
+- `close` из другой фибры будит ожидающий accept/read (POSIX —
+  `CVN_LOOP_FD_CLOSE`; Windows — IOCP cancellation).
 - Нет DNS/IPv6/UDP/TLS, отмены, `select`, fan-in, миграции задач.
 
 ### 9.1. Контекст хендлеров без глобалов
@@ -601,10 +612,14 @@ proc strlen(s: pointer): int
   {.importc: "strlen", header: "<string.h>", cdecl.}
 
 type
-  Sqlite* {.importc: "sqlite3", header: "<sqlite3.h>".} = object
-
-{.link: "sqlite3".}
+  Sqlite* {.importc: "sqlite3".} = object
 ```
+
+`core/sqlite` не требует `sqlite3.h` или `-lsqlite3`: `runtime/cvnrt_sqlite.c`
+динамически загружает системный SQLite (`winsqlite3.dll` на Windows,
+`libsqlite3.so.0`/`libsqlite3.dylib` на POSIX) и предоставляет те же
+`sqlite3_*` символы. Если runtime отсутствует, `openDb` возвращает
+`error.Invalid`, а `errmsg` — `"sqlite3 runtime not found"`.
 
 - `importc` — C-символ; `header` попадает в `cvn_types.h`; `cdecl` — C ABI;
   тело запрещено.
@@ -695,9 +710,14 @@ while true:
   в connection buffer (16 KiB), иначе 413. TE+CL и duplicate CL → 400.
 - Лимиты: head 16 KiB, body 8 MiB, headers 100. Ошибки 400/413/417/431/
   501/505.
+- `HttpConfig.readTimeoutMs` (0 = выключено) ограничивает всё чтение запроса,
+  включая keep-alive idle и slowloris. Истечение — `error.Timeout` (12);
+  `serve` закрывает соединение. Таймаут реализован через
+  `acceptTimeout`/`readIntoTimeout` (`core/net`).
 - Chunked/streaming responses нет: response body всегда с `Content-Length`.
 - `write2` — два write-вызова с `TCP_NODELAY`; `Date` кэшируется.
-- Таймаутов чтения/slowloris нет — ставьте за reverse proxy.
+- `readTimeoutMs` закрывает slowloris/idle keep-alive; отдельного write
+  timeout нет — при shutdown активные записи прерывает `SocketSet.shutdownAll`.
 
 Router:
 
@@ -790,7 +810,7 @@ defer: copy.destroy()
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
 - Сокеты: TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
 - HTTP: нет TLS/HTTP2/WebSocket, chunked/streaming responses, middleware/
-  route groups, таймаутов чтения.
+  route groups, отдельного write timeout.
 - `core/fs`: операции синхронные; `movePath` только в пределах тома и не
   перезаписывает `dst`; `findFiles` — basename-glob без `**` и без
   case-insensitive; пути >1024 символов не поддержаны; на Windows без
@@ -802,6 +822,13 @@ defer: copy.destroy()
   wall clock зависит от ОС.
 - `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
   пробелов и локали; `parse` не делает `trim`.
+- `core/sync`: `WaitGroup.waitTimeout` — polling 1ms; отмена кооперативная
+  (`Cancel` + `SocketSet.shutdownAll`), preemptive cancel нет; `WaitGroup`
+  destructor — после `wait`/всех `done`.
+- `core/net`: таймауты — polling готовности (точность десятки мс); TLS-shutdown
+  raw, без close_notify orchestration; `ms<=0` — `Invalid`.
+- `core/http`: `readTimeoutMs` покрывает чтение, не write; keep-alive/partial
+  header закрываются без 408 (v1).
 - `core/http`: `Response` body/headers владеет per-request arena; `Response`
   без `newResponse` не поддерживает `addHeader`/`setBody`; lifetime — до
   `writeResponse`/`arenaReset`.
@@ -823,7 +850,8 @@ defer: copy.destroy()
 - JSON: нет float/map/enum/union, custom names/skip/default/rename,
   JSON tree/streaming/pretty.
 - FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.
-- SQLite: `exec` одним statement; нет callbacks/custom functions/blob API.
+- SQLite: нужен системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`); нет
+  callbacks/custom functions/blob API; `exec` — один statement.
 - Debug-аллокатор использует lock для live/freed, но общая конкурентная
   дисциплина владения не проверяется; `arena/fixed/stack` не потокобезопасны.
 - Runtime-гранулярность — файловая; внутри `cvnrt_fiber.c`/`net`/`json`/

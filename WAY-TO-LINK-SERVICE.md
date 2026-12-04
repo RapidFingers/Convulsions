@@ -32,7 +32,7 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 | Роутинг `GET/POST/DELETE`, `:param`, `*` | `core/router`, `requestPath` отрезает query | есть |
 | Лимит тела 8 КБ и 413 | `HttpConfig.maxBodyBytes`; `defaultHttpConfig()` = 8 МиБ, нужное значение задаётся полями | есть |
 | JSON-запрос/ответ | `{.derive: json.}`, `toJson`, `fromJson`, `Option[T]`; проверено на `{"url":...,"ttl_seconds":3600}` | есть |
-| SQLite | `core/sqlite`: `openDb`, `prepare`, `bindText/Int`, `step`, `exec`, `busyTimeout` | есть binding |
+| SQLite | `core/sqlite`: `openDb`, `prepare`, `bindText/Int`, `step`, `exec`, `busyTimeout` | binding + системный runtime |
 | Конкурентность | `spawn`/`await`, пул воркеров, `Channel` | есть |
 | SIGINT/SIGTERM | `core/signals`: `installSignalHandlers`, `awaitShutdown`, `shutdownRequested` | есть (с оговорками, см. 3.5) |
 | CLI `--port`, `--data` | `core/args`: флаги, опции, значения по умолчанию вручную, `--help` | есть |
@@ -230,55 +230,60 @@ E2E `http_e2e` проверяет `HTTP/1.1 302 Found` + `Location:
 https://example.com`; `http_reasons` — таблицу и fallback. `302 Error` больше
 не воспроизводится.
 
-### 3.5. Graceful shutdown: нет ожидания задач, отмены и таймаутов
+### 3.5. Graceful shutdown — закрыто `WaitGroup`/`Cancel`/таймаутами
 
-`installSignalHandlers`/`awaitShutdown`/`l.close()` есть, и пример
-`examples/graceful_server.conv` работает. Но:
+Добавлены:
 
-- нет `WaitGroup`/счётчика in-flight запросов; `spawn` возвращает `Task`, но
-  складывать их некуда без глобалов;
-- нет таймаута чтения: в документации прямо сказано «Таймаутов чтения/slowloris
-  нет» ([docs/LANGUAGE.md](docs/LANGUAGE.md)); `close` во время ожидания
-  чтения не поддержан ([docs/LANGUAGE.md](docs/LANGUAGE.md), раздел про сокеты);
-- `cvn_exec_run` после возврата `main` останавливает воркеров
-  ([runtime/cvnrt_fiber.c:1214](runtime/cvnrt_fiber.c)), поэтому незавершённые
-  detached-задачи просто бросаются.
+- `core/sync`: `WaitGroup` (`newWaitGroup`, `waitGroupAdd`,
+  `waitGroupDone`, `waitTimeout`) и `Cancel` (`newCancel`, `cancel`,
+  `isCancelled`) — state в объекте, без глобальных переменных;
+- `core/net`: `acceptTimeout`, `readIntoTimeout`, `shutdown`, `SocketSet`
+  (`addSocket`/`removeSocket`/`shutdownAll`) — `shutdownAll` делает
+  `SHUT_RDWR` и будит заблокированные read/write;
+- `close` из другой фибры будит accept/read (POSIX close-notify, Windows
+  IOCP cancellation);
+- `core/http`: `HttpConfig.readTimeoutMs` и `error.Timeout` (12);
+- `examples/graceful_server.conv` переписан: in-flight handlers считаются
+  `WaitGroup`, активные сокеты — `SocketSet`; shutdown = close listener +
+  `shutdownAll` + `waitTimeout`, затем `await` accept-loop.
 
-Следствие: «перестать принимать новые, дождаться текущих и выйти с кодом 0»
-можно сделать только с оговорками. Если ждать все соединения, idle keep-alive
-или медленный клиент повесят shutdown; если не ждать — текущие запросы
-оборвутся.
+Теперь последовательность:
 
-Обход: `Channel` как семафор (capacity N, prefill N токенов, хендлер берёт токен
-и возвращает; main вычитывает N токенов), `res.close = true` после каждого
-ответа, чтобы не было idle keep-alive, и отказ от строгого дренажа медленных
-клиентов. Для честного решения нужны `WaitGroup`, `close`-из-другой-фибры и
-read timeout.
+```conv
+awaitShutdown()
+l.close()
+conns.shutdownAll()
+discard wg.waitTimeout(5000)
+try await srv
+```
 
-### 3.6. SQLite: binding есть, но внешняя библиотека не входит в поставку
+не виснет на idle keep-alive/slowloris, дренирует нормальные запросы и не
+использует module-level переменные. E2E `graceful_shutdown`, `shutdown_basic`,
+`http_timeout` и C-юнит `test_sync` проходят.
 
-`core/sqlite` — обычный FFI-binding: `{.header: "<sqlite3.h>".}` и
-`{.link: "sqlite3".}` ([stdlib/core/sqlite.conv](stdlib/core/sqlite.conv)).
-SQLite не входит в язык; нужны `sqlite3.h` и `libsqlite3`.
+### 3.6. SQLite — закрыто системным runtime
 
-В проверенном окружении их нет: `examples/sqlite.conv` падает на
-`fatal error: sqlite3.h: No such file or directory`. Windows SDK содержит
-`winsqlite3.dll/.lib` и `winsqlite/winsqlite3.h`, но это не drop-in замена:
-модуль жёстко включает `<sqlite3.h>` и линкует `-lsqlite3`, а winsqlite3
-использует другое имя заголовка и `__stdcall`-макросы.
+`core/sqlite` больше не требует `sqlite3.h`, `-lsqlite3` или dev-пакета.
+Добавлен `runtime/cvnrt_sqlite.c`: он динамически загружает системный SQLite
+и предоставляет используемые символы `sqlite3_*`.
 
-Что сделать перед LinkBox:
-- поставить `sqlite3` dev-пакет (MSYS2: `mingw-w64-x86_64-sqlite3`) или
-  собрать SQLite и передать `--cflags`/`--ldflags`; учтите, что `-lsqlite3`
-  добавляется модулем автоматически;
-- добавить в `tests/tester.nim` SQLite-тесты: сейчас их нет вообще
-  (`grep sqlite tests/tester.nim` пуст), binding не покрыт.
+- Windows: `winsqlite3.dll` (System32);
+- Linux: `libsqlite3.so.0` (fallback `libsqlite3.so`);
+- macOS: `libsqlite3.dylib`;
+- при отсутствии runtime `openDb` возвращает `error.Invalid`, `errmsg` —
+  `"sqlite3 runtime not found"`; сборка/линковка не падают.
 
-Ограничения binding: нет API транзакций с привязкой к фибере (можно
-`exec("BEGIN")`, но на общем соединении `BEGIN`/`COMMIT` разных фибер
-перепутаются), нет `sqlite3_errmsg` на `Statement` (только `errmsg(db)`), все
-ошибки — `error.Invalid`. Для LinkBox достаточно одиночных `INSERT`/`UPDATE`
-без явных транзакций, но статистику/создание лучше делать одним statement.
+`core/sqlite` только меняет pragma на `cvnrt_sqlite.h`; API `openDb`/
+`prepare`/`bind`/`step`/`column*` сохранён. `bindText` копирует строку
+(`TRANSIENT`), `:memory:` работает.
+
+Добавлены `tests/fixtures/sqlite_basic.conv` (create/insert/select/errmsg) и
+e2e `examples/sqlite.conv`; `tests/tester.nim` теперь покрывает SQLite.
+`docs/SQLITE.md` описывает runtime и ограничения.
+
+Ограничения binding: нет callbacks/custom functions/blob API; транзакции —
+вручную (`BEGIN`/`COMMIT`), без привязки к фибере; системный SQLite может быть
+старой версии. Для LinkBox достаточно одиночных `INSERT`/`UPDATE`.
 
 ### 3.7. Логирование: формат не совпадает с требуемым
 
@@ -337,9 +342,9 @@ pagination/поиска придётся писать циклы.
 | request-id | да, вручную | `randomU64`/`randomBytes` из `core/random`; UUID нет |
 | CORS | да, вручную | `res.headers` + `OPTIONS`-роут |
 | recovery после паники | **нет** | `panic`/`assert` завершают процесс |
-| SQLite-хранилище | да, после установки sqlite3 | см. 3.6 |
+| SQLite-хранилище | да | системный runtime через `cvnrt_sqlite.c`; см. 3.6 |
 | WebSocket `/ws` | **нет** | нет модуля, SHA-1/base64, а `HttpConn.sock` приватный — после `newHttpConn` сокет не забрать; только свой raw-парсер до `newHttpConn` |
-| Dockerfile + healthcheck | возможно | нужен Linux-бинарник `cvn` (собирается Nim'ом), sqlite3 dev; `bin/cvn.exe` — Windows |
+| Dockerfile + healthcheck | возможно | нужен Linux-бинарник `cvn` (собирается Nim'ом), runtime `libsqlite3.so.0`; `bin/cvn.exe` — Windows |
 | Нагрузочный тест 1000/100 | возможно | fibers справятся; SQLite сериализует записи, воркеров по умолчанию максимум 4 (`cvn_exec_run`) |
 
 ## 5. Как обойтись сейчас (минимальные рецепты)
@@ -391,9 +396,11 @@ pagination/поиска придётся писать циклы.
   `addHeader`/`setBody` (owned через per-request arena) — **выполнено**;
 - `core/router`: `ContextHandler`/`addRouteCtx` — **выполнено**; per-request
   allocator в контексте можно хранить в `App`;
-- `core/sync`: `Mutex`, `WaitGroup`, `AtomicInt`;
-- `core/net`: `remoteAddr`, `setReadTimeout`, отмена чтения при `close`;
-- `core/sqlite`: тесты, транзакции, `errmsg` на statement, поставка/документация
+- `core/sync`: `WaitGroup`/`Cancel` — **выполнено**; `Mutex`/`AtomicInt` — нет;
+- `core/net`: `acceptTimeout`/`readIntoTimeout`/`shutdown` и
+  `SocketSet.shutdownAll` — **выполнено**; `remoteAddr` — нет;
+- `core/sqlite`: системный runtime + тесты — **выполнено**; транзакции с
+  привязкой к фибере и `errmsg` на statement — нет;
   внешней библиотеки;
 - `core/log`: готовый access-log формат или API времени.
 
@@ -407,8 +414,8 @@ pagination/поиска придётся писать циклы.
 ## 7. Проверенные факты (чтобы не быть голословным)
 
 - `bin/cvn.exe version` → `cvn 0.30.0`; `examples/hello.conv` собирается.
-- `examples/sqlite.conv` **не собирается**: `sqlite3.h: No such file or
-  directory`; `libsqlite3` в окружении нет.
+- `examples/sqlite.conv` собирается и работает через системный
+  `winsqlite3.dll`; `sqlite3.h`/`-lsqlite3` не нужны.
 - Верхнеуровневые `var`/`let` не компилируются: `E-UNSUPPORTED` на
   `src/cvnc/parser.nim:916`.
 - HTTP 302 с `Location` отдаёт `HTTP/1.1 302 Found`; reason phrases —
@@ -428,13 +435,18 @@ pagination/поиска придётся писать циклы.
 - `core/html` добавлен: `escapeHtml`, `Builder`, `Template`; e2e
   `html_escape`/`html_template`/`string_helpers` проходят.
 - `core/fmt` добавлен: `formatInt`/`formatU64`/`parseInt`/`parseU64` и
-  fixed-ширины; e2e `fmt_basic` проходит. `mkdir/stat/rename` есть в
-  `core/fs`.
-- `tests/tester.nim` не содержит SQLite-тестов; HTTP/router/signals покрыты.
-- `README.md` ссылается на `docs/HTTP.md`, `docs/SQLITE.md`, `docs/JSON.md`,
-  `docs/FFI.md`, `docs/DESIGN.md`, `docs/MVP.md`, `docs/BUILD.md`,
-  `docs/MEMORY.md`, `docs/DESTROY.md` — этих файлов в checkout нет (есть
-  только `docs/LANGUAGE.md` и `docs/ERRORS.md`), поэтому поведение HTTP/SQLite
+  fixed-ширины; e2e `fmt_basic` проходит.
+- `core/sync` и таймауты: `WaitGroup`/`Cancel`, `acceptTimeout`/
+  `readIntoTimeout`/`SocketSet.shutdownAll`, `HttpConfig.readTimeoutMs`;
+  e2e `shutdown_basic`/`http_timeout`/`graceful_shutdown`, C-юнит
+  `test_sync` проходят.
+- `mkdir/stat/rename` есть в `core/fs`.
+- `tests/tester.nim` содержит e2e `sqlite_basic` и `examples/sqlite`; SQLite
+  больше не внешний dev-пакет. HTTP/router/signals покрыты.
+- `README.md` ссылается на `docs/HTTP.md`, `docs/JSON.md`, `docs/FFI.md`,
+  `docs/DESIGN.md`, `docs/MVP.md`, `docs/BUILD.md`, `docs/MEMORY.md`,
+  `docs/DESTROY.md` — этих файлов в checkout нет (есть `docs/LANGUAGE.md`,
+  `docs/ERRORS.md`, `docs/SQLITE.md`), поэтому поведение части HTTP
   приходится читать из исходников.
 
 ## 8. Итог

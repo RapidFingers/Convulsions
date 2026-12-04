@@ -1,0 +1,46 @@
+{.profile: kernel.}
+import core/sqlite
+import core/mem
+import core/string
+import core/io
+
+proc probeBadSql(db: Db): !int =
+  let s = try prepare(db, "SELEC")
+  s.destroy()
+  return 0
+
+proc main(): !void =
+  let a = cAllocator()
+  var db = try openDb(a, ":memory:")
+  defer: db.destroy()
+
+  try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
+  var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
+  defer: ins.destroy()
+  try ins.bindInt(1, 1)
+  try ins.bindText(2, "Alice")
+  let insRc = try ins.step()
+  assert(insRc == sqliteDone())
+  assert(changes(db) == 1)
+
+  var q = try prepare(db, "SELECT id, name FROM users")
+  defer: q.destroy()
+  let rc = try q.step()
+  assert(rc == sqliteRow())
+  assert(q.columnCount() == 2)
+  assert(q.columnInt(0) == 1)
+  let name = try q.columnText(1)
+  defer: name.destroy()
+  assert(equal(name, "Alice"))
+  let done = try q.step()
+  assert(done == sqliteDone())
+
+  let bad = probeBadSql(db) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(bad == 1)
+  let msg = try errmsg(db, a)
+  defer: msg.destroy()
+  assert(msg.len > 0)
+
+  try println("sqlite-basic-ok")

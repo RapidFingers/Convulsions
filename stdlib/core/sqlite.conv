@@ -1,6 +1,5 @@
 {.profile: kernel.}
-{.header: "<sqlite3.h>".}
-{.link: "sqlite3".}
+{.header: "<cvnrt_sqlite.h>".}
 
 import core/mem
 import core/string
@@ -20,6 +19,9 @@ type
     a*: Allocator
     owned*: Seq[string]
     rc*: int
+
+proc cvnSqliteInit(): int32
+  {.importc: "cvn_sqlite_init", cdecl.}
 
 proc sqlite3_open(filename: pointer, db: var ptr Sqlite): int
   {.importc: "sqlite3_open", cdecl.}
@@ -98,6 +100,8 @@ proc sqliteBlob*(): int =
   return 4
 
 proc openDb*(a: Allocator, path: string): !Db =
+  if cvnSqliteInit() == 0:
+    return fail[Db](3)
   var h: ptr Sqlite = ptrCast[Sqlite](nullPointer())
   let rc = sqlite3_open(toCString(path), h)
   if rc != sqliteOk():

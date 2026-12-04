@@ -61,6 +61,7 @@ const char *cvn_error_message(int32_t code) {
     case CVN_ERR_TASK: return "task failed";
     case CVN_ERR_CLOSED: return "closed";
     case CVN_ERR_WOULD_BLOCK: return "would block";
+    case CVN_ERR_TIMEOUT: return "timeout";
     default: return "error";
   }
 }

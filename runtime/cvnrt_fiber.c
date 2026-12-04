@@ -1026,6 +1026,23 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
 #endif
 }
 
+/* Разбудить ожидающих fd после close: epoll сам не сообщит о закрытом fd. */
+void cvn_task_notify_fd_close(int fd) {
+#ifndef _WIN32
+  cvn_loop_cmd *cmd;
+  if (fd < 0)
+    return;
+  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
+  if (cmd == NULL)
+    return;
+  cmd->kind = CVN_LOOP_FD_CLOSE;
+  cmd->fd = fd;
+  loop_submit(cmd);
+#else
+  (void)fd;
+#endif
+}
+
 /* -------------------------------------------------- асинхронный файловый I/O --- */
 
 static void (*g_io_shutdown_hook)(void) = NULL;

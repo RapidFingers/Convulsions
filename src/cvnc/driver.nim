@@ -357,6 +357,8 @@ proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
     result.add "-lws2_32"
   else:
     result.add "-pthread"
+  when defined(linux):
+    result.add "-ldl"
   for m in prog.modules:
     for lib in m.links:
       if lib.len > 0:

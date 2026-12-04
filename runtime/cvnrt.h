@@ -31,6 +31,7 @@ enum {
   CVN_ERR_TASK       = 9,
   CVN_ERR_CLOSED     = 10,
   CVN_ERR_WOULD_BLOCK = 11,
+  CVN_ERR_TIMEOUT    = 12,
   CVN_ERR_CUSTOM     = 0x1000
 };
 
@@ -188,6 +189,8 @@ cvn_error cvn_error_make(int32_t code);
    IOCP, поэтому функция осталась legacy-совместимостью — опрашивает
    готовность кооперативно, уступая воркер между проверками. */
 int       cvn_task_wait_fd(int fd, uint32_t events);
+void      cvn_task_notify_fd_close(int fd);
+cvn_task *cvn_task_current(void);
 
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
 
