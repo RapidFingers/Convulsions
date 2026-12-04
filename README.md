@@ -223,6 +223,7 @@ proc main(): !void =
 | HTTP reason phrases: стандартные 1xx–5xx | да (`reasonPhrase`) |
 | Graceful shutdown: WaitGroup, Cancel, read timeout | да (`core/sync`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
+| Access-log: `METHOD TARGET STATUS LATENCYms` | да (`logAccess`) |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
 | Аргументы командной строки: флаги, опции, `--help`, UTF-8 | да |

@@ -1305,6 +1305,20 @@ block:
 
 # ---------------------------------------------------------------- e2e: логи
 block:
+  let b = buildFixture("log_access.conv", "log_access", @["--debug"])
+  checkEq b.code, 0, "log access: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "log access: exit code (" & r.output & ")"
+    check " POST /api/links 201 12ms\n" in r.output,
+          "log access: POST line"
+    check " GET /items?x=1 404 0ms\n" in r.output,
+          "log access: GET line"
+    check " POST /bad path 500 1500ms\n" in r.output,
+          "log access: sanitized target"
+    check "log-access-ok\n" in r.output, "log access: marker"
+
+block:
   let b = buildFixture("log_levels.conv", "log_levels", @["--debug"])
   checkEq b.code, 0, "log levels: собирается (" & b.output & ")"
   if b.code == 0:

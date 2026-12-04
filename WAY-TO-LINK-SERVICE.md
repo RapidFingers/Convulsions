@@ -36,7 +36,7 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 | Конкурентность | `spawn`/`await`, пул воркеров, `Channel` | есть |
 | SIGINT/SIGTERM | `core/signals`: `installSignalHandlers`, `awaitShutdown`, `shutdownRequested` | есть (с оговорками, см. 3.5) |
 | CLI `--port`, `--data` | `core/args`: флаги, опции, значения по умолчанию вручную, `--help` | есть |
-| Логи в stdout | `core/log`: `logSetTarget("stdout")`, `logFlush`; `println` делает `fflush` | есть, но формат не access-log |
+| Логи в stdout | `core/log`: `logSetTarget("stdout")`, `logFlush`, `logAccess` | есть access-log |
 | Дата/время/TTL/лог | `core/time`: `now`, `formatTime`, `parseTime`, `Time`/`DateTime`/`Span` | есть |
 | Статика | `core/file`: `openFile`, `readIntoFile`, `seekFile`, `tellFile`; `core/fs`: `statPath`, `listDir`, `walkDir` | есть, без MIME |
 | Регулярки/валидация | `core/regex` (NFA, байтовый режим), `string.bytes()` | есть |
@@ -285,17 +285,26 @@ e2e `examples/sqlite.conv`; `tests/tester.nim` теперь покрывает S
 вручную (`BEGIN`/`COMMIT`), без привязки к фибере; системный SQLite может быть
 старой версии. Для LinkBox достаточно одиночных `INSERT`/`UPDATE`.
 
-### 3.7. Логирование: формат не совпадает с требуемым
+### 3.7. Access-log — закрыто `logAccess`
 
-`core/log` даёт `2026-12-02T09:42:06.123Z INFO [tag] сообщение`, а нужен
-`2026-01-01T12:00:00Z POST /api/links 201 12ms`. Готового access-log формата
-по-прежнему нет; но время теперь берётся из `core/time`, поэтому строку можно
-собрать своим `println` без FFI (см. 2.2). `logSetTimestamps(false)` убирает
-время, но оставляет уровень и тег.
+`core/log` получил отдельный access-формат:
 
-Плюс: `println` вызывает `fflush` на каждой строке
-([runtime/cvnrt_io.c:17](runtime/cvnrt_io.c)), так что перенаправленный stdout
-не залипнет.
+```conv
+logAccess("POST", "/api/links", 201, 12)
+# 2026-01-01T12:00:00Z POST /api/links 201 12ms
+```
+
+- ровно `TIMESTAMP METHOD TARGET STATUS LATENCYms`, без `INFO`/тега;
+- UTC-секунды без миллисекунд;
+- не зависит от `logSetLevel`; timestamp не отключается
+  `logSetTimestamps(false)`;
+- использует общий target/queue, `logFlush`/`logDropped`;
+- method/target с управляющими байтами санитизируются;
+- latency задаёт вызывающий (`monotonicMillis`), отрицательная → 0.
+
+Реализовано в `runtime/cvnrt_log.c` (`cvn_log_access`), неблокирующе, в том же
+кольце/потоке-logger. E2E `log_access` проверяет точный формат. Отдельный
+`println`/`fflush` для access-log больше не нужен.
 
 ### 3.8. Паника/assert не ловятся
 
@@ -373,8 +382,8 @@ pagination/поиска придётся писать циклы.
 9. **Shutdown**: `installSignalHandlers`, `awaitShutdown`, `l.close`,
    `res.close = true`; для дренажа — `Channel`-семафор; помнить, что медленный
    клиент может задержать выход.
-10. **Логи**: `println` + `core/time` (`formatTime`/`formatSpan`);
-    `logSetTarget("stdout")` не даёт нужный формат, но `println` флашит.
+10. **Логи**: `logSetTarget("stdout")` + `logAccess(method,target,status,
+    latencyMs)`; формат готовый, `logFlush` в конце.
 
 ## 6. Минимальный план доработки stdlib
 
@@ -402,7 +411,8 @@ pagination/поиска придётся писать циклы.
 - `core/sqlite`: системный runtime + тесты — **выполнено**; транзакции с
   привязкой к фибере и `errmsg` на statement — нет;
   внешней библиотеки;
-- `core/log`: готовый access-log формат или API времени.
+- `core/log`: `logAccess` — **выполнено**; JSON/структурированный access-log
+  и готовые метрики — нет.
 
 **P2 (бонусы):**
 - `core/websocket` (или хотя бы SHA-1/base64 и доступ к сокету);
@@ -436,6 +446,8 @@ pagination/поиска придётся писать циклы.
   `html_escape`/`html_template`/`string_helpers` проходят.
 - `core/fmt` добавлен: `formatInt`/`formatU64`/`parseInt`/`parseU64` и
   fixed-ширины; e2e `fmt_basic` проходит.
+- `core/log`: `logAccess` даёт `TIMESTAMP METHOD TARGET STATUS LATENCYms`
+  (UTC-секунды, без уровня/тега); e2e `log_access` проходит.
 - `core/sync` и таймауты: `WaitGroup`/`Cancel`, `acceptTimeout`/
   `readIntoTimeout`/`SocketSet.shutdownAll`, `HttpConfig.readTimeoutMs`;
   e2e `shutdown_basic`/`http_timeout`/`graceful_shutdown`, C-юнит

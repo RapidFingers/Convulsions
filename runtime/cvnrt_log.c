@@ -29,7 +29,7 @@
 #endif
 
 #define CVN_LOG_TAG_MAX 32
-#define CVN_LOG_BODY_MAX 192
+#define CVN_LOG_BODY_MAX 384
 #define CVN_LOG_DEFAULT_CAP 128
 #define CVN_LOG_MAX_CAP 65536
 #define CVN_LOG_LINE_MAX 512
@@ -44,6 +44,7 @@ enum {
 
 typedef struct {
   int32_t level;
+  int32_t access;
   int64_t ts_ms; /* 0 — без отметки времени */
   char tag[CVN_LOG_TAG_MAX];
   char body[CVN_LOG_BODY_MAX];
@@ -324,6 +325,10 @@ static void format_entry(char *line, size_t cap, const cvn_log_entry *e,
   size_t off = 0;
   char tmp[64];
   line[0] = '\0';
+  if (e->access) {
+    (void)append_str(line, cap, 0, e->body);
+    return;
+  }
   if (e->ts_ms > 0) {
     time_t sec = (time_t)(e->ts_ms / 1000);
     int ms = (int)(e->ts_ms % 1000);
@@ -668,6 +673,67 @@ bool cvn_log_enabled(int32_t level) {
   return cur < CVN_LOG_OFF && level >= cur;
 }
 
+static void format_utc_seconds(int64_t sec, char *out, size_t cap) {
+  time_t t = (time_t)sec;
+  struct tm tmv;
+  memset(&tmv, 0, sizeof tmv);
+#ifdef _WIN32
+  if (gmtime_s(&tmv, &t) != 0)
+    memset(&tmv, 0, sizeof tmv);
+#else
+  if (gmtime_r(&t, &tmv) == NULL)
+    memset(&tmv, 0, sizeof tmv);
+#endif
+  (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ",
+                 tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour,
+                 tmv.tm_min, tmv.tm_sec);
+}
+
+void cvn_log_access(cvn_string method, cvn_string target,
+                    int64_t status, int64_t latency_ms) {
+  cvn_log_entry *e;
+  char ts[32];
+  char num[32];
+  size_t off = 0;
+  int64_t ms = latency_ms < 0 ? 0 : latency_ms;
+
+  lock_init();
+  lock_enter();
+  if (!g_log.started)
+    log_init_locked();
+  if (g_log.stopped) {
+    lock_leave();
+    return;
+  }
+  if (g_log.count >= g_log.cap) {
+    g_log.dropped++;
+    lock_leave();
+    return;
+  }
+  e = &g_log.ring[g_log.tail];
+  g_log.tail = (g_log.tail + 1) % g_log.cap;
+  g_log.count++;
+  e->level = CVN_LOG_INFO;
+  e->access = 1;
+  e->ts_ms = 0;
+  e->tag[0] = '\0';
+  e->body[0] = '\0';
+  format_utc_seconds(now_epoch_ms() / 1000, ts, sizeof ts);
+  off = append_str(e->body, sizeof e->body, off, ts);
+  off = append_str(e->body, sizeof e->body, off, " ");
+  (void)append_text(e->body, sizeof e->body, &off, method);
+  off = append_str(e->body, sizeof e->body, off, " ");
+  (void)append_text(e->body, sizeof e->body, &off, target);
+  off = append_str(e->body, sizeof e->body, off, " ");
+  (void)snprintf(num, sizeof num, "%lld", (long long)status);
+  off = append_str(e->body, sizeof e->body, off, num);
+  off = append_str(e->body, sizeof e->body, off, " ");
+  (void)snprintf(num, sizeof num, "%lldms", (long long)ms);
+  (void)append_str(e->body, sizeof e->body, off, num);
+  cond_broadcast();
+  lock_leave();
+}
+
 void cvn_log_write(int32_t level, cvn_string tag, cvn_string a, cvn_string b,
                    cvn_string c) {
   cvn_log_entry *e;
@@ -694,6 +760,7 @@ void cvn_log_write(int32_t level, cvn_string tag, cvn_string a, cvn_string b,
   g_log.tail = (g_log.tail + 1) % g_log.cap;
   g_log.count++;
   e->level = level;
+  e->access = 0;
   e->ts_ms = g_log.timestamps ? now_epoch_ms() : 0;
   e->tag[0] = '\0';
   e->body[0] = '\0';

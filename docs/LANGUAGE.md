@@ -525,6 +525,27 @@ let id = try formatU64(a, uint64(42))
   диапазон — `error.Bounds`.
 - Возвращаемые строки владеющие; `format` не добавляет разделителей/валюту.
 
+### 8.6. Access-log
+
+`core/log` получил отдельный access-формат:
+
+```conv
+logAccess("POST", "/api/links", 201, 12)
+# 2026-01-01T12:00:00Z POST /api/links 201 12ms
+```
+
+- Ровно `TIMESTAMP METHOD TARGET STATUS LATENCYms`; без `INFO`/тега.
+- Timestamp — UTC-секунды (`...Z`), без миллисекунд, независимо от
+  `logSetTimestamps`.
+- `logAccess` не зависит от `logSetLevel` (access-log не отключается уровнем);
+  использует общий target/queue, `logDropped`/`logFlush`.
+- `latencyMs` — вызывающий измеряет сам (`core/time.monotonicMillis`);
+  отрицательное значение приводится к 0.
+- Управляющие байты в method/target заменяются пробелами; строка
+  ограничена размером записи.
+- Цвета к access-строкам не применяются.
+- Строка неблокирующая: попадает в кольцо; при переполнении — `logDropped`.
+
 ## 9. Конкурентность и сеть
 
 ```conv
@@ -822,6 +843,8 @@ defer: copy.destroy()
   wall clock зависит от ОС.
 - `core/fmt`: только десятичные целые; нет float-формата, hex/underscore,
   пробелов и локали; `parse` не делает `trim`.
+- `core/log`: access-log — текстовый формат, не JSON; latency задаёт
+  вызывающий; `logSetTimestamps(false)`/`logSetLevel` на access не влияют.
 - `core/sync`: `WaitGroup.waitTimeout` — polling 1ms; отмена кооперативная
   (`Cancel` + `SocketSet.shutdownAll`), preemptive cancel нет; `WaitGroup`
   destructor — после `wait`/всех `done`.

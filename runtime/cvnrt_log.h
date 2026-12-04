@@ -39,6 +39,12 @@ bool cvn_log_enabled(int32_t level);
 void cvn_log_write(int32_t level, cvn_string tag,
                    cvn_string a, cvn_string b, cvn_string c);
 
+/* Access-log: TIMESTAMP METHOD TARGET STATUS LATENCYms.
+ * Не зависит от log level; использует общий target/queue/flush; timestamp
+ * всегда UTC-секунды без миллисекунд; управляющие байты заменяются. */
+void cvn_log_access(cvn_string method, cvn_string target,
+                    int64_t status, int64_t latency_ms);
+
 int64_t cvn_log_dropped(void);
 
 /* Блокирующий: ждёт, пока очередь будет выведена. */

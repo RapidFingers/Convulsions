@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/log
+import core/io
+
+proc main(): !void =
+  try logSetTarget("stdout")
+  logSetColors(false)
+  logSetTimestamps(false)
+  # Access-log не зависит от log level: проверяем при OFF.
+  logSetLevel(logLevelOff())
+
+  logAccess("POST", "/api/links", 201, 12)
+  logAccess("GET", "/items?x=1", 404, 0)
+  logAccess("POST", "/bad\npath", 500, 1500)
+  logFlush()
+
+  try println("log-access-ok")

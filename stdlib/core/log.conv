@@ -7,6 +7,10 @@
 proc cvnLogWrite(level: int, tag: string, a: string, b: string, c: string): void
   {.importc: "cvn_log_write", cdecl.}
 
+proc cvnLogAccess(method: string, target: string, status: int,
+                  latencyMs: int): void
+  {.importc: "cvn_log_access", cdecl.}
+
 proc cvnLogEnabled(level: int): bool
   {.importc: "cvn_log_enabled", cdecl.}
 
@@ -34,6 +38,13 @@ proc logLevelOff*(): int = return 5
 proc logWrite*(level: int, tag: string, a: string, b: string,
                c: string): void =
   cvnLogWrite(level, tag, a, b, c)
+
+# Access-log: TIMESTAMP METHOD TARGET STATUS LATENCYms.
+# Не зависит от log level; использует общий target/queue/flush. Timestamp
+# всегда UTC-секунды без миллисекунд; управляющие байты заменяются.
+proc logAccess*(method: string, target: string, status: int,
+                latencyMs: int): void =
+  cvnLogAccess(method, target, status, latencyMs)
 
 proc logTrace*(s: string): void =
   cvnLogWrite(0, "", s, "", "")
