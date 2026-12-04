@@ -11,7 +11,7 @@ proc usage() =
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
-    [--debug|--release] [--cache-dir=DIR] [--no-cache]
+    [--debug|--release] [--define=NAME] [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
     [--workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
@@ -30,6 +30,24 @@ proc needValue(argv: seq[string]; i: var int; flag: string): string =
     fail("E-CLI", "", 0, 0, "флаг " & flag & " требует значения")
   inc i
   argv[i]
+
+proc addDefine(opts: var BuildOptions; name: string) =
+  if name.len == 0:
+    fail("E-CLI", "", 0, 0, "пустое имя define")
+  var first = true
+  for ch in name:
+    var ok = false
+    if first:
+      ok = ch.isAlphaAscii or ch == '_'
+    else:
+      ok = ch.isAlphaNumeric or ch == '_'
+    if not ok:
+      fail("E-CLI", "", 0, 0,
+           "некорректное имя define: '" & name & "'",
+           "допустимы буквы, цифры и '_'; первый символ — буква или '_'")
+    first = false
+  if name notin opts.defines:
+    opts.defines.add name
 
 proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
                                         progArgs: seq[string]] =
@@ -115,6 +133,16 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.profile = a["--profile=".len .. ^1]
     elif a == "--profile":
       result.opts.profile = needValue(argv, i, a)
+    elif a.startsWith("--target-os="):
+      result.opts.targetOs = a["--target-os=".len .. ^1]
+    elif a == "--target-os":
+      result.opts.targetOs = needValue(argv, i, a)
+    elif a.startsWith("--define="):
+      addDefine(result.opts, a["--define=".len .. ^1])
+    elif a == "--define":
+      addDefine(result.opts, needValue(argv, i, a))
+    elif a.startsWith("-d:"):
+      addDefine(result.opts, a["-d:".len .. ^1])
     elif a == "--dump-ast":
       result.opts.dumpAst = true
     elif a == "--dump-hir":
@@ -138,6 +166,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
   if sawQuiet and sawVerbose:
     fail("E-CLI", "", 0, 0,
          "флаги --quiet и --verbose взаимоисключающие")
+  if result.opts.targetOs.len > 0 and not validTargetOs(result.opts.targetOs):
+    fail("E-CLI", "", 0, 0,
+         "неизвестный --target-os: " & result.opts.targetOs,
+         "допустимо: auto, windows, linux, macosx, other")
 
 proc parseClean(argv: seq[string]): CleanOptions =
   result.cacheDir = ""

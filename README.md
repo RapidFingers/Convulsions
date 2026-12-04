@@ -199,6 +199,7 @@ proc main(): !void =
 | Дженерики (мономорфные) | да |
 | UTF-8-строки, `Rune` | да |
 | `!T`, `try:`, `{.propagate.}`, `catch:`, регион `try:`…`catch:` | да |
+| `when defined(OS)`: условная компиляция, `--define`/`--target-os` | да |
 | Fibers, `spawn`/`await`, `sleep` | да |
 | `Channel` (ограниченный, строки) | да |
 | TCP IPv4-сокеты (Windows: IOCP, POSIX: epoll) | да |
@@ -431,7 +432,8 @@ cvn version
 ```
 
 Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--cc`, `--cflags`,
-`--path`, `--runtime-path`, `--cache-dir=DIR`, `--no-cache`,
+`--ldflags`, `--path`, `--runtime-path`, `--define=NAME`, `--target-os=OS`,
+`--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--workers`, `--stack-size`,
 `--dump-ast`, `--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
 

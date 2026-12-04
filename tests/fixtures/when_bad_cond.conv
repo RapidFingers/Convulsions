@@ -1,0 +1,8 @@
+{.profile: kernel.}
+import core/io
+
+when 1 + 2:
+  proc bad(): int = 1
+
+proc main(): !void =
+  try println("never")

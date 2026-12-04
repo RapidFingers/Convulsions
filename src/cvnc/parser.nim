@@ -809,10 +809,11 @@ proc parseExprOrAssign(p: var Parser): AstNode =
     n.rhs = rhs
     result = n
 
-proc parseIf(p: var Parser): AstNode =
+proc parseIfLike(p: var Parser; isWhen: bool): AstNode =
   let start = p.cur
   discard p.advance()
   var root = newNode(nkIf, start.line, start.col)
+  root.isWhen = isWhen
   root.cond = p.parseExpr()
   root.thenBody = p.parseBodyAfterColon()
   var cur = root
@@ -820,6 +821,7 @@ proc parseIf(p: var Parser): AstNode =
     let et = p.cur
     discard p.advance()
     var branch = newNode(nkIf, et.line, et.col)
+    branch.isWhen = isWhen
     branch.cond = p.parseExpr()
     branch.thenBody = p.parseBodyAfterColon()
     cur.elseBody = branch
@@ -828,6 +830,12 @@ proc parseIf(p: var Parser): AstNode =
     discard p.advance()
     cur.elseBody = p.parseBodyAfterColon()
   result = root
+
+proc parseIf(p: var Parser): AstNode =
+  return p.parseIfLike(false)
+
+proc parseWhenStmt(p: var Parser): AstNode =
+  return p.parseIfLike(true)
 
 proc parseWhile(p: var Parser): AstNode =
   let start = p.cur
@@ -878,6 +886,8 @@ proc parseStmt(p: var Parser): AstNode =
       result.init = initExpr
     of kwIf:
       result = p.parseIf()
+    of kwWhen:
+      result = p.parseWhenStmt()
     of kwFor:
       result = p.parseFor()
     of kwWhile:
@@ -924,21 +934,74 @@ proc parseStmt(p: var Parser): AstNode =
   else:
     p.failTok("E-PARSE", "ожидался оператор, а получено '" & t.text & "'")
 
-proc parseDecl(p: var Parser): seq[AstNode] =
+proc parseModuleItems(p: var Parser; allowPragma: bool): seq[AstNode]
+proc parseModuleBlock(p: var Parser): AstNode
+proc parseModuleWhen(p: var Parser): AstNode
+
+proc parseModuleBlock(p: var Parser): AstNode =
   let t = p.cur
-  case t.kind
-  of tkKeyword:
-    case t.kw
-    of kwType:
-      result = p.parseTypeSection()
-    of kwProc:
-      result.add p.parseProc()
-    of kwFrom:
-      p.failTok("E-PARSE", "from-импорт должен идти до объявлений")
-    else:
-      p.unsupported("объявление '" & t.text & "'", versionFor(t.kw))
+  result = newNode(nkBlock, t.line, t.col)
+  if p.at(tkNewline):
+    discard p.advance()
+    discard p.expect(tkIndent, "блок с отступом")
+    p.skipNewlines()
+    while not p.at(tkDedent) and not p.at(tkEof):
+      for d in p.parseModuleItems(true):
+        result.stmts.add d
+      p.skipNewlines()
+    discard p.expect(tkDedent, "конец блока")
   else:
-    p.failTok("E-PARSE", "ожидалось объявление, а получено '" & t.text & "'")
+    for d in p.parseModuleItems(true):
+      result.stmts.add d
+
+proc parseModuleWhen(p: var Parser): AstNode =
+  let start = p.cur
+  discard p.advance()
+  var root = newNode(nkIf, start.line, start.col)
+  root.isWhen = true
+  root.cond = p.parseExpr()
+  discard p.expect(tkColon, ":")
+  root.thenBody = p.parseModuleBlock()
+  var cur = root
+  while p.atKw(kwElif):
+    let et = p.cur
+    discard p.advance()
+    var branch = newNode(nkIf, et.line, et.col)
+    branch.isWhen = true
+    branch.cond = p.parseExpr()
+    discard p.expect(tkColon, ":")
+    branch.thenBody = p.parseModuleBlock()
+    cur.elseBody = branch
+    cur = branch
+  if p.atKw(kwElse):
+    discard p.advance()
+    discard p.expect(tkColon, ":")
+    cur.elseBody = p.parseModuleBlock()
+  result = root
+
+proc parseModuleItems(p: var Parser; allowPragma: bool): seq[AstNode] =
+  if p.at(tkPragmaOpen):
+    if not allowPragma:
+      p.failTok("E-PARSE",
+                "прагма модуля должна стоять до импортов (docs/DESIGN.md §2.7)")
+    result = p.parsePragmaBlock()
+    return
+  let t = p.cur
+  if t.kind != tkKeyword:
+    p.failTok("E-PARSE", "ожидалось объявление, import или when")
+  case t.kw
+  of kwFrom:
+    result.add p.parseFromImport()
+  of kwImport:
+    result.add p.parseImport()
+  of kwWhen:
+    result.add p.parseModuleWhen()
+  of kwType:
+    result = p.parseTypeSection()
+  of kwProc:
+    result.add p.parseProc()
+  else:
+    p.failTok("E-PARSE", "ожидалось объявление, import или when")
 
 proc parseModule*(toks: seq[Token]; path: string): AstNode =
   var p = Parser(toks: toks, pos: 0, path: path)
@@ -949,16 +1012,7 @@ proc parseModule*(toks: seq[Token]; path: string): AstNode =
     for pr in p.parsePragmaBlock():
       result.stmts.add pr
     p.skipNewlines()
-  while p.atKw(kwFrom) or p.atKw(kwImport):
-    if p.atKw(kwFrom):
-      result.stmts.add p.parseFromImport()
-    else:
-      result.stmts.add p.parseImport()
-    p.skipNewlines()
   while not p.at(tkEof):
-    if p.at(tkPragmaOpen):
-      p.failTok("E-PARSE",
-                "прагма модуля должна стоять до импортов (docs/DESIGN.md §2.7)")
-    for d in p.parseDecl():
+    for d in p.parseModuleItems(false):
       result.stmts.add d
     p.skipNewlines()

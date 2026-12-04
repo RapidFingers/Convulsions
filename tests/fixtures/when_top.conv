@@ -1,0 +1,26 @@
+{.profile: kernel.}
+import core/io
+import core/string
+
+when defined(cvn_missing):
+  proc topName(): string =
+    return "top-missing"
+elif defined(cvn_test):
+  proc topName(): string =
+    return "top-test"
+  type Marker = object
+    value: int
+else:
+  proc topName(): string =
+    return "top-default"
+  type Marker = object
+    value: int
+
+proc main(): !void =
+  let m = Marker(value: 3)
+  assert(m.value == 3)
+  if equal(topName(), "top-test"):
+    try println("when-top-test-ok")
+  else:
+    assert(equal(topName(), "top-default"))
+    try println("when-top-default-ok")

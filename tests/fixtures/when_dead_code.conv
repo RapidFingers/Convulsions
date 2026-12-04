@@ -1,0 +1,14 @@
+{.profile: kernel.}
+import core/io
+
+when defined(cvn_test):
+  proc chosen(): int =
+    return 1
+else:
+  proc chosen(): int =
+    return not_defined_at_all
+
+proc main(): !void =
+  let v = chosen()
+  assert(v == 1)
+  try println("when-dead-ok")

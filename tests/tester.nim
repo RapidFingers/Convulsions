@@ -1280,6 +1280,98 @@ block:
     checkEq r.code, 0, "static basic: exit code (" & r.output & ")"
     checkEq r.output, "static-basic-ok\n", "static basic: stdout"
 
+# ------------------------------------------------------- e2e: when defined
+block:
+  let off = buildFixture("when_basic.conv", "when_basic_off", @["--debug"])
+  checkEq off.code, 0, "when basic off: собирается (" & off.output & ")"
+  if off.code == 0:
+    let r = run(off.exe, @[])
+    checkEq r.code, 0, "when basic off: exit code (" & r.output & ")"
+    checkEq r.output, "when-default-ok\n", "when basic off: stdout"
+
+  let on = buildFixture("when_basic.conv", "when_basic_on",
+                        @["--debug", "--define=cvn_test"])
+  checkEq on.code, 0, "when basic on: собирается (" & on.output & ")"
+  if on.code == 0:
+    let r = run(on.exe, @[])
+    checkEq r.code, 0, "when basic on: exit code (" & r.output & ")"
+    checkEq r.output, "when-test-ok\n", "when basic on: stdout"
+
+block:
+  for item in [("off", "when-top-default-ok\n", @["--debug"]),
+               ("on", "when-top-test-ok\n",
+                @["--debug", "--define=cvn_test"])]:
+    let b = buildFixture("when_top.conv", "when_top_" & item[0], item[2])
+    checkEq b.code, 0, "when top " & item[0] & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "when top " & item[0] & ": exit code (" & r.output & ")"
+      checkEq r.output, item[1], "when top " & item[0] & ": stdout"
+
+block:
+  for item in [("off", "when-import-beta-ok\n", @["--debug"]),
+               ("on", "when-import-alpha-ok\n",
+                @["--debug", "--define=cvn_test"])]:
+    let b = buildFixture("when_imports.conv", "when_imports_" & item[0], item[2])
+    checkEq b.code, 0, "when imports " & item[0] & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "when imports " & item[0] & ": exit code (" & r.output & ")"
+      checkEq r.output, item[1], "when imports " & item[0] & ": stdout"
+
+block:
+  let on = buildFixture("when_import_missing.conv", "when_import_missing_on",
+                        @["--debug", "--define=cvn_test"])
+  checkEq on.code, 0, "when import missing on: собирается (" & on.output & ")"
+  if on.code == 0:
+    let r = run(on.exe, @[])
+    checkEq r.code, 0, "when import missing on: exit code (" & r.output & ")"
+    checkEq r.output, "alpha\n", "when import missing on: stdout"
+  let off = buildFixture("when_import_missing.conv", "when_import_missing_off",
+                         @["--debug"])
+  checkEq off.code, 1, "when import missing off: ожидалась ошибка"
+  check "E-IMPORT-NOT-FOUND" in off.output,
+        "when import missing off: код ошибки"
+
+block:
+  let on = buildFixture("when_dead_code.conv", "when_dead_code_on",
+                        @["--debug", "--define=cvn_test"])
+  checkEq on.code, 0, "when dead code on: собирается (" & on.output & ")"
+  if on.code == 0:
+    let r = run(on.exe, @[])
+    checkEq r.code, 0, "when dead code on: exit code (" & r.output & ")"
+    checkEq r.output, "when-dead-ok\n", "when dead code on: stdout"
+  let off = buildFixture("when_dead_code.conv", "when_dead_code_off",
+                         @["--debug"])
+  checkEq off.code, 1, "when dead code off: ожидалась ошибка"
+  check "E-UNDEF" in off.output, "when dead code off: код ошибки"
+
+block:
+  for item in [("off", @["--debug"]),
+               ("on", @["--debug", "--define=cvn_test"])]:
+    let b = buildFixture("when_pragma.conv", "when_pragma_" & item[0], item[1])
+    checkEq b.code, 0, "when pragma " & item[0] & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "when pragma " & item[0] & ": exit code (" & r.output & ")"
+      checkEq r.output, "when-pragma-ok\n", "when pragma " & item[0] & ": stdout"
+
+block:
+  for os in ["windows", "linux", "macosx", "other"]:
+    let b = buildFixture("when_os.conv", "when_os_" & os,
+                         @["--debug", "--target-os=" & os])
+    checkEq b.code, 0, "when os " & os & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "when os " & os & ": exit code (" & r.output & ")"
+      checkEq r.output, "when-os-" & os & "-ok\n", "when os " & os & ": stdout"
+
+for item in [("when_bad_cond.conv", "E-WHEN-COND"),
+             ("when_bad_defined.conv", "E-WHEN-COND")]:
+  let b = buildFixture(item[0], item[0].splitFile.name)
+  checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
+  check item[1] in b.output, item[0] & ": код ошибки"
+
 # ---------------------------------------------------- e2e: owned response
 block:
   let b = buildFixture("http_owned_response.conv", "http_owned_response",

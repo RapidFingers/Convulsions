@@ -1,0 +1,34 @@
+{.profile: kernel.}
+import core/io
+import core/string
+
+proc osName(): string =
+  when defined(windows):
+    return "windows"
+  elif defined(linux):
+    return "linux"
+  elif defined(macosx):
+    return "macosx"
+  else:
+    return "other"
+
+proc isPosix(): bool =
+  when defined(posix):
+    return true
+  else:
+    return false
+
+proc main(): !void =
+  when defined(posix):
+    assert(isPosix())
+  else:
+    assert(not isPosix())
+
+  if equal(osName(), "windows"):
+    try println("when-os-windows-ok")
+  elif equal(osName(), "linux"):
+    try println("when-os-linux-ok")
+  elif equal(osName(), "macosx"):
+    try println("when-os-macosx-ok")
+  else:
+    try println("when-os-other-ok")

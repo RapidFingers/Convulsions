@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/io
+
+when defined(cvn_test):
+  {.header: "<string.h>".}
+else:
+  {.header: "<stdlib.h>".}
+
+proc main(): !void =
+  try println("when-pragma-ok")

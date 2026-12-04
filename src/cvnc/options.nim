@@ -19,6 +19,8 @@ type
     release*: bool
     runtimePath*: string
     profile*: string
+    targetOs*: string
+    defines*: seq[string]
     searchPaths*: seq[string]
     dumpAst*: bool
     dumpHir*: bool
@@ -60,6 +62,38 @@ proc defaultCacheDir*(): string =
     if xdg.len > 0:
       return xdg / "cvn"
     return getHomeDir() / ".cache" / "cvn"
+
+proc hostTargetOs*(): string =
+  when defined(windows):
+    return "windows"
+  elif defined(linux):
+    return "linux"
+  elif defined(macosx):
+    return "macosx"
+  else:
+    return "other"
+
+proc effectiveTargetOs*(opts: BuildOptions): string =
+  if opts.targetOs.len > 0 and opts.targetOs != "auto":
+    return opts.targetOs
+  return hostTargetOs()
+
+proc targetDefines*(opts: BuildOptions): seq[string] =
+  let os = effectiveTargetOs(opts)
+  result.add os
+  if os == "linux" or os == "macosx":
+    result.add "posix"
+  if opts.release:
+    result.add "release"
+  else:
+    result.add "debug"
+  result.add "kernel"
+  for d in opts.defines:
+    if d.len > 0 and d notin result:
+      result.add d
+
+proc validTargetOs*(name: string): bool =
+  return name in ["auto", "windows", "linux", "macosx", "other"]
 
 proc splitPaths*(s: string): seq[string] =
   for p in s.split(PathSep):

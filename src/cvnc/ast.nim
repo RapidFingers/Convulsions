@@ -39,6 +39,7 @@ type
     forNextSym*: int
     forElemType*: Type
     forKind*: ForKind
+    isWhen*: bool
     case kind*: NodeKind
     of nkIdent:
       name*: string
@@ -240,6 +241,10 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkBoolLit:
     result.add(if n.boolVal: " true" else: " false")
   of nkIf:
+    if n.isWhen:
+      result.add " when"
+    else:
+      result.add " if"
     result.add dumpAst(n.cond, indent + 1)
     result.add dumpAst(n.thenBody, indent + 1)
     result.add dumpAst(n.elseBody, indent + 1)
@@ -378,6 +383,7 @@ proc cloneAst*(n: AstNode): AstNode =
   result.forNextSym = n.forNextSym
   result.forElemType = n.forElemType
   result.forKind = n.forKind
+  result.isWhen = n.isWhen
   case n.kind
   of nkIdent: result.name = n.name
   of nkTypeName: result.typeName = n.typeName

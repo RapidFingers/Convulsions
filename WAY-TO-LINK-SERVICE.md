@@ -13,7 +13,8 @@ Windows, gcc 11.1.0 (MinGW). Дата проверки: 2026-12-04.
 SQLite-binding, fibers, сигналы, CLI-аргументы, логирование, файловый
 ввод-вывод, каталоги (`core/fs`), дата/время (`core/time`), CSPRNG
 (`core/random`), HTML (`core/html`), числа (`core/fmt`), query-параметры
-(`core/query`) и статика (`core/http.serveStatic`) уже есть.
+(`core/query`), статика (`core/http.serveStatic`) и условная компиляция
+(`when defined`) уже есть.
 **P0-блокеров больше нет** — остаются архитектурные ограничения P1.
 
 Плюс архитектурные ограничения: глобальных переменных нет, но это больше не
@@ -32,6 +33,7 @@ SQLite-binding, fibers, сигналы, CLI-аргументы, логирова
 | HTTP-сервер, парсер, keep-alive | `core/net`, `core/http`: `listen`, `accept`, `readRequest`, `writeResponse` | есть |
 | Роутинг `GET/POST/DELETE`, `:param`, `*` | `core/router`, `requestPath` отрезает query | есть |
 | Query `limit`/`offset`, поиск | `core/query`: `parseTargetQueryBytes`, `queryInt`, `queryGet` | есть |
+| OS-специфичный код | `when defined(windows/linux/macosx/posix)`, `--define`, `--target-os` | есть |
 | Лимит тела 8 КБ и 413 | `HttpConfig.maxBodyBytes`; `defaultHttpConfig()` = 8 МиБ, нужное значение задаётся полями | есть |
 | JSON-запрос/ответ | `{.derive: json.}`, `toJson`, `fromJson`, `Option[T]`; проверено на `{"url":...,"ttl_seconds":3600}` | есть |
 | SQLite | `core/sqlite`: `openDb`, `prepare`, `bindText/Int`, `step`, `exec`, `busyTimeout` | binding + системный runtime |
@@ -414,12 +416,52 @@ fallback нет; проверка symlink не устраняет TOCTOU — `ro
 
 E2E `file_helpers`, `mime_basic`, `static_security`, `static_basic` проходят.
 
-### 3.11. Нет условной компиляции под ОС
+### 3.11. Условная компиляция под ОС — закрыто
 
-В языке нет `when defined`/`#ifdef`-прагмы. Один исходник не может выбрать
-`GetTickCount64` vs `clock_gettime`, `gmtime` vs `gmtime_s`, `rand_s` vs
-`/dev/urandom`. `core/fs`, `core/time` и `core/random` уже инкапсулируют
-платформенное в C; для random C-шим больше не нужен.
+Добавлен `when defined(...)` с `elif`/`else`. Ветки выбираются до загрузки
+импортов и sema, поэтому OS-специфичные модули, FFI-заголовки и символы в
+невыбранной ветке не требуются.
+
+```conv
+when defined(windows):
+  import core/win_time
+  proc ticks(): int {.importc: "GetTickCount64",
+                     header: "<windows.h>", cdecl.}
+elif defined(linux) or defined(macosx):
+  import core/posix_time
+  proc ticks(): int {.importc: "clock_gettime", header: "<time.h>", cdecl.}
+else:
+  proc ticks(): int = 0
+
+proc localPick(): int =
+  when defined(cvn_test):
+    return 1
+  else:
+    return 2
+```
+
+- Встроенные define: `windows`, `linux`, `macosx`, `other`, `posix`, `debug`,
+  `release`, `kernel`. `posix` истинно для `linux`/`macosx`.
+- `--define=NAME`/`-d:NAME` — пользовательский define;
+  `--target-os=auto|windows|linux|macosx|other` — целевой набор (по умолчанию
+  ОС компилятора).
+- Условие: `defined(NAME)`, `not`, `and`, `or`, `true/false`; иначе
+  `E-WHEN-COND`.
+- `when` — оператор/модульный элемент: на верхнем уровне допускает pragmas,
+  `from/import`, `type`, `proc`, nested `when`; в процедуре — обычные операторы.
+- Невыбранные ветки парсятся, но не загружают импорты и не проходят
+  sema/lower/codegen; `--dump-ast`/`--dump-hir` показывают выбранный код.
+- `--target-os` меняет только `defined(...)`; C-тулчейн/заголовки/линковку
+  задаёт пользователь. Кросс-сборка не обещается, но один исходник теперь
+  может выбирать платформенную реализацию.
+
+Ограничения: `when` не выражение (нет `let x = when ...`), нет произвольных
+const-выражений/version-check, невыбранные ветки всё равно должны быть
+синтаксически корректны. `core/fs`, `core/time`, `core/random` по-прежнему
+инкапсулируют платформенное в C — для них `when` не нужен.
+
+E2E `when_basic`/`when_top`/`when_imports`/`when_import_missing`/
+`when_dead_code`/`when_pragma`/`when_os` и негативные `E-WHEN-COND` проходят.
 
 ## 4. Бонусные уровни: что реально можно
 
@@ -471,6 +513,9 @@ E2E `file_helpers`, `mime_basic`, `static_security`, `static_basic` проход
     клиент может задержать выход.
 12. **Логи**: `logSetTarget("stdout")` + `logAccess(method,target,status,
     latencyMs)`; формат готовый, `logFlush` в конце.
+13. **ОС**: `when defined(windows): ... elif defined(linux) or defined(macosx):
+    ... else: ...`; свои флаги — `--define=NAME`, целевой набор —
+    `--target-os=windows|linux|macosx|other`.
 
 ## 6. Минимальный план доработки stdlib
 
@@ -493,6 +538,7 @@ E2E `file_helpers`, `mime_basic`, `static_security`, `static_basic` проход
   `resolveStaticPath`/`serveStatic`, `setBodyOwned` — **выполнено**;
 
 **P1 (качество и архитектура):**
+- language: `when defined(...)`, `--define`, `--target-os` — **выполнено**;
 - `core/http`: reason phrases 201/302/405/409/429; `newResponse` +
   `addHeader`/`setBody` (owned через per-request arena) — **выполнено**;
 - `core/router`: `ContextHandler`/`addRouteCtx` — **выполнено**; per-request
@@ -544,6 +590,11 @@ E2E `file_helpers`, `mime_basic`, `static_security`, `static_basic` проход
   `mimeForPath`, `resolveStaticPath`/`serveStatic`, `setBodyOwned`;
   traversal/`%2e%2e`/dotfile/symlink → 404, лимит → 413. E2E
   `file_helpers`/`mime_basic`/`static_security`/`static_basic` проходят.
+- `when defined(...)`: условные imports/declarations/statements отбрасываются
+  до sema; define `windows`/`linux`/`macosx`/`posix`/`debug`/`release`/`kernel`,
+  `--define` и `--target-os`; E2E `when_basic`/`when_top`/`when_imports`/
+  `when_import_missing`/`when_dead_code`/`when_pragma`/`when_os`,
+  негативные `E-WHEN-COND` проходят.
 - `core/panic`: `recover(handler, ctx)` ловит `panic`/`assert` как
   `error.Panic` (13), `panicMessage` даёт текст; работает и после `sleep` в
   фибере; e2e `panic_recovery`, C-юнит `test_panic` проходят.
@@ -567,7 +618,8 @@ E2E `file_helpers`, `mime_basic`, `static_security`, `static_basic` проход
 Для LinkBox язык подходит как **kernel-язык для сервиса**: HTTP/1.1, JSON,
 SQLite, fibers, сигналы, каталоги (`core/fs`), время (`core/time`), CSPRNG
 (`core/random`), HTML (`core/html`), числа (`core/fmt`), query
-(`core/query`) и статика (`core/http.serveStatic`) уже есть.
+(`core/query`), статика (`core/http.serveStatic`) и условная компиляция
+(`when defined`) уже есть.
 P0-блокеров не осталось; контекст приложения решён через
 `ContextHandler`/`addRouteCtx` без глобальных переменных. Остаются
 архитектурные P1: per-request allocator для прочих нужд хендлера, rate limit

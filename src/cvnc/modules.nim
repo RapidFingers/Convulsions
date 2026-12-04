@@ -1,11 +1,12 @@
 ## Загрузка модулей: поиск, парсинг, порядок зависимостей, циклы.
 
 import std/[os, strutils, tables]
-import diag, ast, parser, lexer, symbols, options
+import diag, ast, parser, lexer, symbols, options, cond
 
 type
   Loader = object
     opts: BuildOptions
+    defines: seq[string]
     cache: Table[string, ModuleInfo]   # абсолютный путь -> модуль
     state: Table[string, int]          # 1 = в процессе, 2 = готов
     order: seq[ModuleInfo]
@@ -49,6 +50,7 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
   let src = readFile(file)
   let toks = lex(src, file)
   m.ast = parseModule(toks, file)
+  resolveWhens(m.ast, l.defines, file)
 
   for stmt in m.ast.stmts:
     case stmt.kind
@@ -94,7 +96,8 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
 proc loadProgram*(entry: string; opts: BuildOptions): seq[ModuleInfo] =
   if not fileExists(entry):
     fail("E-IO", entry, 0, 0, "входной файл не найден: " & entry)
-  var l = Loader(opts: opts, cache: initTable[string, ModuleInfo](),
+  var l = Loader(opts: opts, defines: targetDefines(opts),
+                 cache: initTable[string, ModuleInfo](),
                  state: initTable[string, int](), order: @[])
   let absEntry = absolutePath(entry)
   let name = entryModuleName(entry)

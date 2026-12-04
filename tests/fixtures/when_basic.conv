@@ -1,0 +1,25 @@
+{.profile: kernel.}
+import core/io
+
+proc pick(): int =
+  when defined(cvn_missing):
+    return 1
+  elif defined(cvn_test) and not defined(cvn_missing):
+    return 2
+  else:
+    return 3
+
+proc localPick(): int =
+  when defined(cvn_test):
+    return 7
+  else:
+    return 9
+
+proc main(): !void =
+  if pick() == 2:
+    assert(localPick() == 7)
+    try println("when-test-ok")
+  else:
+    assert(pick() == 3)
+    assert(localPick() == 9)
+    try println("when-default-ok")

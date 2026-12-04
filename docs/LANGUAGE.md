@@ -43,10 +43,11 @@ cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
 cvn version
 ```
 
-Полезные флаги: `--debug` (по умолчанию), `--release`, `--cc`, `--cflags`,
-`--ldflags`, `--path`, `--runtime-path`, `--workers`, `--stack-size`,
-`--cache-dir`, `--no-cache`, `--cache-max-age`, `--cache-max-size`,
-`--dump-ast`, `--dump-hir`, `--keep-temp`, `-q`/`--verbose`.
+Полезные флаги: `--debug` (по умолчанию), `--release`, `--define=NAME`,
+`--target-os=OS`, `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
+`--workers`, `--stack-size`, `--cache-dir`, `--no-cache`,
+`--cache-max-age`, `--cache-max-size`, `--dump-ast`, `--dump-hir`,
+`--keep-temp`, `-q`/`--verbose`.
 
 ## 2. Лексика и структура программы
 
@@ -139,6 +140,46 @@ cvn version
   `string`/`Buffer` дают байты. `for` по диапазонам не поддержан.
 - `defer:` — LIFO при выходе из функции; `errdefer:` — только при ошибке.
   Внутри `if`/`while` они запрещены; внутри `try:` действуют на функцию.
+
+### 4.1. Условная компиляция
+
+`when` выбирает код на этапе загрузки модуля, до импортов и sema:
+
+```conv
+when defined(windows):
+  import core/win
+  proc ticks(): int {.importc: "GetTickCount64",
+                     header: "<windows.h>", cdecl.}
+elif defined(linux) or defined(macosx):
+  import core/posix
+  proc ticks(): int {.importc: "clock_gettime", header: "<time.h>", cdecl.}
+else:
+  proc ticks(): int = 0
+
+proc localPick(): int =
+  when defined(cvn_test):
+    return 1
+  else:
+    return 2
+```
+
+- Условие: `defined(NAME)`, `not`, `and`, `or`, `true`/`false`, скобки.
+  Другие выражения — `E-WHEN-COND`.
+- Встроенные define: `windows`, `linux`, `macosx`, `other`, `posix`, `debug`,
+  `release`, `kernel`. `posix` истинно для `linux`/`macosx`, ложно для
+  `windows`/`other`.
+- `--define=NAME`/`-d:NAME` добавляет пользовательский define;
+  `--target-os=auto|windows|linux|macosx|other` задаёт набор (по умолчанию —
+  ОС компилятора). Имена регистрозависимы.
+- `when` — оператор/модульный элемент, не выражение. На верхнем уровне ветки
+  содержат pragmas, `from/import`, `type`, `proc` и вложенные `when`; в
+  процедуре — обычные операторы.
+- Невыбранные ветки синтаксически разбираются, но не загружают импорты и не
+  проходят sema/lower/codegen: чужие символы и модули в них не мешают.
+- `--dump-ast`/`--dump-hir` показывают уже выбранный код.
+- `--target-os` влияет только на `defined(...)`; C-тулчейн, заголовки и
+  линковку задаёт пользователь (`--cc`/`--cflags`/`--ldflags`). Кросс-сборка
+  не обещается.
 
 ## 5. Процедуры, дженерики, концепты
 
@@ -995,6 +1036,10 @@ defer: copy.destroy()
 - `core/query`: разделитель только `&`; нет `;`, массивов и вложенных ключей;
   duplicate — last wins для `queryGet`; getters возвращают заимствованные
   значения.
+- `when`: только оператор, не выражение; условие — `defined`/`not`/`and`/`or`/
+  `true`/`false`, без произвольных const-выражений; невыбранные ветки всё равно
+  парсятся; `--target-os` меняет только define, не C-тулчейн; кросс-сборка
+  требует своих `--cc/--cflags/--ldflags`.
 - `core/file`: `readFile` держит файл целиком в памяти; `writeFileAll` не
   атомарен (temp + `renamePath` — отдельный рецепт), не создаёт каталоги и не
   умеет append; обе операции синхронные.

@@ -1,0 +1,15 @@
+{.profile: kernel.}
+import core/io
+import core/string
+
+when defined(cvn_test):
+  import when_alpha
+else:
+  import when_beta
+
+proc main(): !void =
+  if equal(branchName(), "alpha"):
+    try println("when-import-alpha-ok")
+  else:
+    assert(equal(branchName(), "beta"))
+    try println("when-import-beta-ok")

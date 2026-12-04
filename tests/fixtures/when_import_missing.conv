@@ -1,0 +1,10 @@
+{.profile: kernel.}
+import core/io
+
+when defined(cvn_test):
+  import when_alpha
+else:
+  import does_not_exist
+
+proc main(): !void =
+  try println(branchName())
