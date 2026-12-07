@@ -590,6 +590,12 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **https_server** — HTTP/1.1 поверх TLS; curl -k https://127.0.0.1:8443/hello.
 - **error_levels** — `!T`, `try:`, `catch:`, `propagate`.
 
+## Приложения
+
+- **LinkBox** ([projects/linkbox](projects/linkbox)) — полноценный HTTP-сервис
+  коротких ссылок: SQLite, HTML, пагинация, stats, per-IP rate limit,
+  WebSocket-чат, Dockerfile и приёмочные тесты (`tests/acceptance.py`).
+
 ## Документация
 
 - [Описание языка](docs/LANGUAGE.md) — сводный компактный документ по всем

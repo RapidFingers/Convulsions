@@ -1,0 +1,11 @@
+.git
+.gitignore
+bin/
+build/
+nimcache/
+tests/
+projects/linkbox/build/
+projects/linkbox/data/
+__pycache__/
+*.exe
+*.o

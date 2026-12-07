@@ -1,0 +1,1018 @@
+{.profile: kernel.}
+import core/args
+import core/concurrency
+import core/fmt
+import core/fs
+from core/html import Builder, newBuilder, writeEscaped, writeSlice, finish
+import core/http
+import core/io
+import core/json
+import core/log
+import core/mem
+import core/net
+import core/option
+import core/panic
+import core/query
+import core/random
+import core/router
+import core/seq
+import core/signals
+import core/slice
+import core/sqlite
+import core/string
+import core/sync
+import core/time
+
+# LinkBox — сервер коротких ссылок на Convulsions (ТЗ: linkbox.md).
+#
+# MVP: HTTP + роутинг, JSON, HTML/экранирование, SQLite, CLI, access-log,
+# сигналы/graceful shutdown, конкурентность.
+# Бонусы: stats, пагинация, per-IP rate limit, request-id/CORS/recovery,
+# WebSocket-чат /ws, Dockerfile/healthcheck.
+#
+# Запуск: linkbox serve --port 8080 --data ./data [--static ./static]
+#         [--rate-limit 10] [--debug-endpoints]
+
+const
+  ChatSlots = 32
+  ChatQueueCap = 256
+
+type
+  CreateReq* = object {.derive: json.}
+    url*: string
+    ttl_seconds*: Option[int]
+    code*: Option[string]
+
+  LinkView* = object {.derive: json.}
+    code*: string
+    url*: string
+    short_url*: string
+    created_at*: int
+    hits*: int
+    expires_at*: Option[int]
+
+  StatsView* = object {.derive: json.}
+    code*: string
+    hits*: int
+    created_at*: int
+    last_access_at*: Option[int]
+
+  DeleteView* = object {.derive: json.}
+    deleted*: bool
+    code*: string
+
+  ErrorView* = object {.derive: json.}
+    error*: string
+
+  LinkRow* = object
+    code: string
+    url: string
+    createdAt: int
+    expiresAt: int
+    hits: int
+    lastAccessAt: int
+
+  RateRow* = object
+    windowStart: int
+    count: int
+
+  App* = object
+    db*: Db
+    staticDir*: string
+    rateLimit*: int
+
+    # WebSocket-чат: фиксированные слоты (0 — свободен, 1 — зарезервирован,
+    # 2 — активен), поколения для безопасного освобождения и кольцевой mailbox.
+    chatSocks*: Seq[Socket]
+    chatGen*: Seq[int]
+    chatState*: Seq[int]
+    chatQueue*: Seq[string]
+    chatHead*: int
+    chatTail*: int
+    chatCount*: int
+    chatDropped*: int
+    chatStop*: int
+
+  # Контекст диспетчеризации для recover: хранится в Seq (адрес берётся из
+  # asSlice().data), чтобы переживать longjmp паники.
+  DispatchCtx = object
+    router: Router
+    req: Request
+    res: Response
+    params: Seq[Param]
+    status: int
+
+# --------------------------------------------------------------- утилиты ---
+
+proc apiConfig(): HttpConfig =
+  return HttpConfig(maxHeaderBytes: 16384, maxBodyBytes: 8 * 1024,
+                    maxHeaders: 100, readTimeoutMs: 30000)
+
+proc htmlWrite(b: var Builder, s: string): !void =
+  try writeSlice(b, s.bytes())
+
+proc jsonError(a: Allocator, res: var Response, status: int,
+               msg: string): !void =
+  res.status = status
+  var v = ErrorView(error: msg)
+  let text = try toJson(v, a)
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody(text)
+
+proc paramString(a: Allocator, req: Request, name: string): !string =
+  let p = param(req, name)
+  if not p.has:
+    return ""
+  return fromBytePtr(a, p.value.data, p.value.len)
+
+proc isCodeChar(c: byte): bool =
+  if c >= 'a' and c <= 'z':
+    return true
+  if c >= 'A' and c <= 'Z':
+    return true
+  if c >= '0' and c <= '9':
+    return true
+  if c == '-':
+    return true
+  if c == '_':
+    return true
+  return false
+
+proc validCode(c: string): bool =
+  if c.len < 1 or c.len > 32:
+    return false
+  let b = c.bytes()
+  var i = 0
+  while i < b.len:
+    if not isCodeChar(b.at(i)):
+      return false
+    i = i + 1
+  return true
+
+proc reservedCode(c: string): bool =
+  if equal(c, "api"):
+    return true
+  if equal(c, "static"):
+    return true
+  if equal(c, "healthz"):
+    return true
+  if equal(c, "ws"):
+    return true
+  return false
+
+proc validUrl(u: string): bool =
+  if u.len < 8 or u.len > 2048:
+    return false
+  if not startsWith(u, "http://") and not startsWith(u, "https://"):
+    return false
+  let b = u.bytes()
+  var i = 0
+  while i < b.len:
+    let v = int(b.at(i))
+    if v <= 32 or v == 127:
+      return false
+    i = i + 1
+  return true
+
+proc isApiRequest(req: Request): bool =
+  let t = req.target
+  if t.len < 5:
+    return false
+  if t.at(0) != '/':
+    return false
+  if t.at(1) != 'a':
+    return false
+  if t.at(2) != 'p':
+    return false
+  if t.at(3) != 'i':
+    return false
+  return t.at(4) == '/'
+
+proc addCommonHeaders(res: var Response): !void =
+  try res.addHeader("Access-Control-Allow-Origin", "*")
+  try res.addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+  try res.addHeader("Access-Control-Allow-Headers",
+                    "Content-Type, X-Request-Id")
+  try res.addHeader("Access-Control-Max-Age", "86400")
+  try res.addHeader("X-Content-Type-Options", "nosniff")
+
+proc makeView(a: Allocator, row: LinkRow): !LinkView =
+  let short = try concat(a, "/", row.code)
+  var exp = none[int]()
+  if row.expiresAt > 0:
+    exp = some(row.expiresAt)
+  return LinkView(code: row.code, url: row.url, short_url: short,
+                  created_at: row.createdAt, hits: row.hits, expires_at: exp)
+
+# ------------------------------------------------------------------ store ---
+
+proc textInto(a: Allocator, st: Statement, i: int): !string =
+  let tmp = try st.columnText(i)
+  errdefer: tmp.destroy()
+  let out = try concat(a, tmp, "")
+  tmp.destroy()
+  return out
+
+proc openStore(a: Allocator, path: string): !Db =
+  var db = try openDb(a, path)
+  errdefer: db.destroy()
+  try db.busyTimeout(5000)
+  try db.exec("PRAGMA journal_mode=WAL")
+  try db.exec("PRAGMA synchronous=NORMAL")
+  try db.exec("CREATE TABLE IF NOT EXISTS links (code TEXT PRIMARY KEY, url TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER, hits INTEGER NOT NULL DEFAULT 0, last_access_at INTEGER)")
+  try db.exec("CREATE INDEX IF NOT EXISTS links_created ON links(created_at)")
+  try db.exec("CREATE TABLE IF NOT EXISTS rate_limits (ip TEXT PRIMARY KEY, window_start INTEGER NOT NULL, count INTEGER NOT NULL)")
+  try db.exec("CREATE INDEX IF NOT EXISTS rate_limits_window ON rate_limits(window_start)")
+  return db
+
+proc insertLink(db: Db, code: string, url: string, createdAt: int,
+                expiresAt: int): !bool =
+  var st = try prepare(db, "INSERT INTO links (code, url, created_at, expires_at, hits) VALUES (?, ?, ?, ?, 0)")
+  defer: st.destroy()
+  try st.bindText(1, code)
+  try st.bindText(2, url)
+  try st.bindInt(3, createdAt)
+  if expiresAt > 0:
+    try st.bindInt(4, expiresAt)
+  else:
+    try st.bindNull(4)
+  let rc = st.step() catch:
+    error.Invalid => return false
+    else => propagate
+  if rc == sqliteDone():
+    return true
+  return false
+
+proc findLink(a: Allocator, db: Db, code: string, nowSec: int): !Option[LinkRow] =
+  var st = try prepare(db, "SELECT url, created_at, expires_at, hits, last_access_at FROM links WHERE code = ?")
+  defer: st.destroy()
+  try st.bindText(1, code)
+  let rc = try st.step()
+  if rc != sqliteRow():
+    return none[LinkRow]()
+  let u = try textInto(a, st, 0)
+  let created = st.columnInt(1)
+  var exp = 0
+  if st.columnType(2) != sqliteNull():
+    exp = st.columnInt(2)
+  let hits = st.columnInt(3)
+  var last = 0
+  if st.columnType(4) != sqliteNull():
+    last = st.columnInt(4)
+  if exp > 0 and exp <= nowSec:
+    return none[LinkRow]()
+  return some(LinkRow(code: code, url: u, createdAt: created,
+                      expiresAt: exp, hits: hits, lastAccessAt: last))
+
+proc countLinks(db: Db, nowSec: int): !int =
+  var st = try prepare(db, "SELECT COUNT(*) FROM links WHERE expires_at IS NULL OR expires_at > ?")
+  defer: st.destroy()
+  try st.bindInt(1, nowSec)
+  let rc = try st.step()
+  if rc != sqliteRow():
+    return 0
+  return st.columnInt(0)
+
+proc recentLinks(a: Allocator, db: Db, nowSec: int, limit: int,
+                 offset: int): !Seq[LinkRow] =
+  var out = try newSeq[LinkRow](a, 0)
+  errdefer: out.destroy()
+  var st = try prepare(db, "SELECT code, url, created_at, expires_at, hits FROM links WHERE expires_at IS NULL OR expires_at > ? ORDER BY created_at DESC, rowid DESC LIMIT ? OFFSET ?")
+  defer: st.destroy()
+  try st.bindInt(1, nowSec)
+  try st.bindInt(2, limit)
+  try st.bindInt(3, offset)
+  while true:
+    let rc = try st.step()
+    if rc == sqliteDone():
+      break
+    if rc != sqliteRow():
+      break
+    let code = try textInto(a, st, 0)
+    let url = try textInto(a, st, 1)
+    var exp = 0
+    if st.columnType(3) != sqliteNull():
+      exp = st.columnInt(3)
+    let row = LinkRow(code: code, url: url, createdAt: st.columnInt(2),
+                      expiresAt: exp, hits: st.columnInt(4))
+    try out.add(row)
+  return out
+
+proc hitLink(db: Db, code: string, nowSec: int): !void =
+  var st = try prepare(db, "UPDATE links SET hits = hits + 1, last_access_at = ? WHERE code = ? AND (expires_at IS NULL OR expires_at > ?)")
+  defer: st.destroy()
+  try st.bindInt(1, nowSec)
+  try st.bindText(2, code)
+  try st.bindInt(3, nowSec)
+  discard try st.step()
+
+proc removeLink(db: Db, code: string, nowSec: int): !bool =
+  var st = try prepare(db, "DELETE FROM links WHERE code = ? AND (expires_at IS NULL OR expires_at > ?)")
+  defer: st.destroy()
+  try st.bindText(1, code)
+  try st.bindInt(2, nowSec)
+  discard try st.step()
+  return db.changes() > 0
+
+# ------------------------------------------------------------ rate limit ---
+
+proc rlSelect(db: Db, ip: string): !Option[RateRow] =
+  var st = try prepare(db, "SELECT window_start, count FROM rate_limits WHERE ip = ?")
+  defer: st.destroy()
+  try st.bindText(1, ip)
+  let rc = try st.step()
+  if rc != sqliteRow():
+    return none[RateRow]()
+  let ws = st.columnInt(0)
+  let cnt = st.columnInt(1)
+  return some(RateRow(windowStart: ws, count: cnt))
+
+proc rlInsert(db: Db, ip: string, window: int): !void =
+  var st = try prepare(db, "INSERT INTO rate_limits (ip, window_start, count) VALUES (?, ?, 1)")
+  defer: st.destroy()
+  try st.bindText(1, ip)
+  try st.bindInt(2, window)
+  discard try st.step()
+
+proc rlReset(db: Db, ip: string, window: int): !void =
+  var st = try prepare(db, "UPDATE rate_limits SET window_start = ?, count = 1 WHERE ip = ?")
+  defer: st.destroy()
+  try st.bindInt(1, window)
+  try st.bindText(2, ip)
+  discard try st.step()
+
+proc rlInc(db: Db, ip: string): !void =
+  var st = try prepare(db, "UPDATE rate_limits SET count = count + 1 WHERE ip = ?")
+  defer: st.destroy()
+  try st.bindText(1, ip)
+  discard try st.step()
+
+proc rlCleanup(db: Db, before: int): !void =
+  var st = try prepare(db, "DELETE FROM rate_limits WHERE window_start < ?")
+  defer: st.destroy()
+  try st.bindInt(1, before)
+  discard try st.step()
+
+# Одна попытка создания: false — лимит исчерпан.
+proc rateAllowed(db: Db, ip: string, limit: int, nowSec: int): !bool =
+  let window = nowSec - (nowSec % 60)
+  let row = try rlSelect(db, ip)
+  if not row.has:
+    try rlCleanup(db, window - 120)
+    try rlInsert(db, ip, window)
+    return true
+  if row.value.windowStart != window:
+    try rlReset(db, ip, window)
+    return true
+  if row.value.count >= limit:
+    return false
+  try rlInc(db, ip)
+  return true
+
+# --------------------------------------------------------------- handlers ---
+
+proc hHealth(ctx: pointer, req: Request, res: var Response): !void =
+  discard ctx
+  discard req
+  res.status = 200
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody("{\"status\":\"ok\"}")
+
+proc parseCreate(a: Allocator, body: Slice[byte]): !Option[CreateReq] =
+  let text = try fromBytePtr(a, body.data, body.len)
+  var doc = fromJson[CreateReq](text, a) catch:
+    error.Invalid => return none[CreateReq]()
+    error.Bounds => return none[CreateReq]()
+    else => propagate
+  return some(doc)
+
+proc hCreate(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let nowSec = nowUnix()
+
+  if app.rateLimit > 0 and req.remoteAddr.len > 0:
+    let ok = try rateAllowed(app.db, req.remoteAddr, app.rateLimit, nowSec)
+    if not ok:
+      let retry = 60 - (nowSec % 60)
+      let rs = try formatInt(a, retry)
+      try res.addHeader("Retry-After", rs)
+      try jsonError(a, res, 429, "rate limit exceeded")
+      return
+
+  if req.body.len == 0:
+    try jsonError(a, res, 400, "request body required")
+    return
+  let maybe = try parseCreate(a, req.body)
+  if not maybe.has:
+    try jsonError(a, res, 400, "invalid json body")
+    return
+  let doc = maybe.value
+  if not validUrl(doc.url):
+    try jsonError(a, res, 400, "url must be http(s), <= 2048 chars, no spaces")
+    return
+
+  var ttl = 0
+  if doc.ttl_seconds.has:
+    ttl = doc.ttl_seconds.value
+    if ttl <= 0:
+      try jsonError(a, res, 400, "ttl_seconds must be positive")
+      return
+  var exp = 0
+  if ttl > 0:
+    exp = nowSec + ttl
+
+  var code = ""
+  var inserted = false
+  var custom = false
+  if doc.code.has:
+    let c = doc.code.value
+    if not validCode(c):
+      try jsonError(a, res, 400, "code must be 1..32 of [A-Za-z0-9_-]")
+      return
+    if reservedCode(c):
+      try jsonError(a, res, 400, "code is reserved")
+      return
+    code = try concat(a, c, "")
+    custom = true
+
+  if custom:
+    inserted = try insertLink(app.db, code, doc.url, nowSec, exp)
+    if not inserted:
+      try jsonError(a, res, 409, "code already exists")
+      return
+  else:
+    var attempt = 0
+    while attempt < 8:
+      let cand = try randomBase62(a, 7)
+      if not reservedCode(cand):
+        let ok = try insertLink(app.db, cand, doc.url, nowSec, exp)
+        if ok:
+          code = cand
+          inserted = true
+          break
+      attempt = attempt + 1
+
+  if not inserted:
+    try jsonError(a, res, 500, "code generation failed")
+    return
+
+  var expOpt = none[int]()
+  if exp > 0:
+    expOpt = some(exp)
+  let shortUrl = try concat(a, "/", code)
+  let view = LinkView(code: code, url: doc.url, short_url: shortUrl,
+                      created_at: nowSec, hits: 0, expires_at: expOpt)
+  let out = try toJson(view, a)
+  res.status = 201
+  try res.setContentType("application/json; charset=utf-8")
+  try res.addHeader("Location", shortUrl)
+  try res.setBody(out)
+
+proc hGet(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let code = try paramString(a, req, "code")
+  let maybe = try findLink(a, app.db, code, nowUnix())
+  if not maybe.has:
+    try jsonError(a, res, 404, "link not found")
+    return
+  let view = try makeView(a, maybe.value)
+  let out = try toJson(view, a)
+  res.status = 200
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody(out)
+
+proc hStats(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let code = try paramString(a, req, "code")
+  let maybe = try findLink(a, app.db, code, nowUnix())
+  if not maybe.has:
+    try jsonError(a, res, 404, "link not found")
+    return
+  let row = maybe.value
+  var last = none[int]()
+  if row.lastAccessAt > 0:
+    last = some(row.lastAccessAt)
+  let view = StatsView(code: row.code, hits: row.hits,
+                       created_at: row.createdAt, last_access_at: last)
+  let out = try toJson(view, a)
+  res.status = 200
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody(out)
+
+proc hDelete(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let code = try paramString(a, req, "code")
+  let existed = try removeLink(app.db, code, nowUnix())
+  if not existed:
+    try jsonError(a, res, 404, "link not found")
+    return
+  var view = DeleteView(deleted: true, code: code)
+  let out = try toJson(view, a)
+  res.status = 200
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody(out)
+
+proc readLimit(q: Query, name: string, fallback: int): !Option[int] =
+  let v = queryInt(q, name, fallback) catch:
+    error.Invalid => return none[int]()
+    error.Bounds => return none[int]()
+    else => propagate
+  return some(v)
+
+proc hList(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let q = try parseTargetQueryBytes(a, req.target)
+  defer: q.destroy()
+
+  let lv = try readLimit(q, "limit", 20)
+  if not lv.has:
+    try jsonError(a, res, 400, "limit must be an integer")
+    return
+  let ov = try readLimit(q, "offset", 0)
+  if not ov.has:
+    try jsonError(a, res, 400, "offset must be an integer")
+    return
+  let limit = lv.value
+  let offset = ov.value
+  if limit < 1 or limit > 100:
+    try jsonError(a, res, 400, "limit must be 1..100")
+    return
+  if offset < 0:
+    try jsonError(a, res, 400, "offset must be >= 0")
+    return
+
+  let nowSec = nowUnix()
+  let total = try countLinks(app.db, nowSec)
+  let rows = try recentLinks(a, app.db, nowSec, limit, offset)
+
+  var b = try newBuilder(a)
+  try htmlWrite(b, "{\"items\":[")
+  var i = 0
+  while i < rows.len:
+    if i > 0:
+      try htmlWrite(b, ",")
+    let view = try makeView(a, rows.get(i))
+    let text = try toJson(view, a)
+    try htmlWrite(b, text)
+    text.destroy()
+    i = i + 1
+  try htmlWrite(b, "],\"total\":")
+  let ts = try formatInt(a, total)
+  try htmlWrite(b, ts)
+  try htmlWrite(b, ",\"limit\":")
+  let ls = try formatInt(a, limit)
+  try htmlWrite(b, ls)
+  try htmlWrite(b, ",\"offset\":")
+  let os = try formatInt(a, offset)
+  try htmlWrite(b, os)
+  try htmlWrite(b, "}")
+  let out = try b.finish()
+  res.status = 200
+  try res.setContentType("application/json; charset=utf-8")
+  try res.setBody(out)
+
+proc hRedirect(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let code = try paramString(a, req, "code")
+  let nowSec = nowUnix()
+  let maybe = try findLink(a, app.db, code, nowSec)
+  if not maybe.has:
+    try jsonError(a, res, 404, "link not found")
+    return
+  let row = maybe.value
+  try hitLink(app.db, code, nowSec)
+  res.status = 302
+  try res.setContentType("text/html; charset=utf-8")
+  try res.addHeader("Location", row.url)
+  try res.setBody("")
+
+proc hStatic(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let rest = param(req, "*")
+  var rel = "/"
+  if rest.has:
+    let r = try fromBytePtr(a, rest.value.data, rest.value.len)
+    rel = try concat(a, "/", r)
+  let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
+  if rc == 404:
+    res.status = 404
+    try res.setContentType("application/json; charset=utf-8")
+    try res.setBody("{\"error\":\"not found\"}")
+  elif rc == 413:
+    res.status = 413
+    try res.setContentType("application/json; charset=utf-8")
+    try res.setBody("{\"error\":\"file too large\"}")
+
+proc hIndex(ctx: pointer, req: Request, res: var Response): !void =
+  discard req
+  let app = ptrCast[App](ctx)
+  let a = responseAllocator(res)
+  let nowSec = nowUnix()
+  let rows = try recentLinks(a, app.db, nowSec, 20, 0)
+  var b = try newBuilder(a)
+  try htmlWrite(b, "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>LinkBox</title>\n<link rel=\"stylesheet\" href=\"/static/style.css\">\n</head>\n<body>\n<h1>LinkBox</h1>\n<form id=\"f\">\n<input id=\"u\" name=\"url\" placeholder=\"https://example.com\" size=\"60\">\n<button type=\"submit\">Shorten</button>\n</form>\n<p id=\"m\"></p>\n<h2>Last 20 links</h2>\n<table>\n<tr><th>code</th><th>url</th><th>hits</th><th>created</th></tr>\n")
+  var i = 0
+  while i < rows.len:
+    let r = rows.get(i)
+    let hitsText = try formatInt(a, r.hits)
+    let createdText = try formatTime(a, fromUnix(r.createdAt))
+    try htmlWrite(b, "<tr><td><a href=\"/")
+    try b.writeEscaped(r.code)
+    try htmlWrite(b, "\">")
+    try b.writeEscaped(r.code)
+    try htmlWrite(b, "</a></td><td><a href=\"")
+    try b.writeEscaped(r.url)
+    try htmlWrite(b, "\">")
+    try b.writeEscaped(r.url)
+    try htmlWrite(b, "</a></td><td>")
+    try b.writeEscaped(hitsText)
+    try htmlWrite(b, "</td><td>")
+    try b.writeEscaped(createdText)
+    try htmlWrite(b, "</td></tr>\n")
+    i = i + 1
+  try htmlWrite(b, "</table>\n<script>\nvar f=document.getElementById('f');\nf.addEventListener('submit',function(e){e.preventDefault();\nfetch('/api/links',{method:'POST',headers:{'Content-Type':'application/json'},\nbody:JSON.stringify({url:document.getElementById('u').value})})\n.then(function(r){return r.json();}).then(function(j){\ndocument.getElementById('m').textContent=j.code?('/'+j.code):(j.error||'error');\n}).catch(function(){document.getElementById('m').textContent='error';});});\n</script>\n</body>\n</html>\n")
+  let page = try b.finish()
+  res.status = 200
+  try res.setContentType("text/html; charset=utf-8")
+  try res.setBody(page)
+
+proc hOptions(ctx: pointer, req: Request, res: var Response): !void =
+  discard ctx
+  discard req
+  res.status = 204
+
+proc hPanic(ctx: pointer, req: Request, res: var Response): !void =
+  discard ctx
+  discard req
+  discard res
+  panic("linkbox debug panic")
+
+# ---------------------------------------------------------------- ws chat ---
+
+proc claimSlot(app: ptr App): int =
+  var i = 0
+  while i < app.chatSocks.len:
+    if app.chatState.get(i) == 0:
+      let g = app.chatGen.get(i)
+      app.chatGen.set(i, g + 1)
+      app.chatState.set(i, 1)
+      return i
+    i = i + 1
+  return (0 - 1)
+
+proc activateSlot(app: ptr App, slot: int, sock: Socket): void =
+  app.chatSocks.set(slot, sock)
+  app.chatState.set(slot, 2)
+
+proc releaseSlot(app: ptr App, slot: int, gen: int): void =
+  if app.chatGen.get(slot) == gen:
+    app.chatState.set(slot, 0)
+
+proc chatEnqueue(app: ptr App, text: string): void =
+  if app.chatCount >= app.chatQueue.len:
+    app.chatDropped = app.chatDropped + 1
+    text.destroy()
+  else:
+    let idx = app.chatTail % app.chatQueue.len
+    app.chatQueue.set(idx, text)
+    app.chatTail = app.chatTail + 1
+    app.chatCount = app.chatCount + 1
+
+proc chatHub(app: ptr App, wg: WaitGroup): !void =
+  defer: wg.waitGroupDone()
+  let a = arenaAllocator(cAllocator(), 4096)
+  defer: a.destroy()
+  while app.chatStop == 0:
+    if app.chatCount == 0:
+      sleep(2)
+      continue
+    arenaReset(a)
+    let idx = app.chatHead % app.chatQueue.len
+    let msg = app.chatQueue.get(idx)
+    app.chatQueue.set(idx, "")
+    app.chatHead = app.chatHead + 1
+    app.chatCount = app.chatCount - 1
+    let frame = try wsEncodeFrame(a, wsOpText, msg.bytes(), true, false, 0)
+    var k = 0
+    while k < app.chatSocks.len:
+      if app.chatState.get(k) == 2:
+        let gen = app.chatGen.get(k)
+        let sock = app.chatSocks.get(k)
+        write(sock, frame.asSlice()) catch:
+          else =>
+            if app.chatGen.get(k) == gen:
+              app.chatState.set(k, 0)
+      k = k + 1
+    msg.destroy()
+
+proc acceptWs(a: Allocator, req: Request, res: var Response,
+              maxPayload: int): !Option[WsConn] =
+  let ws = wsAccept(a, req, res, maxPayload) catch:
+    error.Invalid => return none[WsConn]()
+    else => propagate
+  return some(ws)
+
+proc hWs(ctx: pointer, req: Request, res: var Response): !void =
+  let app = ptrCast[App](ctx)
+  if not wsIsUpgrade(req):
+    res.status = 400
+    try res.setContentType("application/json; charset=utf-8")
+    try res.setBody("{\"error\":\"websocket upgrade required\"}")
+    return
+  let slot = claimSlot(app)
+  if slot < 0:
+    res.status = 503
+    try res.setContentType("application/json; charset=utf-8")
+    try res.setBody("{\"error\":\"chat is full\"}")
+    return
+  let gen = app.chatGen.get(slot)
+
+  let wsOpt = try acceptWs(responseAllocator(res), req, res, 64 * 1024)
+  if not wsOpt.has:
+    releaseSlot(app, slot, gen)
+    res.status = 400
+    try res.setContentType("application/json; charset=utf-8")
+    try res.setBody("{\"error\":\"invalid websocket handshake\"}")
+    return
+  var ws = wsOpt.value
+
+  defer: ws.destroy()
+  defer: releaseSlot(app, slot, gen)
+  activateSlot(app, slot, req.sock)
+
+  while true:
+    let f = wsRead(ws) catch:
+      error.Closed => break
+      error.Invalid => break
+      error.Timeout => break
+      error.Cancelled => break
+      else => propagate
+    if not f.has:
+      break
+    if f.value.opcode == wsOpText:
+      let text = try concat(cAllocator(), f.value.payload, "")
+      chatEnqueue(app, text)
+
+# -------------------------------------------------------------- диспетчер ---
+
+proc dispatchGuarded(p: pointer): !void =
+  let d = ptrCast[DispatchCtx](p)
+  var res = d[].res
+  var params = d[].params
+  let r = d[].router
+  let st = try r.handle(d[].req, res, params)
+  d[].res = res
+  d[].params = params
+  d[].status = st
+
+# ---------------------------------------------------------------- сервер ---
+
+proc handleConn(c: Socket, router: Router, wg: WaitGroup,
+                conns: SocketSet): !void =
+  defer: wg.waitGroupDone()
+  defer: conns.removeSocket(c)
+  let a = arenaAllocator(cAllocator(), 16 * 1024)
+  defer: a.destroy()
+  let respA = arenaAllocator(cAllocator(), 64 * 1024)
+  defer: respA.destroy()
+  var conn = try newHttpConn(a, c, apiConfig())
+  defer: conn.destroy()
+
+  while true:
+    arenaReset(respA)
+    let req = readRequest(conn) catch:
+      error.Closed => break
+      error.Invalid => break
+      error.Timeout => break
+      error.Cancelled => break
+      else => propagate
+    if req.status != 0:
+      break
+
+    var res = try newResponse(respA, 404)
+    let rnd = try randomInt(2147483647)
+    let rid = try formatInt(respA, rnd)
+    try res.addHeader("X-Request-Id", rid)
+    try addCommonHeaders(res)
+
+    let started = monotonicMillis()
+    var holder = try newSeq[DispatchCtx](respA, 1)
+    let params = try newSeq[Param](respA, 0)
+    holder.set(0, DispatchCtx(router: router, req: req, res: res,
+                              params: params, status: 0))
+    let hs = holder.asSlice()
+    let dp = hs.data
+
+    var panicked = false
+    try:
+      recover(dispatchGuarded, dp)
+    catch:
+      error.Panic =>
+        panicked = true
+      else =>
+        panicked = true
+
+    let out = holder.get(0)
+    var finalStatus = 0
+    if panicked:
+      let pm = panicMessage(respA) catch:
+        error.Invalid => ""
+        else => ""
+      if pm.len > 0:
+        logError(pm)
+      var er = try newResponse(respA, 500)
+      try er.addHeader("X-Request-Id", rid)
+      try addCommonHeaders(er)
+      try er.setContentType("application/json; charset=utf-8")
+      try er.setBody("{\"error\":\"internal\"}")
+      try writeResponse(conn, req, er)
+      finalStatus = 500
+    elif out.status == 0:
+      try writeResponse(conn, req, out.res)
+      finalStatus = out.res.status
+    else:
+      var er = try newResponse(respA, out.status)
+      try er.addHeader("X-Request-Id", rid)
+      try addCommonHeaders(er)
+      if isApiRequest(req):
+        try er.setContentType("application/json; charset=utf-8")
+        if out.status == 404:
+          try er.setBody("{\"error\":\"not found\"}")
+        else:
+          try er.setBody("{\"error\":\"method not allowed\"}")
+      else:
+        try er.setContentType("text/plain")
+        if out.status == 404:
+          try er.setBody("not found\n")
+        else:
+          try er.setBody("method not allowed\n")
+      try writeResponse(conn, req, er)
+      finalStatus = out.status
+
+    let method = try fromBytePtr(respA, req.method.data, req.method.len)
+    let target = try fromBytePtr(respA, req.target.data, req.target.len)
+    let elapsed = monotonicMillis() - started
+    logAccess(method, target, finalStatus, elapsed)
+
+    if req.close:
+      break
+    if out.status == 0 and out.res.hijacked:
+      break
+
+proc serve(l: Socket, router: Router, wg: WaitGroup,
+           conns: SocketSet): !void =
+  while true:
+    let c = l.accept() catch:
+      error.Closed => break
+      error.Cancelled => break
+      else => propagate
+    try conns.addSocket(c)
+    wg.waitGroupAdd(1)
+    discard spawn handleConn(c, router, wg, conns)
+
+# -------------------------------------------------------------------- main ---
+
+proc parsePort(args: Args): !int =
+  let opt = args.optionValue("port")
+  if not opt.has:
+    return 8080
+  let parsed = parseInt(opt.value) catch:
+    error.Invalid => return (0 - 1)
+    error.Bounds => return (0 - 1)
+    else => propagate
+  return parsed
+
+proc parseRateLimit(args: Args): !int =
+  let opt = args.optionValue("rate-limit")
+  if not opt.has:
+    return 10
+  let parsed = parseInt(opt.value) catch:
+    error.Invalid => return (0 - 1)
+    error.Bounds => return (0 - 1)
+    else => propagate
+  return parsed
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var spec = try newArgSpec(a)
+  defer: spec.destroy()
+  try spec.addOption("port", "p", "port to listen on", "PORT")
+  try spec.addOption("data", "d", "data directory", "DIR")
+  try spec.addOption("static", "s", "static files directory", "DIR")
+  try spec.addOption("rate-limit", "r", "creations per minute per IP (0 = off)", "N")
+  try spec.addFlag("debug-endpoints", "D", "enable /api/_panic for recovery tests")
+  try spec.addPositional("command", "serve")
+  var args = try spec.parseArgs()
+  defer: args.destroy()
+  if args.helpRequested():
+    try spec.printUsage()
+    return
+
+  let cmdOpt = args.positionalAt(0)
+  if not cmdOpt.has or not equal(cmdOpt.value, "serve"):
+    try eprintln("linkbox: expected command 'serve'")
+    try spec.printUsageError()
+    try fail[void](3)
+
+  var port = try parsePort(args)
+  if port < 0:
+    try eprintln("linkbox: bad --port")
+    try fail[void](3)
+  var rateLimit = try parseRateLimit(args)
+  if rateLimit < 0:
+    try eprintln("linkbox: bad --rate-limit")
+    try fail[void](3)
+
+  var dataDir = "./data"
+  let dataOpt = args.optionValue("data")
+  if dataOpt.has:
+    dataDir = dataOpt.value
+  var staticDir = "./static"
+  let staticOpt = args.optionValue("static")
+  if staticOpt.has:
+    staticDir = staticOpt.value
+  let debugEndpoints = args.hasFlag("debug-endpoints")
+
+  try ensureDir(dataDir)
+  let dbPath = try pathJoin(a, dataDir, "links.db")
+  defer: dbPath.destroy()
+  let staticCopy = try concat(a, staticDir, "")
+  defer: staticCopy.destroy()
+
+  var socks = try newSeq[Socket](a, ChatSlots)
+  var gens = try newSeq[int](a, ChatSlots)
+  var states = try newSeq[int](a, ChatSlots)
+  var queue = try newSeq[string](a, ChatQueueCap)
+  var i = 0
+  while i < ChatSlots:
+    gens.set(i, 0)
+    states.set(i, 0)
+    i = i + 1
+  i = 0
+  while i < ChatQueueCap:
+    queue.set(i, "")
+    i = i + 1
+
+  var holder = try newSeq[App](a, 0)
+  try holder.add(App(db: try openStore(a, dbPath), staticDir: staticCopy,
+                     rateLimit: rateLimit,
+                     chatSocks: socks, chatGen: gens, chatState: states,
+                     chatQueue: queue, chatHead: 0, chatTail: 0,
+                     chatCount: 0, chatDropped: 0, chatStop: 0))
+  let hs = holder.asSlice()
+  let app = hs.data
+
+  var router = try newRouter(a)
+  defer: router.destroy()
+  try router.addRouteCtx("GET", "/", hIndex, app)
+  try router.addRouteCtx("GET", "/healthz", hHealth, app)
+  try router.addRouteCtx("POST", "/api/links", hCreate, app)
+  try router.addRouteCtx("GET", "/api/links", hList, app)
+  try router.addRouteCtx("OPTIONS", "/api/links", hOptions, app)
+  try router.addRouteCtx("GET", "/api/links/:code/stats", hStats, app)
+  try router.addRouteCtx("GET", "/api/links/:code", hGet, app)
+  try router.addRouteCtx("DELETE", "/api/links/:code", hDelete, app)
+  try router.addRouteCtx("OPTIONS", "/api/links/:code", hOptions, app)
+  try router.addRouteCtx("OPTIONS", "/api/links/:code/stats", hOptions, app)
+  try router.addRouteCtx("GET", "/static/*", hStatic, app)
+  try router.addRouteCtx("GET", "/ws", hWs, app)
+  if debugEndpoints:
+    try router.addRouteCtx("GET", "/api/_panic", hPanic, app)
+  try router.addRouteCtx("GET", "/:code", hRedirect, app)
+
+  let wg = try newWaitGroup()
+  defer: wg.destroy()
+  let conns = try newSocketSet()
+  defer: conns.destroy()
+
+  try installSignalHandlers()
+  logSetLevel(logLevelInfo())
+  try logSetTarget("stdout")
+  let l = try listenBacklog("0.0.0.0", port, 512)
+  let portText = try formatInt(a, port)
+  defer: portText.destroy()
+  let boot = try concat(a, "linkbox listening on port ", portText)
+  defer: boot.destroy()
+  logInfo(boot)
+
+  wg.waitGroupAdd(1)
+  let hubTask = spawn chatHub(app, wg)
+  let srv = spawn serve(l, router, wg, conns)
+
+  awaitShutdown()
+  logInfo("shutdown requested")
+  app.chatStop = 1
+  l.close()
+  conns.shutdownAll()
+  discard wg.waitTimeout(5000)
+  try await hubTask
+  try await srv
+  logInfo("linkbox stopped")
+  logFlush()
