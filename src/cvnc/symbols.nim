@@ -45,6 +45,10 @@ type
     constBool*: bool
     isPure*: bool
     isLockfreeTrusted*: bool
+    ## {.parallel.}: автор утверждает, что процедуру можно исполнять
+    ## параллельно. Прагма ничего не разрешает — она требует, чтобы анализ
+    ## с этим согласился, иначе E-PARALLEL.
+    wantsParallel*: bool
 
   Scope* = ref object
     parent*: Scope

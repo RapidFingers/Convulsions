@@ -6,7 +6,7 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 import std/sha1
 {.pop.}
 import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage,
-       cacheclean, threads, effects
+       cacheclean, threads, effects, isolation
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 
@@ -517,7 +517,7 @@ proc build*(opts0: BuildOptions): string =
       echo dumpAst(m.ast)
 
   progress.stage("семантический анализ")
-  let prog = analyze(mods, opts)
+  var prog = analyze(mods, opts)
   progress.stageDone("процедур: " & $prog.procs.len & ", типов: " &
                      $prog.objectTypes.len)
   progress.verbose("символов: " & $prog.syms.len)
@@ -530,7 +530,17 @@ proc build*(opts0: BuildOptions): string =
   prog.effectReason = effects.reason
   verifyPure(prog, allHirs, effects)
   progress.verbose("lock-free продедур: " & $effects.lockfree.len &
-                   ", проверяемо чистых: " & $effects.pure.len)
+                   ", проверяемо чистых: " & $effects.pure.len &
+                   ", безопасных тел: " & $effects.bodySafe.len)
+  # Изоляция аргументов решает, какие spawn-сайты идут в параллельную линию.
+  let isolation = analyzeIsolation(prog, allHirs, effects.bodySafe, effects.bodyReason)
+  prog.parallelSites = isolation.parallelSites
+  verifyParallelIntent(prog, isolation, effects.bodyReason)
+  progress.verbose("параллельных spawn-сайтов: " &
+                   $isolation.parallelSites.len & " из " &
+                   $isolation.sites.len)
+  if opts.dumpIsolation:
+    echo dumpIsolation(prog, isolation)
   let hirs = pruneProgram(prog, allHirs)
   var instrCount = 0
   for hp in hirs:

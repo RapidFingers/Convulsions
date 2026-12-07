@@ -1,0 +1,9 @@
+import core/io
+import core/slice
+
+# {.pure.} уже означает параллельность; {.parallel.} рядом с ней — конфликт.
+proc both(s: Slice[int]): !int {.pure, parallel.} =
+  return s.len
+
+proc main(): !void =
+  try println("never")

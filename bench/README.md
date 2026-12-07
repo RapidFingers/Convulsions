@@ -6,7 +6,7 @@
 
 | Бенчмарк | Что меряет | Гейтит этап |
 |---|---|---|
-| [`parallel_sort/`](parallel_sort/README.md) | параллельная сортировка слиянием против Nim; крупное зерно, ускорение seq→par | этап 1 (параллельная линия) |
+| [`parallel_sort/`](parallel_sort/README.md) | параллельная сортировка слиянием против Nim; крупное зерно, ускорение seq→par | этап 1 — теперь **зелёный**: анализ доказывает изоляцию сам |
 | [`fiber_spawn/`](fiber_spawn/README.md) | µs на пару `spawn`+`await`, пинг-понг и пакет из 8 задач | этапы 3 и 5 |
 | [`channel_pingpong/`](channel_pingpong/README.md) | µs на пару `send`/`recv` и CPU «заблокированной» пары | этап 4 |
 
@@ -19,6 +19,21 @@
   `QueryPerformanceCounter`, как в `parallel_sort`.
 - `timer_churn/` — циклов `sleep(1)` в секунду из многих фибер (этап 6:
   батчинг команд и таймеры event loop).
+
+## Что смотреть при регрессии
+
+`parallel_sort` — единственный бенчмарк, который проверяет не только время,
+но и сам факт параллельности: проверка «параллельный режим быстрее
+последовательного (>=1.2x)» краснеет, если задачи снова начали уходить в
+serial lane. Причину видно без бенчмарка:
+
+```console
+bin/cvn build bench/parallel_sort/parallel_sort.conv --emit-c=out --dump-isolation
+```
+
+`--dump-isolation` печатает вердикт по каждому spawn-сайту и причину отказа
+(`unknown-region`, `overlapping-regions`, `parent-touches-window`,
+`callee-not-safe`). См. `docs/LANGUAGE.md` §9.1.
 
 ## Правила замеров
 

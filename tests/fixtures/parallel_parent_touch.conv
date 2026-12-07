@@ -1,0 +1,34 @@
+{.profile: kernel.}
+# Негатив: родитель трогает регион между spawn и await.
+# Регионы дизъюнктны, тело задачи безопасно, но окно «грязное» — параллелить
+# нельзя: пока дети пишут половины, родитель читает одну из них.
+import core/mem
+import core/seq
+import core/slice
+import core/io
+
+proc fill(s: Slice[int], v: int): !void =
+  var i = 0
+  while i < s.len:
+    ptrOffset(s.data, i)[] = v
+    i = i + 1
+
+proc touchInWindow(s: Slice[int]): !void =
+  let left = s.sub(0, 4)
+  let right = s.sub(4, 4)
+  let t1 = spawn fill(left, 1)
+  let t2 = spawn fill(right, 2)
+  # Доступ к памяти в окне между spawn и await: анализ обязан отказать.
+  let peek = ptrOffset(right.data, 0)[]
+  assert(peek >= 0)
+  try await t1
+  try await t2
+
+proc main(): !void =
+  var data = try newSeq[int](cAllocator(), 8)
+  defer: data.destroy()
+  let view = data.asSlice()
+  try touchInWindow(view)
+  assert(ptrOffset(view.data, 0)[] == 1)
+  assert(ptrOffset(view.data, 7)[] == 2)
+  try println("parent-touch-serial-ok")

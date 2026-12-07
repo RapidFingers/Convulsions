@@ -43,6 +43,33 @@ proc runRaw(cmd: string; args: seq[string]): tuple[code: int, output: string] =
   result.code = p.waitForExit()
   p.close()
 
+proc findStatsLine(output: string): string =
+  ## Строка сводки `cvn-stats ...`; "" если её нет.
+  for ln in output.splitLines():
+    if ln.startsWith("cvn-stats "):
+      return ln
+  return ""
+
+proc statsCount(output: string): int =
+  for ln in output.splitLines():
+    if ln.startsWith("cvn-stats "):
+      inc result
+
+proc statsInt(line, key: string): int64 =
+  ## Числовое поле `key=...` строки сводки; -1 если поля нет.
+  let pat = key & "="
+  let i = line.find(pat)
+  if i < 0:
+    return -1
+  var j = i + pat.len
+  var s = ""
+  while j < line.len and line[j].isDigit:
+    s.add line[j]
+    inc j
+  if s.len == 0:
+    return -1
+  return int64(parseInt(s))
+
 var autoRelease = false
 
 proc run(cmd: string; args: seq[string]): tuple[code: int, output: string] =
@@ -1650,6 +1677,18 @@ block:
                 @["--debug", "--fiber-workers=4"]),
                ("lockfree_trusted.conv", "lockfree_trusted",
                 "lockfree-trusted-ok\n", @["--debug", "--fiber-workers=4"]),
+               ("parallel_buffer_split.conv", "parallel_buffer_split",
+                "parallel-buffer-ok\n", @["--debug", "--fiber-workers=4"]),
+               ("parallel_overlap.conv", "parallel_overlap",
+                "overlap-serial-ok\n", @["--debug", "--fiber-workers=4"]),
+               ("parallel_parent_touch.conv", "parallel_parent_touch",
+                "parent-touch-serial-ok\n",
+                @["--debug", "--fiber-workers=4"]),
+               ("parallel_io_task.conv", "parallel_io_task",
+                "task-left\ntask-right\nio-task-done\n",
+                @["--debug", "--fiber-workers=4"]),
+               ("parallel_alloc_task.conv", "parallel_alloc_task",
+                "alloc-task-serial-ok\n", @["--debug", "--fiber-workers=4"]),
                ("atomic_basic.conv", "atomic_basic", "atomic-basic-ok\n",
                 @["--debug"]),
                ("threads_explicit.conv", "threads_explicit",
@@ -1663,6 +1702,31 @@ block:
       let r = run(b.exe, @[])
       checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
       checkEq r.output, item[2], item[0] & ": stdout"
+
+# Изоляция аргументов: доказанная изоляция уводит в параллельную линию,
+# недоказанная — оставляет в serial (fail-closed). Проверяется по счётчикам,
+# а не по времени: вердикт детерминирован.
+block:
+  let cases = [("parallel_buffer_split.conv", true),
+               ("parallel_overlap.conv", false),
+               ("parallel_parent_touch.conv", false),
+               ("parallel_alloc_task.conv", false)]
+  for item in cases:
+    let b = buildFixture(item[0], item[0].splitFile.name,
+                         @["--debug", "--fiber-workers=4"])
+    checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      withEnv("CVN_STATS", "1"):
+        let r = run(b.exe, @[])
+        checkEq r.code, 0, item[0] & ": exit code"
+        let line = findStatsLine(r.output)
+        check line.len > 0, item[0] & ": строка cvn-stats"
+        let par = statsInt(line, "tasks_run_parallel")
+        if item[1]:
+          check par > 0, item[0] & ": задача должна идти параллельно"
+        else:
+          checkEq par, 0, item[0] & ": задача обязана остаться в serial lane"
+
 
 # ------------------------------------------------ e2e: негативы прагм/чистоты
 block:
@@ -1681,7 +1745,10 @@ block:
                ("pure_conflict.conv", "E-PURE"),
                ("pure_io.conv", "E-PURE"),
                ("pure_atomic.conv", "E-PURE"),
-               ("pure_alloc.conv", "E-PURE")]
+               ("pure_alloc.conv", "E-PURE"),
+               ("parallel_pragma_alloc.conv", "E-PARALLEL"),
+               ("parallel_pragma_conflict.conv", "E-PARALLEL"),
+               ("parallel_pragma_overlap.conv", "E-PARALLEL")]
   for item in items:
     let b = buildFixture(item[0], item[0].splitFile.name)
     checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
@@ -2392,33 +2459,6 @@ block:
 # сегодня действительно уходят на воркеры 1..N-1, и счётчики это видят.
 # Красный baseline «параллелизм выключен для буферных задач» фиксируется в
 # bench/parallel_sort (проверка ускорения), а не здесь.
-
-proc findStatsLine(output: string): string =
-  ## Строка сводки `cvn-stats ...`; "" если её нет.
-  for ln in output.splitLines():
-    if ln.startsWith("cvn-stats "):
-      return ln
-  return ""
-
-proc statsCount(output: string): int =
-  for ln in output.splitLines():
-    if ln.startsWith("cvn-stats "):
-      inc result
-
-proc statsInt(line, key: string): int64 =
-  ## Числовое поле `key=...` строки сводки; -1 если поля нет.
-  let pat = key & "="
-  let i = line.find(pat)
-  if i < 0:
-    return -1
-  var j = i + pat.len
-  var s = ""
-  while j < line.len and line[j].isDigit:
-    s.add line[j]
-    inc j
-  if s.len == 0:
-    return -1
-  return int64(parseInt(s))
 
 block:
   # --fiber-workers=4 обязателен: при одном воркере воркер 0 вынужден брать
@@ -3132,6 +3172,29 @@ block:
 # ------------------------------------- примеры из документации про ошибки
 # Каждый ```conv-блок в docs/ERRORS.md должен собираться, кроме помеченных
 # «Не компилируется намеренно»: такие обязаны падать на сборке.
+
+proc dedentBlock(body: string): string =
+  ## Примеры внутри markdown-списков сдвинуты отступом; компилятору нужен код
+  ## с начала строки. Снимаем общий отступ блока.
+  var minIndent = high(int)
+  for ln in body.splitLines():
+    if ln.strip().len == 0:
+      continue
+    var k = 0
+    while k < ln.len and (ln[k] == ' ' or ln[k] == '\t'):
+      inc k
+    if k < minIndent:
+      minIndent = k
+  if minIndent == high(int) or minIndent == 0:
+    return body
+  var kept: seq[string]
+  for ln in body.splitLines():
+    if ln.len >= minIndent:
+      kept.add ln[minIndent .. ^1]
+    else:
+      kept.add ln.strip()
+  kept.join("\n")
+
 block:
   let doc = root / "docs" / "ERRORS.md"
   check fileExists(doc), "docs: ERRORS.md на месте"
@@ -3155,7 +3218,7 @@ block:
     for idx, body in blocks:
       let f = tmp / ("doc_err_" & $idx & ".conv")
       let exe = tmp / ("doc_err_" & $idx)
-      writeFile(f, body & "\n")
+      writeFile(f, dedentBlock(body) & "\n")
       let r = run(cvn, @["build", f, "-o", exe, "--path=" & fixtures,
                          "--path=" & stdlib, "--runtime-path=" & runtime,
                          "--quiet"])

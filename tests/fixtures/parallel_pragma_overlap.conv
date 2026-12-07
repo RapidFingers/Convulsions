@@ -1,0 +1,22 @@
+import core/mem
+import core/seq
+import core/slice
+
+proc readAt(s: Slice[int], k: int): !int =
+  return ptrOffset(s.data, k)[]
+
+# {.parallel.} на процедуре, чьи spawn'ы пересекаются по регионам: анализ
+# обязан отказать с E-PARALLEL, а не разрешить гонку.
+proc bad(s: Slice[int]): !int {.parallel.} =
+  let a = s.sub(0, 8)
+  let b = s.sub(4, 8) # пересекается с a на [4,8)
+  let t1 = spawn readAt(a, 0)
+  let t2 = spawn readAt(b, 0)
+  let v1 = try await t1
+  let v2 = try await t2
+  return v1 + v2
+
+proc main(): !void =
+  var data = try newSeq[int](cAllocator(), 16)
+  defer: data.destroy()
+  let _ = try bad(data.asSlice())

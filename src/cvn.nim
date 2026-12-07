@@ -16,7 +16,7 @@ proc usage() =
     [--cache-max-age=DAYS] [--cache-max-size=MB]
     [--fiber-workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
-                         [--dump-ast] [--dump-hir] [--keep-temp]
+                         [--dump-ast] [--dump-hir] [--dump-isolation] [--keep-temp]
                          [-q|--quiet] [--verbose]
   cvn run <entry.conv> [-- <args>]
   cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
@@ -189,6 +189,8 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.dumpAst = true
     elif a == "--dump-hir":
       result.opts.dumpHir = true
+    elif a == "--dump-isolation":
+      result.opts.dumpIsolation = true
     elif a == "--keep-temp":
       result.opts.keepTemp = true
     elif a == "-q" or a == "--quiet":

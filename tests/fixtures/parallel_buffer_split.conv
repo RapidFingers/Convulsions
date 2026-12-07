@@ -1,0 +1,41 @@
+{.profile: kernel.}
+# Позитив: рекурсивная задача над под-срезами должна попасть в параллельную
+# линию автоматически — без {.lockfree.}, только за счёт доказанной
+# непересекаемости регионов sub(0, mid) / sub(mid, len-mid).
+#
+# {.parallel.} здесь — проверяемое намерение: если анализ разучится доказывать
+# изоляцию, компиляция упадёт с E-PARALLEL, а не молча замедлится.
+import core/mem
+import core/seq
+import core/slice
+import core/io
+
+proc sumRange(s: Slice[int], depth: int): !int {.parallel.} =
+  if depth <= 0 or s.len <= 1:
+    var total = 0
+    var i = 0
+    while i < s.len:
+      total = total + ptrOffset(s.data, i)[]
+      i = i + 1
+    return total
+  let mid = s.len / 2
+  let rightLen = s.len - mid
+  let left = s.sub(0, mid)
+  let right = s.sub(mid, rightLen)
+  let tl = spawn sumRange(left, depth - 1)
+  let tr = spawn sumRange(right, depth - 1)
+  let a = try await tl
+  let b = try await tr
+  return a + b
+
+proc main(): !void =
+  var data = try newSeq[int](cAllocator(), 1024)
+  defer: data.destroy()
+  var i = 0
+  while i < data.len:
+    data.set(i, i + 1)
+    i = i + 1
+  let view = data.asSlice()
+  let total = try sumRange(view, 5)
+  assert(total == 524800)
+  try println("parallel-buffer-ok")

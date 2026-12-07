@@ -1,0 +1,31 @@
+{.profile: kernel.}
+# Негатив: тело задачи выделяет память. Арены/fixed/stack-аллокаторы не
+# потокобезопасны, а поток аллокатора не отслеживается, поэтому в v1 любая
+# аллокация в параллельном теле запрещена — задача остаётся в serial lane.
+import core/mem
+import core/seq
+import core/slice
+import core/io
+
+proc allocTask(s: Slice[int], n: int): !int =
+  var scratch = try newSeq[int](cAllocator(), n)
+  defer: scratch.destroy()
+  var i = 0
+  while i < n:
+    scratch.set(i, i)
+    i = i + 1
+  return s.len + n
+
+proc main(): !void =
+  var data = try newSeq[int](cAllocator(), 4)
+  defer: data.destroy()
+  let view = data.asSlice()
+  let left = view.sub(0, 2)
+  let right = view.sub(2, 2)
+  let t1 = spawn allocTask(left, 4)
+  let t2 = spawn allocTask(right, 4)
+  let v1 = try await t1
+  let v2 = try await t2
+  assert(v1 == 6)
+  assert(v2 == 6)
+  try println("alloc-task-serial-ok")

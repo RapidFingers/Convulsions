@@ -1,0 +1,25 @@
+{.profile: kernel.}
+# Негатив: тело задачи делает внешний вызов (println) — не bodySafe.
+# Буферные аргументы тут не при чём: запрещает именно I/O внутри задачи.
+import core/mem
+import core/seq
+import core/slice
+import core/io
+
+proc noisy(s: Slice[int], tag: string): !int =
+  try println(tag)
+  return s.len
+
+proc main(): !void =
+  var data = try newSeq[int](cAllocator(), 4)
+  defer: data.destroy()
+  let view = data.asSlice()
+  let left = view.sub(0, 2)
+  let right = view.sub(2, 2)
+  let t1 = spawn noisy(left, "task-left")
+  let t2 = spawn noisy(right, "task-right")
+  let v1 = try await t1
+  let v2 = try await t2
+  assert(v1 == 2)
+  assert(v2 == 2)
+  try println("io-task-done")

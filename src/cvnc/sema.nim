@@ -25,6 +25,9 @@ type
     lockfree*: HashSet[int]
     pureProcs*: HashSet[int]
     effectReason*: Table[int, string]
+    ## Спавн-сайты, доказанно безопасные для параллельной линии:
+    ## пары (символ процедуры-владельца, id сайта).
+    parallelSites*: HashSet[(int, int)]
 
   Sema = ref object
     prog: Program
@@ -1062,7 +1065,7 @@ proc declareProc(s: Sema; n: AstNode) =
   s.validatePragmas(n.procPragmas,
                     @["importc", "cdecl", "header", "propagate",
                       "destructor", "autodestroy", "noautodestroy",
-                      "pure", "lockfree"],
+                      "pure", "lockfree", "parallel"],
                     "процедуры")
   let wantDestructor = hasPragma(n.procPragmas, "destructor")
   let wantPropagate = hasPragma(n.procPragmas, "propagate")
@@ -1070,10 +1073,15 @@ proc declareProc(s: Sema; n: AstNode) =
   let noAuto = hasPragma(n.procPragmas, "noautodestroy")
   let wantPure = hasPragma(n.procPragmas, "pure")
   let wantLockfree = hasPragma(n.procPragmas, "lockfree")
+  let wantParallel = hasPragma(n.procPragmas, "parallel")
   if wantPure and wantLockfree:
     fail("E-PURE", s.curMod.file, n.line, n.col,
          "{.pure.} и {.lockfree.} несовместимы на одной процедуре",
          "выберите одно: проверяемую чистоту или доверенный lockfree")
+  if wantPure and wantParallel:
+    fail("E-PARALLEL", s.curMod.file, n.line, n.col,
+         "{.pure.} и {.parallel.} несовместимы на одной процедуре",
+         "{.pure.} уже означает параллельность; уберите {.parallel.}")
   if wantAuto and noAuto:
     fail("E-AUTODESTROY", s.curMod.file, n.line, n.col,
          "{.autodestroy.} и {.noautodestroy.} несовместимы",
@@ -1095,7 +1103,8 @@ proc declareProc(s: Sema; n: AstNode) =
                      exported: n.exportedProc, modulePath: s.curMod.path,
                      isGeneric: true, genericParams: n.genericParams,
                      propagate: wantPropagate, autoDestroy: autoDestroy,
-                     isPure: wantPure, isLockfreeTrusted: wantLockfree)
+                     isPure: wantPure, isLockfreeTrusted: wantLockfree,
+                     wantsParallel: wantParallel)
     for p in n.params:
       sym.paramNames.add p.paramName
       sym.paramVars.add p.paramVar
@@ -1153,7 +1162,8 @@ proc declareProc(s: Sema; n: AstNode) =
                    destructor: wantDestructor,
                    autoDestroy: autoDestroy,
                    isPure: wantPure,
-                   isLockfreeTrusted: wantLockfree)
+                   isLockfreeTrusted: wantLockfree,
+                     wantsParallel: wantParallel)
   sym.paramNames = pnames
   sym.paramVars = pvars
   sym.typeEnv = initTable[string, Type]()
@@ -1234,7 +1244,8 @@ proc instantiateProc(s: Sema; tmpl: Symbol; args: seq[Type];
                     propagate: tmpl.propagate,
                     autoDestroy: tmpl.autoDestroy,
                     isPure: tmpl.isPure,
-                    isLockfreeTrusted: tmpl.isLockfreeTrusted)
+                    isLockfreeTrusted: tmpl.isLockfreeTrusted,
+                     wantsParallel: tmpl.wantsParallel)
   discard s.addSym(inst)
   for i, p in clone.params:
     let psym = Symbol(kind: skParam, name: p.paramName,

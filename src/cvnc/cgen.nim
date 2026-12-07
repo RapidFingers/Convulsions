@@ -371,8 +371,11 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
             localName(ins.b) & ", (int64_t)sizeof(" &
             cType(ins.typeRef) & "));\n"
   of hiSpawn:
+    # Параллельность решается на уровне сайта (см. isolation.nim): тело задачи
+    # безопасно и регионы аргументов доказанно не пересекаются. Доверенная
+    # {.lockfree.} отмечается там же — параллельно, без проверок.
     let noLock =
-      if ins.symId >= 0 and ins.symId in prog.lockfree: "1" else: "0"
+      if (hp.symId, ins.siteId) in prog.parallelSites: "1" else: "0"
     # Вид буфера результата: от него зависит, как рантайм превратит panic
     # внутри задачи в error.Panic вместо завершения процесса.
     let resKind =

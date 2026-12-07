@@ -1,13 +1,28 @@
 ## Анализ эффектов: какие процедуры можно исполнять параллельно (lock-free)
 ## и какие являются проверяемо чистыми ({.pure.}).
 ##
-## Правила намеренно консервативные (default-deny):
-##  * параметры — scalar/enum или AtomicInt/AtomicBool, без var/ptr/string/
-##    Slice/Seq/объектов; возврат — !scalar/void;
-##  * запрещены аллокации, доступ через указатели, I/O, spawn/await,
-##    косвенные вызовы, JSON, hash, panic;
-##  * вызовы — только к безопасным процедурам (fixpoint) или в whitelist
-##    атомарных C-функций; {.lockfree.} — доверенная метка, {.pure.} — strict.
+## Три независимых вердикта:
+##
+##  * `pure` — строгая проверяемая чистота ({.pure.}): только scalar/atomic
+##    параметры и возврат, без аллокаций, указателей и spawn/await.
+##  * `lockfree` — доверенная ({.lockfree.}) либо автоматически признанная
+##    безопасной процедура со скалярными параметрами. Историческая метка
+##    «можно в параллельную линию»; доверенная снимает все проверки.
+##  * `bodySafe` — тело безопасно для параллельного исполнения. Это НЕ то же
+##    самое, что «безопасно вызывать параллельно»: изоляцию аргументов
+##    проверяет src/cvnc/isolation.nim на каждом spawn-сайте.
+##
+## Почему `bodySafe` слабее `pure`: в языке нет переменных уровня модуля
+## (`var`/`let` вне процедуры — синтаксическая ошибка), поэтому окружающего
+## разделяемого состояния не существует. Единственный способ коснуться чужой
+## памяти — получить её через параметр. Значит доступ через указатели в
+## параллельном теле разрешён: память приходит из аргументов, а пересечение
+## регионов проверяется отдельно, по провенансу.
+##
+## Что `bodySafe` по-прежнему запрещает: аллокацию/освобождение (арены, fixed
+## и stack-аллокаторы не потокобезопасны), JSON, косвенные вызовы, внешние
+## вызовы кроме whitelist атомиков и вызовы impure-процедур. `spawn`/`await`
+## разрешены — композиция задач, изоляция её детей проверяется отдельно.
 import std/[tables, sets, strutils]
 import diag, types, symbols, sema, hir
 
@@ -24,11 +39,27 @@ const SafeOps = {hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstU64,
                  hiIsNull, hiFail, hiResultErrCode, hiNop, hiCheckResult,
                  hiCheckResultRegion, hiExtractOk}
 
+## Операции, допустимые в параллельном теле: доступ к памяти разрешён,
+## разыменование указателя — тоже (он получен из аргумента).
+# hiObjInit — инициализация ЛОКАЛЬНОГО значения (например, возвращаемый
+# Slice), а не выделение из кучи: выделение — это hiObjCreate.
+const BodyMemoryOps = {hiPathGet, hiPathSet, hiPathAddr, hiPathDestroy,
+                       hiLoadPtr, hiStorePtr, hiPtrLoad, hiPtrStore,
+                       hiPtrOffset, hiPtrCast, hiStrPtr, hiAddrSlot,
+                       hiHash, hiObjInit}
+
 type
+  EffectMode* = enum
+    emLockfree, ## доверенная/автоматическая метка «безопасно параллелить»
+    emPure,     ## строгая проверяемая чистота
+    emBody      ## тело безопасно для параллельного исполнения
+
   EffectInfo* = object
     lockfree*: HashSet[int]
     pure*: HashSet[int]
+    bodySafe*: HashSet[int]
     reason*: Table[int, string]   # причина для чистой проверки
+    bodyReason*: Table[int, string]
 
   EffectPass = object
     good: HashSet[int]
@@ -102,6 +133,18 @@ proc signatureReason(sym: Symbol): string =
     return "возврат типа '" & typeLabel(t.ret) & "'"
   return ""
 
+proc bodySignatureReason(sym: Symbol): string =
+  ## Для параллельного тела тип параметра не важен: буферы разрешены, их
+  ## изоляция проверяется на spawn-сайтах. Важно лишь, что аргумент не
+  ## передаётся по ссылке (провенанс адреса не отслеживается).
+  let t = sym.typ
+  if t == nil or t.kind != tyProc:
+    return "не процедура"
+  for i, p in t.params:
+    if i < t.paramVars.len and t.paramVars[i]:
+      return "var-параметр"
+  return ""
+
 proc pointerReason(ins: HirInstr): string =
   case ins.op
   of hiPathSet, hiPathAddr, hiPathDestroy, hiStorePtr, hiLoadPtr,
@@ -120,8 +163,36 @@ proc pointerReason(ins: HirInstr): string =
   else:
     ""
 
-proc instrReason(ins: HirInstr; syms: seq[Symbol]; lockfreeMode: bool;
+proc instrReason(ins: HirInstr; syms: seq[Symbol]; mode: EffectMode;
                  bad: Table[int, string]): string =
+  if mode == emBody:
+    if ins.op in SafeOps or ins.op in BodyMemoryOps:
+      return ""
+    if ins.op in {hiSpawn, hiAwait}:
+      return "" # изоляция детей проверяется в isolation.nim
+    if ins.op == hiCall:
+      if ins.symId < 0:
+        return ""
+      let c = syms[ins.symId]
+      if c.external:
+        if c.cname in LockfreeExternalCalls:
+          return ""
+        return "вызов внешней функции '" & c.cname & "'"
+      if c.isLockfreeTrusted or c.isPure:
+        return ""
+      if bad.hasKey(c.id):
+        return "вызов impure '" & c.name & "'"
+      return ""
+    case ins.op
+    of hiCallPtr, hiFuncRef:
+      return "косвенный вызов"
+    of hiDestroy, hiObjCreate, hiObjFree:
+      return "аллокация/освобождение памяти"
+    of hiJsonEncode, hiJsonDecode, hiJsonFree:
+      return "JSON/аллокация"
+    else:
+      return "операция " & $ins.op
+  # emLockfree / emPure: прежние правила.
   if ins.op in SafeOps:
     return ""
   if ins.op == hiPathGet:
@@ -133,11 +204,11 @@ proc instrReason(ins: HirInstr; syms: seq[Symbol]; lockfreeMode: bool;
       return ""
     let c = syms[ins.symId]
     if c.external:
-      if lockfreeMode and c.cname in LockfreeExternalCalls:
+      if mode == emLockfree and c.cname in LockfreeExternalCalls:
         return ""
       return "вызов внешней функции '" & c.cname & "'"
     if c.isLockfreeTrusted:
-      if lockfreeMode:
+      if mode == emLockfree:
         return ""
       return "вызов {.lockfree.} '" & c.name & "' без {.pure.}"
     if bad.hasKey(c.id):
@@ -149,7 +220,7 @@ proc instrReason(ins: HirInstr; syms: seq[Symbol]; lockfreeMode: bool;
   return "операция " & $ins.op
 
 proc runPass(prog: Program; hirs: seq[HirProc];
-             lockfreeMode: bool): EffectPass =
+             mode: EffectMode): EffectPass =
   var bad = initTable[int, string]()
   var changed = true
   while changed:
@@ -159,16 +230,17 @@ proc runPass(prog: Program; hirs: seq[HirProc];
       if bad.hasKey(sid):
         continue
       let sym = prog.syms[sid]
-      if sym.isLockfreeTrusted:
-        if lockfreeMode:
+      if mode in {emLockfree, emPure} and sym.isLockfreeTrusted:
+        if mode == emLockfree:
           continue
         bad[sid] = "помечена {.lockfree.}, а не проверяемо чистая"
         changed = true
         continue
-      var why = signatureReason(sym)
+      var why = if mode == emBody: bodySignatureReason(sym)
+                else: signatureReason(sym)
       if why.len == 0:
         for ins in hp.instrs:
-          why = instrReason(ins, prog.syms, lockfreeMode, bad)
+          why = instrReason(ins, prog.syms, mode, bad)
           if why.len > 0:
             break
       if why.len > 0:
@@ -181,9 +253,11 @@ proc runPass(prog: Program; hirs: seq[HirProc];
   EffectPass(good: good, reason: bad)
 
 proc analyzeEffects*(prog: Program; hirs: seq[HirProc]): EffectInfo =
-  let lf = runPass(prog, hirs, true)
-  let pu = runPass(prog, hirs, false)
-  EffectInfo(lockfree: lf.good, pure: pu.good, reason: pu.reason)
+  let lf = runPass(prog, hirs, emLockfree)
+  let pu = runPass(prog, hirs, emPure)
+  let bs = runPass(prog, hirs, emBody)
+  EffectInfo(lockfree: lf.good, pure: pu.good, bodySafe: bs.good,
+             reason: pu.reason, bodyReason: bs.reason)
 
 proc verifyPure*(prog: Program; hirs: seq[HirProc]; info: EffectInfo) =
   var hasHir = initHashSet[int]()

@@ -30,6 +30,7 @@ type
     searchPaths*: seq[string]
     dumpAst*: bool
     dumpHir*: bool
+    dumpIsolation*: bool
     keepTemp*: bool
     cacheDir*: string
     noCache*: bool

@@ -1,0 +1,16 @@
+import core/fmt
+import core/io
+import core/mem
+import core/slice
+
+# {.parallel.} — утверждение, а не разрешение: тело с аллокацией не может быть
+# параллельным, и компилятор обязан на этом упасть (E-PARALLEL), а не молча
+# оставить задачу в serial lane.
+proc bad(s: Slice[int], n: int): !int {.parallel.} =
+  let a = cAllocator()
+  let text = try formatInt(a, n)
+  defer: text.destroy()
+  return s.len + text.len
+
+proc main(): !void =
+  try println("never")
