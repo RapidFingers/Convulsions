@@ -1,0 +1,17 @@
+{.profile: kernel.}
+import core/io
+import core/log
+
+# Access-log по умолчанию в block-режиме: даже при маленьком кольце
+# (CVN_LOG_QUEUE=16 в тесте) все 2000 строк обязаны дойти.
+proc main(): !void =
+  try logSetTarget("stdout")
+  logSetColors(false)
+  logSetTimestamps(false)
+  var i = 0
+  while i < 2000:
+    logAccess("GET", "/x", 200, 0)
+    i = i + 1
+  logFlush()
+  assert(logDropped() == 0)
+  try println("log-access-guaranteed-ok")

@@ -9,6 +9,10 @@
    переполнить кольцо и проверить политику отбрасывания. */
 void cvn_log_test_pause(bool paused);
 
+/* Разбор значения CVN_LOG_POLICY/CVN_LOG_ACCESS_POLICY:
+   "drop"/"0" -> 0, "block"/"1" -> 1, иначе -1. */
+int32_t cvn_log_parse_policy(const char *s);
+
 /* Ёмкость кольца (после разбора CVN_LOG_QUEUE). */
 int64_t cvn_log_test_capacity(void);
 

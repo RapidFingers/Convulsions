@@ -57,6 +57,8 @@ typedef struct {
   int colors;     /* эффективно для текущего приёмника */
   int colors_force; /* -1 авто, 0 выкл, 1 вкл */
   int timestamps;
+  int32_t policy;          /* обычные записи: DROP/BLOCK */
+  int32_t access_policy;   /* access-log: BLOCK/DROP */
   int64_t dropped;
   int64_t reported;
   size_t cap;
@@ -431,6 +433,7 @@ static void writer_loop(void) {
     e = g_log.ring[g_log.head];
     g_log.head = (g_log.head + 1) % g_log.cap;
     g_log.count--;
+    cond_broadcast(); /* разбудить продюсеров, ждущих слот (BLOCK) */
     new_drops = g_log.dropped - g_log.reported;
     g_log.reported = g_log.dropped;
     notice_ts = g_log.timestamps ? now_epoch_ms() : 0;
@@ -499,6 +502,25 @@ static size_t env_capacity(void) {
   return (size_t)n;
 }
 
+int32_t cvn_log_parse_policy(const char *s) {
+  if (s == NULL)
+    return -1;
+  if (strcmp(s, "block") == 0 || strcmp(s, "1") == 0)
+    return CVN_LOG_POLICY_BLOCK;
+  if (strcmp(s, "drop") == 0 || strcmp(s, "0") == 0)
+    return CVN_LOG_POLICY_DROP;
+  return -1;
+}
+
+static int32_t env_policy(const char *name, int32_t fallback) {
+  const char *v = getenv(name);
+  int32_t p;
+  if (v == NULL || v[0] == '\0')
+    return fallback;
+  p = cvn_log_parse_policy(v);
+  return p < 0 ? fallback : p;
+}
+
 static int env_colors(void) {
   const char *v = getenv("CVN_LOG_COLORS");
   if (v == NULL || v[0] == '\0')
@@ -556,6 +578,9 @@ static void log_init_locked(void) {
   g_log.level = env_level();
   g_log.timestamps = env_timestamps();
   g_log.colors_force = env_colors();
+  g_log.policy = env_policy("CVN_LOG_POLICY", CVN_LOG_POLICY_DROP);
+  g_log.access_policy =
+      env_policy("CVN_LOG_ACCESS_POLICY", CVN_LOG_POLICY_BLOCK);
   cap = env_capacity();
   g_log.ring = (cvn_log_entry *)calloc(cap, sizeof(cvn_log_entry));
   if (g_log.ring == NULL) {
@@ -673,6 +698,83 @@ bool cvn_log_enabled(int32_t level) {
   return cur < CVN_LOG_OFF && level >= cur;
 }
 
+static cvn_error set_policy_locked(int32_t *dst, int32_t policy) {
+  if (policy != CVN_LOG_POLICY_DROP && policy != CVN_LOG_POLICY_BLOCK)
+    return cvn_error_make(CVN_ERR_INVALID);
+  *dst = policy;
+  return cvn_error_make(CVN_OK);
+}
+
+cvn_error cvn_log_set_policy(int32_t policy) {
+  cvn_error e;
+  lock_init();
+  lock_enter();
+  if (!g_log.started)
+    log_init_locked();
+  e = set_policy_locked(&g_log.policy, policy);
+  lock_leave();
+  return e;
+}
+
+int32_t cvn_log_get_policy(void) {
+  int32_t p;
+  lock_init();
+  lock_enter();
+  if (!g_log.started)
+    log_init_locked();
+  p = g_log.policy;
+  lock_leave();
+  return p;
+}
+
+cvn_error cvn_log_set_access_policy(int32_t policy) {
+  cvn_error e;
+  lock_init();
+  lock_enter();
+  if (!g_log.started)
+    log_init_locked();
+  e = set_policy_locked(&g_log.access_policy, policy);
+  lock_leave();
+  return e;
+}
+
+int32_t cvn_log_get_access_policy(void) {
+  int32_t p;
+  lock_init();
+  lock_enter();
+  if (!g_log.started)
+    log_init_locked();
+  p = g_log.access_policy;
+  lock_leave();
+  return p;
+}
+
+/* Резерв слота кольца под lock. DROP при полном кольце учитывает потерю;
+   BLOCK ждёт (cond_wait отпускает lock), пока writer не освободит слот или
+   логгер не остановят. Возврат 0 — запись не поставлена. */
+static int reserve_slot_locked(int32_t policy) {
+  if (g_log.stopped)
+    return 0;
+  if (g_log.cap == 0) {
+    g_log.dropped++;
+    return 0;
+  }
+  while (!g_log.stopped && g_log.count >= g_log.cap) {
+    if (policy != CVN_LOG_POLICY_BLOCK) {
+      g_log.dropped++;
+      return 0;
+    }
+    cond_wait();
+  }
+  if (g_log.stopped)
+    return 0;
+  if (g_log.count >= g_log.cap) {
+    g_log.dropped++;
+    return 0;
+  }
+  return 1;
+}
+
 static void format_utc_seconds(int64_t sec, char *out, size_t cap) {
   time_t t = (time_t)sec;
   struct tm tmv;
@@ -705,8 +807,7 @@ void cvn_log_access(cvn_string method, cvn_string target,
     lock_leave();
     return;
   }
-  if (g_log.count >= g_log.cap) {
-    g_log.dropped++;
+  if (!reserve_slot_locked(g_log.access_policy)) {
     lock_leave();
     return;
   }
@@ -749,10 +850,9 @@ void cvn_log_write(int32_t level, cvn_string tag, cvn_string a, cvn_string b,
     lock_leave();
     return;
   }
-  /* paused останавливает только поток-logger: производитель продолжает
-     класть записи в кольцо, и переполнение считается обычным дропом. */
-  if (g_log.count >= g_log.cap) {
-    g_log.dropped++;
+  /* paused останавливает только поток-logger: производитель либо ждёт слот
+     (BLOCK), либо теряет запись (DROP). */
+  if (!reserve_slot_locked(g_log.policy)) {
     lock_leave();
     return;
   }

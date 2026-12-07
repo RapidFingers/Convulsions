@@ -1877,6 +1877,26 @@ block:
     check "\x1B[" in r.output, "log colors: ansi in output"
     check "colored-warn" in r.output, "log colors: message present"
 
+# Access-log гарантия: маленькое кольцо + 2000 записей; block обязан
+# доставить всё, dropped == 0.
+block:
+  let b = buildFixture("log_access_guaranteed.conv", "log_access_guaranteed",
+                       @["--debug"])
+  checkEq b.code, 0, "log access guaranteed: собирается (" & b.output & ")"
+  if b.code == 0:
+    let oldQueue = getEnv("CVN_LOG_QUEUE")
+    putEnv("CVN_LOG_QUEUE", "16")
+    let r = run(b.exe, @[])
+    if oldQueue.len > 0:
+      putEnv("CVN_LOG_QUEUE", oldQueue)
+    else:
+      putEnv("CVN_LOG_QUEUE", "")
+    checkEq r.code, 0, "log access guaranteed: exit code (" & r.output & ")"
+    checkEq r.output.count(" GET /x 200 0ms"), 2000,
+            "log access guaranteed: all 2000 lines"
+    check "log-access-guaranteed-ok" in r.output,
+          "log access guaranteed: marker"
+
 # ------------------------------------------------------ e2e: регулярные выражения
 block:
   let b = buildFixture("regex_match.conv", "regex_match", @["--debug"])

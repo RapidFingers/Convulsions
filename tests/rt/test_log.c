@@ -7,6 +7,7 @@
 #include "cvnrt_log.h"
 #include "cvnrt_log_internal.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,6 +135,72 @@ static int contains(const char *hay, const char *needle) {
   return strstr(hay, needle) != NULL;
 }
 
+static void test_sleep_ms(int ms) {
+#ifdef _WIN32
+  Sleep((DWORD)ms);
+#else
+  usleep((useconds_t)ms * 1000);
+#endif
+}
+
+static int wait_flag(_Atomic int *flag, int64_t ms) {
+  int64_t deadline = now_ms() + ms;
+  while (!atomic_load(flag) && now_ms() < deadline)
+    test_sleep_ms(1);
+  return atomic_load(flag) ? 1 : 0;
+}
+
+typedef struct {
+  int count;
+  int access; /* 1 — cvn_log_access, 0 — cvn_log_write */
+  _Atomic int started;
+  _Atomic int done;
+} log_burst_arg;
+
+static void burst_body(log_burst_arg *a) {
+  int i;
+  atomic_store(&a->started, 1);
+  for (i = 0; i < a->count; i++) {
+    if (a->access != 0)
+      cvn_log_access(lit("GET"), lit("/x"), 200, 0);
+    else
+      cvn_log_write(CVN_LOG_INFO, lit("q"), lit("queued"), empty_str,
+                    empty_str);
+  }
+  atomic_store(&a->done, 1);
+}
+
+#ifdef _WIN32
+static DWORD WINAPI burst_thread(LPVOID p) {
+  burst_body((log_burst_arg *)p);
+  return 0;
+}
+static HANDLE burst_start(log_burst_arg *a) {
+  return CreateThread(NULL, 0, burst_thread, a, 0, NULL);
+}
+static void burst_join(HANDLE h, int done) {
+  if (done)
+    (void)WaitForSingleObject(h, INFINITE);
+  (void)CloseHandle(h);
+}
+#else
+static void *burst_thread(void *p) {
+  burst_body((log_burst_arg *)p);
+  return NULL;
+}
+static pthread_t burst_start(log_burst_arg *a) {
+  pthread_t t;
+  (void)pthread_create(&t, NULL, burst_thread, a);
+  return t;
+}
+static void burst_join(pthread_t t, int done) {
+  if (done)
+    (void)pthread_join(t, NULL);
+  else
+    (void)pthread_detach(t);
+}
+#endif
+
 /* ------------------------------------------------------------------ тесты --- */
 
 static void test_levels(const char *path) {
@@ -237,6 +304,271 @@ static void test_timestamp(const char *path) {
   cvn_log_set_timestamps(true);
 }
 
+static void test_policy_defaults(void) {
+  CHECK(cvn_log_get_access_policy() == CVN_LOG_POLICY_BLOCK,
+        "policy: access-log default block");
+  CHECK(cvn_log_get_policy() == CVN_LOG_POLICY_DROP,
+        "policy: regular logs default drop");
+}
+
+static void test_policy_parse(void) {
+  CHECK(cvn_log_parse_policy("block") == CVN_LOG_POLICY_BLOCK,
+        "policy: parse block");
+  CHECK(cvn_log_parse_policy("drop") == CVN_LOG_POLICY_DROP,
+        "policy: parse drop");
+  CHECK(cvn_log_parse_policy("1") == CVN_LOG_POLICY_BLOCK,
+        "policy: parse 1");
+  CHECK(cvn_log_parse_policy("0") == CVN_LOG_POLICY_DROP, "policy: parse 0");
+  CHECK(cvn_log_parse_policy("junk") == -1, "policy: parse junk");
+  CHECK(cvn_log_parse_policy("") == -1, "policy: parse empty");
+  CHECK(cvn_log_parse_policy(NULL) == -1, "policy: parse NULL");
+}
+
+static void test_policy_api(void) {
+  CHECK(cvn_log_set_access_policy(CVN_LOG_POLICY_DROP).code == CVN_OK,
+        "policy: set access drop");
+  CHECK(cvn_log_get_access_policy() == CVN_LOG_POLICY_DROP,
+        "policy: access drop applied");
+  CHECK(cvn_log_set_access_policy(-1).code == CVN_ERR_INVALID,
+        "policy: invalid access rejected");
+  CHECK(cvn_log_get_access_policy() == CVN_LOG_POLICY_DROP,
+        "policy: invalid keeps access policy");
+  CHECK(cvn_log_set_policy(CVN_LOG_POLICY_BLOCK).code == CVN_OK,
+        "policy: set regular block");
+  CHECK(cvn_log_get_policy() == CVN_LOG_POLICY_BLOCK,
+        "policy: regular block applied");
+  CHECK(cvn_log_set_policy(99).code == CVN_ERR_INVALID,
+        "policy: invalid regular rejected");
+  CHECK(cvn_log_get_policy() == CVN_LOG_POLICY_BLOCK,
+        "policy: invalid keeps regular policy");
+  CHECK(cvn_log_set_access_policy(CVN_LOG_POLICY_BLOCK).code == CVN_OK,
+        "policy: restore access block");
+  CHECK(cvn_log_set_policy(CVN_LOG_POLICY_DROP).code == CVN_OK,
+        "policy: restore regular drop");
+}
+
+static void test_access_block_paused(const char *path) {
+  int64_t cap;
+  int64_t before;
+  int64_t dropped;
+  char *text;
+  log_burst_arg a;
+  int finished;
+
+  drop_path(path);
+  cvn_log_set_level(CVN_LOG_TRACE);
+  cvn_log_set_colors(false);
+  cvn_log_set_timestamps(false);
+  cvn_log_set_target(file_spec(g_spec, sizeof g_spec, path));
+  cvn_log_flush();
+  CHECK(cvn_log_set_access_policy(CVN_LOG_POLICY_BLOCK).code == CVN_OK,
+        "access block: set policy");
+
+  cap = cvn_log_test_capacity();
+  CHECK(cap >= 1, "access block: capacity known");
+  cvn_log_test_pause(true); /* writer стоит, кольцо пусто */
+  before = cvn_log_dropped();
+  memset(&a, 0, sizeof a);
+  atomic_init(&a.started, 0);
+  atomic_init(&a.done, 0);
+  a.count = (int)cap + 5;
+  a.access = 1;
+  {
+#ifdef _WIN32
+    HANDLE th = burst_start(&a);
+#else
+    pthread_t th = burst_start(&a);
+#endif
+    CHECK(wait_flag(&a.started, 2000), "access block: producer started");
+    test_sleep_ms(100);
+    CHECK(!atomic_load(&a.done), "access block: producer waits for a slot");
+    CHECK(cvn_log_dropped() == before, "access block: no drops while waiting");
+    cvn_log_test_pause(false);
+    finished = wait_flag(&a.done, 5000);
+    CHECK(finished, "access block: producer finished after unpause");
+    burst_join(th, finished);
+  }
+  cvn_log_flush();
+  dropped = cvn_log_dropped() - before;
+  CHECK(dropped == 0, "access block: nothing dropped");
+  text = read_file(path, NULL);
+  CHECK(text != NULL, "access block: file readable");
+  if (text != NULL) {
+    CHECK(count_substr(text, "GET /x 200 0ms") == (int)cap + 5,
+          "access block: all lines written");
+    CHECK(!contains(text, "dropped "), "access block: no drop notice");
+    free(text);
+  }
+  target_none();
+  drop_path(path);
+}
+
+static void test_access_drop_paused(const char *path) {
+  int64_t cap;
+  int64_t before;
+  int64_t dropped;
+  char *text;
+  log_burst_arg a;
+  int finished;
+
+  drop_path(path);
+  cvn_log_set_level(CVN_LOG_TRACE);
+  cvn_log_set_colors(false);
+  cvn_log_set_timestamps(false);
+  cvn_log_set_target(file_spec(g_spec, sizeof g_spec, path));
+  cvn_log_flush();
+  CHECK(cvn_log_set_access_policy(CVN_LOG_POLICY_DROP).code == CVN_OK,
+        "access drop: set policy");
+
+  cap = cvn_log_test_capacity();
+  cvn_log_test_pause(true);
+  before = cvn_log_dropped();
+  memset(&a, 0, sizeof a);
+  atomic_init(&a.started, 0);
+  atomic_init(&a.done, 0);
+  a.count = (int)cap + 5;
+  a.access = 1;
+  {
+#ifdef _WIN32
+    HANDLE th = burst_start(&a);
+#else
+    pthread_t th = burst_start(&a);
+#endif
+    finished = wait_flag(&a.done, 5000);
+    CHECK(finished, "access drop: producer does not block");
+    burst_join(th, finished);
+  }
+  dropped = cvn_log_dropped() - before;
+  CHECK(dropped == 5, "access drop: exactly 5 records dropped");
+  cvn_log_test_pause(false);
+  cvn_log_flush();
+  text = read_file(path, NULL);
+  CHECK(text != NULL, "access drop: file readable");
+  if (text != NULL) {
+    CHECK(count_substr(text, "GET /x 200 0ms") == (int)cap,
+          "access drop: ring capacity written");
+    CHECK(contains(text, "dropped 5 message(s)"),
+          "access drop: drop notice present");
+    free(text);
+  }
+  target_none();
+  drop_path(path);
+}
+
+static void test_access_threads_block(const char *path) {
+  enum { NTHREADS = 4, PER_THREAD = 500 };
+  char *text;
+  log_burst_arg args[NTHREADS];
+  int64_t before;
+  int64_t dropped;
+  int i;
+
+  drop_path(path);
+  cvn_log_set_level(CVN_LOG_TRACE);
+  cvn_log_set_colors(false);
+  cvn_log_set_timestamps(false);
+  cvn_log_set_target(file_spec(g_spec, sizeof g_spec, path));
+  cvn_log_flush();
+  CHECK(cvn_log_set_access_policy(CVN_LOG_POLICY_BLOCK).code == CVN_OK,
+        "access threads: set block");
+  before = cvn_log_dropped();
+  for (i = 0; i < NTHREADS; i++) {
+    memset(&args[i], 0, sizeof args[i]);
+    atomic_init(&args[i].started, 0);
+    atomic_init(&args[i].done, 0);
+    args[i].count = PER_THREAD;
+    args[i].access = 1;
+  }
+  {
+#ifdef _WIN32
+    HANDLE th[NTHREADS];
+    for (i = 0; i < NTHREADS; i++)
+      th[i] = burst_start(&args[i]);
+    for (i = 0; i < NTHREADS; i++) {
+      int done = wait_flag(&args[i].done, 10000);
+      CHECK(done, "access threads: producer finished");
+      burst_join(th[i], done);
+    }
+#else
+    pthread_t th[NTHREADS];
+    for (i = 0; i < NTHREADS; i++)
+      th[i] = burst_start(&args[i]);
+    for (i = 0; i < NTHREADS; i++) {
+      int done = wait_flag(&args[i].done, 10000);
+      CHECK(done, "access threads: producer finished");
+      burst_join(th[i], done);
+    }
+#endif
+  }
+  cvn_log_flush();
+  dropped = cvn_log_dropped() - before;
+  CHECK(dropped == 0, "access threads: nothing dropped");
+  text = read_file(path, NULL);
+  CHECK(text != NULL, "access threads: file readable");
+  if (text != NULL) {
+    CHECK(count_substr(text, "GET /x 200 0ms") ==
+              NTHREADS * PER_THREAD,
+          "access threads: all lines written");
+    CHECK(!contains(text, "dropped "), "access threads: no drop notice");
+    free(text);
+  }
+  target_none();
+  drop_path(path);
+}
+
+static void test_general_block(const char *path) {
+  int64_t cap;
+  int64_t before;
+  char *text;
+  log_burst_arg a;
+  int finished;
+
+  drop_path(path);
+  cvn_log_set_level(CVN_LOG_INFO);
+  cvn_log_set_colors(false);
+  cvn_log_set_timestamps(false);
+  cvn_log_set_target(file_spec(g_spec, sizeof g_spec, path));
+  cvn_log_flush();
+  CHECK(cvn_log_set_policy(CVN_LOG_POLICY_BLOCK).code == CVN_OK,
+        "general block: set policy");
+
+  cap = cvn_log_test_capacity();
+  cvn_log_test_pause(true);
+  before = cvn_log_dropped();
+  memset(&a, 0, sizeof a);
+  atomic_init(&a.started, 0);
+  atomic_init(&a.done, 0);
+  a.count = (int)cap + 5;
+  a.access = 0;
+  {
+#ifdef _WIN32
+    HANDLE th = burst_start(&a);
+#else
+    pthread_t th = burst_start(&a);
+#endif
+    CHECK(wait_flag(&a.started, 2000), "general block: producer started");
+    test_sleep_ms(100);
+    CHECK(!atomic_load(&a.done), "general block: producer waits for a slot");
+    cvn_log_test_pause(false);
+    finished = wait_flag(&a.done, 5000);
+    CHECK(finished, "general block: producer finished after unpause");
+    burst_join(th, finished);
+  }
+  cvn_log_flush();
+  CHECK(cvn_log_dropped() == before, "general block: nothing dropped");
+  text = read_file(path, NULL);
+  CHECK(text != NULL, "general block: file readable");
+  if (text != NULL) {
+    CHECK(count_substr(text, "INFO  [q] queued") == (int)cap + 5,
+          "general block: all lines written");
+    free(text);
+  }
+  CHECK(cvn_log_set_policy(CVN_LOG_POLICY_DROP).code == CVN_OK,
+        "general block: restore drop");
+  target_none();
+  drop_path(path);
+}
+
 static void test_drops(const char *path) {
   int64_t cap;
   int64_t i;
@@ -246,6 +578,7 @@ static void test_drops(const char *path) {
   char *text;
 
   drop_path(path);
+  cvn_log_set_policy(CVN_LOG_POLICY_DROP);
   cvn_log_set_level(CVN_LOG_TRACE);
   cvn_log_set_colors(false);
   cvn_log_set_timestamps(false);
@@ -318,6 +651,7 @@ static void test_threads(const char *path) {
   int i;
 
   drop_path(path);
+  cvn_log_set_policy(CVN_LOG_POLICY_DROP);
   cvn_log_set_level(CVN_LOG_INFO);
   cvn_log_set_colors(false);
   cvn_log_set_timestamps(false);
@@ -362,25 +696,67 @@ static void test_threads(const char *path) {
   drop_path(path);
 }
 
-static void test_shutdown(void) {
-  cvn_log_shutdown();
+static void test_shutdown_wakes_blocked(const char *path) {
+  int64_t cap;
+  log_burst_arg a;
+  int finished;
+
+  drop_path(path);
+  cvn_log_set_colors(false);
+  cvn_log_set_timestamps(false);
+  cvn_log_set_target(file_spec(g_spec, sizeof g_spec, path));
+  cvn_log_flush();
+  CHECK(cvn_log_set_access_policy(CVN_LOG_POLICY_BLOCK).code == CVN_OK,
+        "shutdown: set access block");
+
+  cap = cvn_log_test_capacity();
+  cvn_log_test_pause(true); /* writer стоит; кольцо заполнится и упрётся */
+  memset(&a, 0, sizeof a);
+  atomic_init(&a.started, 0);
+  atomic_init(&a.done, 0);
+  a.count = (int)cap * 2;
+  a.access = 1;
+  {
+#ifdef _WIN32
+    HANDLE th = burst_start(&a);
+#else
+    pthread_t th = burst_start(&a);
+#endif
+    CHECK(wait_flag(&a.started, 2000), "shutdown: producer started");
+    test_sleep_ms(100);
+    CHECK(!atomic_load(&a.done), "shutdown: producer is blocked");
+    cvn_log_shutdown();
+    finished = wait_flag(&a.done, 5000);
+    CHECK(finished, "shutdown: blocked producer woken");
+    burst_join(th, finished);
+  }
   cvn_log_shutdown(); /* идемпотентно */
+  cvn_log_access(lit("GET"), lit("/after-shutdown"), 200, 0);
   cvn_log_write(CVN_LOG_ERROR, empty_str, lit("after-shutdown"), empty_str,
                 empty_str);
   cvn_log_flush();
-  CHECK(cvn_log_get_level() >= CVN_LOG_TRACE, "shutdown: state still readable");
+  CHECK(cvn_log_get_level() >= CVN_LOG_TRACE,
+        "shutdown: state still readable");
+  drop_path(path);
 }
 
 int main(void) {
   char path[128];
   cvn_rt_init();
   make_path(path, sizeof path, "main.log");
+  test_policy_defaults();
+  test_policy_parse();
+  test_policy_api();
   test_levels(path);
   test_colors(path);
   test_timestamp(path);
   test_drops(path);
   test_threads(path);
-  test_shutdown();
+  test_access_block_paused(path);
+  test_access_drop_paused(path);
+  test_access_threads_block(path);
+  test_general_block(path);
+  test_shutdown_wakes_blocked(path);
   drop_path(path);
   if (failures != 0) {
     fprintf(stderr, "c-log-fail failures=%d\n", failures);

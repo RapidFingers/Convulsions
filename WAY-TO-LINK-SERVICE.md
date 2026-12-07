@@ -16,8 +16,9 @@
 (§2): адреса клиента (per-IP rate limit). `Mutex` больше не нужен:
 impure-фибры сериализованы serial lane’ом, чистые задачи идут параллельно,
 а общие счётчики/флаги закрывает `core/atomic` (§2.2). WebSocket-блокер
-снят: SHA-1/base64 и доступ к сокету есть (§2.3). Плюс ловушки с логом,
-debug-сборкой и путём для `serveStatic`.
+снят: SHA-1/base64 и доступ к сокету есть (§2.3), access-log больше не
+теряет строки (§2.4). Плюс ловушки с debug-сборкой и путём для
+`serveStatic`.
 
 ## 1. Что проверено на прототипе
 
@@ -39,7 +40,7 @@ debug-сборкой и путём для `serveStatic`.
 | `GET /static/*` | 200 с MIME из `core/mime`; `../` и отсутствующий файл — 404 |
 | Content-Type | JSON — `application/json; charset=utf-8`, HTML — `text/html; charset=utf-8`, статика — по расширению, 404/405 — `text/plain` |
 | CLI | `linkbox serve --port 8080 --data ./data`, дефолты, `--help`, каталог создаётся `core/fs.ensureDir` |
-| Access-log | ровно `2026-12-04T11:04:39Z GET /static/style.css 200 0ms` (`core/log.logAccess`) |
+| Access-log | ровно `2026-12-04T11:04:39Z GET /static/style.css 200 0ms` (`core/log.logAccess`); 1000 редиректов → 1001 строка (block-политика, §2.4) |
 | Graceful shutdown | CTRL_C/CTRL_BREAK/CTRL_CLOSE → «shutdown requested» → stop accept → drain → **exit 0**; на POSIX ставятся `SIGINT`/`SIGTERM` (`runtime/cvnrt_signal.c:177`) |
 | Нагрузка | 1000 редиректов, 100 параллельных клиентов: 1000/1000 302, `hits == 1000`, p50 0 мс, p90 16 мс |
 
@@ -119,14 +120,33 @@ text/binary-эхо, фрагменты, ping/pong, close, отказ на unmask
 fiber-sync без Mutex (serial lane сериализует impure-фибры), но требует
 аккуратного ownership соединений; сам `/ws`-транспорт (в т.ч. эхо) доступен.
 
-### 2.4. Access-log теряет строки под нагрузкой
+### 2.4. Access-log — решено: гарантия через backpressure
 
-Кольцо логгера по умолчанию 128 записей (`CVN_LOG_DEFAULT_CAP`,
-`runtime/cvnrt_log.c:33`); при переполнении записи отбрасываются
-(`logDropped()`). В тесте 1000 редиректов выжило ~557 строк из 1001.
-Размер задаётся `CVN_LOG_QUEUE` (до 65536). Требование «на каждый запрос
-строка в stdout» гарантировано только ниже порога насыщения; либо
-поднимать `CVN_LOG_QUEUE`, либо считать потери (`logDropped`).
+Кольцо логгера (по умолчанию 128 записей, `CVN_LOG_QUEUE`) заполнялось
+быстрее, чем writer выводил строки; в старом режиме записи отбрасывались
+(`logDropped()`), и в тесте 1000 редиректов выжило ~557 строк из 1001.
+
+Теперь:
+
+- **access-log по умолчанию в режиме block.** При полном кольце `logAccess`
+  ждёт на condition-variable, пока writer освободит слот; каждая строка
+  доставляется, память ограничена размером кольца (`CVN_LOG_QUEUE` —
+  буфер всплеска, а не предел числа строк). `logDropped() == 0`.
+- **Обычные логи по-прежнему drop**: диагностика не стопорит приложение;
+  при переполнении растёт `logDropped()` и пишется notice.
+- Политики независимы и настраиваются:
+  `logSetAccessPolicy`/`logSetPolicy` (`logPolicyBlock()`/`logPolicyDrop()`),
+  env `CVN_LOG_ACCESS_POLICY`/`CVN_LOG_POLICY` (`block|drop`).
+- Гарантия действует до `logShutdown()`; `logFlush()`/atexit дочищают
+  очередь (LinkBox вызывает `logFlush()` перед выходом).
+- Цена: медленный/зависший приёмник останавливает продюсеров
+  (backpressure), под serial lane — impure-фибры. Для lossy-поведения
+  достаточно переключить политику на `drop`.
+
+Проверено: C-юнит (block/drop при остановленном writer’е, 4×500 access →
+ровно 2000 строк, shutdown будит заблокированного продюсера) и e2e
+`log_access_guaranteed` (2000 строк при `CVN_LOG_QUEUE=16`, `dropped == 0`);
+прототип LinkBox на 1000 редиректов даёт 1001 строку.
 
 ### 2.5. Debug-сборка падает с кодом 3 при любой утечке
 
@@ -225,8 +245,8 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
    **выполнено**: `core/crypto`, `core/base64`, `Request.sock`/`leftover`,
    `Response.hijacked`, серверный WebSocket в `core/http` (§2.3). Остаётся
    SHA-256/HMAC в том же `core/crypto` при необходимости.
-4. Гарантия доставки access-log (или явный контракт «дропаем и считаем»,
-   уже есть `logDropped`).
+4. ~~Гарантия доставки access-log~~ — **выполнено**: block-политика по
+   умолчанию (backpressure), drop остаётся опцией; см. §2.4.
 5. ~~Экспорт `HttpConn.sock`/`peerAddr`~~ — сокет и остаток буфера
    экспортированы (`Request.sock`/`Request.leftover`, `httpConnSock`/
    `httpConnLeftover`); `peerAddr` по-прежнему нет (§2.1).
@@ -247,6 +267,9 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
   scalar/atomic-параметры (буферы/строки — future copy-on-spawn/borrow).
   Синхронный file/sqlite/FFI держит serial lane; `tasks`/`raw`/`off` и
   ручной Mutex ещё не реализованы.
+- Access-log block-режим не измерял на медленном/зависшем приёмнике:
+  гарантия ценой остановки продюсеров (это ожидаемое поведение);
+  throughput логирования под нагрузкой отдельно не замерял.
 - `SIGTERM` в Windows не существует: проверял CTRL_BREAK; на POSIX
   `SIGINT`/`SIGTERM` ставятся одним и тем же кодом
   (`runtime/cvnrt_signal.c:177`).

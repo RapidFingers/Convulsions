@@ -1,8 +1,11 @@
 {.profile: kernel.}
 {.header: "<cvnrt_log.h>".}
 
-# Логирование: неблокирующая запись, отдельный поток-вывод.
+# Логирование: кольцо записей + поток-вывод.
 # Уровни: 0 trace, 1 debug, 2 info, 3 warn, 4 error, 5 off.
+# Access-log по умолчанию в режиме block (гарантия доставки), обычные
+# записи — drop (не блокируют приложение). Политики настраиваются
+# logSetAccessPolicy/logSetPolicy или env CVN_LOG_ACCESS_POLICY/CVN_LOG_POLICY.
 
 proc cvnLogWrite(level: int, tag: string, a: string, b: string, c: string): void
   {.importc: "cvn_log_write", cdecl.}
@@ -10,6 +13,17 @@ proc cvnLogWrite(level: int, tag: string, a: string, b: string, c: string): void
 proc cvnLogAccess(method: string, target: string, status: int,
                   latencyMs: int): void
   {.importc: "cvn_log_access", cdecl.}
+
+proc cvnLogSetPolicy(policy: int): !void
+  {.importc: "cvn_log_set_policy", cdecl.}
+
+proc cvnLogGetPolicy(): int {.importc: "cvn_log_get_policy", cdecl.}
+
+proc cvnLogSetAccessPolicy(policy: int): !void
+  {.importc: "cvn_log_set_access_policy", cdecl.}
+
+proc cvnLogGetAccessPolicy(): int
+  {.importc: "cvn_log_get_access_policy", cdecl.}
 
 proc cvnLogEnabled(level: int): bool
   {.importc: "cvn_log_enabled", cdecl.}
@@ -83,6 +97,25 @@ proc logSetColors*(on: bool): void =
 
 proc logSetTimestamps*(on: bool): void =
   cvnLogSetTimestamps(on)
+
+# Политики при полном кольце:
+#   logPolicyDrop()  — потерять запись, logDropped() увеличится;
+#   logPolicyBlock() — ждать, пока writer освободит слот (backpressure).
+proc logPolicyDrop*(): int = return 0
+proc logPolicyBlock*(): int = return 1
+
+# По умолчанию access-log — block, обычные записи — drop.
+proc logSetPolicy*(policy: int): !void {.propagate.} =
+  cvnLogSetPolicy(policy)
+
+proc logGetPolicy*(): int =
+  return cvnLogGetPolicy()
+
+proc logSetAccessPolicy*(policy: int): !void {.propagate.} =
+  cvnLogSetAccessPolicy(policy)
+
+proc logGetAccessPolicy*(): int =
+  return cvnLogGetAccessPolicy()
 
 proc logDropped*(): int =
   return cvnLogDropped()

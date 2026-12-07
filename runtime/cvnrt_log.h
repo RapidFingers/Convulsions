@@ -1,8 +1,10 @@
-/* Логирование: неблокирующая запись в кольцо + поток-logger.
+/* Логирование: кольцо записей + поток-logger.
  *
  * Вызов log_* не выполняет ввод-вывод: запись копируется в статическое кольцо
- * под коротким мьютексом, выводит отдельный поток. При переполнении запись
- * отбрасывается и учитывается в cvn_log_dropped().
+ * под коротким мьютексом, выводит отдельный поток. При переполнении поведение
+ * зависит от политики: DROP (по умолчанию для обычных записей) учитывает
+ * потерю в cvn_log_dropped(); BLOCK (по умолчанию для access-log) ждёт, пока
+ * writer освободит слот, и гарантирует доставку.
  */
 #ifndef CVNRT_LOG_H
 #define CVNRT_LOG_H
@@ -22,8 +24,23 @@ enum {
   CVN_LOG_OFF = 5
 };
 
+/* Политика при полном кольце. */
+enum {
+  CVN_LOG_POLICY_DROP = 0,  /* потерять запись, увеличить cvn_log_dropped */
+  CVN_LOG_POLICY_BLOCK = 1  /* ждать освобождения слота (backpressure) */
+};
+
 int32_t cvn_log_get_level(void);
 void    cvn_log_set_level(int32_t level);
+
+/* Политика обычных записей (cvn_log_write): по умолчанию DROP.
+   Невалидное значение -> CVN_ERR_INVALID, политика не меняется. */
+cvn_error cvn_log_set_policy(int32_t policy);
+int32_t   cvn_log_get_policy(void);
+
+/* Политика access-log: по умолчанию BLOCK (гарантия доставки). */
+cvn_error cvn_log_set_access_policy(int32_t policy);
+int32_t   cvn_log_get_access_policy(void);
 
 /* spec: "stderr" | "stdout" | "file:<путь>" | "none".
    При ошибке открытия файла возвращает CVN_ERR_IO, приёмник не меняется. */

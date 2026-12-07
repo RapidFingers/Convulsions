@@ -264,6 +264,7 @@ proc main(): !void =
 | Graceful shutdown: WaitGroup, Cancel, read timeout | да (`core/sync`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Access-log: `METHOD TARGET STATUS LATENCYms` | да (`logAccess`) |
+| Access-log: гарантия доставки, block/backpressure | да |
 | Восстановление после panic/assert (`recover`) | да (`core/panic`) |
 | Регулярные выражения: NFA (линейное время), группы, лимиты | да |
 | Сигналы и graceful shutdown: Ctrl+C/SIGTERM, `awaitShutdown` | да |
@@ -294,10 +295,18 @@ proc handle(path: string): !void =
   не собирать сообщение зря.
 - Приёмник: `stderr` (по умолчанию), `stdout`, `file:<путь>`, `none` —
   `logSetTarget`.
-- Запись не блокирует: вызов только копирует строку в кольцевой буфер под
-  коротким мьютексом (без I/O и без аллокаций), выводит отдельный поток.
-  При переполнении записи теряются — счётчик отдаёт `logDropped()`,
-  в лог добавляется служебная строка. Блокирует только `logFlush()`.
+- Access-log (`logAccess`) по умолчанию **гарантирует доставку**: при полном
+  кольце вызов ждёт, пока writer выведет строки (backpressure), поэтому
+  каждая строка попадает в приёмник. `CVN_LOG_QUEUE` (по умолчанию 128) —
+  буфер всплеска, а не предел числа строк.
+- Обычные записи (`logInfo`/`logWarn`/…) по умолчанию не блокируют: при
+  переполнении теряются, `logDropped()` считает потери, в лог добавляется
+  служебная строка. Политики независимы:
+  `logSetAccessPolicy`/`logSetPolicy` и `logPolicyBlock()`/`logPolicyDrop()`,
+  env `CVN_LOG_ACCESS_POLICY`/`CVN_LOG_POLICY` (`block|drop`).
+- `logFlush()` блокирующий; гарантия действует до `logShutdown()`.
+  Медленный/зависший приёмник в block-режиме останавливает продюсеров
+  (под serial lane — impure-фибры); для lossy-поведения используйте drop.
 - Консоль раскрашивается по уровню: время — серым, уровень — своим цветом,
   тег — циан. Автоопределение TTY; `NO_COLOR`/`TERM=dumb` выключают,
   `CVN_COLOR`/`CLICOLOR_FORCE` включают принудительно, `logSetColors`
@@ -305,7 +314,7 @@ proc handle(path: string): !void =
   `2026-12-02T09:42:06.123Z INFO  [tag] сообщение` (UTC;
   `logSetTimestamps(false)` убирает время).
 - Окружение: `CVN_LOG_LEVEL`, `CVN_LOG_TARGET`, `CVN_LOG_COLORS`,
-  `CVN_LOG_TIME`, `CVN_LOG_QUEUE`.
+  `CVN_LOG_TIME`, `CVN_LOG_QUEUE`, `CVN_LOG_ACCESS_POLICY`, `CVN_LOG_POLICY`.
 - На выходе очередь дочищается автоматически; `logShutdown()` — если нужно
   раньше (например, перед удалением лог-файла).
 - Гранулярность: `cvnrt_log.c` линкуется только если логирование используется.
