@@ -1,0 +1,447 @@
+{
+  "tool": "fiber_spawn",
+  "environment": {
+    "os": "Майкрософт Windows 10 Pro",
+    "cpu": "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz",
+    "physicalCores": 6,
+    "logicalCores": 12,
+    "workers": "1,2,4,12",
+    "convVersion": "cvn 0.30.0",
+    "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
+    "date": "2026-12-07 15:57:49 +03:00"
+  },
+  "builds": {
+    "w1": "bin/cvn build bench/fiber_spawn/fiber_spawn.conv --release --fiber-workers=1",
+    "w2": "bin/cvn build bench/fiber_spawn/fiber_spawn.conv --release --fiber-workers=2",
+    "w4": "bin/cvn build bench/fiber_spawn/fiber_spawn.conv --release --fiber-workers=4",
+    "w12": "bin/cvn build bench/fiber_spawn/fiber_spawn.conv --release --fiber-workers=12"
+  },
+  "parameters": {
+    "ns": 20000,
+    "ks": [
+      1,
+      8
+    ],
+    "workers": [
+      1,
+      2,
+      4,
+      12
+    ],
+    "repeats": 3
+  },
+  "runs": [
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 7,
+      "opsPerSec": 127388,
+      "elapsedMs": 157,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 7,
+      "opsPerSec": 128205,
+      "elapsedMs": 156,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 7,
+      "opsPerSec": 128205,
+      "elapsedMs": 156,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 8,
+      "opsPerSec": 116959,
+      "elapsedMs": 171,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 17,
+      "opsPerSec": 58309,
+      "elapsedMs": 343,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 17,
+      "opsPerSec": 55710,
+      "elapsedMs": 359,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 17,
+      "opsPerSec": 58139,
+      "elapsedMs": 344,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 11,
+      "opsPerSec": 85106,
+      "elapsedMs": 235,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 18,
+      "opsPerSec": 53333,
+      "elapsedMs": 375,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 18,
+      "opsPerSec": 53333,
+      "elapsedMs": 375,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 17,
+      "opsPerSec": 55710,
+      "elapsedMs": 359,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 98522,
+      "elapsedMs": 203,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 32,
+      "opsPerSec": 31201,
+      "elapsedMs": 641,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 32,
+      "opsPerSec": 31201,
+      "elapsedMs": 641,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 31,
+      "opsPerSec": 32000,
+      "elapsedMs": 625,
+      "sum": "10010000",
+      "ok": "1"
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerOp": 19,
+      "opsPerSec": 51150,
+      "elapsedMs": 391,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerOp": 18,
+      "opsPerSec": 53333,
+      "elapsedMs": 375,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 18,
+      "opsPerSec": 53333,
+      "elapsedMs": 375,
+      "sum": "90000",
+      "ok": "1"
+    }
+  ],
+  "summary": [
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeats": 3,
+      "usPerOpMedian": 10.0,
+      "usPerOpMin": 7.0,
+      "usPerOpMax": 10.0
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeats": 3,
+      "usPerOpMedian": 7.0,
+      "usPerOpMin": 7.0,
+      "usPerOpMax": 8.0
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeats": 3,
+      "usPerOpMedian": 17.0,
+      "usPerOpMin": 17.0,
+      "usPerOpMax": 17.0
+    },
+    {
+      "workers": 2,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeats": 3,
+      "usPerOpMedian": 10.0,
+      "usPerOpMin": 10.0,
+      "usPerOpMax": 11.0
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeats": 3,
+      "usPerOpMedian": 18.0,
+      "usPerOpMin": 17.0,
+      "usPerOpMax": 18.0
+    },
+    {
+      "workers": 4,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeats": 3,
+      "usPerOpMedian": 10.0,
+      "usPerOpMin": 10.0,
+      "usPerOpMax": 10.0
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 1,
+      "mode": "seq",
+      "repeats": 3,
+      "usPerOpMedian": 32.0,
+      "usPerOpMin": 31.0,
+      "usPerOpMax": 32.0
+    },
+    {
+      "workers": 12,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeats": 3,
+      "usPerOpMedian": 18.0,
+      "usPerOpMin": 18.0,
+      "usPerOpMax": 19.0
+    }
+  ],
+  "checks": [
+    {
+      "name": "все прогоны завершились и выдали метрики",
+      "ok": true,
+      "detail": "24 прогонов"
+    },
+    {
+      "name": "ok=1 во всех прогонах",
+      "ok": true,
+      "detail": "программа подтвердила выполнение"
+    },
+    {
+      "name": "контрольные суммы совпадают с ожидаемыми",
+      "ok": true,
+      "detail": "суммы совпали с ожидаемыми"
+    }
+  ],
+  "ok": true
+}

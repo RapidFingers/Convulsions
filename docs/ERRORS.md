@@ -348,7 +348,7 @@ proc main(): !void {.propagate.} =
 | 10 | `error.Closed` | соединение/файл закрыт |
 | 11 | `error.WouldBlock` | временно нельзя, повторите |
 | 12 | `error.Timeout` | истёк таймаут операции |
-| 13 | `error.Panic` | panic/assert пойманы `recover` |
+| 13 | `error.Panic` | panic/assert пойманы `recover` либо вернулись из `await` задачи |
 
 Практика:
 
@@ -361,6 +361,32 @@ proc main(): !void {.propagate.} =
   оставьте для настоящих сбоев.
 - Программная ошибка (нарушен инвариант, «сюда попасть нельзя») — это
   `panic("…")`: выход с кодом 2, а не значение `!T`.
+- **Исключение — задача.** `panic` внутри фибры, порождённой `spawn`, не
+  завершает процесс: `await` возвращает `error.Panic`, и один сбойный
+  обработчик не роняет сервер. В `main` и в C-коде (`cvn_task_spawn*`) паника
+  по-прежнему даёт код 2.
+- При `panic` (и в `recover`, и в задаче) блоки `defer` **не выполняются**:
+  это `longjmp`, а не размотка стека. Всё, что обязано пережить сбой,
+  освобождайте явно до опасного вызова.
+- Текст сообщения `panicMessage()` — thread-local и надёжен только в том же
+  потоке. Для задачи, исполнявшейся на другом воркере, гарантирован код
+  `error.Panic`, а не текст.
+
+Сбой задачи не роняет процесс:
+
+```conv
+{.profile: kernel.}
+import core/io
+
+proc handler(): !void =
+  panic("broken invariant")
+
+proc main(): !void =
+  let t = spawn handler()
+  (await t) catch:
+    error.Panic => try println("request failed, server alive")
+    else => propagate
+```
 
 ## 10. Паттерны
 

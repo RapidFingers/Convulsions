@@ -1722,10 +1722,18 @@ block:
     var spawnText = ""
     for f in walkFiles(emitPf / "*.c"):
       let c = readFile(f)
-      if "cvn_task_spawn_ex" in c:
+      if "cvn_task_spawn_typed" in c:
         spawnText.add c
-    check ", 1);" in spawnText, "spawn flags: lock-free"
-    check ", 0);" notin spawnText, "spawn flags: без последовательных spawn"
+    # Вид аргументов: (..., no_lock, result_kind). Задачи в fiber_parallel
+    # помечены lockfree, значит no_lock = 1.
+    check ", 1, CVN_RESULT_" in spawnText, "spawn flags: lock-free"
+    check ", 0, CVN_RESULT_" notin spawnText,
+          "spawn flags: без последовательных spawn"
+    # !void-задача пишет ошибку в cvn_error, задача с результатом — в
+    # cvn_result_*: вид обязан проставляться кодогенератором.
+    check "CVN_RESULT_TAGGED_KIND" in spawnText or
+          "CVN_RESULT_ERROR_KIND" in spawnText,
+          "spawn flags: вид результата проставлен"
 
   let bad = run(cvn, @["build", fixtures / "fiber_parallel.conv",
                        "-o", tmp / ("bad_workers" & ExeSuffix),
@@ -2352,6 +2360,96 @@ for item in fiberPositives:
     let r = run(b.exe, @[])
     checkEq r.code, 0, item[0] & ": exit code"
     checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let b = buildFixture("fiber_panic.conv", "fiber_panic", @["--debug"])
+  checkEq b.code, 0, "fiber_panic: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "fiber_panic: exit code"
+    checkEq r.output, "panic-void-ok\nfiber-panic-ok\n",
+            "fiber_panic: panic задачи не убивает процесс"
+
+# Регрессия «двойная постановка в очередь»: задача, разбуженная в окне между
+# парковкой и возвратом в планировщик, могла попасть в очередь дважды, и
+# ожидающая фибра возобновлялась до завершения ожидаемой задачи. Гонка
+# вероятностная, поэтому несколько прогонов подряд.
+block:
+  let b = buildFixture("fiber_await_order.conv", "fiber_await_order",
+                       @["--debug", "--fiber-workers=12"])
+  checkEq b.code, 0, "fiber_await_order: собирается (" & b.output & ")"
+  if b.code == 0:
+    var bad = 0
+    for _ in 1 .. 20:
+      let r = run(b.exe, @[])
+      if r.code != 0 or not r.output.contains("await-order-ok"):
+        inc bad
+    checkEq bad, 0,
+            "fiber_await_order: await не возвращает результат раньше времени"
+
+# ------------------------------------------------- e2e: детектор fiber-линии
+# Проверяет не наличие регрессии, а сам инструментарий: скалярные чистые задачи
+# сегодня действительно уходят на воркеры 1..N-1, и счётчики это видят.
+# Красный baseline «параллелизм выключен для буферных задач» фиксируется в
+# bench/parallel_sort (проверка ускорения), а не здесь.
+
+proc findStatsLine(output: string): string =
+  ## Строка сводки `cvn-stats ...`; "" если её нет.
+  for ln in output.splitLines():
+    if ln.startsWith("cvn-stats "):
+      return ln
+  return ""
+
+proc statsCount(output: string): int =
+  for ln in output.splitLines():
+    if ln.startsWith("cvn-stats "):
+      inc result
+
+proc statsInt(line, key: string): int64 =
+  ## Числовое поле `key=...` строки сводки; -1 если поля нет.
+  let pat = key & "="
+  let i = line.find(pat)
+  if i < 0:
+    return -1
+  var j = i + pat.len
+  var s = ""
+  while j < line.len and line[j].isDigit:
+    s.add line[j]
+    inc j
+  if s.len == 0:
+    return -1
+  return int64(parseInt(s))
+
+block:
+  # --fiber-workers=4 обязателен: при одном воркере воркер 0 вынужден брать
+  # всё, и tasks_run_parallel останется нулём по построению.
+  let b = buildFixture("fiber_lane.conv", "fiber_lane",
+                       @["--debug", "--fiber-workers=4"])
+  checkEq b.code, 0, "fiber_lane: собирается (" & b.output & ")"
+  if b.code == 0:
+    let plain = run(b.exe, @[])
+    checkEq plain.code, 0, "fiber_lane: exit code"
+    checkEq plain.output, "fiber-lane-ok\n", "fiber_lane: stdout"
+    check not plain.output.contains("cvn-stats"),
+          "fiber_lane: без CVN_STATS сводки нет"
+
+    withEnv("CVN_STATS", "1"):
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "fiber_lane(stats): exit code"
+      check "fiber-lane-ok" in r.output, "fiber_lane(stats): stdout"
+      checkEq statsCount(r.output), 1, "fiber_lane(stats): одна строка сводки"
+      let line = findStatsLine(r.output)
+      check line.len > 0, "fiber_lane(stats): строка cvn-stats найдена"
+      checkEq statsInt(line, "workers"), 4, "fiber_lane(stats): workers"
+      check statsInt(line, "spawns") >= 4, "fiber_lane(stats): spawns"
+      check statsInt(line, "tasks_run_parallel") > 0,
+            "fiber_lane(stats): задачи реально шли на воркерах 1..N-1"
+      check statsInt(line, "tasks_run_serial") > 0,
+            "fiber_lane(stats): корень шёл на воркере 0"
+      check statsInt(line, "tasks_done") >= 5,
+            "fiber_lane(stats): завершённые задачи учтены"
+      checkEq statsInt(line, "steals"), 0,
+              "fiber_lane(stats): кражи работы ещё нет"
 
 block:
   let b = buildFixture("fiber_error.conv", "fiber_error", @["--debug"])

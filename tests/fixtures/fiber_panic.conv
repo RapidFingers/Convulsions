@@ -1,0 +1,35 @@
+{.profile: kernel.}
+# panic внутри задачи возвращается через await как error.Panic и не завершает
+# процесс; panic в main по-прежнему даёт exit 2 (проверяется отдельно в tester).
+# Подробности — FIBER-PLAN.md, этап 0 и docs/ERRORS.md.
+import core/io
+
+proc boomVoid(): !void =
+  panic("fiber-task-boom")
+
+proc boomInt(): !int =
+  panic("fiber-task-boom-int")
+
+proc okInt(): !int =
+  return 42
+
+proc main(): !void =
+  # !void-задача: в буфере результата лежит cvn_error (ERROR_KIND).
+  let a = spawn boomVoid()
+  (await a) catch:
+    error.Panic => try println("panic-void-ok")
+    else => panic("unexpected error from void task")
+
+  # Задача с результатом: буфер — cvn_result_* (TAGGED_KIND), ошибка обязана
+  # быть записана по правильному смещению, а не мусором.
+  let b = spawn boomInt()
+  let rb = (await b) catch:
+    error.Panic => 0
+    else => 7
+  assert(rb == 0)
+
+  # Планировщик после паники задачи остаётся работоспособным.
+  let c = spawn okInt()
+  let v = try await c
+  assert(v == 42)
+  try println("fiber-panic-ok")

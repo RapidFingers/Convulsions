@@ -1,0 +1,119 @@
+{.profile: kernel.}
+# Микробенчмарк латентности канала: одна пара продюсер/консьюмер, N передач.
+#
+# Измеряет то, что должен убрать этап 4 (парковка вместо активного опроса):
+# сейчас recv/send на заблокированном канале крутят cvn_task_yield(), то есть
+# полный круг через поток event loop. run_bench.ps1 дополнительно снимает
+# CPU% процесса — «спящая» пара сегодня жжёт ядро.
+#
+# Время — QueryPerformanceCounter через FFI (как в bench/parallel_sort):
+# миллисекундного монотонного таймера из core/time не хватает, потому что
+# незаблокированный канал обрабатывает десятки тысяч пар быстрее 1 мс.
+# Бенчмарк поэтому Windows-специфичен; остальной код платформенно нейтрален.
+#
+# Параметры через окружение:
+#   BENCH_N   — число передач (по умолчанию 20000)
+#   BENCH_CAP — ёмкость канала (по умолчанию 1)
+#
+# Вывод: cap= pairs= us_per_pair= us_per_pair_milli= elapsed_us= sum= ok=
+
+import core/mem
+import core/string
+import core/io
+import core/fmt
+import core/concurrency
+
+# --- FFI: таймер и переменные окружения -------------------------------------
+proc qpc(p: pointer): int {.importc: "QueryPerformanceCounter", header: "<windows.h>", cdecl.}
+proc qpf(p: pointer): int {.importc: "QueryPerformanceFrequency", header: "<windows.h>", cdecl.}
+proc cmalloc(n: int): pointer {.importc: "malloc", header: "<stdlib.h>", cdecl.}
+proc cfree(p: pointer): void {.importc: "free", header: "<stdlib.h>", cdecl.}
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int, minValue: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < minValue:
+    return def
+  return v
+
+proc emitNum(a: Allocator, key: string, v: int): !void {.propagate.} =
+  var num = try formatInt(a, v)
+  defer: num.destroy()
+  var line = concat(a, key, num)
+  defer: line.destroy()
+  try println(line)
+
+# Время хранится в 8-байтовой ячейке из malloc: на вход FFI идёт `pointer`,
+# поэтому нет несовместимости типов под -Werror.
+proc clockNew(): pointer = return cmalloc(8)
+proc clockRelease(cell: pointer): void = cfree(cell)
+proc clockFreq(cell: pointer): int =
+  discard qpf(cell)
+  return ptrAt[int](cell, 0)
+
+proc ticksNow(cell: pointer): int =
+  discard qpc(cell)
+  return ptrAt[int](cell, 0)
+
+proc ticksToUs(ticks: int, freq: int): int =
+  return ticks * 1000000 / freq
+
+# Каждое сообщение — свежая строка: send передаёт владение, получатель её
+# освобождает. Одна и та же литеральная строка в цикле была бы двойным free.
+proc producer(ch: Channel, n: int): !void {.propagate.} =
+  var i = 0
+  while i < n:
+    var payload = try fromCString(cAllocator(), toCString("x"))
+    try ch.send(payload)
+    i = i + 1
+  ch.closeChannel()
+
+proc consumer(ch: Channel): !int {.propagate.} =
+  var count = 0
+  while true:
+    let item = ch.recv() catch:
+      error.Closed => break
+      else => propagate
+    count = count + 1
+    item.destroy()
+  return count
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let n = envInt("BENCH_N", 20000, 1)
+  let cap = envInt("BENCH_CAP", 1, 1)
+
+  let cell = clockNew()
+  let freq = clockFreq(cell)
+
+  var ch = try newChannel(a, cap)
+  defer: ch.destroy()
+
+  let t0 = ticksNow(cell)
+  let p = spawn producer(ch, n)
+  let c = spawn consumer(ch)
+  try await p
+  let got = try await c
+  let t1 = ticksNow(cell)
+
+  var elapsedUs = ticksToUs(t1 - t0, freq)
+  if elapsedUs <= 0:
+    elapsedUs = 1
+  let usInt = elapsedUs / n
+  let usMilli = elapsedUs * 1000 / n
+
+  try emitNum(a, "cap=", cap)
+  try emitNum(a, "pairs=", n)
+  try emitNum(a, "us_per_pair=", usInt)
+  try emitNum(a, "us_per_pair_milli=", usMilli)
+  try emitNum(a, "elapsed_us=", elapsedUs)
+  try emitNum(a, "sum=", got)
+  if got == n:
+    try println("ok=1")
+  else:
+    try println("ok=0")
+  clockRelease(cell)

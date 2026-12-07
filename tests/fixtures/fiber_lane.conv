@@ -1,0 +1,29 @@
+{.profile: kernel.}
+# Детектор параллельной линии: скалярные чистые задачи обязаны исполняться
+# на воркерах 1..N-1, а корень — на воркере 0. Проверяется в tester по строке
+# `cvn-stats` (CVN_STATS=1): tasks_run_parallel > 0 и tasks_run_serial > 0.
+# Подробности — FIBER-PLAN.md, этап 0.
+import core/io
+
+proc sumTo(n: int): !int {.pure.} =
+  var i = 0
+  var acc = 0
+  while i < n:
+    acc = acc + i
+    i = i + 1
+  return acc
+
+proc main(): !void =
+  let t1 = spawn sumTo(1000)
+  let t2 = spawn sumTo(2000)
+  let t3 = spawn sumTo(3000)
+  let t4 = spawn sumTo(4000)
+  let s1 = try await t1
+  let s2 = try await t2
+  let s3 = try await t3
+  let s4 = try await t4
+  assert(s1 == 499500)
+  assert(s2 == 1999000)
+  assert(s3 == 4498500)
+  assert(s4 == 7998000)
+  try println("fiber-lane-ok")

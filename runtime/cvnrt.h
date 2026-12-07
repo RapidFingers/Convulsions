@@ -175,6 +175,25 @@ cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env,
 cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env,
                             int64_t env_size, int64_t result_size,
                             int32_t no_lock);
+
+/* Вид буфера результата задачи: нужен, чтобы panic внутри задачи вернулся
+   через await как error.Panic, а не завершил процесс. Задачи, порождённые
+   кодогенератором, всегда ERROR_KIND (!void) или TAGGED_KIND (cvn_result_*);
+   OPAQUE_KIND — корневая задача, C-код и всё, что порождено через
+   cvn_task_spawn/cvn_task_spawn_ex (там сохраняется прежняя семантика). */
+enum {
+  CVN_RESULT_ERROR_KIND = 0,  /* !void: cvn_error по смещению 0 */
+  CVN_RESULT_TAGGED_KIND = 1, /* cvn_result_*: tag=1, ошибка по смещению 8 */
+  CVN_RESULT_OPAQUE_KIND = 2  /* раскладка неизвестна */
+};
+
+/* Смещение поля err в сгенерированных cvn_result_*:
+   {uint32_t tag; uint32_t _pad; union { T ok; cvn_error err; } u;}. */
+#define CVN_RESULT_ERR_OFFSET 8
+
+cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
+                               int64_t env_size, int64_t result_size,
+                               int32_t no_lock, int32_t result_kind);
 void      cvn_task_finish_current(const void *result, int64_t result_size);
 void     *cvn_task_await(cvn_task *t);
 void      cvn_sleep_ms(int64_t ms);

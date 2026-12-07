@@ -1,0 +1,129 @@
+{.profile: kernel.}
+# Микробенчмарк стоимости пары spawn+await и постановки задач в очередь.
+#
+# Замеряет планировщик, а не язык: сравнивать с Nim здесь нечего, поэтому
+# только Convulsions. Формат вывода — key=value (как в bench/parallel_sort),
+# чтобы run_bench.ps1 складывал медианы и писал results.json.
+#
+# Параметры через окружение (argv в языке нет):
+#   BENCH_N — всего задач (по умолчанию 20000)
+#   BENCH_K — 1: спавн и немедленный await (пинг-понг);
+#             8: пакет из 8 задач, затем 8 await (очередь готовых).
+#             Ширина больше 8 недоступна: тип Task нельзя сохранить в
+#             переменную-коллекцию, поэтому пакет ограничен локальными
+#             переменными. Это ограничение языка, а не бенчмарка.
+#
+# Вывод: mode= n= k= us_per_op= ops_per_sec= sum= ok=
+
+import core/mem
+import core/string
+import core/io
+import core/fmt
+import core/time
+
+# --- FFI: только getenv/atoi (argv в языке нет) ------------------------------
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int, minValue: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < minValue:
+    return def
+  return v
+
+proc emitNum(a: Allocator, key: string, v: int): !void {.propagate.} =
+  var num = try formatInt(a, v)
+  defer: num.destroy()
+  var line = concat(a, key, num)
+  defer: line.destroy()
+  try println(line)
+
+# --- Нагрузка: листовая чистая задача (уходит в параллельную линию) ---------
+proc leaf(x: int): !int {.pure.} =
+  return x + 1
+
+# Пинг-понг: одна задача в полёте.
+proc runSeq(n: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    let t = spawn leaf(i % 1000)
+    let v = try await t
+    acc = acc + v
+    i = i + 1
+  return acc
+
+# Очередь: 8 задач в полёте, затем 8 ожиданий.
+proc runBatch8(rounds: int): !int {.propagate.} =
+  var acc = 0
+  var r = 0
+  while r < rounds:
+    let a0 = spawn leaf(0)
+    let a1 = spawn leaf(1)
+    let a2 = spawn leaf(2)
+    let a3 = spawn leaf(3)
+    let a4 = spawn leaf(4)
+    let a5 = spawn leaf(5)
+    let a6 = spawn leaf(6)
+    let a7 = spawn leaf(7)
+    let v0 = try await a0
+    let v1 = try await a1
+    let v2 = try await a2
+    let v3 = try await a3
+    let v4 = try await a4
+    let v5 = try await a5
+    let v6 = try await a6
+    let v7 = try await a7
+    acc = acc + v0 + v1 + v2 + v3 + v4 + v5 + v6 + v7
+    r = r + 1
+  return acc
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let n = envInt("BENCH_N", 20000, 1)
+  let k = envInt("BENCH_K", 1, 1)
+
+  var sum = 0
+  var t0 = 0
+  var t1 = 0
+  var total = 0
+  if k == 8:
+    total = (n / 8) * 8
+    t0 = monotonicMillis()
+    sum = try runBatch8(n / 8)
+    t1 = monotonicMillis()
+    try println("mode=batch8")
+  else:
+    total = n
+    t0 = monotonicMillis()
+    sum = try runSeq(n)
+    t1 = monotonicMillis()
+    try println("mode=seq")
+
+  let elapsed = t1 - t0
+  # us_per_op считаем в целых микросекундах; при elapsed == 0 подставляем 1,
+  # чтобы не делить на ноль (такой прогон всё равно отбракует run_bench.ps1).
+  var us = 0
+  if elapsed > 0:
+    us = elapsed * 1000 / total
+  else:
+    us = 1
+  var ops = 0
+  if elapsed > 0:
+    ops = total * 1000 / elapsed
+  else:
+    ops = 0
+
+  try emitNum(a, "n=", total)
+  try emitNum(a, "k=", k)
+  try emitNum(a, "us_per_op=", us)
+  try emitNum(a, "ops_per_sec=", ops)
+  try emitNum(a, "elapsed_ms=", elapsed)
+  try emitNum(a, "sum=", sum)
+  if sum >= 0:
+    try println("ok=1")
+  else:
+    try println("ok=0")

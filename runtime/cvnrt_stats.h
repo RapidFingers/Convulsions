@@ -1,0 +1,49 @@
+/* Счётчики fiber-исполнителя: включаются переменной окружения CVN_STATS.
+ *
+ * Внутренний заголовок рантайма, не публичный ABI. По умолчанию счётчики
+ * выключены и стоят один предсказуемый branch в горячих путях: информативность
+ * нужна бенчмаркам и тестам, а не любому бинарнику.
+ */
+#ifndef CVNRT_STATS_H
+#define CVNRT_STATS_H
+
+#include <stdint.h>
+#include <stdio.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+  CVN_ST_SPAWNS = 0,       /* всего порождено задач */
+  CVN_ST_SPAWNED_SERIAL,   /* из них classification на момент spawn: serial */
+  CVN_ST_SPAWNED_PARALLEL, /* из них classification на момент spawn: parallel */
+  CVN_ST_TASKS_RUN_SERIAL,   /* запусков задач на воркере 0 (включая возобновления) */
+  CVN_ST_TASKS_RUN_PARALLEL, /* запусков задач на воркерах 1..N-1 */
+  CVN_ST_TASKS_DONE,       /* завершено задач */
+  CVN_ST_PARKS,            /* переходов задачи в ожидание */
+  CVN_ST_CONTEXT_SWITCHES, /* переключений контекста (task<->scheduler) */
+  CVN_ST_LOOP_ROUNDS,      /* итераций потока event loop */
+  CVN_ST_WAKE_WRITES,      /* пробуждений потока loop (pipe/IOCP) */
+  CVN_ST_WAITER_WAKES,     /* разбуженных ожидающих (await/event/io) */
+  CVN_ST_STEALS,           /* резерв этапа 5: сейчас всегда 0 */
+  CVN_ST_COUNT
+} cvn_stats_counter;
+
+/* Пишется один раз до старта воркеров; далее только читается. */
+extern int cvn_stats_enabled;
+
+void cvn_stats_init(void);            /* читает CVN_STATS, ставит enabled */
+void cvn_stats_bump(int counter);     /* медленный путь: атомарный инкремент */
+void cvn_stats_print(FILE *f, int workers, int stack_kb);
+
+static inline void cvn_stats_inc(int counter) {
+  if (cvn_stats_enabled)
+    cvn_stats_bump(counter);
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CVNRT_STATS_H */

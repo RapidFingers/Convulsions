@@ -4,6 +4,7 @@
 #include "cvnrt.h"
 #include "cvnrt_internal.h"
 #include "cvnrt_panic.h"
+#include "cvnrt_stats.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -48,6 +49,8 @@ struct cvn_task {
   int state;
   int home;
   int no_lock;
+  int32_t result_kind;
+  int32_t panic_code;
   int worker_id;
   int queued;
   int io_ready;
@@ -67,8 +70,8 @@ struct cvn_fiber {
   LPVOID handle;
 #else
   ucontext_t ctx;
-  void *stack;
-  size_t stack_size;
+  void *map_base; /* начало mmap, включая guard-страницу снизу */
+  size_t map_len; /* размер mmap: stack + страница */
 #endif
 };
 
@@ -107,13 +110,47 @@ static void cond_wake(cvn_worker *w) { WakeConditionVariable(&w->cv); }
 static void cond_wake_all(cvn_worker *w) { WakeAllConditionVariable(&w->cv); }
 #else
 static pthread_mutex_t g_lock;
-static void lock_init(void) { pthread_mutex_init(&g_lock, NULL); }
+/* Тайм-ауты condvar обязаны считаться по CLOCK_MONOTONIC, иначе скачок
+   системных часов (NTP, ручной перевод) смещает простой воркеров.
+   Флаг выставляется один раз в lock_init, до старта потоков. */
+static int g_cond_monotonic = 0;
+static void lock_init(void) {
+  pthread_mutex_init(&g_lock, NULL);
+#if defined(CLOCK_MONOTONIC) && !defined(__APPLE__)
+  {
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) == 0) {
+      g_cond_monotonic =
+          pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0;
+      (void)pthread_condattr_destroy(&attr);
+    }
+  }
+#endif
+}
 static void lock_enter(void) { pthread_mutex_lock(&g_lock); }
 static void lock_leave(void) { pthread_mutex_unlock(&g_lock); }
-static void cond_init(cvn_worker *w) { pthread_cond_init(&w->cv, NULL); }
+static void cond_init(cvn_worker *w) {
+#if defined(CLOCK_MONOTONIC) && !defined(__APPLE__)
+  if (g_cond_monotonic) {
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) == 0) {
+      (void)pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+      (void)pthread_cond_init(&w->cv, &attr);
+      (void)pthread_condattr_destroy(&attr);
+      return;
+    }
+  }
+#endif
+  pthread_cond_init(&w->cv, NULL);
+}
 static void cond_wait(cvn_worker *w, int ms) {
   struct timespec ts;
-  clock_gettime(CLOCK_REALTIME, &ts);
+  clockid_t clk = CLOCK_REALTIME;
+#if defined(CLOCK_MONOTONIC) && !defined(__APPLE__)
+  if (g_cond_monotonic)
+    clk = CLOCK_MONOTONIC;
+#endif
+  clock_gettime(clk, &ts);
   ts.tv_sec += ms / 1000;
   ts.tv_nsec += (long)(ms % 1000) * 1000000L;
   if (ts.tv_nsec >= 1000000000L) {
@@ -284,12 +321,16 @@ static void loop_lock_leave(void) {
 static void loop_wake(void) {
 #ifdef _WIN32
   /* Будим loop пакетом завершения: отдельный wake-сокет не нужен. */
-  if (g_iocp != NULL)
+  if (g_iocp != NULL) {
+    cvn_stats_inc(CVN_ST_WAKE_WRITES);
     (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_WAKE, NULL);
+  }
 #else
   char b = 1;
-  if (g_wake_pipe[1] >= 0)
+  if (g_wake_pipe[1] >= 0) {
+    cvn_stats_inc(CVN_ST_WAKE_WRITES);
     (void)write(g_wake_pipe[1], &b, 1);
+  }
 #endif
 }
 
@@ -380,6 +421,7 @@ static void wake_task(cvn_task *t, uint32_t events) {
   t->io_events = events;
   if (t->state == CVN_TASK_WAITING) {
     t->state = CVN_TASK_READY;
+    cvn_stats_inc(CVN_ST_WAITER_WAKES);
     if (!t->queued)
       enqueue_ready_locked(t);
   }
@@ -396,6 +438,7 @@ static void wake_task_io(cvn_task *t, int64_t bytes, int32_t code) {
   t->io_ready = 1;
   if (t->state == CVN_TASK_WAITING) {
     t->state = CVN_TASK_READY;
+    cvn_stats_inc(CVN_ST_WAITER_WAKES);
     if (!t->queued)
       enqueue_ready_locked(t);
   }
@@ -484,6 +527,7 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
     LPOVERLAPPED pov = NULL;
     BOOL ok;
 
+    cvn_stats_inc(CVN_ST_LOOP_ROUNDS);
     if (g_loop_poll_hook != NULL)
       g_loop_poll_hook();
 
@@ -589,6 +633,7 @@ static void *loop_thread_proc(void *p) {
     cvn_loop_cmd *cmd;
     int stopping = 0;
     int timeout = 1000;
+    cvn_stats_inc(CVN_ST_LOOP_ROUNDS);
     if (g_loop_poll_hook != NULL)
       g_loop_poll_hook();
     loop_lock_enter();
@@ -736,23 +781,68 @@ static void loop_shutdown(void) {
 
 /* ------------------------------------------------------------- контекст --- */
 
-#ifdef _WIN32
-static VOID CALLBACK task_trampoline(void *p) {
+/* Тело задачи для recover-рамки: fn либо завершает задачу сам
+   (cvn_task_finish_current не возвращается), либо возвращается, и тогда
+   вызывающий завершает задачу как неуспешную. */
+static cvn_error task_body(void *p) {
   cvn_task *t = (cvn_task *)p;
   t->fn(t->env);
-  {
-    cvn_error e = cvn_error_make(CVN_ERR_TASK);
-    cvn_task_finish_current(&e, (int64_t)sizeof e);
+  return cvn_error_make(CVN_OK);
+}
+
+/* Завершение задачи после panic. Раскладка буфера результата известна из
+   result_kind, поэтому она не угадывается по размеру. */
+static void task_finish_with_panic(cvn_task *t, int32_t code) {
+  if (t->result_kind == CVN_RESULT_OPAQUE_KIND) {
+    /* Раскладка неизвестна (C-задача): помечаем отказ, await вернёт NULL,
+       и сгенерированный код даст error.Task. */
+    t->panic_code = code;
+    cvn_task_finish_current(NULL, 0);
+    return;
   }
+  {
+    /* Хватает для обоих видов: cvn_error (24 Б) либо tag+pad+error. */
+    unsigned char img[CVN_RESULT_ERR_OFFSET + sizeof(cvn_error)];
+    cvn_error e = cvn_error_make(code);
+    size_t off = (t->result_kind == CVN_RESULT_TAGGED_KIND)
+                     ? (size_t)CVN_RESULT_ERR_OFFSET
+                     : (size_t)0;
+    memset(img, 0, sizeof img);
+    if (t->result_kind == CVN_RESULT_TAGGED_KIND) {
+      uint32_t tag = 1u;
+      memcpy(img, &tag, sizeof tag);
+    }
+    memcpy(img + off, &e, sizeof e);
+    cvn_task_finish_current(img, (int64_t)sizeof img);
+  }
+}
+
+static void task_trampoline_body(cvn_task *t) {
+  if (t->result_kind == CVN_RESULT_OPAQUE_KIND) {
+    /* Корень и C-задачи: прежняя семантика, panic завершает процесс. */
+    cvn_error e;
+    t->fn(t->env);
+    e = cvn_error_make(CVN_ERR_TASK);
+    cvn_task_finish_current(&e, (int64_t)sizeof e);
+    return;
+  }
+  {
+    cvn_error e = cvn_recover_call(task_body, t);
+    /* Сюда попадаем, только если тело не завершило задачу само: panic или
+       возврат без finish_current. */
+    if (e.code == CVN_OK)
+      e = cvn_error_make(CVN_ERR_TASK);
+    task_finish_with_panic(t, e.code);
+  }
+}
+
+#ifdef _WIN32
+static VOID CALLBACK task_trampoline(void *p) {
+  task_trampoline_body((cvn_task *)p);
 }
 #else
 static void task_trampoline(void) {
-  cvn_task *t = tls_task;
-  t->fn(t->env);
-  {
-    cvn_error e = cvn_error_make(CVN_ERR_TASK);
-    cvn_task_finish_current(&e, (int64_t)sizeof e);
-  }
+  task_trampoline_body(tls_task);
 }
 #endif
 
@@ -761,24 +851,37 @@ static cvn_fiber *make_task_fiber(cvn_task *t) {
   if (f == NULL)
     fatal("fiber allocation failed");
 #ifdef _WIN32
-  f->handle = CreateFiberEx((SIZE_T)g_stack_kb * 1024,
-                            (SIZE_T)g_stack_kb * 1024,
-                            FIBER_FLAG_FLOAT_SWITCH,
-                            (LPFIBER_START_ROUTINE)task_trampoline, t);
+  {
+    /* commit < reserve: фибра занимает память по факту, резерв остаётся
+       прежним. Раньше commit == reserve == 256 КБ на каждую задачу. */
+    SIZE_T reserve = (SIZE_T)g_stack_kb * 1024;
+    SIZE_T commit = (SIZE_T)(g_stack_kb < 64 ? g_stack_kb : 64) * 1024;
+    f->handle = CreateFiberEx(commit, reserve, FIBER_FLAG_FLOAT_SWITCH,
+                              (LPFIBER_START_ROUTINE)task_trampoline, t);
+  }
   if (f->handle == NULL)
     fatal("CreateFiberEx failed");
 #else
-  f->stack_size = (size_t)g_stack_kb * 1024;
-  f->stack = mmap(NULL, f->stack_size, PROT_READ | PROT_WRITE,
-                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (f->stack == MAP_FAILED)
-    fatal("mmap fiber stack failed");
-  if (getcontext(&f->ctx) != 0)
-    fatal("getcontext failed");
-  f->ctx.uc_stack.ss_sp = f->stack;
-  f->ctx.uc_stack.ss_size = f->stack_size;
-  f->ctx.uc_link = NULL;
-  makecontext(&f->ctx, task_trampoline, 0);
+  {
+    long page = sysconf(_SC_PAGESIZE);
+    size_t page_size = page > 0 ? (size_t)page : 4096u;
+    size_t stack_len = (size_t)g_stack_kb * 1024;
+    f->map_len = stack_len + page_size;
+    f->map_base = mmap(NULL, f->map_len, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (f->map_base == MAP_FAILED)
+      fatal("mmap fiber stack failed");
+    /* Нижняя страница — guard: переполнение стека даёт SIGSEGV вместо
+       тихой порчи соседней памяти (раньше страховки не было вовсе). */
+    if (mprotect(f->map_base, page_size, PROT_NONE) != 0)
+      fatal("mprotect guard page failed");
+    if (getcontext(&f->ctx) != 0)
+      fatal("getcontext failed");
+    f->ctx.uc_stack.ss_sp = (char *)f->map_base + page_size;
+    f->ctx.uc_stack.ss_size = stack_len;
+    f->ctx.uc_link = NULL;
+    makecontext(&f->ctx, task_trampoline, 0);
+  }
 #endif
   return f;
 }
@@ -790,13 +893,14 @@ static void free_task_fiber(cvn_fiber *f) {
   if (f->handle != NULL)
     DeleteFiber(f->handle);
 #else
-  if (f->stack != NULL && f->stack != MAP_FAILED)
-    munmap(f->stack, f->stack_size);
+  if (f->map_base != NULL && f->map_base != MAP_FAILED)
+    munmap(f->map_base, f->map_len);
 #endif
   free(f);
 }
 
 static void switch_to_sched(void) {
+  cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
   if (tls_task != NULL)
     tls_task->panic_top = cvn_panic_top_take();
 #ifdef _WIN32
@@ -809,12 +913,14 @@ static void switch_to_sched(void) {
 /* --------------------------------------------------------------- задачи --- */
 
 static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
-                            int64_t result_size, int32_t no_lock) {
+                            int64_t result_size, int32_t no_lock,
+                            int32_t result_kind) {
   cvn_task *t = (cvn_task *)calloc(1, sizeof *t);
   if (t == NULL)
     fatal("task allocation failed");
   t->fn = fn;
   t->no_lock = no_lock;
+  t->result_kind = result_kind;
   t->env_size = env_size;
   t->env = malloc(env_size > 0 ? (size_t)env_size : 1);
   if (t->env == NULL)
@@ -831,14 +937,18 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   return t;
 }
 
-cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env, int64_t env_size,
-                            int64_t result_size, int32_t no_lock) {
+static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
+                                 int64_t env_size, int64_t result_size,
+                                 int32_t no_lock, int32_t result_kind) {
   cvn_task *t;
   if (fn == NULL || result_size <= 0)
     return NULL;
-  t = task_alloc(fn, env, env_size, result_size, no_lock);
+  t = task_alloc(fn, env, env_size, result_size, no_lock, result_kind);
   if (g_serial_lane && !no_lock)
     t->home = 0;
+  cvn_stats_inc(CVN_ST_SPAWNS);
+  cvn_stats_inc(t->home >= 0 ? CVN_ST_SPAWNED_SERIAL
+                             : CVN_ST_SPAWNED_PARALLEL);
   lock_enter();
   t->all_next = g_all_tasks;
   g_all_tasks = t;
@@ -847,9 +957,22 @@ cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env, int64_t env_size,
   return t;
 }
 
+cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env, int64_t env_size,
+                            int64_t result_size, int32_t no_lock) {
+  return task_spawn_impl(fn, env, env_size, result_size, no_lock,
+                         CVN_RESULT_OPAQUE_KIND);
+}
+
+cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
+                               int64_t env_size, int64_t result_size,
+                               int32_t no_lock, int32_t result_kind) {
+  return task_spawn_impl(fn, env, env_size, result_size, no_lock, result_kind);
+}
+
 cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env, int64_t env_size,
                          int64_t result_size) {
-  return cvn_task_spawn_ex(fn, env, env_size, result_size, 0);
+  return task_spawn_impl(fn, env, env_size, result_size, 0,
+                         CVN_RESULT_OPAQUE_KIND);
 }
 
 void cvn_task_finish_current(const void *result, int64_t result_size) {
@@ -863,6 +986,7 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
     memcpy(t->result, result, (size_t)n);
   }
   t->state = CVN_TASK_DONE;
+  cvn_stats_inc(CVN_ST_TASKS_DONE);
   w = t->waiters;
   t->waiters = NULL;
   while (w != NULL) {
@@ -870,6 +994,7 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
     w->wait_next = NULL;
     if (w->state == CVN_TASK_WAITING) {
       w->state = CVN_TASK_READY;
+      cvn_stats_inc(CVN_ST_WAITER_WAKES);
       enqueue_ready_locked(w);
     }
     w = next;
@@ -878,6 +1003,21 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
   switch_to_sched();
   for (;;) {
   }
+}
+
+/* Единая точка перевода задачи в ожидание: счётчик парковок не должен
+   разъезжаться с реальными местами парковки. */
+static void task_park_begin(cvn_task *t) {
+  t->state = CVN_TASK_WAITING;
+  cvn_stats_inc(CVN_ST_PARKS);
+}
+
+/* Результат для await: NULL означает отказ задачи, и сгенерированный код
+   превращает его в error.Task для любого типа результата. */
+static void *task_result_of(cvn_task *t) {
+  if (t->panic_code != 0)
+    return NULL;
+  return t->result;
 }
 
 void *cvn_task_await(cvn_task *t) {
@@ -890,16 +1030,16 @@ void *cvn_task_await(cvn_task *t) {
     fatal("task awaits itself");
   lock_enter();
   if (t->state == CVN_TASK_DONE) {
-    void *r = t->result;
+    void *r = task_result_of(t);
     lock_leave();
     return r;
   }
-  cur->state = CVN_TASK_WAITING;
+  task_park_begin(cur);
   cur->wait_next = t->waiters;
   t->waiters = cur;
   lock_leave();
   switch_to_sched();
-  return t->result;
+  return task_result_of(t);
 }
 
 void cvn_task_yield(void) {
@@ -938,6 +1078,7 @@ void cvn_event_set(cvn_event *e) {
     w->wait_next = NULL;
     if (w->state == CVN_TASK_WAITING) {
       w->state = CVN_TASK_READY;
+      cvn_stats_inc(CVN_ST_WAITER_WAKES);
       enqueue_ready_locked(w);
     }
     w = next;
@@ -964,7 +1105,7 @@ void cvn_event_wait(cvn_event *e) {
     lock_leave();
     return;
   }
-  cur->state = CVN_TASK_WAITING;
+  task_park_begin(cur);
   cur->wait_next = e->waiters;
   e->waiters = cur;
   lock_leave();
@@ -983,7 +1124,7 @@ void cvn_sleep_ms(int64_t ms) {
   cmd->deadline = now_ms() + (ms > 0 ? ms : 0);
   cmd->task = t;
   lock_enter();
-  t->state = CVN_TASK_WAITING;
+  task_park_begin(t);
   lock_leave();
   loop_submit(cmd);
   switch_to_sched();
@@ -1036,7 +1177,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   cmd->events = events;
   t->io_events = 0;
   lock_enter();
-  t->state = CVN_TASK_WAITING;
+  task_park_begin(t);
   lock_leave();
   loop_submit(cmd);
   switch_to_sched();
@@ -1092,7 +1233,7 @@ int32_t cvn_io_wait(int64_t *bytes_out) {
     return CVN_ERR_IO;
   lock_enter();
   if (!t->io_ready) {
-    t->state = CVN_TASK_WAITING;
+    task_park_begin(t);
     lock_leave();
     switch_to_sched();
     lock_enter();
@@ -1127,10 +1268,13 @@ static void run_task(cvn_worker *w, cvn_task *t) {
     fatal("serial task outside serial lane");
   if (t->fiber == NULL)
     t->fiber = make_task_fiber(t);
+  cvn_stats_inc(w->id == 0 ? CVN_ST_TASKS_RUN_SERIAL
+                           : CVN_ST_TASKS_RUN_PARALLEL);
   tls_task = t;
   t->state = CVN_TASK_RUNNING;
   t->worker_id = w->id;
   cvn_panic_top_restore(t->panic_top);
+  cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
 #ifdef _WIN32
   SwitchToFiber(t->fiber->handle);
 #else
@@ -1140,9 +1284,16 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   if (t->state == CVN_TASK_DONE) {
     free_task_fiber(t->fiber);
     t->fiber = NULL;
-  } else if (t->state == CVN_TASK_READY && !t->queued) {
+  } else {
+    /* Проверка и постановка — под локом. Раньше условие читалось без него, и
+       поток, разбудивший задачу в окне между park и возвратом сюда, мог
+       поставить её в очередь второй раз: состояние уже READY, а queued ещё
+       наблюдался как 0. Дубль в локальной очереди приводил к тому, что задача
+       возобновлялась, пока её ожидаемая задача не завершилась — await
+       возвращал нулевой буфер результата. */
     lock_enter();
-    enqueue_local_locked(w, t);
+    if (t->state == CVN_TASK_READY && !t->queued)
+      enqueue_local_locked(w, t);
     lock_leave();
   }
 }
@@ -1288,6 +1439,7 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
     workers = CVN_MAX_WORKERS;
 
   lock_init();
+  cvn_stats_init();
   g_stop = 0;
   g_ready_head = NULL;
   g_ready_tail = NULL;
@@ -1308,7 +1460,8 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
     fatal("root env allocation failed");
   re->fn = fn;
   root = task_alloc(root_entry, re, (int64_t)sizeof *re,
-                    (int64_t)sizeof(cvn_error), 0);
+                    (int64_t)sizeof(cvn_error), 0,
+                    CVN_RESULT_OPAQUE_KIND);
   free(re);
   root->home = 0;
   root->worker_id = 0;
@@ -1377,6 +1530,8 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
     free(g_workers[0].sched);
   pthread_mutex_destroy(&g_lock);
 #endif
+  cvn_stats_print(stderr, g_worker_count, g_stack_kb);
+
   free(g_workers);
   g_workers = NULL;
   g_worker_count = 0;

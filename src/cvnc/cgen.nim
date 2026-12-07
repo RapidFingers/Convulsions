@@ -373,15 +373,22 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiSpawn:
     let noLock =
       if ins.symId >= 0 and ins.symId in prog.lockfree: "1" else: "0"
+    # Вид буфера результата: от него зависит, как рантайм превратит panic
+    # внутри задачи в error.Panic вместо завершения процесса.
+    let resKind =
+      if ins.typeRef.kind == tyResult and ins.typeRef.elem.kind == tyVoid:
+        "CVN_RESULT_ERROR_KIND"
+      else:
+        "CVN_RESULT_TAGGED_KIND"
     acc.add "  {\n"
     acc.add "    cvn_spawn_env_" & $ins.siteId & " __env;\n"
     acc.add "    memset(&__env, 0, sizeof __env);\n"
     for i, a in ins.args:
       acc.add "    __env.a" & $i & " = " & localName(a) & ";\n"
-    acc.add "    " & localName(ins.dst) & " = cvn_task_spawn_ex(" &
+    acc.add "    " & localName(ins.dst) & " = cvn_task_spawn_typed(" &
             "cvn_spawn_entry_" & $ins.siteId & ", &__env, " &
             "(int64_t)sizeof __env, (int64_t)sizeof(" &
-            cType(ins.typeRef) & "), " & noLock & ");\n"
+            cType(ins.typeRef) & "), " & noLock & ", " & resKind & ");\n"
     acc.add "  }\n"
   of hiAwait:
     acc.add "  {\n"
