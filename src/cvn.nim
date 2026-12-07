@@ -13,7 +13,7 @@ proc usage() =
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
     [--debug|--release] [--define=NAME] [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
-    [--workers=N] [--stack-size=KB]
+    [--fiber-workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
                          [--dump-ast] [--dump-hir] [--keep-temp]
                          [-q|--quiet] [--verbose]
@@ -48,6 +48,21 @@ proc addDefine(opts: var BuildOptions; name: string) =
     first = false
   if name notin opts.defines:
     opts.defines.add name
+
+proc parseIntFlag(flag, raw: string): int =
+  var v = 0
+  var ok = true
+  try:
+    v = parseInt(raw)
+  except ValueError:
+    ok = false
+  if not ok:
+    fail("E-CLI", "", 0, 0,
+         "флаг " & flag & " требует целого числа: '" & raw & "'")
+  if v < 0:
+    fail("E-CLI", "", 0, 0,
+         "флаг " & flag & " не может быть отрицательным")
+  return v
 
 proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
                                         progArgs: seq[string]] =
@@ -109,8 +124,19 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.cacheMaxSizeMb = parseInt(a["--cache-max-size=".len .. ^1])
     elif a == "--cache-max-size":
       result.opts.cacheMaxSizeMb = parseInt(needValue(argv, i, a))
+    elif a.startsWith("--fiber-workers="):
+      result.opts.fiberWorkers =
+        parseIntFlag("--fiber-workers", a["--fiber-workers=".len .. ^1])
+    elif a == "--fiber-workers":
+      result.opts.fiberWorkers = parseIntFlag(a, needValue(argv, i, a))
     elif a.startsWith("--workers="):
-      result.opts.workers = parseInt(a["--workers=".len .. ^1])
+      # Deprecated alias; сохраняется для старых скриптов.
+      result.opts.fiberWorkers =
+        parseIntFlag("--workers", a["--workers=".len .. ^1])
+      result.opts.workersAlias = true
+    elif a == "--workers":
+      result.opts.fiberWorkers = parseIntFlag(a, needValue(argv, i, a))
+      result.opts.workersAlias = true
     elif a.startsWith("--cflags="):
       result.opts.cflags = a["--cflags=".len .. ^1]
     elif a == "--cflags":

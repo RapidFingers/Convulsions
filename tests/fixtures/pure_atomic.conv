@@ -1,0 +1,8 @@
+import core/atomic
+import core/io
+
+proc bad(p: AtomicInt): !int {.pure.} =
+  return atomicIntLoad(p)
+
+proc main(): !void =
+  try println("never")

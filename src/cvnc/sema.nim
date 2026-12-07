@@ -1,6 +1,6 @@
 ## Семантический анализ: имена, типы, импорты, профиль, builtin destroy/free.
 
-import std/[tables, strutils, algorithm]
+import std/[tables, strutils, algorithm, sets]
 import diag, ast, types, symbols, options, numlit
 
 proc literalText(n: AstNode): string
@@ -22,6 +22,9 @@ type
     entryMain*: Symbol
     strings*: seq[string]
     opts*: BuildOptions
+    lockfree*: HashSet[int]
+    pureProcs*: HashSet[int]
+    effectReason*: Table[int, string]
 
   Sema = ref object
     prog: Program
@@ -1058,12 +1061,19 @@ proc declareProc(s: Sema; n: AstNode) =
          "повторное объявление: " & n.procName)
   s.validatePragmas(n.procPragmas,
                     @["importc", "cdecl", "header", "propagate",
-                      "destructor", "autodestroy", "noautodestroy"],
+                      "destructor", "autodestroy", "noautodestroy",
+                      "pure", "lockfree"],
                     "процедуры")
   let wantDestructor = hasPragma(n.procPragmas, "destructor")
   let wantPropagate = hasPragma(n.procPragmas, "propagate")
   let wantAuto = hasPragma(n.procPragmas, "autodestroy")
   let noAuto = hasPragma(n.procPragmas, "noautodestroy")
+  let wantPure = hasPragma(n.procPragmas, "pure")
+  let wantLockfree = hasPragma(n.procPragmas, "lockfree")
+  if wantPure and wantLockfree:
+    fail("E-PURE", s.curMod.file, n.line, n.col,
+         "{.pure.} и {.lockfree.} несовместимы на одной процедуре",
+         "выберите одно: проверяемую чистоту или доверенный lockfree")
   if wantAuto and noAuto:
     fail("E-AUTODESTROY", s.curMod.file, n.line, n.col,
          "{.autodestroy.} и {.noautodestroy.} несовместимы",
@@ -1084,7 +1094,8 @@ proc declareProc(s: Sema; n: AstNode) =
     let sym = Symbol(kind: skProc, name: n.procName, typ: ptype, node: n,
                      exported: n.exportedProc, modulePath: s.curMod.path,
                      isGeneric: true, genericParams: n.genericParams,
-                     propagate: wantPropagate, autoDestroy: autoDestroy)
+                     propagate: wantPropagate, autoDestroy: autoDestroy,
+                     isPure: wantPure, isLockfreeTrusted: wantLockfree)
     for p in n.params:
       sym.paramNames.add p.paramName
       sym.paramVars.add p.paramVar
@@ -1121,6 +1132,13 @@ proc declareProc(s: Sema; n: AstNode) =
     fail("E-AUTODESTROY", s.curMod.file, n.line, n.col,
          "{.autodestroy.} несовместима с {.importc.}",
          "у importc-процедуры нет тела и нет локальных значений")
+  if isExternal and wantPure:
+    fail("E-PURE", s.curMod.file, n.line, n.col,
+         "{.pure.} несовместима с {.importc.}",
+         "чистоту C-функции компилятор проверить не может")
+  if isExternal and wantLockfree:
+    # Доверенный FFI допустим: автор обещает, что функция потокобезопасна.
+    discard
   if not isExternal and n.body == nil:
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
          "процедура без тела требует {.importc.}",
@@ -1133,7 +1151,9 @@ proc declareProc(s: Sema; n: AstNode) =
                            else: procCName(s.curMod, n.procName)),
                    propagate: wantPropagate,
                    destructor: wantDestructor,
-                   autoDestroy: autoDestroy)
+                   autoDestroy: autoDestroy,
+                   isPure: wantPure,
+                   isLockfreeTrusted: wantLockfree)
   sym.paramNames = pnames
   sym.paramVars = pvars
   sym.typeEnv = initTable[string, Type]()
@@ -1212,7 +1232,9 @@ proc instantiateProc(s: Sema; tmpl: Symbol; args: seq[Type];
                     templateId: tmpl.id, typeArgs: args,
                     monoDepth: s.monoDepth + 1, typeEnv: bindings,
                     propagate: tmpl.propagate,
-                    autoDestroy: tmpl.autoDestroy)
+                    autoDestroy: tmpl.autoDestroy,
+                    isPure: tmpl.isPure,
+                    isLockfreeTrusted: tmpl.isLockfreeTrusted)
   discard s.addSym(inst)
   for i, p in clone.params:
     let psym = Symbol(kind: skParam, name: p.paramName,

@@ -1,0 +1,7 @@
+import core/io
+
+proc bad(x: var int): !int {.pure.} =
+  return 0
+
+proc main(): !void =
+  try println("never")

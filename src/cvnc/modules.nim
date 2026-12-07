@@ -1,7 +1,7 @@
 ## Загрузка модулей: поиск, парсинг, порядок зависимостей, циклы.
 
 import std/[os, strutils, tables]
-import diag, ast, parser, lexer, symbols, options, cond
+import diag, ast, parser, lexer, symbols, options, cond, threads
 
 type
   Loader = object
@@ -46,12 +46,14 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
   l.state[file] = 1
   var m = ModuleInfo(path: moduleName, file: file, profile: "kernel",
                      headers: @[], links: @[], exports: initTable[string, Symbol](),
-                     importNodes: @[], imported: initTable[string, ModuleInfo]())
+                     importNodes: @[], imported: initTable[string, ModuleInfo](),
+                     threads: tmFiberSync)
   let src = readFile(file)
   let toks = lex(src, file)
   m.ast = parseModule(toks, file)
   resolveWhens(m.ast, l.defines, file)
 
+  var sawThreads = false
   for stmt in m.ast.stmts:
     case stmt.kind
     of nkPragma:
@@ -72,10 +74,24 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
           m.links.add stmt.pragmaValue
       of "autodestroy":
         m.autodestroy = true
+      of "threads":
+        let idx = parseThreadsMode(stmt.pragmaValue)
+        if idx < 0:
+          fail("E-THREADS-MODE", file, stmt.line, stmt.col,
+               "неизвестный режим потоков: '" & stmt.pragmaValue & "'",
+               "допустимы: " & ThreadsModeNames.join(", "))
+        elif sawThreads:
+          fail("E-DUP-PRAGMA", file, stmt.line, stmt.col,
+               "повторная прагма {.threads.} в модуле",
+               "объявите режим ровно один раз")
+        else:
+          m.threads = threadsModeFromIndex(idx)
+          sawThreads = true
       else:
         fail("E-PRAGMA-UNSUPPORTED", file, stmt.line, stmt.col,
              "прагма модуля '{" & stmt.pragmaName & ".}' не поддерживается в v0.1",
-             "допустимы {.profile.}, {.header.}, {.link.}, {.autodestroy.}")
+             "допустимы {.profile.}, {.header.}, {.link.}, {.autodestroy.}, " &
+               "{.threads.}")
     of nkFromImport:
       let childFile = resolveModuleFile(stmt.modulePath, file, l.opts.searchPaths)
       if childFile.len == 0:

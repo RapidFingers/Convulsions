@@ -1,0 +1,12 @@
+import core/fmt
+import core/io
+import core/mem
+
+proc bad(n: int): !int {.pure.} =
+  let a = cAllocator()
+  let s = try formatInt(a, n)
+  defer: s.destroy()
+  return n
+
+proc main(): !void =
+  try println("never")

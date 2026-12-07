@@ -1,0 +1,28 @@
+import core/concurrency
+import core/io
+import core/mem
+
+type
+  Cell = object
+    n: int
+
+proc worker(p: ptr Cell, iters: int): !void =
+  var i = 0
+  while i < iters:
+    p.n = p.n + 1
+    i = i + 1
+
+proc main(): !void =
+  let a = cAllocator()
+  let p = try a.create(Cell)
+  defer: a.free(p)
+  let t1 = spawn worker(p, 50000)
+  let t2 = spawn worker(p, 50000)
+  let t3 = spawn worker(p, 50000)
+  let t4 = spawn worker(p, 50000)
+  try await t1
+  try await t2
+  try await t3
+  try await t4
+  assert(p.n == 200000)
+  try println("fiber-shared-ok")

@@ -45,9 +45,9 @@ cvn version
 
 Полезные флаги: `--debug` (по умолчанию), `--release`, `--define=NAME`,
 `--target-os=OS`, `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
-`--workers`, `--stack-size`, `--cache-dir`, `--no-cache`,
-`--cache-max-age`, `--cache-max-size`, `--dump-ast`, `--dump-hir`,
-`--keep-temp`, `-q`/`--verbose`.
+`--fiber-workers` (alias `--workers`), `--stack-size`, `--cache-dir`,
+`--no-cache`, `--cache-max-age`, `--cache-max-size`, `--dump-ast`,
+`--dump-hir`, `--keep-temp`, `-q`/`--verbose`.
 
 ## 2. Лексика и структура программы
 
@@ -60,7 +60,8 @@ cvn version
   `true`, `false`, `not`, `and`, `or`.
 - Прагмы: `{.profile: kernel.}`, `{.header: "...".}`, `{.importc: "...".}`,
   `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`, `{.derive: json.}`,
-  `{.link: "...".}`.
+  `{.link: "...".}`, `{.autodestroy.}`, `{.threads: fiber-sync.}` (модуль),
+  `{.pure.}` и `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: kernel.}`; циклические импорты запрещены.
 - `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
@@ -70,7 +71,7 @@ cvn version
   `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
   `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
   `core/fs`, `core/time`, `core/random`, `core/html`, `core/fmt`,
-  `core/log`, `core/panic`.
+  `core/log`, `core/panic`, `core/atomic`, `core/crypto`, `core/base64`.
 
 ## 3. Типы
 
@@ -842,8 +843,10 @@ sleep(20)
 
 - `spawn f(args)` создаёт `Task[U]` для `f: !U`; аргументы копируются в env.
 - `await` паркует текущую фибру; `sleep(ms)` — таймер event loop.
-- Пул воркеров (`--workers=N`, 0 = auto), стек фибры (`--stack-size=KB`,
-  по умолчанию 256). Задача привязана к воркеру; миграции нет.
+- Пул воркеров (`--fiber-workers=N`, alias `--workers`, 0 = auto), стек
+  фибры (`--stack-size=KB`, по умолчанию 256). Задача привязана к воркеру;
+  миграции нет. Impure-задачи идут в serial lane (воркер 0), lock-free —
+  параллельно (см. §9.1).
 - Замыканий/захвата локальных нет; `var`-параметры в `spawn` запрещены;
   строки/объекты копируются поверхностно.
 - `Channel` — bounded, строковый: `newChannel(a, cap)`, `send`, `recv`,
@@ -866,7 +869,50 @@ sleep(20)
   `CVN_LOOP_FD_CLOSE`; Windows — IOCP cancellation).
 - Нет DNS/IPv6/UDP/TLS, отмены, `select`, fan-in, миграции задач.
 
-### 9.1. Контекст хендлеров без глобалов
+### 9.1. Модель потоков: serial lane + чистые задачи
+
+Программа по умолчанию собирается в модели `{.threads: fiber-sync.}`
+(модульная прагма; все модули обязаны объявлять один режим, иначе
+`E-THREADS-CONFLICT`). Режимы `tasks`, `raw`, `off` пока не реализованы и
+отклоняются (`E-THREADS-UNSUPPORTED`).
+
+- **Serial lane.** Impure-задачи (и `main`) привязаны к воркеру 0 и
+  исполняются только там. Общий изменяемый state между ними безопасен без
+  `Mutex`: в каждый момент исполняется не более одной impure-фибры.
+  Парковка (`await`/`sleep`/I/O/канал) отдаёт поток другим serial-фибрам;
+  синхронный блокирующий вызов (file/sqlite/FFI/тяжёлый CPU) останавливает
+  всю serial-работу — для I/O используйте async API.
+- **Parallel lane.** Задачи, которые анализ эффектов признал безопасными,
+  исполняются на воркерах `1..N-1` параллельно и не берут блокировок.
+  Воркер 0 не берёт parallel-очередь (кроме `--fiber-workers=1`, когда он
+  вынужден делать всё последовательно).
+- **`{.pure.}`** — проверяемая чистая функция: параметры scalar/enum или
+  `AtomicInt`/`AtomicBool`, возврат `!scalar`/scalar/void; без alloc, I/O,
+  указателей, string/Slice/Seq/объектов, атомарных операций, `spawn`/
+  `await`, `panic`; вызовы — только к чистым процедурам. Чистая функция
+  всегда параллельна.
+- **`{.lockfree.}`** — доверенное обещание: процедура безопасна для
+  параллельного исполнения даже при изменении состояния (например, слой
+  БД с внутренней синхронизацией). Компилятор тело не проверяет; список
+  доверенных виден в `--verbose`. Ответственность за гонки — на авторе.
+- **Автоматика.** Без аннотаций анализ сам помечает задачи, не касающиеся
+  разделяемой памяти (включая процедуры с атомарными операциями), и их
+  `spawn` идёт в parallel lane; аннотации документируют/фиксируют намерение
+  (`{.pure.}` проверяется, `{.lockfree.}` — trust).
+- **`core/atomic`.** `AtomicInt`/`AtomicBool`: `new/destroy`,
+  `load/store/add/sub/swap/cas` (seq_cst). Хэндл копируется по значению и
+  разделяет атомик; освобождать один раз после завершения задач.
+- **Ограничения.** Lock-free v1 не принимает буферы/строки/слайсы (только
+  scalar и atomic-хэндлы); `spawn` копирует аргументы поверхностно;
+  `--fiber-workers=1` отключает параллелизм; GIL не нужен, потому что
+  serial-фибры не возобновляются вне воркера 0 (инвариант проверяется в
+  debug-сборке).
+- **Будущее.** `{.threads: tasks.}` (Task API как в C#, ручные
+  `Mutex`/атомики), `{.threads: raw.}` (ручные потоки), `{.threads: off.}`
+  (без потоков), буферы через copy-on-spawn/borrow, yield-точки для
+  синхронного I/O.
+
+### 9.2. Контекст хендлеров без глобалов
 
 `core/router` поддерживает два вида хендлеров:
 
@@ -1146,9 +1192,16 @@ defer: copy.destroy()
   отдельного write timeout; TLS — через `core/tls`, не в `core/http`.
 - WebSocket: только серверный handshake (клиентского `wsConnect` нет),
   без permessage-deflate/расширений и subprotocol negotiation; один
-  writer-фибер на соединение, broadcast-чат требует `Mutex`; 64-битные
-  длины ограничены `maxPayload`; WSS возможен через TLS-обёрнутый сокет,
-  но отдельно не тестировался.
+  writer-фибер на соединение, broadcast-чат возможен в fiber-sync без
+  `Mutex` (serial lane), но требует аккуратного ownership соединений;
+  64-битные длины ограничены `maxPayload`; WSS возможен через
+  TLS-обёрнутый сокет, но отдельно не тестировался.
+- Модель потоков: impure-фибры исполняются на одном воркере (serial lane)
+  без GIL; параллелизм — только у задач, признанных lock-free. Lock-free
+  v1: только scalar/atomic-параметры и scalar-возврат, без alloc/IO/буферов.
+  Синхронные file/sqlite/FFI держат serial lane. `Mutex`/ручных примитивов
+  синхронизации нет (общие счётчики — `core/atomic`); режимы
+  `tasks`/`raw`/`off` не реализованы.
 - `core/crypto`: только SHA-1 (без streaming-состояния наружу, без HMAC);
   `core/base64`: стандартный алфавит, без URL-safe и без переносов строк,
   декодер отвергает пробелы/неканоничный padding, но не проверяет

@@ -1,0 +1,6 @@
+{.threads: off.}
+
+import core/io
+
+proc main(): !void =
+  try println("never")

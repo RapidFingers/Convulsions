@@ -1,0 +1,30 @@
+import core/atomic
+import core/concurrency
+import core/io
+import core/mem
+
+type
+  Counter = object
+    p: AtomicInt
+
+proc bump(c: Counter, iters: int): !void {.lockfree.} =
+  var i = 0
+  while i < iters:
+    discard atomicIntAdd(c.p, 1)
+    i = i + 1
+
+proc main(): !void =
+  let a = cAllocator()
+  var p = try atomicIntNew(a, 0)
+  defer: p.destroy()
+  let c = Counter(p: p)
+  let t1 = spawn bump(c, 250)
+  let t2 = spawn bump(c, 250)
+  let t3 = spawn bump(c, 250)
+  let t4 = spawn bump(c, 250)
+  try await t1
+  try await t2
+  try await t3
+  try await t4
+  assert(atomicIntLoad(p) == 1000)
+  try println("lockfree-trusted-ok")

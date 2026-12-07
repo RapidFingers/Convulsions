@@ -1,0 +1,8 @@
+import core/io
+import core/slice
+
+proc bad(s: Slice[int]): !int {.pure.} =
+  return 0
+
+proc main(): !void =
+  try println("never")

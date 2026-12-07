@@ -12,10 +12,12 @@
 **MVP (пп. 1–6 задания) реализуем полностью, без FFI-обходов и внешних
 библиотек.** Все обязательные проверки пройдены (см. §1).
 
-**Не хватает** двух вещей из stdlib и нескольких эксплуатационных мелочей
-(§2): адреса клиента (per-IP rate limit) и `Mutex`/атомиков (разделяемые
-счётчики в памяти). WebSocket-блокер снят: SHA-1/base64 и доступ к сокету
-есть (§2.3). Плюс ловушки с логом, debug-сборкой и путём для `serveStatic`.
+**Не хватает** одной вещи из stdlib и нескольких эксплуатационных мелочей
+(§2): адреса клиента (per-IP rate limit). `Mutex` больше не нужен:
+impure-фибры сериализованы serial lane’ом, чистые задачи идут параллельно,
+а общие счётчики/флаги закрывает `core/atomic` (§2.2). WebSocket-блокер
+снят: SHA-1/base64 и доступ к сокету есть (§2.3). Плюс ловушки с логом,
+debug-сборкой и путём для `serveStatic`.
 
 ## 1. Что проверено на прототипе
 
@@ -59,14 +61,32 @@
 Обходы: `X-Forwarded-For` (подделывается) или глобальный лимит через
 SQLite. Нужен `remoteAddr(): string` в `core/net`/`Request`.
 
-### 2.2. `Mutex`/атомики — нет
+### 2.2. `Mutex`/атомики — решено: serial lane + `core/atomic`
 
-`core/sync` даёт только `WaitGroup` и `Cancel`
-(`stdlib/core/sync.conv`). `spawn` исполняется на пуле до 4 потоков
-(`runtime/cvnrt_fiber.c:1261`), поэтому общий изменяемый счётчик/кэш в
-памяти без блокировки — гонка. В прототипе счётчик `hits` и все общие
-данные живут в SQLite — работает, но in-memory rate limiter, hot-cache и
-счётчики метрик без `Mutex`/`AtomicInt` не сделать.
+`core/sync` даёт только `WaitGroup` и `Cancel`, но `Mutex` в модели по
+умолчанию больше не нужен:
+
+- **`{.threads: fiber-sync.}` (по умолчанию).** Impure-задачи (и `main`)
+  закреплены за воркером 0 и исполняются только там — общий изменяемый
+  state между ними безопасен без блокировки. Парковка (`await`, `sleep`,
+  сокеты, каналы) отдаёт поток другим serial-фибрам; блокирующий sync
+  file/sqlite/FFI стопорит serial lane (документированная цена, async API
+  рекомендуется).
+- **Чистые задачи — параллельно.** Анализ эффектов (`{.pure.}` —
+  проверяемая чистота, `{.lockfree.}` — доверенное обещание для слоёв с
+  внутренней синхронизацией, например БД) помечает задачи, которые не
+  касаются разделяемой памяти; они идут на воркерах `1..N-1` без
+  блокировок. Это настоящий CPU-параллелизм для «чистых» вычислений.
+- **`core/atomic`.** `AtomicInt`/`AtomicBool` (`load/store/add/sub/swap/
+  cas`, seq_cst) закрывают in-memory rate limiter, hot-cache, счётчики
+  метрик и обмен результатами (`await` тоже безопасен). Mutex для этого
+  не требуется.
+- **Задел.** `{.threads: tasks.}` (Task API + ручной `Mutex`), `raw`
+  (ручные потоки) и `off` разбираются/валидируются, но пока отклоняются
+  как нереализованные; строгое равенство режимов модулей.
+- **Прототип:** счётчик `hits` и общие данные по-прежнему в SQLite
+  (переписывать не обязательно), но глобальный in-memory лимитер теперь
+  реализуем без Mutex; per-IP лимит по-прежнему упирается в §2.1.
 
 ### 2.3. WebSocket — решено: SHA-1/base64 и сокет доступны
 
@@ -95,8 +115,9 @@ text/binary-эхо, фрагменты, ping/pong, close, отказ на unmask
 корректный close. Гранулярность: `cvnrt_ws.c`/`cvnrt_crypto.c`/
 `cvnrt_base64.c` линкуются только при использовании.
 
-Осталось только для «чата»: broadcast между соединениями требует `Mutex`
-(§2.2); сам `/ws`-транспорт (в т.ч. эхо) доступен.
+Осталось только для «чата»: broadcast между соединениями теперь возможен в
+fiber-sync без Mutex (serial lane сериализует impure-фибры), но требует
+аккуратного ownership соединений; сам `/ws`-транспорт (в т.ч. эхо) доступен.
 
 ### 2.4. Access-log теряет строки под нагрузкой
 
@@ -163,8 +184,10 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 - SQLite по умолчанию `synchronous=FULL`: каждый `UPDATE hits` — fsync.
   1000 редиректов заняли 30,7 с (p50 ≈ 0,8 с). С
   `PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL` — 1,97 с, p50 0 мс.
-- Пул воркеров ограничен 4 (`cvn_exec_run`), это потолок параллелизма;
-  `--workers` доступен.
+- Пул воркеров ограничен 4 (`cvn_exec_run`), `--fiber-workers` доступен.
+  После введения serial lane impure-хендлеры исполняются на одном потоке
+  (парковки на I/O остаются конкурентными), а настоящий параллелизм —
+  только у lock-free задач.
 
 ### 2.9. Документация
 
@@ -186,7 +209,7 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 | recovery после паники | да: `core/panic.recover` |
 | CORS | да: `res.addHeader` + `OPTIONS`-роут |
 | SQLite | да: `core/sqlite` поверх системного runtime |
-| WebSocket `/ws` | **да**: транспорт и эхо (`core/http` + `core/crypto`/`core/base64`); broadcast-чат — только с `Mutex` (§2.2) |
+| WebSocket `/ws` | **да**: транспорт, эхо и broadcast без Mutex (`core/http` + `core/crypto`/`core/base64`; serial lane, §2.2) |
 | Dockerfile + healthcheck | вне языка: нужен Linux-бинарник `cvn` (Nim) и `libsqlite3.so.0` |
 | Нагрузочный тест 1000/100 | да, см. §1 и §2.8 |
 
@@ -194,8 +217,10 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 
 1. `Request.remoteAddr` (peer address) — открывает per-IP rate limit,
    логирование IP, CORS по origin-политикам.
-2. `core/sync`: `Mutex` + `AtomicInt`/`AtomicBool` — in-memory лимитеры,
-   метрики, кэши без похода в SQLite.
+2. ~~`core/sync`: `Mutex` + `AtomicInt`/`AtomicBool`~~ — **выполнено в
+   модели по умолчанию**: `Mutex` не нужен (serial lane), атомики есть в
+   `core/atomic` (§2.2). Ручной `Mutex` остаётся заделом для будущего
+   `{.threads: tasks.}`/`raw`.
 3. ~~`core/crypto` (`sha1`, `base64`, `sha256`) и доступ к сокету~~ —
    **выполнено**: `core/crypto`, `core/base64`, `Request.sock`/`leftover`,
    `Response.hijacked`, серверный WebSocket в `core/http` (§2.3). Остаётся
@@ -215,7 +240,13 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 - TLS/HTTPS (`core/tls` есть, но заданию не нужен).
 - WSS (WebSocket-over-TLS): транспорт прозрачен для TLS-обёрнутого сокета,
   но отдельного e2e нет.
-- Многоclientный broadcast-чат: требует `Mutex` (§2.2).
+- Многоclientный broadcast-чат: возможен без Mutex в fiber-sync (serial
+  lane), но требует аккуратного ownership соединений; отдельного e2e нет.
+- Модель потоков: impure-фибры последовательны (serial lane), настоящий
+  параллелизм — только у lock-free задач; в v1 они принимают лишь
+  scalar/atomic-параметры (буферы/строки — future copy-on-spawn/borrow).
+  Синхронный file/sqlite/FFI держит serial lane; `tasks`/`raw`/`off` и
+  ручной Mutex ещё не реализованы.
 - `SIGTERM` в Windows не существует: проверял CTRL_BREAK; на POSIX
   `SIGINT`/`SIGTERM` ставятся одним и тем же кодом
   (`runtime/cvnrt_signal.c:177`).

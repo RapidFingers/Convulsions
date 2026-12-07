@@ -1,0 +1,38 @@
+import core/atomic
+import core/io
+import core/mem
+
+proc main(): !void =
+  let a = cAllocator()
+  var c = try atomicIntNew(a, 10)
+  defer: c.destroy()
+  assert(atomicIntLoad(c) == 10)
+  let prev1 = atomicIntAdd(c, 5)
+  assert(prev1 == 10)
+  assert(atomicIntLoad(c) == 15)
+  let prev2 = atomicIntSub(c, 3)
+  assert(prev2 == 15)
+  assert(atomicIntLoad(c) == 12)
+  let prev3 = atomicIntSwap(c, 7)
+  assert(prev3 == 12)
+  assert(atomicIntLoad(c) == 7)
+  assert(atomicIntCas(c, 7, 9))
+  assert(atomicIntLoad(c) == 9)
+  assert(not atomicIntCas(c, 7, 1))
+  assert(atomicIntLoad(c) == 9)
+  atomicIntStore(c, 42)
+  assert(atomicIntLoad(c) == 42)
+
+  var b = try atomicBoolNew(a, false)
+  defer: b.destroy()
+  assert(not atomicBoolLoad(b))
+  atomicBoolStore(b, true)
+  assert(atomicBoolLoad(b))
+  let oldB = atomicBoolSwap(b, false)
+  assert(oldB)
+  assert(not atomicBoolLoad(b))
+  assert(atomicBoolCas(b, false, true))
+  assert(atomicBoolLoad(b))
+  assert(not atomicBoolCas(b, false, true))
+
+  try println("atomic-basic-ok")

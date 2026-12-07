@@ -1,7 +1,7 @@
 ## Символы, области видимости, модули.
 
 import std/tables
-import ast, types
+import ast, types, threads
 
 type
   SymKind* = enum
@@ -43,6 +43,8 @@ type
     constFloat*: float64
     constStr*: string
     constBool*: bool
+    isPure*: bool
+    isLockfreeTrusted*: bool
 
   Scope* = ref object
     parent*: Scope
@@ -61,6 +63,7 @@ type
     imported*: Table[string, ModuleInfo]
     isEntry*: bool
     autodestroy*: bool
+    threads*: ThreadsMode
 
 proc newScope*(parent: Scope = nil): Scope =
   Scope(parent: parent, syms: initTable[string, Symbol]())

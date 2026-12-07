@@ -1,0 +1,28 @@
+import core/concurrency
+import core/io
+
+proc gcd(a: int, b: int): !int {.pure.} =
+  var x = a
+  var y = b
+  while y != 0:
+    let t = y
+    y = x % y
+    x = t
+  return x
+
+proc sumTo(n: int): !int {.pure.} =
+  var s = 0
+  var i = 1
+  while i <= n:
+    s = s + i
+    i = i + 1
+  return s
+
+proc main(): !void =
+  let t1 = spawn gcd(48, 18)
+  let t2 = spawn sumTo(100)
+  let v1 = try await t1
+  let v2 = try await t2
+  assert(v1 == 6)
+  assert(v2 == 5050)
+  try println("pure-basic-ok")

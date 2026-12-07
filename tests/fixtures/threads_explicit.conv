@@ -1,0 +1,6 @@
+{.threads: fiber-sync.}
+
+import core/io
+
+proc main(): !void =
+  try println("threads-explicit-ok")

@@ -1,0 +1,8 @@
+import core/io
+
+proc bad(n: int): !int {.pure.} =
+  try println("effect")
+  return n
+
+proc main(): !void =
+  try println("never")

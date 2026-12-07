@@ -110,9 +110,39 @@ proc main(): !void =
 
 ### Конкурентность без скрытого GC
 
-`spawn` кладёт задачу на пул воркеров. `await` ждёт результат. Сокеты и
+`spawn` кладёт задачу в планировщик. `await` ждёт результат. Сокеты и
 каналы паркуют фибру в event loop — поток в это время занят другой работой,
 а не блокирован.
+
+По умолчанию действует `{.threads: fiber-sync.}`: impure-задачи исполняются
+на выделенном воркере (serial lane) по одной, поэтому общий изменяемый
+state безопасен **без `Mutex`**. Чистые задачи, которые компилятор признал
+безопасными (или помеченные `{.pure.}`/`{.lockfree.}`), идут параллельно на
+остальных воркерах. Общие счётчики/флаги — через `core/atomic`:
+
+```conv
+import core/atomic
+import core/mem
+
+proc count(p: AtomicInt, n: int): !void =
+  var i = 0
+  while i < n:
+    discard atomicIntAdd(p, 1)
+    i = i + 1
+
+var hits = try atomicIntNew(cAllocator(), 0)
+let t = spawn count(hits, 1000)
+try await t
+assert(atomicIntLoad(hits) == 1000)
+```
+
+- `{.pure.}` — проверяемая чистая функция (scalar/atomic-параметры, без
+  эффектов); `{.lockfree.}` — доверенное обещание для слоёв с внешней
+  синхронизацией (например, БД).
+- `--fiber-workers=N` (alias `--workers`) задаёт размер пула; при `N=1`
+  параллелизма нет. Синхронный file/sqlite/FFI держит serial lane — для
+  I/O используйте async API.
+- Подробности и ограничения — в [LANGUAGE.md §9.1](docs/LANGUAGE.md).
 
 ```conv
 let p = spawn producer(ch)
@@ -204,6 +234,8 @@ proc main(): !void =
 | `enum`: ординалы, явные значения, `Type.member` | да |
 | `case`/`of`/`else`: ветвление по int/char/bool/string/enum | да |
 | Fibers, `spawn`/`await`, `sleep` | да |
+| Serial lane: impure-фибры на одном потоке без `Mutex` | да |
+| Lock-free задачи (`{.pure.}`/`{.lockfree.}`) и `core/atomic` | да |
 | `Channel` (ограниченный, строки) | да |
 | TCP IPv4-сокеты (Windows: IOCP, POSIX: epoll) | да |
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
@@ -239,11 +271,12 @@ proc main(): !void =
 | TLS-сокеты и HTTPS (mbedtls 3.x) | да |
 | SHA-1 и base64 (`core/crypto`, `core/base64`) | да |
 | WebSocket: handshake, кадры, ping/pong, close | да (`core/http`) |
+| Модель потоков: serial lane + lock-free задачи, `core/atomic` | да |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union` | нет |
-| `thread`-исполнитель, TLS/DNS | нет |
+| Режимы `{.threads: tasks/raw/off.}`, ручной `Mutex` | нет |
 
 ## Логирование
 
@@ -463,8 +496,9 @@ proc hWs(ctx: pointer, req: Request, res: var Response): !void =
 - Гранулярность: `cvnrt_ws.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`
   линкуются только при использовании; без фрагментов и расширений.
 - Ограничения: только серверный handshake, нет permessage-deflate и
-  subprotocol negotiation; broadcast-чат требует `Mutex` (`core/sync`);
-  WSS — через TLS-обёрнутый сокет (`core/tls`), отдельно не тестировался.
+  subprotocol negotiation; broadcast-чат возможен без `Mutex` (serial lane),
+  но требует аккуратного ownership соединений; WSS — через TLS-обёрнутый
+  сокет (`core/tls`), отдельно не тестировался.
 
 ## CLI
 
@@ -478,8 +512,9 @@ cvn version
 Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--cc`, `--cflags`,
 `--ldflags`, `--path`, `--runtime-path`, `--define=NAME`, `--target-os=OS`,
 `--cache-dir=DIR`, `--no-cache`,
-`--cache-max-age=DAYS`, `--cache-max-size=MB`, `--workers`, `--stack-size`,
-`--dump-ast`, `--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
+`--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
+`--workers`), `--stack-size`, `--dump-ast`, `--dump-hir`, `--keep-temp`,
+`--quiet`, `--verbose`.
 
 ### Стилизованный вывод
 

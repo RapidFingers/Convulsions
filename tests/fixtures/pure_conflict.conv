@@ -1,0 +1,7 @@
+import core/io
+
+proc bad(n: int): !int {.pure, lockfree.} =
+  return n
+
+proc main(): !void =
+  try println("never")

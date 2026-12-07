@@ -1,0 +1,96 @@
+{.profile: kernel.}
+{.header: "<cvnrt_atomic.h>".}
+
+import core/mem
+
+type
+  AtomicInt* = object
+    h: pointer
+  AtomicBool* = object
+    h: pointer
+
+proc cvnAtomicIntNew(a: Allocator, v: int): !pointer
+  {.importc: "cvn_atomic_int_new", cdecl.}
+
+proc cvnAtomicIntFree(p: pointer): void
+  {.importc: "cvn_atomic_int_free", cdecl.}
+
+proc cvnAtomicIntLoad(p: pointer): int
+  {.importc: "cvn_atomic_int_load", cdecl.}
+
+proc cvnAtomicIntStore(p: pointer, v: int): void
+  {.importc: "cvn_atomic_int_store", cdecl.}
+
+proc cvnAtomicIntAdd(p: pointer, d: int): int
+  {.importc: "cvn_atomic_int_add", cdecl.}
+
+proc cvnAtomicIntSub(p: pointer, d: int): int
+  {.importc: "cvn_atomic_int_sub", cdecl.}
+
+proc cvnAtomicIntSwap(p: pointer, v: int): int
+  {.importc: "cvn_atomic_int_swap", cdecl.}
+
+proc cvnAtomicIntCas(p: pointer, cmp: int, newValue: int): bool
+  {.importc: "cvn_atomic_int_cas", cdecl.}
+
+proc cvnAtomicBoolNew(a: Allocator, v: bool): !pointer
+  {.importc: "cvn_atomic_bool_new", cdecl.}
+
+proc cvnAtomicBoolFree(p: pointer): void
+  {.importc: "cvn_atomic_bool_free", cdecl.}
+
+proc cvnAtomicBoolLoad(p: pointer): bool
+  {.importc: "cvn_atomic_bool_load", cdecl.}
+
+proc cvnAtomicBoolStore(p: pointer, v: bool): void
+  {.importc: "cvn_atomic_bool_store", cdecl.}
+
+proc cvnAtomicBoolSwap(p: pointer, v: bool): bool
+  {.importc: "cvn_atomic_bool_swap", cdecl.}
+
+proc cvnAtomicBoolCas(p: pointer, cmp: bool, newValue: bool): bool
+  {.importc: "cvn_atomic_bool_cas", cdecl.}
+
+proc atomicIntNew*(a: Allocator, initial: int): !AtomicInt =
+  let st = try cvnAtomicIntNew(a, initial)
+  return AtomicInt(h: st)
+
+proc atomicIntDestroy*(v: var AtomicInt): void {.destructor.} =
+  cvnAtomicIntFree(v.h)
+
+proc atomicIntLoad*(v: AtomicInt): int =
+  return cvnAtomicIntLoad(v.h)
+
+proc atomicIntStore*(v: AtomicInt, x: int): void =
+  cvnAtomicIntStore(v.h, x)
+
+proc atomicIntAdd*(v: AtomicInt, d: int): int =
+  return cvnAtomicIntAdd(v.h, d)
+
+proc atomicIntSub*(v: AtomicInt, d: int): int =
+  return cvnAtomicIntSub(v.h, d)
+
+proc atomicIntSwap*(v: AtomicInt, x: int): int =
+  return cvnAtomicIntSwap(v.h, x)
+
+proc atomicIntCas*(v: AtomicInt, cmp: int, newValue: int): bool =
+  return cvnAtomicIntCas(v.h, cmp, newValue)
+
+proc atomicBoolNew*(a: Allocator, initial: bool): !AtomicBool =
+  let st = try cvnAtomicBoolNew(a, initial)
+  return AtomicBool(h: st)
+
+proc atomicBoolDestroy*(v: var AtomicBool): void {.destructor.} =
+  cvnAtomicBoolFree(v.h)
+
+proc atomicBoolLoad*(v: AtomicBool): bool =
+  return cvnAtomicBoolLoad(v.h)
+
+proc atomicBoolStore*(v: AtomicBool, x: bool): void =
+  cvnAtomicBoolStore(v.h, x)
+
+proc atomicBoolSwap*(v: AtomicBool, x: bool): bool =
+  return cvnAtomicBoolSwap(v.h, x)
+
+proc atomicBoolCas*(v: AtomicBool, cmp: bool, newValue: bool): bool =
+  return cvnAtomicBoolCas(v.h, cmp, newValue)

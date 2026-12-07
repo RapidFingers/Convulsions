@@ -1,0 +1,6 @@
+{.threads: fiber.}
+
+import core/io
+
+proc main(): !void =
+  try println("never")

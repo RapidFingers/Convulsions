@@ -1,6 +1,7 @@
 ## Опции сборки и пути по умолчанию.
 
 import std/[os, strutils]
+import threads
 
 const CvnVersion* = "0.30.0"
 
@@ -29,8 +30,10 @@ type
     noCache*: bool
     cacheMaxAgeDays*: int
     cacheMaxSizeMb*: int
-    workers*: int
+    fiberWorkers*: int
+    workersAlias*: bool
     stackKb*: int
+    threads*: ThreadsMode
     verbosity*: Verbosity
 
 proc defaultSearchPaths*(): seq[string] =

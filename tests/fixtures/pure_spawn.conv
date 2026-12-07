@@ -1,0 +1,12 @@
+import core/io
+
+proc child(n: int): !int =
+  return n
+
+proc bad(n: int): !int {.pure.} =
+  let t = spawn child(n)
+  let v = try await t
+  return v
+
+proc main(): !void =
+  try println("never")

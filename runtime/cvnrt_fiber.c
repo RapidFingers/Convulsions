@@ -47,6 +47,7 @@ struct cvn_task {
   int64_t result_size;
   int state;
   int home;
+  int no_lock;
   int worker_id;
   int queued;
   int io_ready;
@@ -131,6 +132,7 @@ static _Thread_local cvn_task *tls_task = NULL;
 static cvn_worker *g_workers = NULL;
 static int g_worker_count = 0;
 static int g_stop = 0;
+static int g_serial_lane = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_task *g_ready_head = NULL;
 static cvn_task *g_ready_tail = NULL;
@@ -185,6 +187,10 @@ static cvn_task *pop_locked(cvn_worker *w) {
     t->queued = 0;
     return t;
   }
+  /* Воркер 0 — выделенная serial-lane: не берёт parallel-очередь, пока есть
+     другие воркеры. При одном воркере он вынужден брать всё. */
+  if (g_serial_lane && w->id == 0 && g_worker_count > 1)
+    return NULL;
   if (g_ready_head != NULL) {
     t = g_ready_head;
     g_ready_head = t->next;
@@ -803,11 +809,12 @@ static void switch_to_sched(void) {
 /* --------------------------------------------------------------- задачи --- */
 
 static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
-                            int64_t result_size) {
+                            int64_t result_size, int32_t no_lock) {
   cvn_task *t = (cvn_task *)calloc(1, sizeof *t);
   if (t == NULL)
     fatal("task allocation failed");
   t->fn = fn;
+  t->no_lock = no_lock;
   t->env_size = env_size;
   t->env = malloc(env_size > 0 ? (size_t)env_size : 1);
   if (t->env == NULL)
@@ -824,18 +831,25 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   return t;
 }
 
-cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env, int64_t env_size,
-                         int64_t result_size) {
+cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env, int64_t env_size,
+                            int64_t result_size, int32_t no_lock) {
   cvn_task *t;
   if (fn == NULL || result_size <= 0)
     return NULL;
-  t = task_alloc(fn, env, env_size, result_size);
+  t = task_alloc(fn, env, env_size, result_size, no_lock);
+  if (g_serial_lane && !no_lock)
+    t->home = 0;
   lock_enter();
   t->all_next = g_all_tasks;
   g_all_tasks = t;
-  enqueue_global_locked(t);
+  enqueue_ready_locked(t);
   lock_leave();
   return t;
+}
+
+cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env, int64_t env_size,
+                         int64_t result_size) {
+  return cvn_task_spawn_ex(fn, env, env_size, result_size, 0);
 }
 
 void cvn_task_finish_current(const void *result, int64_t result_size) {
@@ -1109,6 +1123,8 @@ int cvn_worker_id(void) {
 static void run_task(cvn_worker *w, cvn_task *t) {
   if (t == NULL || t->state == CVN_TASK_DONE)
     return;
+  if (g_serial_lane && !t->no_lock && w->id != 0)
+    fatal("serial task outside serial lane");
   if (t->fiber == NULL)
     t->fiber = make_task_fiber(t);
   tls_task = t;
@@ -1242,11 +1258,18 @@ static void root_entry(void *p) {
   cvn_task_finish_current(&err, (int64_t)sizeof err);
 }
 
-cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
+cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
+                            int stack_kb) {
   cvn_root_env *re;
   cvn_task *root;
   cvn_error result;
   int i;
+
+  if (mode == CVN_THREADS_RAW)
+    fatal("threads mode raw not implemented");
+  if (mode == CVN_THREADS_OFF)
+    return fn();
+  g_serial_lane = (mode == CVN_THREADS_FIBER_SYNC) ? 1 : 0;
 
   if (workers <= 0) {
 #ifdef _WIN32
@@ -1285,7 +1308,7 @@ cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
     fatal("root env allocation failed");
   re->fn = fn;
   root = task_alloc(root_entry, re, (int64_t)sizeof *re,
-                    (int64_t)sizeof(cvn_error));
+                    (int64_t)sizeof(cvn_error), 0);
   free(re);
   root->home = 0;
   root->worker_id = 0;
@@ -1360,4 +1383,9 @@ cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
   tls_worker = NULL;
   tls_task = NULL;
   return result;
+}
+
+/* Legacy-вход: параллельное исполнение без serial-lane (C-юниты). */
+cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb) {
+  return cvn_exec_run_mode(CVN_THREADS_TASKS, fn, workers, stack_kb);
 }

@@ -6,7 +6,7 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 import std/sha1
 {.pop.}
 import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage,
-       cacheclean
+       cacheclean, threads, effects
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 
@@ -463,6 +463,31 @@ proc build*(opts0: BuildOptions): string =
     progress.verbose("модуль: " & (if m.path.len > 0: m.path else: "<entry>") &
                      " (" & m.file & ")")
 
+  # Модель потоков: действует строгое равенство по всем модулям (модуль без
+  # прагмы считается fiber-sync). Нереализованные режимы отклоняем до анализа.
+  var programThreads = tmFiberSync
+  if mods.len > 0:
+    programThreads = mods[0].threads
+    for m in mods:
+      if not threadsImplemented(m.threads):
+        fail("E-THREADS-UNSUPPORTED", m.file, 0, 0,
+             "режим потоков '" & threadsModeName(m.threads) &
+               "' ещё не реализован",
+             "сейчас поддержан только {.threads: fiber-sync.}")
+    let conflict = threadsConflict(mods.mapIt(it.threads))
+    if conflict >= 0:
+      fail("E-THREADS-CONFLICT", mods[conflict].file, 0, 0,
+           "модуль объявляет режим потоков '" &
+             threadsModeName(mods[conflict].threads) & "', а у остальных — '" &
+             threadsModeName(mods[0].threads) & "'",
+           "все модули программы обязаны объявлять один режим {.threads.}")
+  opts.threads = programThreads
+  if opts.workersAlias:
+    progress.verbose("флаг --workers устарел, используйте --fiber-workers")
+  progress.verbose("модель потоков: " & threadsModeName(programThreads) &
+                   ", fiber workers: " &
+                   (if opts.fiberWorkers > 0: $opts.fiberWorkers else: "auto"))
+
   # core/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
   # открытия кэша, чтобы ключ объектов учитывал include-путь.
   if mods.anyIt(it.path == "core/tls"):
@@ -491,6 +516,13 @@ proc build*(opts0: BuildOptions): string =
 
   progress.stage("понижение в HIR")
   let allHirs = lowerProgram(prog)
+  let effects = analyzeEffects(prog, allHirs)
+  prog.lockfree = effects.lockfree
+  prog.pureProcs = effects.pure
+  prog.effectReason = effects.reason
+  verifyPure(prog, allHirs, effects)
+  progress.verbose("lock-free продедур: " & $effects.lockfree.len &
+                   ", проверяемо чистых: " & $effects.pure.len)
   let hirs = pruneProgram(prog, allHirs)
   var instrCount = 0
   for hp in hirs:

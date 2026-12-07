@@ -105,7 +105,15 @@ proc parsePragmaBlock(p: var Parser): seq[AstNode] =
       discard p.advance()
       if p.cur.kind in {tkIdent, tkStringLit, tkIntLit, tkKeyword, tkOperator}:
         value = p.cur.text
+        let wasIdent = p.cur.kind == tkIdent
         discard p.advance()
+        # Дефисные значения вида {.threads: fiber-sync.}: ident'-'ident...
+        if wasIdent:
+          while p.atOp("-") and p.peek(1).kind == tkIdent:
+            discard p.advance()
+            value.add("-")
+            value.add(p.cur.text)
+            discard p.advance()
       else:
         p.failTok("E-PARSE", "ожидалось значение прагмы")
     var n = newNode(nkPragma, nt.line, nt.col)

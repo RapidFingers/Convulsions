@@ -162,8 +162,19 @@ typedef cvn_error (*cvn_main_fn)(void);
 
 enum { CVN_IO_READ = 1, CVN_IO_WRITE = 2, CVN_IO_ERR = 4 };
 
+/* Модель потоков программы (числа синхронизированы с cvnc/threads.nim). */
+typedef enum {
+  CVN_THREADS_FIBER_SYNC = 0,
+  CVN_THREADS_TASKS = 1,
+  CVN_THREADS_RAW = 2,
+  CVN_THREADS_OFF = 3
+} cvn_threads_mode;
+
 cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env,
                          int64_t env_size, int64_t result_size);
+cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env,
+                            int64_t env_size, int64_t result_size,
+                            int32_t no_lock);
 void      cvn_task_finish_current(const void *result, int64_t result_size);
 void     *cvn_task_await(cvn_task *t);
 void      cvn_sleep_ms(int64_t ms);
@@ -196,6 +207,8 @@ void     *cvn_task_panic_top(void);
 void      cvn_task_panic_set_top(void *frame);
 
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
+cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn,
+                            int workers, int stack_kb);
 
 cvn_result_string cvn_str_concat(cvn_allocator a, cvn_string x, cvn_string y);
 cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p);

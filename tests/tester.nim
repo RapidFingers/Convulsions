@@ -2,7 +2,7 @@
 
 import std/[os, osproc, streams, strutils, sequtils, algorithm]
 import cvnc/[diag, token, lexer, parser, ast, options, modules, sema, lower,
-             cgen, hir, types, usage]
+             cgen, hir, types, usage, threads]
 
 var failures = 0
 
@@ -472,6 +472,7 @@ block:
         "progress verbose: temp"
   check "cvnrt_alloc_base.c" in r.output, "runtime: alloc выбран"
   check "cvnrt_fiber.c" notin r.output, "runtime: fiber не выбран"
+  check "cvnrt_atomic.c" notin r.output, "runtime: atomic не выбран"
   check "cvnrt_net.c" notin r.output, "runtime: net не выбран"
   check "cvnrt_channel.c" notin r.output, "runtime: channel не выбран"
   check "cvnrt_seq.c" notin r.output, "runtime: seq не выбран"
@@ -583,6 +584,27 @@ block:
   check "cvnrt_crypto.c" in r.output, "runtime: ws тянет crypto"
   check "cvnrt_base64.c" in r.output, "runtime: ws тянет base64"
   check "cvnrt_net.c" in r.output, "runtime: ws тянет net"
+
+# ---------------------------------------------------- гранулярность serial lane
+block:
+  let exe = tmp / "lane_gran"
+  let r = run(cvn, @["build", fixtures / "fiber_shared.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "lane granularity: сборка (" & r.output & ")"
+  check "cvnrt_fiber.c" in r.output, "runtime: lane тянет fiber"
+  check "cvnrt_atomic.c" notin r.output,
+        "runtime: fiber_shared не тянет atomic"
+
+block:
+  let exe = tmp / "atomic_gran"
+  let r = run(cvn, @["build", fixtures / "atomic_basic.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--verbose"])
+  checkEq r.code, 0, "atomic granularity: сборка (" & r.output & ")"
+  check "cvnrt_atomic.c" in r.output, "runtime: atomic выбран"
+  check "cvnrt_fiber.c" notin r.output,
+        "runtime: чистый atomic не тянет fiber"
 
 # ---------------------------------------------------- гранулярность SQLite
 block:
@@ -1228,6 +1250,42 @@ block:
     checkEq r.code, 0, "c-ws: запуск (" & r.output & ")"
     check "c-ws-ok" in r.output, "c-ws: маркер"
 
+# ----------------------------------------------- C-юнит serial-lane и задач
+block:
+  let ctest = tmp / ("test_lane" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_lane.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-lane: сборка (" & b.output & ")"
+  if b.code == 0:
+    for workers in ["4", "1"]:
+      let r = run(ctest, @[workers])
+      checkEq r.code, 0, "c-lane: запуск workers=" & workers &
+        " (" & r.output & ")"
+      check "c-lane-ok" in r.output, "c-lane: маркер workers=" & workers
+
+# ------------------------------------------------------------- C-юнит атомиков
+block:
+  let ctest = tmp / ("test_atomic" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_atomic.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-atomic: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-atomic: запуск (" & r.output & ")"
+    check "c-atomic-ok" in r.output, "c-atomic: маркер"
+
 # -------------------------------------------------- C-юнит сигналов и shutdown
 block:
   let ctest = tmp / ("test_signal" & ExeSuffix)
@@ -1293,7 +1351,7 @@ block:
     checkEq r.output, "file-sync-ok\n", "file sync: stdout"
 
 block:
-  let b = buildFixture("file_async.conv", "file_async", @["--workers=1"])
+  let b = buildFixture("file_async.conv", "file_async", @["--fiber-workers=1"])
   checkEq b.code, 0, "file async: собирается (" & b.output & ")"
   if b.code == 0:
     let r = run(b.exe, @[])
@@ -1581,6 +1639,130 @@ block:
                      "--path=" & stdlib, "--runtime-path=" & runtime,
                      "--quiet"])
   checkEq b.code, 0, "ws echo example: собирается (" & b.output & ")"
+
+# ------------------------------------- e2e: serial lane, pure, lockfree, atomic
+block:
+  let items = [("fiber_shared.conv", "fiber_shared", "fiber-shared-ok\n",
+                @["--debug", "--fiber-workers=4"]),
+               ("fiber_parallel.conv", "fiber_parallel",
+                "fiber-parallel-ok\n", @["--debug", "--fiber-workers=4"]),
+               ("pure_basic.conv", "pure_basic", "pure-basic-ok\n",
+                @["--debug", "--fiber-workers=4"]),
+               ("lockfree_trusted.conv", "lockfree_trusted",
+                "lockfree-trusted-ok\n", @["--debug", "--fiber-workers=4"]),
+               ("atomic_basic.conv", "atomic_basic", "atomic-basic-ok\n",
+                @["--debug"]),
+               ("threads_explicit.conv", "threads_explicit",
+                "threads-explicit-ok\n", @["--debug"]),
+               ("threads_when.conv", "threads_when", "threads-when-ok\n",
+                @["--debug", "--define=cvn_test"])]
+  for item in items:
+    let b = buildFixture(item[0], item[1], item[3])
+    checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+      checkEq r.output, item[2], item[0] & ": stdout"
+
+# ------------------------------------------------ e2e: негативы прагм/чистоты
+block:
+  let items = [("threads_unknown.conv", "E-THREADS-MODE"),
+               ("threads_tasks.conv", "E-THREADS-UNSUPPORTED"),
+               ("threads_raw.conv", "E-THREADS-UNSUPPORTED"),
+               ("threads_off.conv", "E-THREADS-UNSUPPORTED"),
+               ("threads_dup.conv", "E-DUP-PRAGMA"),
+               ("threads_after_import.conv", "E-PARSE"),
+               ("pure_ptr.conv", "E-PURE"),
+               ("pure_slice.conv", "E-PURE"),
+               ("pure_string_param.conv", "E-PURE"),
+               ("pure_var_param.conv", "E-PURE"),
+               ("pure_return_string.conv", "E-PURE"),
+               ("pure_spawn.conv", "E-PURE"),
+               ("pure_conflict.conv", "E-PURE"),
+               ("pure_io.conv", "E-PURE"),
+               ("pure_atomic.conv", "E-PURE"),
+               ("pure_alloc.conv", "E-PURE")]
+  for item in items:
+    let b = buildFixture(item[0], item[0].splitFile.name)
+    checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
+    check item[1] in b.output, item[0] & ": код ошибки " & item[1]
+
+# ---------------------------------------- codegen/CLI: модель потоков и spawn
+block:
+  let emitDir = tmp / "emit_threads_mode"
+  let b = run(cvn, @["build", root / "examples" / "fibers.conv",
+                     "-o", tmp / ("threads_mode" & ExeSuffix),
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--emit-c=" & emitDir, "--fiber-workers=3", "--quiet"])
+  checkEq b.code, 0, "fiber workers: сборка (" & b.output & ")"
+  if b.code == 0:
+    let mainC = readFile(emitDir / "main.c")
+    check "cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC" in mainC,
+          "fiber workers: exec_run_mode"
+    check "fiber workers: 3" in mainC, "fiber workers: значение"
+
+  let emitAlias = tmp / "emit_threads_alias"
+  let b2 = run(cvn, @["build", root / "examples" / "fibers.conv",
+                      "-o", tmp / ("threads_alias" & ExeSuffix),
+                      "--path=" & stdlib, "--runtime-path=" & runtime,
+                      "--emit-c=" & emitAlias, "--workers=3", "--quiet"])
+  checkEq b2.code, 0, "workers alias: сборка (" & b2.output & ")"
+  if b2.code == 0:
+    check "fiber workers: 3" in readFile(emitAlias / "main.c"),
+          "workers alias: значение"
+
+  let emitPf = tmp / "emit_parallel_flags"
+  let b3 = run(cvn, @["build", fixtures / "fiber_parallel.conv",
+                      "-o", tmp / ("parallel_flags" & ExeSuffix),
+                      "--path=" & fixtures, "--path=" & stdlib,
+                      "--runtime-path=" & runtime, "--emit-c=" & emitPf,
+                      "--fiber-workers=4", "--quiet"])
+  checkEq b3.code, 0, "spawn flags: сборка (" & b3.output & ")"
+  if b3.code == 0:
+    var spawnText = ""
+    for f in walkFiles(emitPf / "*.c"):
+      let c = readFile(f)
+      if "cvn_task_spawn_ex" in c:
+        spawnText.add c
+    check ", 1);" in spawnText, "spawn flags: lock-free"
+    check ", 0);" notin spawnText, "spawn flags: без последовательных spawn"
+
+  let bad = run(cvn, @["build", fixtures / "fiber_parallel.conv",
+                       "-o", tmp / ("bad_workers" & ExeSuffix),
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--fiber-workers=abc"])
+  checkEq bad.code, 1, "fiber workers: нечисловое значение"
+  check "E-CLI" in bad.output, "fiber workers: код ошибки"
+
+# ------------------------------------------------ unit: модель потоков
+block:
+  checkEq parseThreadsMode("fiber-sync"), 0, "threads: parse fiber-sync"
+  checkEq parseThreadsMode("tasks"), 1, "threads: parse tasks"
+  checkEq parseThreadsMode("raw"), 2, "threads: parse raw"
+  checkEq parseThreadsMode("off"), 3, "threads: parse off"
+  checkEq parseThreadsMode("other"), -1, "threads: неизвестный режим"
+  checkEq threadsModeName(tmFiberSync), "fiber-sync", "threads: имя"
+  checkEq threadsModeCName(tmFiberSync), "CVN_THREADS_FIBER_SYNC",
+          "threads: C-имя"
+  checkEq threadsModeCName(tmTasks), "CVN_THREADS_TASKS",
+          "threads: C-имя tasks"
+  checkEq threadsModeCName(tmRaw), "CVN_THREADS_RAW",
+          "threads: C-имя raw"
+  checkEq threadsModeCName(tmOff), "CVN_THREADS_OFF",
+          "threads: C-имя off"
+  check threadsImplemented(tmFiberSync), "threads: fiber-sync реализован"
+  check not threadsImplemented(tmTasks), "threads: tasks не реализован"
+  check not threadsImplemented(tmRaw), "threads: raw не реализован"
+  check not threadsImplemented(tmOff), "threads: off не реализован"
+  checkEq threadsConflict(@[tmFiberSync, tmFiberSync]), -1,
+          "threads: равенство режимов"
+  checkEq threadsConflict(@[tmFiberSync, tmRaw]), 1,
+          "threads: конфликт режимов"
+  let h = readFile(runtime / "cvnrt.h")
+  check "CVN_THREADS_FIBER_SYNC = 0" in h, "runtime: режим 0"
+  check "CVN_THREADS_TASKS = 1" in h, "runtime: режим 1"
+  check "CVN_THREADS_RAW = 2" in h, "runtime: режим 2"
+  check "CVN_THREADS_OFF = 3" in h, "runtime: режим 3"
 
 # ---------------------------------------------------- e2e: owned response
 block:
@@ -2122,7 +2304,7 @@ block:
 block:
   let exe = tmp / "fibers1"
   let b = run(cvn, @["build", root / "examples" / "fibers.conv",
-                     "-o", exe, "--workers=1",
+                     "-o", exe, "--fiber-workers=1",
                      "--path=" & stdlib, "--runtime-path=" & runtime])
   checkEq b.code, 0, "fiber workers=1: собирается (" & b.output & ")"
   if b.code == 0:
@@ -2291,7 +2473,7 @@ for workers in [0, 1]:
                "--path=" & fixtures, "--path=" & stdlib,
                "--runtime-path=" & runtime]
   if workers > 0:
-    args.add "--workers=" & $workers
+    args.add "--fiber-workers=" & $workers
   let b = run(cvn, args)
   checkEq b.code, 0, "producer-consumer: сборка workers=" & $workers &
             " (" & b.output & ")"

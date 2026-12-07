@@ -4,7 +4,7 @@ import std/[strutils, tables, sets, algorithm, sequtils]
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import types, symbols, sema, hir
+import types, symbols, sema, hir, threads
 
 proc cType(t: Type): string
 
@@ -371,15 +371,17 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
             localName(ins.b) & ", (int64_t)sizeof(" &
             cType(ins.typeRef) & "));\n"
   of hiSpawn:
+    let noLock =
+      if ins.symId >= 0 and ins.symId in prog.lockfree: "1" else: "0"
     acc.add "  {\n"
     acc.add "    cvn_spawn_env_" & $ins.siteId & " __env;\n"
     acc.add "    memset(&__env, 0, sizeof __env);\n"
     for i, a in ins.args:
       acc.add "    __env.a" & $i & " = " & localName(a) & ";\n"
-    acc.add "    " & localName(ins.dst) & " = cvn_task_spawn(" &
+    acc.add "    " & localName(ins.dst) & " = cvn_task_spawn_ex(" &
             "cvn_spawn_entry_" & $ins.siteId & ", &__env, " &
             "(int64_t)sizeof __env, (int64_t)sizeof(" &
-            cType(ins.typeRef) & "));\n"
+            cType(ins.typeRef) & "), " & noLock & ");\n"
     acc.add "  }\n"
   of hiAwait:
     acc.add "  {\n"
@@ -743,10 +745,14 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
     acc.add "int main(void) {\n"
     acc.add "  cvn_rt_init();\n"
   if usesFiber:
-    let workers = if prog.opts.workers > 0: $prog.opts.workers else: "0"
+    let workers =
+      if prog.opts.fiberWorkers > 0: $prog.opts.fiberWorkers else: "0"
     let stack = if prog.opts.stackKb > 0: $prog.opts.stackKb else: "256"
-    acc.add "  cvn_error e = cvn_exec_run(" & prog.entryMain.cname &
-            ", " & workers & ", " & stack & ");\n"
+    acc.add "  /* threads: " & threadsModeName(prog.opts.threads) &
+            ", fiber workers: " & workers & " */\n"
+    acc.add "  cvn_error e = cvn_exec_run_mode(" &
+            threadsModeCName(prog.opts.threads) & ", " &
+            prog.entryMain.cname & ", " & workers & ", " & stack & ");\n"
   else:
     acc.add "  cvn_error e = " & prog.entryMain.cname & "();\n"
   acc.add "  if (e.code != 0) { cvn_rt_report_error(e); return 1; }\n"
