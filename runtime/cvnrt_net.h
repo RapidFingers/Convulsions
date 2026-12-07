@@ -70,6 +70,11 @@ void              cvn_net_shutdown(cvn_socket s);
 void              cvn_net_shutdown_write(cvn_socket s);
 int64_t           cvn_net_local_port(cvn_socket s);
 
+/* IPv4-адрес удалённой стороны соединения ("a.b.c.d"); a — аллокатор строки.
+ * Только для CVN_SOCK_CONN; иначе CVN_ERR_INVALID, сбой getpeername —
+ * CVN_ERR_IO. */
+cvn_result_string cvn_net_peer_addr(cvn_allocator a, cvn_socket s);
+
 /* Реестр активных соединений для graceful shutdown. */
 typedef struct cvn_socket_set cvn_socket_set;
 

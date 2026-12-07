@@ -241,6 +241,7 @@ proc main(): !void =
 | Lock-free задачи (`{.pure.}`/`{.lockfree.}`) и `core/atomic` | да |
 | `Channel` (ограниченный, строки) | да |
 | TCP IPv4-сокеты (Windows: IOCP, POSIX: epoll) | да |
+| Адрес клиента: `peerAddr(a, s)`, `Request.remoteAddr` | да |
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `Table[K,V]` (хеш-таблица с цепочками) | да |
 | `int8..uint128`, `float64`, `distinct`-типы | да |

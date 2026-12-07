@@ -43,6 +43,11 @@ proc serve(l: Socket): !void {.propagate.} =
   let r2 = try readRequest(conn)
   if r2.status != 0:
     return
+  assert(equal(r1.remoteAddr, "127.0.0.1"))
+  assert(equal(r2.remoteAddr, "127.0.0.1"))
+  let peer = try peerAddr(a, r2.sock)
+  assert(equal(peer, r2.remoteAddr))
+  peer.destroy()
   let res2 = Response(status: 200, body: "bye\n".bytes(),
                       contentType: "text/plain".bytes())
 

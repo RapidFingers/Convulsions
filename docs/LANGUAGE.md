@@ -877,7 +877,10 @@ sleep(20)
   (`newCancel`, `cancel`, `isCancelled`). Без глобальных переменных.
 - Сокеты — TCP IPv4, nonblocking: `listen(host,port)`, `accept`, `connect`,
   `readInto(s, Slice[byte])`, `write(s, Slice[byte])`, `close`,
-  `shutdown`, `shutdownWrite`, `localPort`.
+  `shutdown`, `shutdownWrite`, `localPort`, `peerAddr(a, s)`.
+- `peerAddr(a, s)` — IPv4-адрес удалённой стороны (`"a.b.c.d"`); слушающий
+  или невалидный сокет — `error.Invalid`, сбой `getpeername` (в т.ч. закрытый
+  сокет) — `error.Io`. Адрес также доступен как `Request.remoteAddr` (см. §11).
 - `acceptTimeout(s, ms)`/`readIntoTimeout(s, buf, ms)` — кооперативный
   таймаут; `error.Timeout`. `ms <= 0` — `Invalid`; обычные `accept`/`readInto`
   без таймаута.
@@ -1050,7 +1053,8 @@ try writeResponse(conn, req, res)
 
 - `HttpConn` владеет сокетом/буферами; `Request`/`Response` — значения.
 - `Request.headers/body` — borrowed `Slice[byte]`; живут до следующего
-  `readRequest` или `conn.destroy()`.
+  `readRequest` или `conn.destroy()`. `Request.remoteAddr` — IPv4 клиента
+  (borrowed string, `destroy` вызывать нельзя; живёт так же).
 - Для `Response` используйте owned-API и per-request arena:
 
 ```conv

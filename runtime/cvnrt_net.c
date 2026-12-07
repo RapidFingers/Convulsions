@@ -515,6 +515,16 @@ static int64_t plat_local_port(int64_t fd) {
   return (int64_t)ntohs(addr.sin_port);
 }
 
+static int plat_peer_addr(int64_t fd, struct sockaddr_in *out) {
+  int len = (int)sizeof *out;
+  if (fd < 0)
+    return -1;
+  memset(out, 0, sizeof *out);
+  if (getpeername((SOCKET)(uintptr_t)fd, (struct sockaddr *)out, &len) != 0)
+    return -1;
+  return 0;
+}
+
 static void plat_set_bool(int64_t fd, int level, int opt, int on) {
   int v = on ? 1 : 0;
   if (fd >= 0)
@@ -667,6 +677,16 @@ static int64_t plat_local_port(int64_t fd) {
   if (getsockname((cvn_fd_t)fd, (struct sockaddr *)&addr, &len) != 0)
     return -1;
   return (int64_t)ntohs(addr.sin_port);
+}
+
+static int plat_peer_addr(int64_t fd, struct sockaddr_in *out) {
+  socklen_t len = (socklen_t)sizeof *out;
+  if (fd < 0)
+    return -1;
+  memset(out, 0, sizeof *out);
+  if (getpeername((cvn_fd_t)fd, (struct sockaddr *)out, &len) != 0)
+    return -1;
+  return 0;
 }
 
 static void plat_set_bool(int64_t fd, int level, int opt, int on) {
@@ -942,6 +962,20 @@ void cvn_net_shutdown_write(cvn_socket s) {
 }
 
 int64_t cvn_net_local_port(cvn_socket s) { return plat_local_port(s.fd); }
+
+cvn_result_string cvn_net_peer_addr(cvn_allocator a, cvn_socket s) {
+  char text[INET_ADDRSTRLEN];
+  struct sockaddr_in peer;
+  if (!valid_socket(s, CVN_SOCK_CONN))
+    return str_err(CVN_ERR_INVALID);
+  if (plat_peer_addr(s.fd, &peer) != 0)
+    return str_err(CVN_ERR_IO);
+  if (peer.sin_family != AF_INET)
+    return str_err(CVN_ERR_INVALID);
+  if (inet_ntop(AF_INET, &peer.sin_addr, text, sizeof text) == NULL)
+    return str_err(CVN_ERR_IO);
+  return cvn_str_from_cstr(a, text);
+}
 
 /* ------------------------------------------------------- SocketSet --- */
 

@@ -184,10 +184,41 @@ static int test_errors(void) {
   return 0;
 }
 
+static void test_peer_addr(void) {
+  cvn_allocator alloc = cvn_c_allocator();
+  int64_t port = 0;
+  cvn_socket listener = open_server(&port);
+  cvn_result_obj_cvn_socket cr;
+  cvn_result_string pr;
+  if (listener.fd < 0 || port <= 0)
+    return;
+  cr = cvn_net_connect(lit("127.0.0.1"), port);
+  CHECK(cr.tag == 0u, "connect peer");
+  if (cr.tag == 0u) {
+    pr = cvn_net_peer_addr(alloc, cr.u.ok);
+    CHECK(pr.tag == 0u, "peer addr ok");
+    if (pr.tag == 0u) {
+      CHECK(pr.u.ok.len == 9 &&
+                memcmp(pr.u.ok.ptr, "127.0.0.1", 9) == 0,
+            "peer addr loopback");
+      cvn_str_destroy(&pr.u.ok);
+    }
+  }
+  pr = cvn_net_peer_addr(alloc, listener);
+  CHECK(pr.tag == 1u && pr.u.err.code == CVN_ERR_INVALID,
+        "peer addr listener invalid");
+  if (pr.tag == 0u)
+    cvn_str_destroy(&pr.u.ok);
+  if (cr.tag == 0u)
+    cvn_net_close(cr.u.ok);
+  cvn_net_close(listener);
+}
+
 static cvn_error run_tests(void) {
   test_echo();
   test_eof();
   test_errors();
+  test_peer_addr();
   return cvn_error_make(failures == 0 ? CVN_OK : CVN_ERR_TASK);
 }
 

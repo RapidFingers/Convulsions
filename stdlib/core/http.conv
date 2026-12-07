@@ -41,6 +41,10 @@ type
     # Байты, уже прочитанные из сокета сверх этого запроса (pipelining).
     # Валидны до следующего readRequest/закрытия соединения.
     leftover*: Slice[byte]
+    # IPv4-адрес клиента ("a.b.c.d"; "" — если недоступен). Borrowed: владелец —
+    # HttpConn, destroy() вызывающему нельзя; живёт как headers/body — до
+    # следующего readRequest или conn.destroy().
+    remoteAddr*: string
 
   Response* = object
     status*: int
@@ -87,6 +91,8 @@ type
     wire: Seq[byte]
     errorStatus: int
     deadline: int64
+    # IPv4 клиента; заполняется один раз в newHttpConn.
+    peer: string
 
 proc httpDate(): string
   {.importc: "cvn_http_date", cdecl.}
@@ -452,9 +458,21 @@ proc decodeChunked*(data: Slice[byte], body: var Seq[byte],
       return info
     pos = pos + 2
 
+# Адрес клиента не должен ломать установку соединения: если getpeername
+# недоступен (не-TCP/закрытый сокет), Request.remoteAddr останется пустым.
+proc peerOrEmpty(a: Allocator, s: Socket): !string =
+  let p = peerAddr(a, s) catch:
+    error.Invalid => return ""
+    error.Io => return ""
+    error.Closed => return ""
+    else => propagate
+  return p
+
 proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn =
   setNoDelay(s, true)
   setKeepAlive(s, true)
+  let peer = try peerOrEmpty(a, s)
+  errdefer: peer.destroy()
   let b = try newBuffer(a, cfg.maxHeaderBytes)
   var h = try newSeq[Header](a, 0)
   var body = try newSeq[byte](a, 0)
@@ -462,10 +480,11 @@ proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn =
   wire.clear()
   return HttpConn(sock: s, alloc: a, cfg: cfg, buf: b, start: 0,
                   stop: 0, headers: h, bodyBuf: body, wire: wire,
-                  errorStatus: 0)
+                  errorStatus: 0, peer: peer)
 
 proc httpConnDestroy(c: var HttpConn): void {.destructor.} =
   c.sock.close()
+  c.peer.destroy()
   c.buf.destroy()
   c.headers.destroy()
   c.bodyBuf.destroy()
@@ -679,7 +698,8 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
                   version: headBytes.sub(0, 0), headers: c.headers,
                   body: headBytes.sub(0, 0), keepAlive: hi.keepAlive,
                   close: not hi.keepAlive, contentLength: hi.contentLength,
-                  chunked: hi.chunked, status: hi.status, sock: c.sock)
+                  chunked: hi.chunked, status: hi.status, sock: c.sock,
+                  remoteAddr: c.peer)
   if hi.status != 0:
     c.errorStatus = hi.status
     try emitError(c, hi.status)

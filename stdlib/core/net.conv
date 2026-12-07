@@ -1,6 +1,7 @@
 {.profile: kernel.}
 {.header: "<cvnrt_net.h>".}
 import core/slice
+import core/mem
 
 type
   Socket* {.importc: "cvn_socket", header: "<cvnrt_net.h>".} = object
@@ -68,6 +69,14 @@ proc shutdownWrite*(s: Socket): void
 
 proc localPort*(s: Socket): int
   {.importc: "cvn_net_local_port", cdecl.}
+
+proc cvnNetPeerAddr(a: Allocator, s: Socket): !string
+  {.importc: "cvn_net_peer_addr", cdecl.}
+
+# IPv4-адрес удалённой стороны ("a.b.c.d"). Слушающий/невалидный сокет —
+# error.Invalid, сбой getpeername (в т.ч. закрытый сокет) — error.Io.
+proc peerAddr*(a: Allocator, s: Socket): !string {.propagate.} =
+  return cvnNetPeerAddr(a, s)
 
 proc cvnSocketSetNew(): pointer
   {.importc: "cvn_net_socketset_new", cdecl.}
