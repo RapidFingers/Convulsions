@@ -2821,8 +2821,76 @@ block:
   checkEq b.code, 0, "debug mode: default собирается (" & b.output & ")"
   if b.code == 0:
     let r = runRaw(exe, @[])
-    checkEq r.code, 3, "debug mode: leak exit code"
+    checkEq r.code, 0, "debug mode: report-only exit code"
     check "leaked" in r.output, "debug mode: leak report"
+    check "report-only" in r.output, "debug mode: report-only hint"
+    check "xy" in r.output, "debug mode: stdout before leak"
+    let oldFail = getEnv("CVN_DEBUG_FAIL_ON_LEAK")
+    putEnv("CVN_DEBUG_FAIL_ON_LEAK", "1")
+    let rs = runRaw(exe, @[])
+    if oldFail.len > 0: putEnv("CVN_DEBUG_FAIL_ON_LEAK", oldFail)
+    else: putEnv("CVN_DEBUG_FAIL_ON_LEAK", "")
+    checkEq rs.code, 3, "debug mode: env strict exit code"
+    check "leaked" in rs.output, "debug mode: env strict report"
+
+block:
+  # --leak-check=fail: строгий бинарник без env; report-бинарник рядом;
+  # env=0 перекрывает strict (проверяет и cache namespace).
+  let strictExe = tmp / ("leak_strict" & ExeSuffix)
+  let bs = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                         "-o", strictExe, "--path=" & fixtures,
+                         "--path=" & stdlib, "--runtime-path=" & runtime,
+                         "--debug", "--leak-check=fail", "--quiet"])
+  checkEq bs.code, 0, "leak-check fail: собирается (" & bs.output & ")"
+  if bs.code == 0:
+    let rs = runRaw(strictExe, @[])
+    checkEq rs.code, 3, "leak-check fail: exit code"
+    check "leaked" in rs.output, "leak-check fail: report"
+    let oldFail = getEnv("CVN_DEBUG_FAIL_ON_LEAK")
+    putEnv("CVN_DEBUG_FAIL_ON_LEAK", "0")
+    let ro = runRaw(strictExe, @[])
+    if oldFail.len > 0: putEnv("CVN_DEBUG_FAIL_ON_LEAK", oldFail)
+    else: putEnv("CVN_DEBUG_FAIL_ON_LEAK", "")
+    checkEq ro.code, 0, "leak-check fail: env=0 override"
+    check "report-only" in ro.output, "leak-check fail: env=0 hint"
+
+  let reportExe = tmp / ("leak_report" & ExeSuffix)
+  let br = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                         "-o", reportExe, "--path=" & fixtures,
+                         "--path=" & stdlib, "--runtime-path=" & runtime,
+                         "--debug", "--leak-check=report", "--quiet"])
+  checkEq br.code, 0, "leak-check report: собирается (" & br.output & ")"
+  if br.code == 0:
+    let rr = runRaw(reportExe, @[])
+    checkEq rr.code, 0, "leak-check report: exit code"
+    check "leaked" in rr.output, "leak-check report: отчёт"
+
+  let cleanExe = tmp / ("leak_clean" & ExeSuffix)
+  let bc = runRaw(cvn, @["build", fixtures / "debug_mode_clean.conv",
+                         "-o", cleanExe, "--path=" & fixtures,
+                         "--path=" & stdlib, "--runtime-path=" & runtime,
+                         "--debug", "--leak-check=fail", "--quiet"])
+  checkEq bc.code, 0, "leak-check clean: собирается (" & bc.output & ")"
+  if bc.code == 0:
+    let rc = runRaw(cleanExe, @[])
+    checkEq rc.code, 0, "leak-check clean: exit code"
+    check "leaked" notin rc.output, "leak-check clean: нет отчёта"
+
+  let badRelease = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                                 "-o", tmp / ("leak_rel" & ExeSuffix),
+                                 "--path=" & fixtures,
+                                 "--path=" & stdlib, "--runtime-path=" & runtime,
+                                 "--release", "--leak-check=fail", "--quiet"])
+  checkEq badRelease.code, 1, "leak-check fail: release запрещён"
+  check "E-CLI" in badRelease.output, "leak-check fail: release код ошибки"
+
+  let badValue = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                               "-o", tmp / ("leak_bad" & ExeSuffix),
+                               "--path=" & fixtures,
+                               "--path=" & stdlib, "--runtime-path=" & runtime,
+                               "--leak-check=bogus", "--quiet"])
+  checkEq badValue.code, 1, "leak-check bogus: ошибка"
+  check "E-CLI" in badValue.output, "leak-check bogus: код ошибки"
 
 block:
   let exe = tmp / ("release_leak" & ExeSuffix)

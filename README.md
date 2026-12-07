@@ -205,8 +205,11 @@ $ bin/cvn run examples/https_server.conv
 $ curl -k https://127.0.0.1:8443/hello
 ```
 
-По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор, проверка утечек
-на выходе (код 3). `--release` — `-O2`, без tracking.
+По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор,
+redzone/double-free/leak tracking; утечки печатаются на выходе, но код
+возврата не меняют. `--release` — `-O2`, без tracking. Строгий режим:
+`--leak-check=fail` при сборке или `CVN_DEBUG_FAIL_ON_LEAK=1` при запуске —
+тогда утечка даёт exit 3 (`env=0` перекрывает strict).
 
 ## Hello
 
@@ -522,8 +525,8 @@ cvn version
 `--ldflags`, `--path`, `--runtime-path`, `--define=NAME`, `--target-os=OS`,
 `--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
-`--workers`), `--stack-size`, `--dump-ast`, `--dump-hir`, `--keep-temp`,
-`--quiet`, `--verbose`.
+`--workers`), `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
+`--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
 
 ### Стилизованный вывод
 

@@ -142,6 +142,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
   let ns = CvnVersion & "\0" & hostOS & "\0" & hostCPU & "\0" &
            absolutePath(runtimeDir) & "\0" & cc & "\0" & ccVersion & "\0" &
            (if opts.release: "release" else: "debug") & "\0" &
+           "leak=" & $opts.leakCheck & "\0" &
            opts.cflags & "\0" & runtimeHeadersHash(runtimeDir) &
            "\0sections-gc-v1"
   result.namespaceHash = hashText(ns)
@@ -342,6 +343,8 @@ proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
   else:
     result.add @["-O0", "-g3", "-fno-omit-frame-pointer",
                  "-DCVN_DEBUG_ALLOC=1"]
+    if opts.leakCheck == lcFail:
+      result.add "-DCVN_DEBUG_LEAK_FAIL=1"
   result.addFlags(opts.cflags)
 
 proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
@@ -449,10 +452,15 @@ proc undefinedSymbols(output: string): seq[string] =
 
 proc build*(opts0: BuildOptions): string =
   var opts = opts0
+  if opts.release and opts.leakCheck == lcFail:
+    fail("E-CLI", opts.entry, 0, 0,
+         "--leak-check=fail доступен только в debug-сборке",
+         "уберите --release или выберите --leak-check=report")
   progress.header("сборка " & opts.entry)
   progress.verbose("entry: " & absolutePath(opts.entry))
   progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
   progress.verbose("режим: " & (if opts.release: "release" else: "debug"))
+  progress.verbose("проверка утечек: " & leakCheckName(opts.leakCheck))
   progress.verbose("runtime path: " & absolutePath(opts.runtimePath))
   progress.verbose("search paths: " & opts.searchPaths.join(";"))
 

@@ -9,6 +9,10 @@ type
   Verbosity* = enum
     vQuiet, vNormal, vVerbose
 
+  LeakCheck* = enum
+    lcReport, ## утечки только печатаются, код возврата не меняется
+    lcFail    ## утечка -> exit 3 на atexit (debug-only)
+
   BuildOptions* = object
     entry*: string
     outFile*: string
@@ -18,6 +22,7 @@ type
     cflags*: string
     ldflags*: string
     release*: bool
+    leakCheck*: LeakCheck
     runtimePath*: string
     profile*: string
     targetOs*: string
@@ -97,6 +102,11 @@ proc targetDefines*(opts: BuildOptions): seq[string] =
 
 proc validTargetOs*(name: string): bool =
   return name in ["auto", "windows", "linux", "macosx", "other"]
+
+proc leakCheckName*(m: LeakCheck): string =
+  case m
+  of lcReport: "report"
+  of lcFail: "fail"
 
 proc splitPaths*(s: string): seq[string] =
   for p in s.split(PathSep):

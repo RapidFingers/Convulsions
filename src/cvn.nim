@@ -11,7 +11,8 @@ proc usage() =
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
-    [--debug|--release] [--define=NAME] [--target-os=OS] [--cache-dir=DIR] [--no-cache]
+    [--debug|--release] [--leak-check=report|fail] [--define=NAME]
+    [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
     [--fiber-workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=kernel]
@@ -64,6 +65,17 @@ proc parseIntFlag(flag, raw: string): int =
          "флаг " & flag & " не может быть отрицательным")
   return v
 
+proc parseLeakCheck(raw: string): LeakCheck =
+  case raw
+  of "report":
+    lcReport
+  of "fail":
+    lcFail
+  else:
+    fail("E-CLI", "", 0, 0,
+         "неизвестный режим проверки утечек: '" & raw & "'",
+         "допустимы report и fail")
+
 proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
                                         progArgs: seq[string]] =
   if argv.len == 0:
@@ -110,6 +122,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.release = true
     elif a == "--debug":
       result.opts.release = false
+    elif a.startsWith("--leak-check="):
+      result.opts.leakCheck = parseLeakCheck(a["--leak-check=".len .. ^1])
+    elif a == "--leak-check":
+      result.opts.leakCheck = parseLeakCheck(needValue(argv, i, a))
     elif a.startsWith("--cache-dir="):
       result.opts.cacheDir = a["--cache-dir=".len .. ^1]
     elif a == "--cache-dir":

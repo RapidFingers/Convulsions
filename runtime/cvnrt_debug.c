@@ -1,4 +1,9 @@
-/* debugAllocator: redzone, double free, leak tracking. */
+/* debugAllocator: redzone, double free, leak tracking.
+ *
+ * Утечки по умолчанию только печатаются на выходе (код возврата программы
+ * не меняется). Строгий режим: сборка с -DCVN_DEBUG_LEAK_FAIL=1 или env
+ * CVN_DEBUG_FAIL_ON_LEAK=1; явный cvn_debug_fail_on_leak() всегда даёт exit 3.
+ */
 #include "cvnrt_alloc_internal.h"
 
 #include <limits.h>
@@ -339,26 +344,46 @@ int64_t cvn_debug_report(cvn_allocator a) {
   return n;
 }
 
+#ifdef CVN_DEBUG_LEAK_FAIL
+static const int g_fail_on_leak_default = 1;
+#else
+static const int g_fail_on_leak_default = 0;
+#endif
+
 static void dbg_atexit(void) {
   dbg_state *s;
   int leaked = 0;
-  int fail = 0;
+  int state_fail = 0;
+  int forced = -1; /* -1: env не задан, 0: report, 1: fail */
+  int do_fail;
   const char *env = getenv("CVN_DEBUG_FAIL_ON_LEAK");
-  if (env != NULL && strcmp(env, "1") == 0)
-    fail = 1;
+  if (env != NULL) {
+    if (strcmp(env, "1") == 0 || strcmp(env, "true") == 0)
+      forced = 1;
+    else if (strcmp(env, "0") == 0 || strcmp(env, "false") == 0)
+      forced = 0;
+  }
   dbg_lock();
   for (s = g_dbg_states; s != NULL; s = s->next_global) {
     if (dbg_state_ok(s) && dbg_report_state(s) > 0) {
       leaked = 1;
       if (s->fail_on_leak)
-        fail = 1;
+        state_fail = 1;
     }
   }
   dbg_unlock();
-  if (leaked && fail) {
+  if (!leaked)
+    return;
+  do_fail = (forced >= 0) ? forced : (state_fail || g_fail_on_leak_default);
+  if (do_fail) {
     fflush(stderr);
     _Exit(3);
   }
+  fprintf(stderr,
+          "[debug allocator] leak check: report-only; set "
+          "CVN_DEBUG_FAIL_ON_LEAK=1 or build with --leak-check=fail "
+          "to exit 3\n");
+  fflush(stderr);
 }
 
 void cvn_debug_fail_on_leak(cvn_allocator a) {
@@ -425,7 +450,6 @@ void cvn_debug_global_init(void) {
   g_global_dbg = (dbg_state *)g_global_alloc.state;
   if (g_global_dbg == NULL)
     return;
-  g_global_dbg->fail_on_leak = 1;
   g_global_dbg_active = 1;
 }
 #endif

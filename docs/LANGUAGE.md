@@ -43,7 +43,8 @@ cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
 cvn version
 ```
 
-Полезные флаги: `--debug` (по умолчанию), `--release`, `--define=NAME`,
+Полезные флаги: `--debug` (по умолчанию), `--release`,
+`--leak-check=report|fail`, `--define=NAME`,
 `--target-os=OS`, `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
 `--fiber-workers` (alias `--workers`), `--stack-size`, `--cache-dir`,
 `--no-cache`, `--cache-max-age`, `--cache-max-size`, `--dump-ast`,
@@ -360,9 +361,14 @@ let n = readInto(c, buf.slice()) catch:
 
 По умолчанию `cvn build`/`run` — **debug**: `-O0 -g3`,
 `-DCVN_DEBUG_ALLOC=1`, глобальный debug-аллокатор, redzone/double-free/leak
-tracking, отчёт на exit и код 3. `--release` — `-O2 -DNDEBUG`, без tracking.
-`CVN_DEBUG_FAIL_ON_LEAK=1` включает fail для явных `initDebug`-обёрток.
-`debugCheck`, `debugReport`, `debugFailOnLeak` доступны в debug.
+tracking. Утечки на выходе печатаются в stderr, но **код возврата не
+меняют**. Строгий режим: `--leak-check=fail` (добавляет
+`-DCVN_DEBUG_LEAK_FAIL=1`) или env `CVN_DEBUG_FAIL_ON_LEAK=1` — утечка даёт
+exit 3; `CVN_DEBUG_FAIL_ON_LEAK=0` перекрывает strict. `--release` —
+`-O2 -DNDEBUG`, без tracking; `--release --leak-check=fail` — `E-CLI`.
+`debugCheck`, `debugReport`, `debugFailOnLeak` доступны в debug;
+`debugFailOnLeak(a)` завершает процесс с кодом 3 немедленно, независимо от
+строгого режима.
 
 ## 8. Строки, UTF-8, Slice, Buffer, Seq, Option, Table
 
@@ -1220,6 +1226,9 @@ defer: copy.destroy()
   (backpressure); медленный/зависший приёмник останавливает impure-фибры.
   Асинхронного sink с собственным backpressure нет; гарантия заканчивается
   на `logShutdown()`.
+- Debug-утечки по умолчанию только отчёт (код возврата сохраняется);
+  строгий exit 3 — opt-in (`--leak-check=fail` или
+  `CVN_DEBUG_FAIL_ON_LEAK=1`). `--release` утечки не проверяет.
 - `core/crypto`: только SHA-1 (без streaming-состояния наружу, без HMAC);
   `core/base64`: стандартный алфавит, без URL-safe и без переносов строк,
   декодер отвергает пробелы/неканоничный padding, но не проверяет

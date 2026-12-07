@@ -17,8 +17,8 @@
 impure-фибры сериализованы serial lane’ом, чистые задачи идут параллельно,
 а общие счётчики/флаги закрывает `core/atomic` (§2.2). WebSocket-блокер
 снят: SHA-1/base64 и доступ к сокету есть (§2.3), access-log больше не
-теряет строки (§2.4). Плюс ловушки с debug-сборкой и путём для
-`serveStatic`.
+теряет строки (§2.4), debug-сборка больше не меняет exit code из-за утечек
+(§2.5). Плюс ловушка с путём для `serveStatic`.
 
 ## 1. Что проверено на прототипе
 
@@ -148,17 +148,34 @@ fiber-sync без Mutex (serial lane сериализует impure-фибры), 
 `log_access_guaranteed` (2000 строк при `CVN_LOG_QUEUE=16`, `dropped == 0`);
 прототип LinkBox на 1000 редиректов даёт 1001 строку.
 
-### 2.5. Debug-сборка падает с кодом 3 при любой утечке
+### 2.5. Debug-сборка — решено: утечки отчёт, а не смена exit code
 
-В debug `cAllocator()` обёрнут в debug-аллокатор с `fail_on_leak = 1`
-(`runtime/cvnrt_alloc_base.c:91`, `runtime/cvnrt_debug.c:421`), а `atexit`
-делает `_Exit(3)` при утечке (`runtime/cvnrt_debug.c:358`). Проверено:
-одна незакрытая строка — и graceful shutdown завершился кодом 3 вместо 0;
-после исправления — 0. Сборка `--release` такого поведения не имеет.
+Раньше debug-сборка оборачивала `cAllocator()` в debug-аллокатор с
+`fail_on_leak = 1` (`runtime/cvnrt_alloc_base.c:91`,
+`runtime/cvnrt_debug.c:421`), и `atexit` делал `_Exit(3)` при любой утечке
+(`runtime/cvnrt_debug.c:358`). Одна незакрытая строка ломала «SIGTERM →
+exit 0»: после graceful shutdown процесс завершался кодом 3.
 
-Практика: «SIGTERM → exit 0» в debug-сборке выполняется только при нуле
-утечек. Владение ручное, ошибиться легко; для приёмки собирайте
-`--release`, а утечки ловите отдельным прогоном.
+Теперь:
+
+- **По умолчанию — report-only.** Debug-сборка отслеживает утечки,
+  печатает отчёт в stderr и подсказку, но **не меняет код возврата**
+  (graceful shutdown даёт 0). Redzone/double-free по-прежнему фатальны.
+- **Строгий режим (exit 3)** включается явно: сборка `--leak-check=fail`
+  (define `CVN_DEBUG_LEAK_FAIL=1`) или запуск с
+  `CVN_DEBUG_FAIL_ON_LEAK=1`; `CVN_DEBUG_FAIL_ON_LEAK=0` перекрывает strict.
+- Явный `debugFailOnLeak(a)` остаётся немедленным exit 3 независимо от
+  режима; `--release` не проверяет утечки, `--release --leak-check=fail` —
+  ошибка `E-CLI`.
+- Cache namespace учитывает leak-режим, поэтому report/fail-бинарники не
+  переиспользуют объекты друг друга.
+
+Проверено: fixture `debug_mode_leak` (default → 0 + отчёт + hint;
+`CVN_DEBUG_FAIL_ON_LEAK=1` → 3; strict-бинарник + env=0 → 0), чистый
+`debug_mode_clean` под strict → 0, `--release --leak-check=fail` → E-CLI;
+полный `tests/tester.nim`. Сценарий «SIGTERM → exit 0» с утечкой теперь
+проходит (atexit-путь тот же; LinkBox debug завершается 0 при любой
+утечке).
 
 ### 2.6. `serveStatic` ждёт путь относительно root, а не `req.target`
 
@@ -251,6 +268,8 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
    экспортированы (`Request.sock`/`Request.leftover`, `httpConnSock`/
    `httpConnLeftover`); `peerAddr` по-прежнему нет (§2.1).
 6. Streaming/Range в `Response` — статика без чтения файла в память.
+7. ~~Debug-утечки меняют exit code~~ — **выполнено**: по умолчанию
+   report-only, строгий режим `--leak-check=fail`/env (§2.5).
 
 ## 5. Чего я не проверял
 
@@ -270,6 +289,9 @@ let rc = try serveStatic(res, app.staticDir, rel.bytes(), 8 * 1024 * 1024)
 - Access-log block-режим не измерял на медленном/зависшем приёмнике:
   гарантия ценой остановки продюсеров (это ожидаемое поведение);
   throughput логирования под нагрузкой отдельно не замерял.
+- Debug-утечки: сценарий «graceful shutdown с утечкой» проверен
+  fixture-путём (`debug_mode_leak` → 0), а не отдельным стендом
+  LinkBox+SIGTERM; atexit-путь один и тот же.
 - `SIGTERM` в Windows не существует: проверял CTRL_BREAK; на POSIX
   `SIGINT`/`SIGTERM` ставятся одним и тем же кодом
   (`runtime/cvnrt_signal.c:177`).
