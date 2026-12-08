@@ -8,7 +8,7 @@
     "workers": "1,2,4,12",
     "convVersion": "cvn 0.30.0",
     "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
-    "date": "2026-12-07 15:57:49 +03:00"
+    "date": "2026-12-08 08:50:40 +03:00"
   },
   "builds": {
     "w1": "bin/cvn build bench/fiber_spawn/fiber_spawn.conv --release --fiber-workers=1",
@@ -51,9 +51,9 @@
       "mode": "seq",
       "repeat": 2,
       "exitCode": 0,
-      "usPerOp": 10,
-      "opsPerSec": 91324,
-      "elapsedMs": 219,
+      "usPerOp": 7,
+      "opsPerSec": 128205,
+      "elapsedMs": 156,
       "sum": "10010000",
       "ok": "1"
     },
@@ -64,9 +64,9 @@
       "mode": "seq",
       "repeat": 3,
       "exitCode": 0,
-      "usPerOp": 10,
-      "opsPerSec": 91324,
-      "elapsedMs": 219,
+      "usPerOp": 7,
+      "opsPerSec": 128205,
+      "elapsedMs": 156,
       "sum": "10010000",
       "ok": "1"
     },
@@ -78,8 +78,8 @@
       "repeat": 1,
       "exitCode": 0,
       "usPerOp": 7,
-      "opsPerSec": 128205,
-      "elapsedMs": 156,
+      "opsPerSec": 127388,
+      "elapsedMs": 157,
       "sum": "90000",
       "ok": "1"
     },
@@ -89,23 +89,23 @@
       "k": 8,
       "mode": "batch8",
       "repeat": 2,
-      "exitCode": 0,
-      "usPerOp": 7,
-      "opsPerSec": 128205,
-      "elapsedMs": 156,
-      "sum": "90000",
-      "ok": "1"
-    },
-    {
-      "workers": 1,
-      "n": 20000,
-      "k": 8,
-      "mode": "batch8",
-      "repeat": 3,
       "exitCode": 0,
       "usPerOp": 8,
-      "opsPerSec": 116959,
-      "elapsedMs": 171,
+      "opsPerSec": 116279,
+      "elapsedMs": 172,
+      "sum": "90000",
+      "ok": "1"
+    },
+    {
+      "workers": 1,
+      "n": 20000,
+      "k": 8,
+      "mode": "batch8",
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerOp": 7,
+      "opsPerSec": 128205,
+      "elapsedMs": 156,
       "sum": "90000",
       "ok": "1"
     },
@@ -116,9 +116,9 @@
       "mode": "seq",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 17,
-      "opsPerSec": 58309,
-      "elapsedMs": 343,
+      "usPerOp": 18,
+      "opsPerSec": 55555,
+      "elapsedMs": 360,
       "sum": "10010000",
       "ok": "1"
     },
@@ -130,8 +130,8 @@
       "repeat": 2,
       "exitCode": 0,
       "usPerOp": 17,
-      "opsPerSec": 55710,
-      "elapsedMs": 359,
+      "opsPerSec": 58139,
+      "elapsedMs": 344,
       "sum": "10010000",
       "ok": "1"
     },
@@ -155,9 +155,9 @@
       "mode": "batch8",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 11,
-      "opsPerSec": 85106,
-      "elapsedMs": 235,
+      "usPerOp": 10,
+      "opsPerSec": 91324,
+      "elapsedMs": 219,
       "sum": "90000",
       "ok": "1"
     },
@@ -169,8 +169,8 @@
       "repeat": 2,
       "exitCode": 0,
       "usPerOp": 10,
-      "opsPerSec": 91324,
-      "elapsedMs": 219,
+      "opsPerSec": 91743,
+      "elapsedMs": 218,
       "sum": "90000",
       "ok": "1"
     },
@@ -194,9 +194,9 @@
       "mode": "seq",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 18,
-      "opsPerSec": 53333,
-      "elapsedMs": 375,
+      "usPerOp": 17,
+      "opsPerSec": 55710,
+      "elapsedMs": 359,
       "sum": "10010000",
       "ok": "1"
     },
@@ -207,9 +207,9 @@
       "mode": "seq",
       "repeat": 2,
       "exitCode": 0,
-      "usPerOp": 18,
-      "opsPerSec": 53333,
-      "elapsedMs": 375,
+      "usPerOp": 17,
+      "opsPerSec": 55710,
+      "elapsedMs": 359,
       "sum": "10010000",
       "ok": "1"
     },
@@ -247,8 +247,8 @@
       "repeat": 2,
       "exitCode": 0,
       "usPerOp": 10,
-      "opsPerSec": 91324,
-      "elapsedMs": 219,
+      "opsPerSec": 98522,
+      "elapsedMs": 203,
       "sum": "90000",
       "ok": "1"
     },
@@ -260,8 +260,8 @@
       "repeat": 3,
       "exitCode": 0,
       "usPerOp": 10,
-      "opsPerSec": 91324,
-      "elapsedMs": 219,
+      "opsPerSec": 98039,
+      "elapsedMs": 204,
       "sum": "90000",
       "ok": "1"
     },
@@ -272,9 +272,9 @@
       "mode": "seq",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 32,
-      "opsPerSec": 31201,
-      "elapsedMs": 641,
+      "usPerOp": 30,
+      "opsPerSec": 32786,
+      "elapsedMs": 610,
       "sum": "10010000",
       "ok": "1"
     },
@@ -298,9 +298,9 @@
       "mode": "seq",
       "repeat": 3,
       "exitCode": 0,
-      "usPerOp": 31,
-      "opsPerSec": 32000,
-      "elapsedMs": 625,
+      "usPerOp": 29,
+      "opsPerSec": 33726,
+      "elapsedMs": 593,
       "sum": "10010000",
       "ok": "1"
     },
@@ -311,9 +311,9 @@
       "mode": "batch8",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 19,
-      "opsPerSec": 51150,
-      "elapsedMs": 391,
+      "usPerOp": 18,
+      "opsPerSec": 53333,
+      "elapsedMs": 375,
       "sum": "90000",
       "ok": "1"
     },
@@ -338,8 +338,8 @@
       "repeat": 3,
       "exitCode": 0,
       "usPerOp": 18,
-      "opsPerSec": 53333,
-      "elapsedMs": 375,
+      "opsPerSec": 55555,
+      "elapsedMs": 360,
       "sum": "90000",
       "ok": "1"
     }
@@ -351,9 +351,9 @@
       "k": 1,
       "mode": "seq",
       "repeats": 3,
-      "usPerOpMedian": 10.0,
+      "usPerOpMedian": 7.0,
       "usPerOpMin": 7.0,
-      "usPerOpMax": 10.0
+      "usPerOpMax": 7.0
     },
     {
       "workers": 1,
@@ -373,7 +373,7 @@
       "repeats": 3,
       "usPerOpMedian": 17.0,
       "usPerOpMin": 17.0,
-      "usPerOpMax": 17.0
+      "usPerOpMax": 18.0
     },
     {
       "workers": 2,
@@ -383,7 +383,7 @@
       "repeats": 3,
       "usPerOpMedian": 10.0,
       "usPerOpMin": 10.0,
-      "usPerOpMax": 11.0
+      "usPerOpMax": 10.0
     },
     {
       "workers": 4,
@@ -391,9 +391,9 @@
       "k": 1,
       "mode": "seq",
       "repeats": 3,
-      "usPerOpMedian": 18.0,
+      "usPerOpMedian": 17.0,
       "usPerOpMin": 17.0,
-      "usPerOpMax": 18.0
+      "usPerOpMax": 17.0
     },
     {
       "workers": 4,
@@ -411,8 +411,8 @@
       "k": 1,
       "mode": "seq",
       "repeats": 3,
-      "usPerOpMedian": 32.0,
-      "usPerOpMin": 31.0,
+      "usPerOpMedian": 30.0,
+      "usPerOpMin": 29.0,
       "usPerOpMax": 32.0
     },
     {
@@ -423,7 +423,7 @@
       "repeats": 3,
       "usPerOpMedian": 18.0,
       "usPerOpMin": 18.0,
-      "usPerOpMax": 19.0
+      "usPerOpMax": 18.0
     }
   ],
   "checks": [

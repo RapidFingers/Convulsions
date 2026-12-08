@@ -1,0 +1,48 @@
+{.profile: kernel.}
+# Стресс парковки на параллельной линии: дерево задач, где каждый узел ждёт
+# двух детей (то есть await вызывается с воркеров 1..N-1, а не с serial lane).
+# Много раундов подряд — чтобы окно «разбудили, пока задача ещё исполняется»
+# имело шанс проявиться: один прогон ничего не доказывает.
+#
+# Отличие от parallel_buffer_split: там одно дерево, здесь сто подряд, и
+# проверяется накопленная сумма, а не единственный вызов.
+import core/mem
+import core/seq
+import core/slice
+import core/io
+
+proc sumTree(s: Slice[int], depth: int): !int =
+  if depth <= 0 or s.len <= 1:
+    var total = 0
+    var i = 0
+    while i < s.len:
+      total = total + ptrOffset(s.data, i)[]
+      i = i + 1
+    return total
+  let mid = s.len / 2
+  let rightLen = s.len - mid
+  let left = s.sub(0, mid)
+  let right = s.sub(mid, rightLen)
+  let tl = spawn sumTree(left, depth - 1)
+  let tr = spawn sumTree(right, depth - 1)
+  let a = try await tl
+  let b = try await tr
+  return a + b
+
+proc main(): !void =
+  var data = try newSeq[int](cAllocator(), 256)
+  defer: data.destroy()
+  var i = 0
+  while i < data.len:
+    data.set(i, i + 1)
+    i = i + 1
+  let view = data.asSlice()
+  var acc = 0
+  var round = 0
+  while round < 100:
+    let total = try sumTree(view, 4)
+    assert(total == 32896)
+    acc = acc + total
+    round = round + 1
+  assert(acc == 3289600)
+  try println("await-parallel-ok")

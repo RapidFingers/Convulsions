@@ -7,6 +7,7 @@
 #include "cvnrt_stats.h"
 
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,13 +47,21 @@ struct cvn_task {
   int64_t env_size;
   void *result;
   int64_t result_size;
-  int state;
+  /* Состояние задачи. Читается без лока в run_task и worker_loop, поэтому
+     тип атомарный; записи, публикующие данные (result, DONE/READY), идут с
+     release, разлоченные чтения — с acquire. Остальное — relaxed под g_lock. */
+  _Atomic int state;
   int home;
   int no_lock;
   int32_t result_kind;
   int32_t panic_code;
-  int worker_id;
+  int worker_id; /* диагностика для отладчика; логика его не читает */
   int queued;
+  /* Протокол парковки (см. wake_parked_locked):
+     parked  — задача уже переключилась к планировщику и не исполняется;
+     pending — её разбудили до переключения, планировщик поставит в очередь. */
+  int parked;
+  int pending;
   int io_ready;
   void *panic_top; /* cvn_panic_frame текущей фибры */
   int64_t io_bytes;
@@ -182,7 +191,29 @@ static void fatal(const char *msg) {
   exit(3);
 }
 
+/* --- состояние задачи: доступ только через эти помощники --------------------
+ * Под g_lock достаточно relaxed; снаружи лока — acquire/release, чтобы
+ * публикация результата была упорядочена относительно store(DONE). */
+
+static int task_state(cvn_task *t) {
+  return (int)atomic_load_explicit(&t->state, memory_order_relaxed);
+}
+
+static int task_state_acquire(cvn_task *t) {
+  return (int)atomic_load_explicit(&t->state, memory_order_acquire);
+}
+
+static void task_state_set(cvn_task *t, int s) {
+  atomic_store_explicit(&t->state, s, memory_order_relaxed);
+}
+
+static void task_state_publish(cvn_task *t, int s) {
+  atomic_store_explicit(&t->state, s, memory_order_release);
+}
+
 static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
+  if (t->queued)
+    fatal("double enqueue"); /* та же задача уже в очереди */
   t->next = NULL;
   t->queued = 1;
   if (w->local_tail != NULL)
@@ -195,6 +226,8 @@ static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
 
 static void enqueue_global_locked(cvn_task *t) {
   int i;
+  if (t->queued)
+    fatal("double enqueue");
   t->next = NULL;
   t->queued = 1;
   if (g_ready_tail != NULL)
@@ -206,7 +239,13 @@ static void enqueue_global_locked(cvn_task *t) {
     cond_wake(&g_workers[i]);
 }
 
+/* Единственная точка постановки задачи в очередь. Инвариант — задача готова к
+   исполнению: ставить в очередь исполняющуюся задачу нельзя, иначе (при краже
+   работы на этапе 5) она будет исполнена дважды. Именно эту гонку в этапе 0
+   приходилось глушить заплаткой в хвосте run_task. */
 static void enqueue_ready_locked(cvn_task *t) {
+  if (task_state(t) != CVN_TASK_READY)
+    fatal("enqueue non-ready task");
   if (t->home >= 0 && t->home < g_worker_count)
     enqueue_local_locked(&g_workers[t->home], t);
   else
@@ -416,15 +455,28 @@ static void fd_add(int fd, uint32_t events, cvn_task *t) {
 }
 #endif /* !_WIN32 */
 
+/* Пробуждение припаркованной задачи. Единственная реализация для await,
+   события, таймера и I/O. Предусловие: g_lock удерживается.
+   Если задача ещё не переключилась к планировщику (parked == 0), ставить её в
+   очередь нельзя — она исполняется. Вместо этого поднимаем pending, и хвост
+   run_task поставит её в очередь сразу после переключения. */
+static void wake_parked_locked(cvn_task *t) {
+  if (task_state(t) != CVN_TASK_WAITING)
+    return; /* уже разбудили или задача завершилась */
+  cvn_stats_inc(CVN_ST_WAITER_WAKES);
+  if (t->parked) {
+    task_state_publish(t, CVN_TASK_READY);
+    if (!t->queued)
+      enqueue_ready_locked(t);
+  } else {
+    t->pending = 1;
+  }
+}
+
 static void wake_task(cvn_task *t, uint32_t events) {
   lock_enter();
   t->io_events = events;
-  if (t->state == CVN_TASK_WAITING) {
-    t->state = CVN_TASK_READY;
-    cvn_stats_inc(CVN_ST_WAITER_WAKES);
-    if (!t->queued)
-      enqueue_ready_locked(t);
-  }
+  wake_parked_locked(t);
   lock_leave();
 }
 
@@ -436,12 +488,7 @@ static void wake_task_io(cvn_task *t, int64_t bytes, int32_t code) {
   t->io_bytes = bytes;
   t->io_code = code;
   t->io_ready = 1;
-  if (t->state == CVN_TASK_WAITING) {
-    t->state = CVN_TASK_READY;
-    cvn_stats_inc(CVN_ST_WAITER_WAKES);
-    if (!t->queued)
-      enqueue_ready_locked(t);
-  }
+  wake_parked_locked(t);
   lock_leave();
 }
 
@@ -616,11 +663,6 @@ static void loop_shutdown(void) {
 /* POSIX: epoll + pipe, ucontext. */
 static void loop_lock_init(void) {
   pthread_mutex_init(&g_loop_lock, NULL);
-}
-static void loop_wake(void) {
-  char b = 1;
-  if (g_wake_pipe[1] >= 0)
-    (void)write(g_wake_pipe[1], &b, 1);
 }
 static void loop_drain_wake(void) {
   char buf[256];
@@ -931,7 +973,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   t->result = calloc(1, result_size > 0 ? (size_t)result_size : 1);
   if (t->result == NULL)
     fatal("task result allocation failed");
-  t->state = CVN_TASK_READY;
+  task_state_set(t, CVN_TASK_READY);
   t->home = -1;
   t->worker_id = -1;
   return t;
@@ -985,18 +1027,14 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
     int64_t n = result_size < t->result_size ? result_size : t->result_size;
     memcpy(t->result, result, (size_t)n);
   }
-  t->state = CVN_TASK_DONE;
+  task_state_publish(t, CVN_TASK_DONE);
   cvn_stats_inc(CVN_ST_TASKS_DONE);
   w = t->waiters;
   t->waiters = NULL;
   while (w != NULL) {
     cvn_task *next = w->wait_next;
     w->wait_next = NULL;
-    if (w->state == CVN_TASK_WAITING) {
-      w->state = CVN_TASK_READY;
-      cvn_stats_inc(CVN_ST_WAITER_WAKES);
-      enqueue_ready_locked(w);
-    }
+    wake_parked_locked(w);
     w = next;
   }
   lock_leave();
@@ -1005,10 +1043,15 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
   }
 }
 
-/* Единая точка перевода задачи в ожидание: счётчик парковок не должен
-   разъезжаться с реальными местами парковки. */
+/* Единая точка перевода задачи в ожидание. Предусловие — g_lock удерживается.
+   Сбрасывает прошлый цикл парковки: задача ещё исполняется (parked == 0), и
+   если её разбудят в окне до переключения, будильщик поднимет pending. */
 static void task_park_begin(cvn_task *t) {
-  t->state = CVN_TASK_WAITING;
+  if (t->parked)
+    fatal("park while parked");
+  task_state_set(t, CVN_TASK_WAITING);
+  t->parked = 0;
+  t->pending = 0;
   cvn_stats_inc(CVN_ST_PARKS);
 }
 
@@ -1029,7 +1072,7 @@ void *cvn_task_await(cvn_task *t) {
   if (cur == t)
     fatal("task awaits itself");
   lock_enter();
-  if (t->state == CVN_TASK_DONE) {
+  if (task_state(t) == CVN_TASK_DONE) {
     void *r = task_result_of(t);
     lock_leave();
     return r;
@@ -1076,11 +1119,7 @@ void cvn_event_set(cvn_event *e) {
   while (w != NULL) {
     cvn_task *next = w->wait_next;
     w->wait_next = NULL;
-    if (w->state == CVN_TASK_WAITING) {
-      w->state = CVN_TASK_READY;
-      cvn_stats_inc(CVN_ST_WAITER_WAKES);
-      enqueue_ready_locked(w);
-    }
+    wake_parked_locked(w);
     w = next;
   }
   lock_leave();
@@ -1175,13 +1214,20 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   cmd->task = t;
   cmd->fd = fd;
   cmd->events = events;
-  t->io_events = 0;
+  /* io_events принадлежит wake_task (пишет под локом), значит и сбрасывать,
+     и читать его нужно тоже под локом. */
   lock_enter();
+  t->io_events = 0;
   task_park_begin(t);
   lock_leave();
   loop_submit(cmd);
   switch_to_sched();
-  return (int)t->io_events;
+  lock_enter();
+  {
+    int got = (int)t->io_events;
+    lock_leave();
+    return got;
+  }
 #endif
 }
 
@@ -1262,7 +1308,7 @@ int cvn_worker_id(void) {
 }
 
 static void run_task(cvn_worker *w, cvn_task *t) {
-  if (t == NULL || t->state == CVN_TASK_DONE)
+  if (t == NULL || task_state_acquire(t) == CVN_TASK_DONE)
     return;
   if (g_serial_lane && !t->no_lock && w->id != 0)
     fatal("serial task outside serial lane");
@@ -1270,9 +1316,15 @@ static void run_task(cvn_worker *w, cvn_task *t) {
     t->fiber = make_task_fiber(t);
   cvn_stats_inc(w->id == 0 ? CVN_ST_TASKS_RUN_SERIAL
                            : CVN_ST_TASKS_RUN_PARALLEL);
-  tls_task = t;
-  t->state = CVN_TASK_RUNNING;
+  lock_enter();
+  if (t->pending)
+    fatal("stale pending on resume");
+  t->parked = 0;
+  t->pending = 0;
+  task_state_set(t, CVN_TASK_RUNNING);
   t->worker_id = w->id;
+  lock_leave();
+  tls_task = t;
   cvn_panic_top_restore(t->panic_top);
   cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
 #ifdef _WIN32
@@ -1281,21 +1333,25 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   swapcontext(&w->sched_ctx, &t->fiber->ctx);
 #endif
   tls_task = NULL;
-  if (t->state == CVN_TASK_DONE) {
+  /* Задача вернула управление: с этой точки она больше не исполняется, и
+     только теперь её можно считать припаркованной. Если разбудили раньше —
+     pending поднят, и очередь пополняем здесь. Именно этого окна не хватало
+     прежней заплатке «если READY и не в очереди — поставить»: она читала
+     состояние без лока и при гонке ставила задачу в очередь дважды. */
+  lock_enter();
+  if (task_state(t) == CVN_TASK_DONE) {
+    lock_leave();
     free_task_fiber(t->fiber);
     t->fiber = NULL;
-  } else {
-    /* Проверка и постановка — под локом. Раньше условие читалось без него, и
-       поток, разбудивший задачу в окне между park и возвратом сюда, мог
-       поставить её в очередь второй раз: состояние уже READY, а queued ещё
-       наблюдался как 0. Дубль в локальной очереди приводил к тому, что задача
-       возобновлялась, пока её ожидаемая задача не завершилась — await
-       возвращал нулевой буфер результата. */
-    lock_enter();
-    if (t->state == CVN_TASK_READY && !t->queued)
-      enqueue_local_locked(w, t);
-    lock_leave();
+    return;
   }
+  t->parked = 1;
+  if (t->pending) {
+    t->pending = 0;
+    task_state_publish(t, CVN_TASK_READY);
+    enqueue_ready_locked(t);
+  }
+  lock_leave();
 }
 
 static void worker_loop(cvn_worker *w) {
@@ -1317,7 +1373,8 @@ static void worker_loop(cvn_worker *w) {
       t->home = w->id;
     lock_leave();
     run_task(w, t);
-    if (w->id == 0 && g_root != NULL && g_root->state == CVN_TASK_DONE) {
+    if (w->id == 0 && g_root != NULL &&
+        task_state_acquire(g_root) == CVN_TASK_DONE) {
       lock_enter();
       g_stop = 1;
       {

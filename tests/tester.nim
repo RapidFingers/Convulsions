@@ -1296,6 +1296,28 @@ block:
         " (" & r.output & ")"
       check "c-lane-ok" in r.output, "c-lane: маркер workers=" & workers
 
+# ------------------------------------- C-юнит протокола парковки (этап 2)
+# ~100 000 циклов park/wake в одном процессе: плоский spawn+await, вложенный
+# await с воркера != 0, yield и таймер. Нарушение протокола рантайм убивает
+# сам (инварианты), поэтому здесь достаточно проверить код возврата.
+block:
+  let ctest = tmp / ("test_park" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_park.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-park: сборка (" & b.output & ")"
+  if b.code == 0:
+    for workers in ["8", "2"]:
+      let r = run(ctest, @[workers])
+      checkEq r.code, 0, "c-park: запуск workers=" & workers &
+        " (" & r.output & ")"
+      check "c-park-ok" in r.output, "c-park: маркер workers=" & workers
+
 # ------------------------------------------------------------- C-юнит атомиков
 block:
   let ctest = tmp / ("test_atomic" & ExeSuffix)
@@ -2453,6 +2475,30 @@ block:
         inc bad
     checkEq bad, 0,
             "fiber_await_order: await не возвращает результат раньше времени"
+
+# Этап 2: парковка с воркеров 1..N-1. Дерево задач, где каждый узел ждёт двух
+# детей, сто раундов подряд, и всё это 20 раз. Проверяется и результат, и то,
+# что линия действительно параллельная (иначе тест проверял бы serial lane).
+block:
+  let b = buildFixture("fiber_await_parallel.conv", "fiber_await_parallel",
+                       @["--debug", "--fiber-workers=4"])
+  checkEq b.code, 0, "fiber_await_parallel: собирается (" & b.output & ")"
+  if b.code == 0:
+    var bad = 0
+    for _ in 1 .. 20:
+      let r = run(b.exe, @[])
+      if r.code != 0 or not r.output.contains("await-parallel-ok"):
+        inc bad
+    checkEq bad, 0, "fiber_await_parallel: 20 прогонов дерева с await"
+    withEnv("CVN_STATS", "1"):
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "fiber_await_parallel(stats): exit code"
+      let line = findStatsLine(r.output)
+      check line.len > 0, "fiber_await_parallel(stats): строка cvn-stats"
+      check statsInt(line, "tasks_run_parallel") > 0,
+            "fiber_await_parallel: await с воркеров 1..N-1"
+      check statsInt(line, "parks") > 0,
+            "fiber_await_parallel: парковки действительно были"
 
 # ------------------------------------------------- e2e: детектор fiber-линии
 # Проверяет не наличие регрессии, а сам инструментарий: скалярные чистые задачи
