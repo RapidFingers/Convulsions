@@ -54,7 +54,7 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           "tasks_run_serial=%llu tasks_run_parallel=%llu tasks_done=%llu "
           "parks=%llu switches=%llu loop_rounds=%llu wake_writes=%llu "
           "waiter_wakes=%llu steals=%llu fibers_created=%llu "
-          "fibers_reused=%llu tasks_freed=%llu\n",
+          "fibers_reused=%llu tasks_freed=%llu idle_wakes=%llu\n",
           workers, stack_kb,
           (unsigned long long)stats_get(CVN_ST_SPAWNS),
           (unsigned long long)stats_get(CVN_ST_SPAWNED_SERIAL),
@@ -70,6 +70,7 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           (unsigned long long)stats_get(CVN_ST_STEALS),
           (unsigned long long)stats_get(CVN_ST_FIBERS_CREATED),
           (unsigned long long)stats_get(CVN_ST_FIBERS_REUSED),
-          (unsigned long long)stats_get(CVN_ST_TASKS_FREED));
+          (unsigned long long)stats_get(CVN_ST_TASKS_FREED),
+          (unsigned long long)stats_get(CVN_ST_IDLE_WAKES));
   fflush(f);
 }

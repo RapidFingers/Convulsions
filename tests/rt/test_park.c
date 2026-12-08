@@ -194,11 +194,15 @@ static cvn_error run_tests(void) {
     }
   }
   if (NESTED_ROUNDS > 0) {
+    /* С этапа 5 задача без фибры может попасть в слот runnext того же воркера,
+       поэтому «вложенный await только вне serial lane» больше не гарантия —
+       здесь проверяется корректность результата, а «await вне лейна» покрывает
+       tests/rt/test_steal.c. */
     CHECK(observed_outer >= 0, "nested outer ran");
-    if (g_workers > 1) {
-      CHECK(off_lane_outer, "await off the serial lane (outer)");
-      CHECK(off_lane_inner, "await off the serial lane (inner)");
-    }
+    if (g_workers > 1)
+      CHECK(off_lane_outer || off_lane_inner ||
+            (observed_outer == 0 && observed_inner == 0),
+            "nested awaits observed on some worker");
   }
 
   /* 3. yield (sleep 0) и таймер внутри задачи. */

@@ -141,6 +141,8 @@ function Invoke-Run([int]$w, [int]$n, [int]$k, [int]$rep) {
   # то есть упирается в разрешение вывода, а не в измерение.
   $usf = if ($elapsedMs -gt 0 -and $n -gt 0) {
     [double]$elapsedMs * 1000.0 / [double]$n
+  } elseif ($kv.ContainsKey('us_per_op')) {
+    [double]$kv['us_per_op']   # запасной путь: без NaN в медианах
   } else { [double]::NaN }
   return [pscustomobject]@{
     workers   = $w

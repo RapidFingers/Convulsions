@@ -30,6 +30,7 @@ typedef enum {
   CVN_ST_FIBERS_CREATED,   /* созданий фибр (CreateFiberEx/mmap) */
   CVN_ST_FIBERS_REUSED,    /* выдач фибры из пула воркера */
   CVN_ST_TASKS_FREED,      /* освобождённых записей задач */
+  CVN_ST_IDLE_WAKES,       /* пробуждений воркера из простоя без работы */
   CVN_ST_COUNT
 } cvn_stats_counter;
 

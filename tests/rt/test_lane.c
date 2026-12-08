@@ -106,22 +106,31 @@ static cvn_error run_tests(void) {
                                 (int64_t)sizeof(int), 1);
       CHECK(lt[i] != NULL, "lock-free spawn");
     }
-    for (i = 0; i < 2; i++) {
-      int *r = NULL;
-      int v = 0;
-      if (lt[i] != NULL) {
-        r = (int *)cvn_task_await(lt[i]);
-        if (r != NULL)
-          v = *r;
-        cvn_task_release(lt[i]); /* результат скопирован, хендл больше не нужен */
+    {
+      int off_lane = 0;
+      for (i = 0; i < 2; i++) {
+        int *r = NULL;
+        int v = 0;
+        if (lt[i] != NULL) {
+          r = (int *)cvn_task_await(lt[i]);
+          if (r != NULL)
+            v = *r;
+          cvn_task_release(lt[i]); /* результат скопирован, хендл больше не нужен */
+        }
+        CHECK(r != NULL, "lock-free task result");
+        if (g_workers > 1) {
+          CHECK(r != NULL && v == 1, "lock-free tasks overlapped");
+          if (workers[i] != 0)
+            off_lane = 1;
+        } else {
+          CHECK(workers[i] == 0, "single worker runs lock-free on lane");
+        }
       }
-      CHECK(r != NULL, "lock-free task result");
-      if (g_workers > 1) {
-        CHECK(r != NULL && v == 1, "lock-free tasks overlapped");
-        CHECK(workers[i] != 0, "lock-free task outside serial lane");
-      } else {
-        CHECK(workers[i] == 0, "single worker runs lock-free on lane");
-      }
+      /* С этапа 5 воркер может взять собственного параллельного ребёнка в слот
+         runnext, поэтому «никогда на воркере 0» больше не гарантия. Гарантия
+         другая: параллельная работа исполняется и вне serial lane. */
+      if (g_workers > 1)
+        CHECK(off_lane, "at least one lock-free task ran off the serial lane");
     }
   }
   return err;

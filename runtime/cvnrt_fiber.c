@@ -29,6 +29,9 @@
 #endif
 
 #define CVN_MAX_WORKERS 64
+/* Страховочный таймаут простоя воркера. Не опрос: в норме воркер спит до
+   пробуждения от постановки задачи. */
+#define CVN_IDLE_WAIT_MS 5000
 #define CVN_DEFAULT_STACK_KB 256
 
 typedef enum {
@@ -71,6 +74,7 @@ struct cvn_task {
   int32_t io_code;
   uint32_t io_events;
   cvn_task *next;
+  cvn_task *prev; /* двусвязный локальный дек: вор берёт с хвоста */
   cvn_task *waiters;
   cvn_task *wait_next;
   cvn_task *all_next;
@@ -109,6 +113,8 @@ struct cvn_worker {
   int free_count;
   cvn_task *local_head;
   cvn_task *local_tail;
+  cvn_task *runnext;  /* слот «следующая своя задача»: пинг-понг без хопа */
+  int sleeping;       /* воркер паркуется в condvar */
 #ifdef _WIN32
   LPVOID sched_handle;
   CONDITION_VARIABLE cv;
@@ -216,6 +222,9 @@ static int g_worker_count = 0;
 static int g_stop = 0;
 static int g_serial_lane = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
+/* Сколько воркеров спит в condvar: нужно, чтобы будить только их. */
+static int g_sleeping = 0;
+static int g_wake_cursor = 0;
 static cvn_task *g_ready_head = NULL;
 static cvn_task *g_ready_tail = NULL;
 static cvn_task *g_all_tasks = NULL;
@@ -253,21 +262,53 @@ static void task_state_publish(cvn_task *t, int s) {
 static void task_ref(cvn_task *t);
 static void task_release_ref(cvn_task *t);
 
+static void wake_one_locked(void);
+
 static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   if (t->queued)
     fatal("double enqueue"); /* та же задача уже в очереди */
   t->next = NULL;
+  t->prev = w->local_tail;
   t->queued = 1;
   if (w->local_tail != NULL)
     w->local_tail->next = t;
   else
     w->local_head = t;
   w->local_tail = t;
-  cond_wake(w);
+  if (w->sleeping) {
+    cond_wake(w);
+  } else if (g_sleeping > 0 && t->prev != NULL) {
+    /* Владелец занят, и в его деке уже не одна задача: разбудим одного
+       спящего, чтобы он снял работу кражи. Порог в две задачи отсекает
+       пробуждения ради задачи, которую владелец всё равно возьмёт сразу. */
+    wake_one_locked();
+  }
+}
+
+/* Будит одного спящего воркера. Курсор по кругу не даёт одному воркеру
+   принимать всю работу. Если спящих нет, будить некого: занятый воркер сам
+   найдёт задачу, когда вернётся в цикл. */
+static void wake_one_locked(void) {
+  int i;
+  if (g_sleeping <= 0)
+    return;
+  for (i = 0; i < g_worker_count; i++) {
+    int id = (g_wake_cursor + i) % g_worker_count;
+    /* Воркер 0 в serial-режиме не берёт параллельную работу и не крадёт её,
+       поэтому будить его «за компанию» нельзя: задача осталась бы лежать.
+       Остальные воркеры в это время или работают (и сами заберут работу),
+       или спят — и тогда их и разбудим. */
+    if (g_serial_lane && g_worker_count > 1 && id == 0)
+      continue;
+    if (g_workers[id].sleeping) {
+      g_wake_cursor = (id + 1) % g_worker_count;
+      cond_wake(&g_workers[id]);
+      return;
+    }
+  }
 }
 
 static void enqueue_global_locked(cvn_task *t) {
-  int i;
   if (t->queued)
     fatal("double enqueue");
   t->next = NULL;
@@ -277,8 +318,7 @@ static void enqueue_global_locked(cvn_task *t) {
   else
     g_ready_head = t;
   g_ready_tail = t;
-  for (i = 0; i < g_worker_count; i++)
-    cond_wake(&g_workers[i]);
+  wake_one_locked();
 }
 
 /* Единственная точка постановки задачи в очередь. Инвариант — задача готова к
@@ -286,39 +326,137 @@ static void enqueue_global_locked(cvn_task *t) {
    работы на этапе 5) она будет исполнена дважды. Именно эту гонку в этапе 0
    приходилось глушить заплаткой в хвосте run_task. */
 static void enqueue_ready_locked(cvn_task *t) {
+  cvn_worker *cw = tls_worker;
+  int target;
   if (task_state(t) != CVN_TASK_READY)
     fatal("enqueue non-ready task");
-  if (t->home >= 0 && t->home < g_worker_count)
-    enqueue_local_locked(&g_workers[t->home], t);
+  target = (t->home >= 0 && t->home < g_worker_count) ? t->home : -1;
+  /* Свой слот «следующая задача» — только для задачи без фибры: начатая
+     задача привязана к потоку владельца фибры, а слот принадлежит текущему
+     воркеру. Пинг-понг spawn+await перестаёт быть межворкерным хопом. */
+  if (cw != NULL && t->fiber == NULL) {
+    int keep = 0;
+    if (target == cw->id) {
+      /* Своя задача (или уже привязанная к этому воркеру) — всегда себе. */
+      keep = 1;
+    } else if (target < 0) {
+      /* Параллельный ребёнок: у непустого воркера копим его у себя, работу
+         снимут кражи. У serial lane — только если у него пусто и слот, и дек:
+         иначе второй и следующий дети вставали бы в дек лейна и исполнялись
+         последовательно, лишая `spawn × N` параллельности. */
+      keep = (cw->id != 0) ||
+             (cw->runnext == NULL && cw->local_head == NULL);
+    }
+    if (keep) {
+      if (t->queued)
+        fatal("double enqueue");
+      if (cw->runnext == NULL) {
+        t->queued = 1;
+        cw->runnext = t;
+        return;
+      }
+      enqueue_local_locked(cw, t);
+      return;
+    }
+  }
+  if (target >= 0)
+    enqueue_local_locked(&g_workers[target], t);
   else
     enqueue_global_locked(t);
 }
 
-static cvn_task *pop_locked(cvn_worker *w) {
-  cvn_task *t;
-  if (w->local_head != NULL) {
-    t = w->local_head;
-    w->local_head = t->next;
-    if (w->local_head == NULL)
-      w->local_tail = NULL;
-    t->next = NULL;
-    t->queued = 0;
-    return t;
-  }
-  /* Воркер 0 — выделенная serial-lane: не берёт parallel-очередь, пока есть
-     другие воркеры. При одном воркере он вынужден брать всё. */
-  if (g_serial_lane && w->id == 0 && g_worker_count > 1)
+/* Сколько записей с хвоста чужого дека просматриваем в поисках кражи:
+   в очереди могут лежать привязанные задачи, их брать нельзя. */
+#define CVN_STEAL_PROBE 8
+
+static cvn_task *pop_runnext_locked(cvn_worker *w) {
+  cvn_task *t = w->runnext;
+  if (t == NULL)
     return NULL;
-  if (g_ready_head != NULL) {
-    t = g_ready_head;
-    g_ready_head = t->next;
-    if (g_ready_head == NULL)
-      g_ready_tail = NULL;
-    t->next = NULL;
-    t->queued = 0;
-    return t;
+  w->runnext = NULL;
+  t->queued = 0;
+  return t;
+}
+
+static cvn_task *pop_local_locked(cvn_worker *w) {
+  cvn_task *t = w->local_head;
+  if (t == NULL)
+    return NULL;
+  w->local_head = t->next;
+  if (w->local_head != NULL)
+    w->local_head->prev = NULL;
+  else
+    w->local_tail = NULL;
+  t->next = NULL;
+  t->prev = NULL;
+  t->queued = 0;
+  return t;
+}
+
+static cvn_task *pop_global_locked(void) {
+  cvn_task *t = g_ready_head;
+  if (t == NULL)
+    return NULL;
+  g_ready_head = t->next;
+  if (g_ready_head == NULL)
+    g_ready_tail = NULL;
+  t->next = NULL;
+  t->queued = 0;
+  return t;
+}
+
+/* Красть можно только задачу, которая ещё не начиналась: у начатой есть фибра,
+   а фибру Windows нельзя переключить с чужого потока. Impure-задачи не крадутся
+   никогда — они носитель инварианта serial lane. */
+static int task_stealable_locked(cvn_task *t) {
+  return t->no_lock && t->fiber == NULL;
+}
+
+static cvn_task *steal_locked(cvn_worker *w) {
+  int k;
+  for (k = 1; k < g_worker_count; k++) {
+    cvn_worker *v = &g_workers[(w->id + k) % g_worker_count];
+    cvn_task *t = v->local_tail;
+    int probe = 0;
+    while (t != NULL && probe < CVN_STEAL_PROBE) {
+      if (task_stealable_locked(t)) {
+        if (t->prev != NULL)
+          t->prev->next = t->next;
+        else
+          v->local_head = t->next;
+        if (t->next != NULL)
+          t->next->prev = t->prev;
+        else
+          v->local_tail = t->prev;
+        t->next = NULL;
+        t->prev = NULL;
+        t->queued = 0;
+        cvn_stats_inc(CVN_ST_STEALS);
+        return t;
+      }
+      t = t->prev;
+      probe++;
+    }
   }
   return NULL;
+}
+
+static cvn_task *pop_locked(cvn_worker *w) {
+  cvn_task *t;
+  t = pop_runnext_locked(w);
+  if (t != NULL)
+    return t;
+  t = pop_local_locked(w);
+  if (t != NULL)
+    return t;
+  /* Воркер 0 — выделенная serial-lane: не берёт parallel-очередь и не крадёт,
+     пока есть другие воркеры. При одном воркере он вынужден брать всё. */
+  if (g_serial_lane && w->id == 0 && g_worker_count > 1)
+    return NULL;
+  t = pop_global_locked();
+  if (t != NULL)
+    return t;
+  return steal_locked(w);
 }
 
 /* ---------------------------------------------------------- event loop --- */
@@ -1720,9 +1858,26 @@ static void worker_loop(cvn_worker *w) {
     }
     t = pop_locked(w);
     if (t == NULL) {
-      cond_wait(w, 10);
-      lock_leave();
-      continue;
+      /* Работы нет: паркуемся до пробуждения или до страховочного таймаута.
+         Таймаут нужен не для «опроса», а чтобы ошибка в пробуждениях не
+         превратилась в вечный сон: 5000 мс — это 0.2 пробуждения в секунду
+         против прежних ста. Любое пробуждение без работы считается фоном. */
+      w->sleeping = 1;
+      g_sleeping++;
+      while (t == NULL && !g_stop) {
+        cond_wait(w, CVN_IDLE_WAIT_MS);
+        if (g_stop)
+          break;
+        t = pop_locked(w);
+        if (t == NULL)
+          cvn_stats_inc(CVN_ST_IDLE_WAKES);
+      }
+      g_sleeping--;
+      w->sleeping = 0;
+      if (t == NULL) {
+        lock_leave();
+        continue; /* g_stop выставлен — выйдем на следующей итерации */
+      }
     }
     if (t->home < 0)
       t->home = w->id;
@@ -1844,8 +1999,6 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
 #endif
     if (workers < 1)
       workers = 1;
-    if (workers > 4)
-      workers = 4;
   }
   if (workers > CVN_MAX_WORKERS)
     workers = CVN_MAX_WORKERS;
@@ -1853,6 +2006,8 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   lock_init();
   cvn_stats_init();
   g_stop = 0;
+  g_sleeping = 0;
+  g_wake_cursor = 0;
   g_ready_head = NULL;
   g_ready_tail = NULL;
   g_all_tasks = NULL;

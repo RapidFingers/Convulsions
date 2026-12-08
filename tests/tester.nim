@@ -1318,6 +1318,47 @@ block:
         " (" & r.output & ")"
       check "c-park-ok" in r.output, "c-park: маркер workers=" & workers
 
+# ------------------------------- C-юнит этапа 5: простой и кража работы
+# test_idle: программа спит 300 мс при 12 воркерах и должна потратить на это
+# десятки мс CPU, а не сотни (до этапа 5 воркеры просыпались 100 раз в секунду).
+# test_steal: пачка задач, порождённая одним воркером, обязана разойтись по
+# нескольким воркерам.
+block:
+  let idleExe = tmp / ("test_idle" & ExeSuffix)
+  var idleArgs = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+                   "-I", runtime, "-o", idleExe,
+                   root / "tests" / "rt" / "test_idle.c"] & runtimeCs
+  when defined(windows):
+    idleArgs.add "-lws2_32"
+  else:
+    idleArgs.add "-pthread"
+  let idleB = run("gcc", idleArgs)
+  checkEq idleB.code, 0, "c-idle: сборка (" & idleB.output & ")"
+  if idleB.code == 0:
+    for workers in ["12", "4"]:
+      let r = run(idleExe, @[workers])
+      checkEq r.code, 0, "c-idle: запуск workers=" & workers &
+        " (" & r.output & ")"
+      check "c-idle-ok" in r.output, "c-idle: маркер workers=" & workers
+
+block:
+  let stealExe = tmp / ("test_steal" & ExeSuffix)
+  var stealArgs = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+                    "-I", runtime, "-o", stealExe,
+                    root / "tests" / "rt" / "test_steal.c"] & runtimeCs
+  when defined(windows):
+    stealArgs.add "-lws2_32"
+  else:
+    stealArgs.add "-pthread"
+  let stealB = run("gcc", stealArgs)
+  checkEq stealB.code, 0, "c-steal: сборка (" & stealB.output & ")"
+  if stealB.code == 0:
+    for workers in ["8", "2"]:
+      let r = run(stealExe, @[workers])
+      checkEq r.code, 0, "c-steal: запуск workers=" & workers &
+        " (" & r.output & ")"
+      check "c-steal-ok" in r.output, "c-steal: маркер workers=" & workers
+
 # ----------------------------- C-юнит стоимости и жизненного цикла задачи
 # 200 000 пар spawn+await+release, вложенные ожидания и отсоединённые задачи.
 # Проверяется, что записи освобождаются (cvn_task_live_count) и что после
@@ -2546,6 +2587,26 @@ block:
             "fiber_await_parallel: await с воркеров 1..N-1"
       check statsInt(line, "parks") > 0,
             "fiber_await_parallel: парковки действительно были"
+      # На дереве задач часть работы снимается кражами: это проверка, что деки
+      # и кража работают на реальной нагрузке, а не только в юните.
+      check statsInt(line, "steals") > 0,
+            "fiber_await_parallel: работа снималась кражами"
+
+# Автопул: без --fiber-workers берётся число логических процессоров, без среза.
+block:
+  let exe = tmp / ("auto_workers" & ExeSuffix)
+  let b = run(cvn, @["build", fixtures / "fiber_lane.conv", "-o", exe,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--debug", "--quiet"])
+  checkEq b.code, 0, "auto workers: сборка (" & b.output & ")"
+  if b.code == 0:
+    withEnv("CVN_STATS", "1"):
+      let r = run(exe, @[])
+      checkEq r.code, 0, "auto workers: exit code"
+      let line = findStatsLine(r.output)
+      check line.len > 0, "auto workers: строка cvn-stats"
+      checkEq statsInt(line, "workers"), int64(countProcessors()),
+              "auto workers: по числу логических процессоров, без среза до 4"
 
 # ------------------------------------------------- e2e: детектор fiber-линии
 # Проверяет не наличие регрессии, а сам инструментарий: скалярные чистые задачи
