@@ -81,8 +81,10 @@ static cvn_error run_tests(void) {
     CHECK(ts[i] != NULL, "serial spawn");
   }
   for (i = 0; i < 4; i++) {
-    if (ts[i] != NULL)
+    if (ts[i] != NULL) {
       (void)cvn_task_await(ts[i]);
+      cvn_task_release(ts[i]); /* хендл линеен */
+    }
   }
   CHECK(counter == 4 * 50000, "serial counter exact");
   CHECK(bad_worker == 0, "serial task on worker 0");
@@ -106,11 +108,16 @@ static cvn_error run_tests(void) {
     }
     for (i = 0; i < 2; i++) {
       int *r = NULL;
-      if (lt[i] != NULL)
+      int v = 0;
+      if (lt[i] != NULL) {
         r = (int *)cvn_task_await(lt[i]);
+        if (r != NULL)
+          v = *r;
+        cvn_task_release(lt[i]); /* результат скопирован, хендл больше не нужен */
+      }
       CHECK(r != NULL, "lock-free task result");
       if (g_workers > 1) {
-        CHECK(r != NULL && *r == 1, "lock-free tasks overlapped");
+        CHECK(r != NULL && v == 1, "lock-free tasks overlapped");
         CHECK(workers[i] != 0, "lock-free task outside serial lane");
       } else {
         CHECK(workers[i] == 0, "single worker runs lock-free on lane");

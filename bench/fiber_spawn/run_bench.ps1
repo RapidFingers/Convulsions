@@ -136,6 +136,12 @@ function Invoke-Run([int]$w, [int]$n, [int]$k, [int]$rep) {
     $i = $s.IndexOf('=')
     if ($i -gt 0) { $kv[$s.Substring(0, $i)] = $s.Substring($i + 1) }
   }
+  $elapsedMs = if ($kv.ContainsKey('elapsed_ms')) { [int64]$kv['elapsed_ms'] } else { [int64]-1 }
+  # Дробные µs из elapsed_ms: целое us_per_op после этапа 3 округляется до нуля,
+  # то есть упирается в разрешение вывода, а не в измерение.
+  $usf = if ($elapsedMs -gt 0 -and $n -gt 0) {
+    [double]$elapsedMs * 1000.0 / [double]$n
+  } else { [double]::NaN }
   return [pscustomobject]@{
     workers   = $w
     n         = $n
@@ -144,8 +150,9 @@ function Invoke-Run([int]$w, [int]$n, [int]$k, [int]$rep) {
     repeat    = $rep
     exitCode  = $code
     usPerOp   = if ($kv.ContainsKey('us_per_op')) { [int64]$kv['us_per_op'] } else { [int64]-1 }
+    usPerOpF  = [math]::Round($usf, 3)
     opsPerSec = if ($kv.ContainsKey('ops_per_sec')) { [int64]$kv['ops_per_sec'] } else { [int64]0 }
-    elapsedMs = if ($kv.ContainsKey('elapsed_ms')) { [int64]$kv['elapsed_ms'] } else { [int64]-1 }
+    elapsedMs = $elapsedMs
     sum       = if ($kv.ContainsKey('sum')) { $kv['sum'] } else { '' }
     ok        = if ($kv.ContainsKey('ok')) { $kv['ok'] } else { '' }
   }
@@ -191,14 +198,14 @@ foreach ($w in $Workers) {
     foreach ($k in $Ks) {
       $rows = @($runs | Where-Object { $_.workers -eq $w -and $_.n -eq $n -and $_.k -eq $k })
       if ($rows.Count -eq 0) { continue }
-      $us = @($rows | ForEach-Object { [double]$_.usPerOp })
+      $us = @($rows | ForEach-Object { [double]$_.usPerOpF })
       $summary.Add([pscustomobject]@{
         workers        = $w
         n              = $n
         k              = $k
         mode           = $rows[0].mode
         repeats        = $rows.Count
-        usPerOpMedian  = [math]::Round((Get-Median $us), 2)
+        usPerOpMedian  = [math]::Round((Get-Median $us), 3)
         usPerOpMin     = ($us | Measure-Object -Minimum).Minimum
         usPerOpMax     = ($us | Measure-Object -Maximum).Maximum
       })
@@ -246,8 +253,11 @@ $md.Add('')
 $md.Add('| воркеров | N | k | режим | медиана | min | max |')
 $md.Add('|---:|---:|---:|---|---:|---:|---:|')
 foreach ($s in $summary) {
-  $md.Add("| $($s.workers) | $($s.n) | $($s.k) | $($s.mode) | $(Format-Inv $s.usPerOpMedian 'N2') | $(Format-Inv $s.usPerOpMin 'N2') | $(Format-Inv $s.usPerOpMax 'N2') |")
+  $md.Add("| $($s.workers) | $($s.n) | $($s.k) | $($s.mode) | $(Format-Inv $s.usPerOpMedian 'N3') | $(Format-Inv $s.usPerOpMin 'N3') | $(Format-Inv $s.usPerOpMax 'N3') |")
 }
+$md.Add('')
+$md.Add('µs/пара считается из `elapsed_ms` (дробные значения): целое `us_per_op`')
+$md.Add('после этапа 3 округляется до нуля и упирается в разрешение вывода.')
 $md.Add('')
 $md.Add('`k=1` — одна задача в полёте (пинг-понг), `k=8` — пакет из 8 задач.')
 $md.Add('Ширина больше 8 недоступна: тип `Task` нельзя сохранить в коллекцию,')

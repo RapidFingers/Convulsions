@@ -1,0 +1,10 @@
+import core/io
+
+proc work(x: int): !int =
+  return x + 1
+
+# Хендл объявлен, но ни разу не ожидается: запись задачи некому отпустить,
+# и это тоже ошибка (E-AWAIT-ONCE). Для фоновой задачи — discard spawn.
+proc main(): !void =
+  let t = spawn work(1)
+  try println("never")

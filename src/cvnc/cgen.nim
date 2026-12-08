@@ -383,6 +383,31 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
         "CVN_RESULT_ERROR_KIND"
       else:
         "CVN_RESULT_TAGGED_KIND"
+    # Исполнение без стека: чистая процедура по определению анализа не
+    # паркуется (запрещены await/sleep/каналы/IO/spawn), поэтому фибра ей не
+    # нужна — задача исполняется прямым вызовом на стеке воркера.
+    let stackless =
+      if ins.symId >= 0 and ins.symId in prog.pureProcs: "1" else: "0"
+    # Хендл нигде не ожидается -> `discard spawn`: задача отсоединённая,
+    # освободится сама по завершении (release для неё не эмитится).
+    # Слот хендла проходит через hiMov (`let t = spawn ...`), поэтому
+    # «ожидается» ищем с размоткой mov-цепочек от каждого await.
+    var movSrc = initTable[int, int]()
+    for k in hp.instrs:
+      if k.op == hiMov and k.dst >= 0 and k.a >= 0:
+        movSrc[k.dst] = k.a
+    var awaited = initHashSet[int]()
+    for k in hp.instrs:
+      if k.op == hiAwait and k.a >= 0:
+        var cur = k.a
+        var guard = 0
+        while cur >= 0 and guard < 16:
+          awaited.incl cur
+          if not movSrc.hasKey(cur):
+            break
+          cur = movSrc[cur]
+          inc guard
+    let detached = ins.dst notin awaited
     acc.add "  {\n"
     acc.add "    cvn_spawn_env_" & $ins.siteId & " __env;\n"
     acc.add "    memset(&__env, 0, sizeof __env);\n"
@@ -391,7 +416,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "    " & localName(ins.dst) & " = cvn_task_spawn_typed(" &
             "cvn_spawn_entry_" & $ins.siteId & ", &__env, " &
             "(int64_t)sizeof __env, (int64_t)sizeof(" &
-            cType(ins.typeRef) & "), " & noLock & ", " & resKind & ");\n"
+            cType(ins.typeRef) & "), " & noLock & ", " & resKind & ", " &
+            stackless & ", " & (if detached: "1" else: "0") & ");\n"
     acc.add "  }\n"
   of hiAwait:
     acc.add "  {\n"
@@ -408,6 +434,9 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       acc.add "      " & localName(ins.dst) & " = *(" &
               cType(ins.typeRef) & " *)__r;\n"
       acc.add "    }\n"
+    # Результат скопирован — хендл отпускаем (задача линейна). Делаем это до
+    # обработки ошибки, чтобы покрыть и путь `try`.
+    acc.add "    cvn_task_release(" & localName(ins.a) & ");\n"
     acc.add "  }\n"
   of hiSizeof:
     acc.add "  " & localName(ins.dst) & " = (int64_t)sizeof(" &

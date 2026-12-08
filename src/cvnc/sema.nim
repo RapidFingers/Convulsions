@@ -62,6 +62,10 @@ type
     controlDepth: int
     autoTryDepth: int
     preserveResult: int
+    # Линейность Task: сколько раз ожидали каждый хендл и какие хендлы
+    # объявлены в текущей процедуре (сбрасывается на входе в процедуру).
+    taskAwait: Table[int, int]
+    taskLets: seq[int]
 
 proc coerceLiteralTo(s: Sema; node: AstNode; target: Type): bool
 proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type
@@ -2296,6 +2300,16 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     if t.kind != tyTask:
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "await ожидает Task[T], получен " & typeName(t))
+    # Хендл линеен: одного ожидания достаточно, второе означало бы
+    # обращение к уже освобождённой записи.
+    if n.awaitTask.kind == nkIdent and n.awaitTask.symId >= 0:
+      let hid = n.awaitTask.symId
+      if s.taskAwait.getOrDefault(hid, 0) >= 1:
+        fail("E-AWAIT-ONCE", s.curMod.file, n.line, n.col,
+             "повторный await хендла '" & s.prog.syms[hid].name & "'",
+             "задача линейна: ожидайте её ровно один раз; " &
+               "для фоновой задачи используйте discard spawn")
+      s.taskAwait[hid] = s.taskAwait.getOrDefault(hid, 0) + 1
     n.typ = resultOfTask(t)
     n.typeRef = n.typ
   of nkUnary:
@@ -2496,6 +2510,12 @@ proc analStmt(s: Sema; n: AstNode) =
     s.define(sym)
     n.symId = sym.id
     n.typ = typ
+    if typ.kind == tyTask:
+      if n.kind == nkVar:
+        fail("E-AWAIT-ONCE", s.curMod.file, n.line, n.col,
+             "хендл задачи '" & n.varName & "' не может быть var",
+             "задача линейна: объявляйте хендл через let и ожидайте один раз")
+      s.taskLets.add sym.id
   of nkIf:
     let condType = s.analExpr(n.cond)
     if condType.kind != tyBool:
@@ -2975,6 +2995,8 @@ proc analyzeProcBody(s: Sema; sym: Symbol) =
   s.controlDepth = 0
   s.autoTryDepth = 0
   s.preserveResult = 0
+  s.taskAwait = initTable[int, int]()
+  s.taskLets = @[]
   let oldDepth = s.monoDepth
   s.monoDepth = sym.monoDepth
   if sym.propagate:
@@ -2983,6 +3005,14 @@ proc analyzeProcBody(s: Sema; sym: Symbol) =
            "{.propagate.} требует процедуру, возвращающую !T")
     s.autoTryDepth = 1
   s.analStmt(sym.node.body)
+  # Каждый хендл задачи обязан быть ожидан ровно один раз (или отсоединён
+  # через `discard spawn`, тогда хендла нет вовсе).
+  for hid in s.taskLets:
+    if s.taskAwait.getOrDefault(hid, 0) == 0:
+      let hs = s.prog.syms[hid]
+      fail("E-AWAIT-ONCE", s.curMod.file, hs.node.line, hs.node.col,
+           "хендл задачи '" & hs.name & "' не ожидается",
+           "используйте 'await' или 'discard spawn ...' для фоновой задачи")
   if sym.autoDestroy:
     s.applyAutodestroy(sym)
   s.autoTryDepth = 0

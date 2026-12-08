@@ -129,9 +129,13 @@ static cvn_error run_tests(void) {
       break;
     }
     got = (int64_t *)cvn_task_await(t);
-    if (got == NULL || *got != i + 1) {
-      CHECK(0, "flat await result");
-      break;
+    {
+      int bad = (got == NULL) || (*got != i + 1);
+      cvn_task_release(t); /* хендл линеен: результат уже прочитан */
+      if (bad) {
+        CHECK(0, "flat await result");
+        break;
+      }
     }
   }
 
@@ -151,9 +155,13 @@ static cvn_error run_tests(void) {
       break;
     }
     got = (int64_t *)cvn_task_await(t);
-    if (got == NULL || *got != i * 2 + 1) {
-      CHECK(0, "nested await result");
-      break;
+    {
+      int bad = (got == NULL) || (*got != i * 2 + 1);
+      cvn_task_release(t);
+      if (bad) {
+        CHECK(0, "nested await result");
+        break;
+      }
     }
     /* Внешняя задача должна была исполниться не на воркере 0: иначе тест не
        проверяет «ожидание с любого воркера». */
@@ -185,9 +193,13 @@ static cvn_error run_tests(void) {
       break;
     }
     got = (int64_t *)cvn_task_await(t);
-    if (got == NULL || *got != 1) {
-      CHECK(0, "sleep0 result");
-      break;
+    {
+      int bad = (got == NULL) || (*got != 1);
+      cvn_task_release(t);
+      if (bad) {
+        CHECK(0, "sleep0 result");
+        break;
+      }
     }
   }
   for (i = 0; i < SLEEP1_ROUNDS; i++) {
@@ -202,9 +214,13 @@ static cvn_error run_tests(void) {
       break;
     }
     got = (int64_t *)cvn_task_await(t);
-    if (got == NULL || *got != 2) {
-      CHECK(0, "sleep1 result");
-      break;
+    {
+      int bad = (got == NULL) || (*got != 2);
+      cvn_task_release(t);
+      if (bad) {
+        CHECK(0, "sleep1 result");
+        break;
+      }
     }
   }
 

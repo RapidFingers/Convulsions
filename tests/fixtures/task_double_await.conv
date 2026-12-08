@@ -1,0 +1,14 @@
+import core/io
+
+proc work(x: int): !int =
+  return x + 1
+
+# Хендл задачи линеен: второе ожидание означало бы обращение к уже
+# освобождённой записи, поэтому это ошибка компиляции (E-AWAIT-ONCE).
+proc main(): !void =
+  let t = spawn work(1)
+  let a = try await t
+  let b = try await t
+  assert(a == 2)
+  assert(b == 2)
+  try println("never")

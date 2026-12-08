@@ -191,9 +191,24 @@ enum {
    {uint32_t tag; uint32_t _pad; union { T ok; cvn_error err; } u;}. */
 #define CVN_RESULT_ERR_OFFSET 8
 
+/* stackless: тело доказано не паркуется (чистый калибр) — задача исполняется
+   прямым вызовом на стеке воркера, без фибры. Ставить 1 можно только из
+   кодогенератора, где это следует из анализа эффектов. */
 cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
                                int64_t env_size, int64_t result_size,
-                               int32_t no_lock, int32_t result_kind);
+                               int32_t no_lock, int32_t result_kind,
+                               int32_t stackless, int32_t detached);
+
+/* Освобождение хендла задачи. Хендл линеен: после обработки результата
+   `await` его нужно освободить ровно один раз. Отсоединённые задачи
+   (`discard spawn`) освобождаются рантаймом сами и release не требуют.
+   Без release запись живёт до завершения процесса (не падение, но утечка). */
+void      cvn_task_release(cvn_task *t);
+
+/* Сколько записей задач живо прямо сейчас (включая корневую). После того как
+   все хендлы отпущены, остаётся 1 — корневая задача. Полезно для проверки
+   отсутствия утечки. */
+int64_t   cvn_task_live_count(void);
 void      cvn_task_finish_current(const void *result, int64_t result_size);
 void     *cvn_task_await(cvn_task *t);
 void      cvn_sleep_ms(int64_t ms);

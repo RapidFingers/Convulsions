@@ -1,0 +1,14 @@
+{.profile: kernel.}
+# Позитив: отсоединённая задача (`discard spawn`) — без хендла, без release:
+# рантайм освобождает запись сам по завершении. Обе задачи impure и потому
+# идут в serial lane по FIFO, поэтому порядок вывода детерминирован.
+import core/concurrency
+import core/io
+
+proc worker(n: int): !void =
+  try println("detached-ran")
+
+proc main(): !void =
+  discard spawn worker(1)
+  sleep(50)
+  try println("detached-ok")

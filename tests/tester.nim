@@ -1318,6 +1318,29 @@ block:
         " (" & r.output & ")"
       check "c-park-ok" in r.output, "c-park: маркер workers=" & workers
 
+# ----------------------------- C-юнит стоимости и жизненного цикла задачи
+# 200 000 пар spawn+await+release, вложенные ожидания и отсоединённые задачи.
+# Проверяется, что записи освобождаются (cvn_task_live_count) и что после
+# shutdown не остаётся ни одной.
+block:
+  let ctest = tmp / ("test_task_cost" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_task_cost.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-task-cost: сборка (" & b.output & ")"
+  if b.code == 0:
+    for workers in ["8", "2"]:
+      let r = run(ctest, @[workers])
+      checkEq r.code, 0, "c-task-cost: запуск workers=" & workers &
+        " (" & r.output & ")"
+      check "c-task-cost-ok" in r.output,
+            "c-task-cost: маркер workers=" & workers
+
 # ------------------------------------------------------------- C-юнит атомиков
 block:
   let ctest = tmp / ("test_atomic" & ExeSuffix)
@@ -1711,6 +1734,9 @@ block:
                 @["--debug", "--fiber-workers=4"]),
                ("parallel_alloc_task.conv", "parallel_alloc_task",
                 "alloc-task-serial-ok\n", @["--debug", "--fiber-workers=4"]),
+               ("task_detached.conv", "task_detached",
+                "detached-ran\ndetached-ok\n",
+                @["--debug", "--fiber-workers=4"]),
                ("atomic_basic.conv", "atomic_basic", "atomic-basic-ok\n",
                 @["--debug"]),
                ("threads_explicit.conv", "threads_explicit",
@@ -1770,7 +1796,9 @@ block:
                ("pure_alloc.conv", "E-PURE"),
                ("parallel_pragma_alloc.conv", "E-PARALLEL"),
                ("parallel_pragma_conflict.conv", "E-PARALLEL"),
-               ("parallel_pragma_overlap.conv", "E-PARALLEL")]
+               ("parallel_pragma_overlap.conv", "E-PARALLEL"),
+               ("task_double_await.conv", "E-AWAIT-ONCE"),
+               ("task_leak_handle.conv", "E-AWAIT-ONCE")]
   for item in items:
     let b = buildFixture(item[0], item[0].splitFile.name)
     checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"

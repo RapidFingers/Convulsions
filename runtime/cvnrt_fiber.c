@@ -62,6 +62,9 @@ struct cvn_task {
      pending — её разбудили до переключения, планировщик поставит в очередь. */
   int parked;
   int pending;
+  /* 1 — задача исполняется прямым вызовом на стеке воркера, без фибры.
+     Допустимо только для калибра, про который доказано, что он не паркуется. */
+  int stackless;
   int io_ready;
   void *panic_top; /* cvn_panic_frame текущей фибры */
   int64_t io_bytes;
@@ -71,7 +74,14 @@ struct cvn_task {
   cvn_task *waiters;
   cvn_task *wait_next;
   cvn_task *all_next;
+  cvn_task *all_prev; /* двусвязный список: освобождение требует O(1) отцепки */
   cvn_fiber *fiber;
+  /* Ссылки: исполнитель + хендл (если задача не отсоединена). Запись живёт до
+     последней ссылки — иначе исполнитель и ожидающий гонялись бы за free. */
+  _Atomic int refs;
+  int detached;
+  int32_t inline_bytes; /* env+result встроены в запись (тогда > 0) */
+  unsigned char inline_data[];
 };
 
 struct cvn_fiber {
@@ -82,11 +92,21 @@ struct cvn_fiber {
   void *map_base; /* начало mmap, включая guard-страницу снизу */
   size_t map_len; /* размер mmap: stack + страница */
 #endif
+  /* Цикл фибры: пока задача жива, фибра занята ею; после завершения задачи
+     фибра возвращается в пул воркера и ждёт следующего назначения. */
+  cvn_task *assigned;
+  cvn_fiber *next; /* список свободных фибр воркера */
+  /* Признак «задача завершилась» живёт в фибре, а не в записи задачи: к
+     моменту, когда кадры задачи разматываются, ожидающий мог уже освободить
+     запись, и читать t->state здесь нельзя. */
+  int completed;
 };
 
 struct cvn_worker {
   int id;
   cvn_fiber *sched;
+  cvn_fiber *free_fibers; /* пул фибр: создание фибры ушло из горячего пути */
+  int free_count;
   cvn_task *local_head;
   cvn_task *local_tail;
 #ifdef _WIN32
@@ -174,6 +194,12 @@ static void cond_wake_all(cvn_worker *w) { pthread_cond_broadcast(&w->cv); }
 
 static _Thread_local cvn_worker *tls_worker = NULL;
 static _Thread_local cvn_task *tls_task = NULL;
+/* Текущая фибра потока. Нужна отдельно от tls_task: в цикле фибры между
+   задачами текущей задачи нет, а переключаться к планировщику надо. */
+static _Thread_local cvn_fiber *tls_fiber = NULL;
+/* Куда отметить завершение текущей задачи (поле фибры либо локальная
+   переменная run_task для задачи без стека). */
+static _Thread_local int *tls_completed = NULL;
 
 static cvn_worker *g_workers = NULL;
 static int g_worker_count = 0;
@@ -183,6 +209,8 @@ static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_task *g_ready_head = NULL;
 static cvn_task *g_ready_tail = NULL;
 static cvn_task *g_all_tasks = NULL;
+/* Живые записи задач: растёт в task_alloc, убывает в task_destroy. */
+static _Atomic int g_live_tasks = 0;
 static cvn_task *g_root = NULL;
 
 static void fatal(const char *msg) {
@@ -859,36 +887,63 @@ static void task_finish_with_panic(cvn_task *t, int32_t code) {
   }
 }
 
-static void task_trampoline_body(cvn_task *t) {
+static void task_trampoline_body(cvn_task *t, int *completed) {
   if (t->result_kind == CVN_RESULT_OPAQUE_KIND) {
     /* Корень и C-задачи: прежняя семантика, panic завершает процесс. */
     cvn_error e;
     t->fn(t->env);
+    if (*completed)
+      return; /* тело завершило задачу само (штатный путь) */
     e = cvn_error_make(CVN_ERR_TASK);
     cvn_task_finish_current(&e, (int64_t)sizeof e);
     return;
   }
   {
     cvn_error e = cvn_recover_call(task_body, t);
-    /* Сюда попадаем, только если тело не завершило задачу само: panic или
-       возврат без finish_current. */
+    /* Сюда попадаем и при штатном завершении (finish_current теперь
+       возвращает управление), и при panic. Признак берём из отметки, а не из
+       записи задачи: она могла быть уже освобождена ожидающим. */
+    if (*completed)
+      return;
     if (e.code == CVN_OK)
       e = cvn_error_make(CVN_ERR_TASK);
     task_finish_with_panic(t, e.code);
   }
 }
 
+static void switch_to_sched(void); /* определён ниже */
+
+/* Цикл фибры: «взять назначение → выполнить → вернуться к планировщику».
+   Фибра живёт до shutdown и переиспользуется разными задачами, поэтому
+   создание стека уходит из горячего пути.
+
+   Когда задача завершается, finish_current переключается к планировщику; фибра
+   возобновляется уже с новым назначением в f->assigned, кадры прошлой задачи
+   разматываются штатным возвратом, и цикл берёт следующую задачу. */
+static void fiber_loop(cvn_fiber *f) {
+  tls_fiber = f;
+  for (;;) {
+    cvn_task *t = f->assigned;
+    f->assigned = NULL;
+    if (t == NULL) {
+      /* Свободна: ждём назначения от планировщика. */
+      switch_to_sched();
+      continue;
+    }
+    f->completed = 0; /* прошлая размотка уже завершилась */
+    tls_task = t;
+    task_trampoline_body(t, &f->completed);
+    tls_task = NULL;
+  }
+}
+
 #ifdef _WIN32
-static VOID CALLBACK task_trampoline(void *p) {
-  task_trampoline_body((cvn_task *)p);
-}
+static VOID CALLBACK fiber_main(void *p) { fiber_loop((cvn_fiber *)p); }
 #else
-static void task_trampoline(void) {
-  task_trampoline_body(tls_task);
-}
+static void fiber_main(void) { fiber_loop(tls_fiber); }
 #endif
 
-static cvn_fiber *make_task_fiber(cvn_task *t) {
+static cvn_fiber *make_task_fiber(void) {
   cvn_fiber *f = (cvn_fiber *)calloc(1, sizeof *f);
   if (f == NULL)
     fatal("fiber allocation failed");
@@ -899,7 +954,7 @@ static cvn_fiber *make_task_fiber(cvn_task *t) {
     SIZE_T reserve = (SIZE_T)g_stack_kb * 1024;
     SIZE_T commit = (SIZE_T)(g_stack_kb < 64 ? g_stack_kb : 64) * 1024;
     f->handle = CreateFiberEx(commit, reserve, FIBER_FLAG_FLOAT_SWITCH,
-                              (LPFIBER_START_ROUTINE)task_trampoline, t);
+                              (LPFIBER_START_ROUTINE)fiber_main, f);
   }
   if (f->handle == NULL)
     fatal("CreateFiberEx failed");
@@ -922,7 +977,7 @@ static cvn_fiber *make_task_fiber(cvn_task *t) {
     f->ctx.uc_stack.ss_sp = (char *)f->map_base + page_size;
     f->ctx.uc_stack.ss_size = stack_len;
     f->ctx.uc_link = NULL;
-    makecontext(&f->ctx, task_trampoline, 0);
+    makecontext(&f->ctx, fiber_main, 0);
   }
 #endif
   return f;
@@ -941,58 +996,177 @@ static void free_task_fiber(cvn_fiber *f) {
   free(f);
 }
 
+/* --- пул фибр воркера --------------------------------------------------- */
+/* Предел на воркер: пул нужен, чтобы не создавать фибру на каждую задачу, но
+   он не должен удерживать неограниченную память под пиковую нагрузку. */
+#define CVN_FIBER_POOL_MAX 32
+
+static cvn_fiber *fiber_acquire(cvn_worker *w) {
+  cvn_fiber *f;
+  if (w->free_fibers != NULL) {
+    f = w->free_fibers;
+    w->free_fibers = f->next;
+    f->next = NULL;
+    w->free_count--;
+    cvn_stats_inc(CVN_ST_FIBERS_REUSED);
+    return f;
+  }
+  cvn_stats_inc(CVN_ST_FIBERS_CREATED);
+  return make_task_fiber();
+}
+
+static void fiber_release(cvn_worker *w, cvn_fiber *f) {
+  if (f == NULL)
+    return;
+  if (w->free_count >= CVN_FIBER_POOL_MAX) {
+    free_task_fiber(f);
+    return;
+  }
+  f->assigned = NULL;
+  f->next = w->free_fibers;
+  w->free_fibers = f;
+  w->free_count++;
+}
+
+static void fiber_pool_drain(cvn_worker *w) {
+  while (w->free_fibers != NULL) {
+    cvn_fiber *next = w->free_fibers->next;
+    free_task_fiber(w->free_fibers);
+    w->free_fibers = next;
+  }
+  w->free_count = 0;
+}
+
 static void switch_to_sched(void) {
+  if (tls_fiber == NULL)
+    fatal("park on stackless task"); /* означает ошибку анализа эффектов */
   cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
   if (tls_task != NULL)
     tls_task->panic_top = cvn_panic_top_take();
 #ifdef _WIN32
   SwitchToFiber(tls_worker->sched->handle);
 #else
-  swapcontext(&tls_task->fiber->ctx, &tls_worker->sched_ctx);
+  swapcontext(&tls_fiber->ctx, &tls_worker->sched_ctx);
 #endif
 }
 
 /* --------------------------------------------------------------- задачи --- */
 
+/* Порог встраивания env и result в запись задачи: типичная задача несёт
+   несколько десятков байт, и три аллокации на неё — заметная часть цены. */
+#define CVN_TASK_INLINE_MAX 128
+
 static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
                             int64_t result_size, int32_t no_lock,
-                            int32_t result_kind) {
-  cvn_task *t = (cvn_task *)calloc(1, sizeof *t);
+                            int32_t result_kind, int32_t stackless,
+                            int32_t detached) {
+  int64_t inline_sz = env_size + result_size;
+  int use_inline = inline_sz > 0 && inline_sz <= CVN_TASK_INLINE_MAX;
+  cvn_task *t;
+  if (use_inline)
+    t = (cvn_task *)calloc(1, sizeof *t + (size_t)inline_sz);
+  else
+    t = (cvn_task *)calloc(1, sizeof *t);
   if (t == NULL)
     fatal("task allocation failed");
   t->fn = fn;
   t->no_lock = no_lock;
   t->result_kind = result_kind;
+  t->stackless = stackless;
   t->env_size = env_size;
-  t->env = malloc(env_size > 0 ? (size_t)env_size : 1);
-  if (t->env == NULL)
-    fatal("task env allocation failed");
+  t->result_size = result_size;
+  if (use_inline) {
+    t->inline_bytes = (int32_t)inline_sz;
+    t->env = t->inline_data;
+    /* calloc уже занулил результат — контракт «result по умолчанию нулевой». */
+    t->result = t->inline_data + env_size;
+  } else {
+    t->inline_bytes = 0;
+    t->env = malloc(env_size > 0 ? (size_t)env_size : 1);
+    if (t->env == NULL)
+      fatal("task env allocation failed");
+    t->result = calloc(1, result_size > 0 ? (size_t)result_size : 1);
+    if (t->result == NULL)
+      fatal("task result allocation failed");
+  }
   if (env != NULL && env_size > 0)
     memcpy(t->env, env, (size_t)env_size);
-  t->result_size = result_size;
-  t->result = calloc(1, result_size > 0 ? (size_t)result_size : 1);
-  if (t->result == NULL)
-    fatal("task result allocation failed");
   task_state_set(t, CVN_TASK_READY);
   t->home = -1;
   t->worker_id = -1;
+  t->detached = detached;
+  /* 1 — исполнитель; хендл добавляет вторую ссылку. */
+  atomic_init(&t->refs, detached ? 1 : 2);
+  (void)atomic_fetch_add_explicit(&g_live_tasks, 1, memory_order_relaxed);
   return t;
 }
 
+/* Освобождение записи: внешние буферы освобождаются, встроенные — вместе с
+   записью. */
+static void task_destroy(cvn_task *t) {
+  if (t == NULL)
+    return;
+  if (t->fiber != NULL) {
+    free_task_fiber(t->fiber);
+    t->fiber = NULL;
+  }
+  if (t->inline_bytes == 0) {
+    free(t->env);
+    free(t->result);
+  }
+  cvn_stats_inc(CVN_ST_TASKS_FREED);
+  (void)atomic_fetch_sub_explicit(&g_live_tasks, 1, memory_order_relaxed);
+  free(t);
+}
+
+int64_t cvn_task_live_count(void) {
+  return (int64_t)atomic_load_explicit(&g_live_tasks, memory_order_relaxed);
+}
+
+/* Снятие одной ссылки. Запись исчезает на последней, поэтому исполнитель и
+   ожидающий могут отпускать её в любом порядке: если первым отпустит
+   ожидающий, запись доживёт до выхода из run_task, и наоборот. */
+static void task_release_ref(cvn_task *t) {
+  int left;
+  if (t == NULL)
+    return;
+  left = (int)atomic_fetch_sub_explicit(&t->refs, 1, memory_order_acq_rel) - 1;
+  if (left < 0)
+    fatal("task refs underflow");
+  if (left != 0)
+    return;
+  lock_enter();
+  if (t->all_prev != NULL)
+    t->all_prev->all_next = t->all_next;
+  else
+    g_all_tasks = t->all_next;
+  if (t->all_next != NULL)
+    t->all_next->all_prev = t->all_prev;
+  lock_leave();
+  task_destroy(t);
+}
+
+void cvn_task_release(cvn_task *t) { task_release_ref(t); }
+
 static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
                                  int64_t env_size, int64_t result_size,
-                                 int32_t no_lock, int32_t result_kind) {
+                                 int32_t no_lock, int32_t result_kind,
+                                 int32_t stackless, int32_t detached) {
   cvn_task *t;
   if (fn == NULL || result_size <= 0)
     return NULL;
-  t = task_alloc(fn, env, env_size, result_size, no_lock, result_kind);
+  t = task_alloc(fn, env, env_size, result_size, no_lock, result_kind,
+                 stackless, detached);
   if (g_serial_lane && !no_lock)
     t->home = 0;
   cvn_stats_inc(CVN_ST_SPAWNS);
   cvn_stats_inc(t->home >= 0 ? CVN_ST_SPAWNED_SERIAL
                              : CVN_ST_SPAWNED_PARALLEL);
   lock_enter();
+  t->all_prev = NULL;
   t->all_next = g_all_tasks;
+  if (g_all_tasks != NULL)
+    g_all_tasks->all_prev = t;
   g_all_tasks = t;
   enqueue_ready_locked(t);
   lock_leave();
@@ -1002,19 +1176,21 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
 cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env, int64_t env_size,
                             int64_t result_size, int32_t no_lock) {
   return task_spawn_impl(fn, env, env_size, result_size, no_lock,
-                         CVN_RESULT_OPAQUE_KIND);
+                         CVN_RESULT_OPAQUE_KIND, 0, 0);
 }
 
 cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
                                int64_t env_size, int64_t result_size,
-                               int32_t no_lock, int32_t result_kind) {
-  return task_spawn_impl(fn, env, env_size, result_size, no_lock, result_kind);
+                               int32_t no_lock, int32_t result_kind,
+                               int32_t stackless, int32_t detached) {
+  return task_spawn_impl(fn, env, env_size, result_size, no_lock, result_kind,
+                         stackless, detached);
 }
 
 cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env, int64_t env_size,
                          int64_t result_size) {
   return task_spawn_impl(fn, env, env_size, result_size, 0,
-                         CVN_RESULT_OPAQUE_KIND);
+                         CVN_RESULT_OPAQUE_KIND, 0, 0);
 }
 
 void cvn_task_finish_current(const void *result, int64_t result_size) {
@@ -1038,9 +1214,13 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
     w = next;
   }
   lock_leave();
-  switch_to_sched();
-  for (;;) {
-  }
+  if (tls_completed != NULL)
+    *tls_completed = 1;
+  if (!t->stackless)
+    switch_to_sched();
+  /* Возврат штатный. Для задачи без стека управление уже в run_task; для
+     фибровой задачи фибра возобновится только с новым назначением, кадры
+     задачи размотаются возвратом, и цикл фибры возьмёт следующую задачу. */
 }
 
 /* Единая точка перевода задачи в ожидание. Предусловие — g_lock удерживается.
@@ -1308,12 +1488,23 @@ int cvn_worker_id(void) {
 }
 
 static void run_task(cvn_worker *w, cvn_task *t) {
+  cvn_fiber *f = NULL;
   if (t == NULL || task_state_acquire(t) == CVN_TASK_DONE)
     return;
   if (g_serial_lane && !t->no_lock && w->id != 0)
     fatal("serial task outside serial lane");
-  if (t->fiber == NULL)
-    t->fiber = make_task_fiber(t);
+  if (!t->stackless) {
+    if (t->fiber == NULL) {
+      /* Новая задача: берём фибру из пула и назначаем её задаче. */
+      f = fiber_acquire(w);
+      f->assigned = t;
+      t->fiber = f;
+    } else {
+      /* Задача была припаркована: фибра уже её и продолжает с места парковки,
+         новое назначение выставлять нельзя. */
+      f = t->fiber;
+    }
+  }
   cvn_stats_inc(w->id == 0 ? CVN_ST_TASKS_RUN_SERIAL
                            : CVN_ST_TASKS_RUN_PARALLEL);
   lock_enter();
@@ -1327,11 +1518,28 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   tls_task = t;
   cvn_panic_top_restore(t->panic_top);
   cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
+  {
+    /* Куда finish_current отметит завершение. Указатель ставится на каждый
+       запуск задачи и восстанавливается при возврате: пока задача припаркована,
+       на этом же потоке успевают отработать другие задачи. */
+    int *saved_completed = tls_completed;
+    if (t->stackless) {
+      /* Задача, которая не паркуется: обычный вызов на стеке воркера. */
+      int completed = 0;
+      tls_completed = &completed;
+      task_trampoline_body(t, &completed);
+    } else {
+      tls_completed = &f->completed;
+      tls_fiber = f;
 #ifdef _WIN32
-  SwitchToFiber(t->fiber->handle);
+      SwitchToFiber(f->handle);
 #else
-  swapcontext(&w->sched_ctx, &t->fiber->ctx);
+      swapcontext(&w->sched_ctx, &f->ctx);
 #endif
+      tls_fiber = NULL;
+    }
+    tls_completed = saved_completed;
+  }
   tls_task = NULL;
   /* Задача вернула управление: с этой точки она больше не исполняется, и
      только теперь её можно считать припаркованной. Если разбудили раньше —
@@ -1340,9 +1548,13 @@ static void run_task(cvn_worker *w, cvn_task *t) {
      состояние без лока и при гонке ставила задачу в очередь дважды. */
   lock_enter();
   if (task_state(t) == CVN_TASK_DONE) {
-    lock_leave();
-    free_task_fiber(t->fiber);
+    cvn_fiber *dead = t->fiber;
     t->fiber = NULL;
+    lock_leave();
+    if (dead != NULL)
+      fiber_release(w, dead);
+    /* Исполнитель больше не трогает запись: снимаем его ссылку последней. */
+    task_release_ref(t);
     return;
   }
   t->parked = 1;
@@ -1518,7 +1730,7 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   re->fn = fn;
   root = task_alloc(root_entry, re, (int64_t)sizeof *re,
                     (int64_t)sizeof(cvn_error), 0,
-                    CVN_RESULT_OPAQUE_KIND);
+                    CVN_RESULT_OPAQUE_KIND, 0, 0);
   free(re);
   root->home = 0;
   root->worker_id = 0;
@@ -1556,17 +1768,22 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
 #endif
 
   result = *(cvn_error *)root->result;
+  /* У корня была вторая ссылка — водителя: её снимаем после чтения результата,
+     иначе запись освободилась бы сразу после DONE. */
+  task_release_ref(root);
+  root = NULL;
+  g_root = NULL;
+
+  /* Сначала пулы фибр, потом записи задач: у живых задач фибры ещё заняты. */
+  for (i = 0; i < g_worker_count; i++)
+    fiber_pool_drain(&g_workers[i]);
 
   /* Освобождение записей задач и фибр (MVP: только на shutdown). */
   {
     cvn_task *t = g_all_tasks;
     while (t != NULL) {
       cvn_task *next = t->all_next;
-      if (t->fiber != NULL)
-        free_task_fiber(t->fiber);
-      free(t->env);
-      free(t->result);
-      free(t);
+      task_destroy(t);
       t = next;
     }
   }
