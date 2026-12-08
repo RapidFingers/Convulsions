@@ -1,0 +1,90 @@
+{.profile: kernel.}
+# Микробенчмарк таймеров event loop: сколько раз в секунду N фибер успевают
+# "поспать" по 1 мс. Проверяет не точность часов, а стоимость и батчинг:
+# каждая парковка кладёт команду в loop, а loop разбирает истёкшие таймеры
+# пачкой и будит всех под одним захватом замка.
+#
+# Параметры через окружение (argv в языке нет):
+#   BENCH_FIBERS — сколько фибер спит одновременно (по умолчанию 64)
+#   BENCH_MS     — длительность прогона в мс (по умолчанию 2000)
+#
+# Вывод: fibers= sleeps= elapsed_ms= sleeps_per_sec= ok=
+#
+# С CVN_STATS=1 в stderr печатается cvn-stats: run_bench.ps1 проверяет по нему
+# коалесинг пробуждений (wake_writes <= loop_rounds + 2) и то, что каждая
+# парковка действительно прошла через очередь команд (loop_cmds >= sleeps).
+
+import core/concurrency
+import core/fmt
+import core/io
+import core/mem
+import core/string
+import core/sync
+import core/time
+
+# --- FFI: только getenv/atoi (argv в языке нет) ------------------------------
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int, minValue: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < minValue:
+    return def
+  return v
+
+proc emitNum(a: Allocator, key: string, v: int): !void {.propagate.} =
+  var num = try formatInt(a, v)
+  defer: num.destroy()
+  var line = concat(a, key, num)
+  defer: line.destroy()
+  try println(line)
+
+type
+  Churn = object
+    sleeps: int
+
+# Спящая фибра: цикл sleep(1) до общего дедлайна. Все churner'ы impure (sleep),
+# поэтому исполняются на serial lane, то есть счётчик можно менять без замка.
+proc churner(st: ptr Churn, wg: WaitGroup, untilMs: int): !void =
+  defer: wg.waitGroupDone()
+  while monotonicMillis() < untilMs:
+    sleep(1)
+    st.sleeps = st.sleeps + 1
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let fibers = envInt("BENCH_FIBERS", 64, 1)
+  let ms = envInt("BENCH_MS", 2000, 100)
+
+  let wg = try newWaitGroup()
+  defer: wg.destroy()
+  let st = try a.create(Churn)
+  defer: a.free(st)
+
+  let t0 = monotonicMillis()
+  let until = t0 + ms
+  var i = 0
+  while i < fibers:
+    wg.waitGroupAdd(1)
+    discard spawn churner(st, wg, until)
+    i = i + 1
+
+  let done = wg.waitTimeout(ms + 600000)
+  let t1 = monotonicMillis()
+  let elapsed = t1 - t0
+  let sleeps = st.sleeps
+  var perSec = 0
+  if elapsed > 0:
+    perSec = sleeps * 1000 / elapsed
+
+  try emitNum(a, "fibers=", fibers)
+  try emitNum(a, "sleeps=", sleeps)
+  try emitNum(a, "elapsed_ms=", elapsed)
+  try emitNum(a, "sleeps_per_sec=", perSec)
+  if done:
+    try println("ok=1")
+  else:
+    try println("ok=0")

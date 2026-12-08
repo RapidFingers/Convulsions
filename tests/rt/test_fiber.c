@@ -2,6 +2,7 @@
 #include "cvnrt.h"
 
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -32,7 +33,7 @@ static int failures = 0;
 
 typedef struct {
   int id;
-  volatile long *count;
+  _Atomic long *count;
   volatile long *ids;
   int total;
 } barrier_env;
@@ -41,13 +42,13 @@ static void barrier_task(void *p) {
   barrier_env *e = (barrier_env *)p;
   int r;
 #ifdef _WIN32
-  InterlockedIncrement(e->count);
-  while (*(volatile long *)e->count < e->total)
+  (void)atomic_fetch_add_explicit(e->count, 1, memory_order_acq_rel);
+  while (atomic_load_explicit(e->count, memory_order_acquire) < e->total)
     SwitchToThread();
   InterlockedExchange(e->ids + e->id, (long)cvn_worker_id() + 1);
 #else
-  __sync_add_and_fetch(e->count, 1);
-  while (*(volatile long *)e->count < e->total)
+  (void)atomic_fetch_add_explicit(e->count, 1, memory_order_acq_rel);
+  while (atomic_load_explicit(e->count, memory_order_acquire) < e->total)
     sched_yield();
   e->ids[e->id] = cvn_worker_id() + 1;
 #endif
@@ -131,7 +132,7 @@ static void nested_outer(void *p) {
 
 static int test_barrier_and_workers(void) {
   enum { N = 4 };
-  volatile long count = 0;
+  _Atomic long count = 0;
   volatile long ids[N];
   barrier_env env[N];
   cvn_task *tasks[N];

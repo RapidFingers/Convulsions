@@ -1,0 +1,161 @@
+{
+  "tool": "timer_churn",
+  "environment": {
+    "os": "Майкрософт Windows 10 Pro",
+    "cpu": "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz",
+    "logicalCores": 12,
+    "workers": 4,
+    "convVersion": "cvn 0.30.0",
+    "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
+    "date": "2026-12-08 17:14:07 +03:00"
+  },
+  "build": "bin/cvn build bench/timer_churn/timer_churn.conv --release --fiber-workers=4",
+  "parameters": {
+    "fibers": [
+      64,
+      256
+    ],
+    "ms": 2000,
+    "repeats": 3
+  },
+  "runs": [
+    {
+      "fibers": 64,
+      "repeat": 1,
+      "exitCode": 0,
+      "sleeps": 8192,
+      "elapsedMs": 2000,
+      "perSec": 4096,
+      "ok": "1",
+      "loopCmds": 8193,
+      "wakeWrites": 1536,
+      "loopRounds": 1665,
+      "parks": 8193,
+      "stats": "cvn-stats v=1 workers=4 stack_kb=256 spawns=64 spawned_serial=64 spawned_parallel=0 tasks_run_serial=8258 tasks_run_parallel=0 tasks_done=65 parks=8193 switches=16516 loop_rounds=1665 wake_writes=1536 waiter_wakes=8193 steals=0 fibers_created=65 fibers_reused=0 tasks_freed=65 idle_wakes=3 fd_waits=0 fd_regs=0 fd_lookups=0 fd_probes=0 fd_conflicts=0 io_polls=0 loop_cmds=8193"
+    },
+    {
+      "fibers": 64,
+      "repeat": 2,
+      "exitCode": 0,
+      "sleeps": 7872,
+      "elapsedMs": 2000,
+      "perSec": 3936,
+      "ok": "1",
+      "loopCmds": 7873,
+      "wakeWrites": 1571,
+      "loopRounds": 1699,
+      "parks": 7873,
+      "stats": "cvn-stats v=1 workers=4 stack_kb=256 spawns=64 spawned_serial=64 spawned_parallel=0 tasks_run_serial=7938 tasks_run_parallel=0 tasks_done=65 parks=7873 switches=15876 loop_rounds=1699 wake_writes=1571 waiter_wakes=7873 steals=0 fibers_created=65 fibers_reused=0 tasks_freed=65 idle_wakes=3 fd_waits=0 fd_regs=0 fd_lookups=0 fd_probes=0 fd_conflicts=0 io_polls=0 loop_cmds=7873"
+    },
+    {
+      "fibers": 64,
+      "repeat": 3,
+      "exitCode": 0,
+      "sleeps": 7936,
+      "elapsedMs": 2000,
+      "perSec": 3968,
+      "ok": "1",
+      "loopCmds": 7937,
+      "wakeWrites": 1165,
+      "loopRounds": 1294,
+      "parks": 7937,
+      "stats": "cvn-stats v=1 workers=4 stack_kb=256 spawns=64 spawned_serial=64 spawned_parallel=0 tasks_run_serial=8002 tasks_run_parallel=0 tasks_done=65 parks=7937 switches=16004 loop_rounds=1294 wake_writes=1165 waiter_wakes=7937 steals=0 fibers_created=65 fibers_reused=0 tasks_freed=65 idle_wakes=3 fd_waits=0 fd_regs=0 fd_lookups=0 fd_probes=0 fd_conflicts=0 io_polls=0 loop_cmds=7937"
+    },
+    {
+      "fibers": 256,
+      "repeat": 1,
+      "exitCode": 0,
+      "sleeps": 32768,
+      "elapsedMs": 2000,
+      "perSec": 16384,
+      "ok": "1",
+      "loopCmds": 32769,
+      "wakeWrites": 5156,
+      "loopRounds": 5285,
+      "parks": 32769,
+      "stats": "cvn-stats v=1 workers=4 stack_kb=256 spawns=256 spawned_serial=256 spawned_parallel=0 tasks_run_serial=33026 tasks_run_parallel=0 tasks_done=257 parks=32769 switches=66052 loop_rounds=5285 wake_writes=5156 waiter_wakes=32769 steals=0 fibers_created=257 fibers_reused=0 tasks_freed=257 idle_wakes=640 fd_waits=0 fd_regs=0 fd_lookups=0 fd_probes=0 fd_conflicts=0 io_polls=0 loop_cmds=32769"
+    },
+    {
+      "fibers": 256,
+      "repeat": 2,
+      "exitCode": 0,
+      "sleeps": 32768,
+      "elapsedMs": 2000,
+      "perSec": 16384,
+      "ok": "1",
+      "loopCmds": 32769,
+      "wakeWrites": 4734,
+      "loopRounds": 4863,
+      "parks": 32769,
+      "stats": "cvn-stats v=1 workers=4 stack_kb=256 spawns=256 spawned_serial=256 spawned_parallel=0 tasks_run_serial=33026 tasks_run_parallel=0 tasks_done=257 parks=32769 switches=66052 loop_rounds=4863 wake_writes=4734 waiter_wakes=32769 steals=0 fibers_created=257 fibers_reused=0 tasks_freed=257 idle_wakes=657 fd_waits=0 fd_regs=0 fd_lookups=0 fd_probes=0 fd_conflicts=0 io_polls=0 loop_cmds=32769"
+    },
+    {
+      "fibers": 256,
+      "repeat": 3,
+      "exitCode": 0,
+      "sleeps": 32768,
+      "elapsedMs": 2000,
+      "perSec": 16384,
+      "ok": "1",
+      "loopCmds": 32769,
+      "wakeWrites": 4856,
+      "loopRounds": 4985,
+      "parks": 32769,
+      "stats": "cvn-stats v=1 workers=4 stack_kb=256 spawns=256 spawned_serial=256 spawned_parallel=0 tasks_run_serial=33026 tasks_run_parallel=0 tasks_done=257 parks=32769 switches=66052 loop_rounds=4985 wake_writes=4856 waiter_wakes=32769 steals=0 fibers_created=257 fibers_reused=0 tasks_freed=257 idle_wakes=580 fd_waits=0 fd_regs=0 fd_lookups=0 fd_probes=0 fd_conflicts=0 io_polls=0 loop_cmds=32769"
+    }
+  ],
+  "summary": [
+    {
+      "fibers": 64,
+      "repeats": 3,
+      "sleepsMedian": 7936.0,
+      "perSecMedian": 3968.0,
+      "wakeWritesMed": 1536.0,
+      "loopCmdsMed": 7937.0,
+      "loopRoundsMed": 1665.0
+    },
+    {
+      "fibers": 256,
+      "repeats": 3,
+      "sleepsMedian": 32768.0,
+      "perSecMedian": 16384.0,
+      "wakeWritesMed": 4856.0,
+      "loopCmdsMed": 32769.0,
+      "loopRoundsMed": 4985.0
+    }
+  ],
+  "checks": [
+    {
+      "name": "все прогоны завершились и ok=1",
+      "ok": true,
+      "detail": "6 прогонов"
+    },
+    {
+      "name": "сон действительно происходил",
+      "ok": true,
+      "detail": "sleeps > 0 во всех прогонах"
+    },
+    {
+      "name": "каждая парковка прошла через очередь команд",
+      "ok": true,
+      "detail": "loop_cmds >= sleeps"
+    },
+    {
+      "name": "коалесинг: одна запись на пачку (wake_writes * 2 <= loop_cmds)",
+      "ok": true,
+      "detail": "f=64:1536/8193 f=64:1571/7873 f=64:1165/7937 f=256:5156/32769 f=256:4734/32769 f=256:4856/32769"
+    },
+    {
+      "name": "запись не опережает разбор (wake_writes <= loop_rounds + 2)",
+      "ok": true,
+      "detail": "f=64:1536/1665 f=64:1571/1699 f=64:1165/1294 f=256:5156/5285 f=256:4734/4863 f=256:4856/4985"
+    },
+    {
+      "name": "timer churn не деградировал против baseline",
+      "ok": true,
+      "detail": "f=64: 4,064 -> 3968 sleep/s; f=256: 16,137 -> 16384 sleep/s"
+    }
+  ],
+  "baseline": "ok",
+  "ok": true
+}

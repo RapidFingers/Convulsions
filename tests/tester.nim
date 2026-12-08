@@ -1397,6 +1397,94 @@ block:
       check "c-task-cost-ok" in r.output,
             "c-task-cost: маркер workers=" & workers
 
+# ----------------------------------- C-юниты этапа 6: event loop (fd, таймеры)
+# test_fdwait: 128 пар fd, готовность до и после парковки, второй ждущий на том
+# же fd, закрытие из другой фибры. Под CVN_STATS=1 проверяется цена парковки
+# (fd_regs + fd_conflicts == fd_waits: ровно один регистрационный syscall на
+# взведение) и O(1) поиска задачи по fd (fd_probes на поиск).
+block:
+  let ctest = tmp / ("test_fdwait" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_fdwait.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-fdwait: сборка (" & b.output & ")"
+  if b.code == 0:
+    for workers in ["4", "1"]:
+      withEnv("CVN_STATS", "1"):
+        let r = run(ctest, @["128", workers])
+        checkEq r.code, 0, "c-fdwait: запуск workers=" & workers &
+          " (" & r.output & ")"
+        check "c-fdwait-ok" in r.output, "c-fdwait: маркер workers=" & workers
+        let line = findStatsLine(r.output)
+        check line.len > 0, "c-fdwait: строка cvn-stats"
+        if line.len > 0:
+          let waits = statsInt(line, "fd_waits")
+          let regs = statsInt(line, "fd_regs")
+          let conflicts = statsInt(line, "fd_conflicts")
+          check waits > 0, "c-fdwait: парковки на fd были"
+          # На Windows до этапа 6.2 живёт legacy WSAPoll-путь без
+          # регистрационных syscall'ов, поэтому проверка включается только
+          # когда юнит сообщил afd=1.
+          when defined(windows):
+            let afd = "afd=1" in r.output
+          else:
+            let afd = true
+          if afd:
+            check regs + conflicts == waits,
+                  "c-fdwait: один регистрационный syscall на парковку (" &
+                  $regs & " + " & $conflicts & " != " & $waits & ")"
+            when defined(windows):
+              checkEq statsInt(line, "io_polls"), 0,
+                      "c-fdwait: AFD-путь не опрашивает WSAPoll"
+          # O(1) по хешу fd — свойство POSIX-реестра; на Windows ожидания
+          # хранятся списком активных AFD-опросов (их единицы).
+          when not defined(windows):
+            let lookups = statsInt(line, "fd_lookups")
+            let probes = statsInt(line, "fd_probes")
+            check lookups > 0, "c-fdwait: поиски fd были"
+            check probes <= 4 * lookups,
+                  "c-fdwait: поиск fd константный (" & $probes & " probes / " &
+                  $lookups & " lookups)"
+
+# test_timer_batch: 64 фибры паркуются на sleep одновременно. Loop обязан
+# разобрать истёкшие таймеры пачкой и будить под одним захватом g_lock.
+block:
+  let ctest = tmp / ("test_timer_batch" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_timer_batch.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-timer-batch: сборка (" & b.output & ")"
+  if b.code == 0:
+    withEnv("CVN_STATS", "1"):
+      let r = run(ctest, @["64", "4"])
+      checkEq r.code, 0, "c-timer-batch: запуск (" & r.output & ")"
+      check "c-timer-batch-ok" in r.output, "c-timer-batch: маркер"
+      check "timers=64" in r.output, "c-timer-batch: все таймеры заведены"
+      let line = findStatsLine(r.output)
+      check line.len > 0, "c-timer-batch: строка cvn-stats"
+      if line.len > 0:
+        let cmds = statsInt(line, "loop_cmds")
+        let wakes = statsInt(line, "wake_writes")
+        let rounds = statsInt(line, "loop_rounds")
+        check cmds >= 64, "c-timer-batch: команды прошли через очередь (" &
+              $cmds & ")"
+        check wakes * 2 <= cmds,
+              "c-timer-batch: коалесинг пробуждений (" & $wakes & " записей / " &
+              $cmds & " команд)"
+        check wakes <= rounds + 2,
+              "c-timer-batch: запись не опережает разбор (" & $wakes & " / " &
+              $rounds & ")"
+
 # ------------------------------------------------------------- C-юнит атомиков
 block:
   let ctest = tmp / ("test_atomic" & ExeSuffix)

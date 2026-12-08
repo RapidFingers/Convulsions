@@ -1,24 +1,40 @@
 # Бенчмарки планировщика Convulsions
 
 Каталог содержит замеры fiber-рантайма. Формат общий: `<name>.conv` (программа
-на Convulsions), `run_bench.ps1` (сборка, матрица прогонов, медианы),
-`results.json` + `results.md` (последние результаты).
+на Convulsions), `run_bench.ps1` / `run_bench.sh` (сборка, матрица прогонов,
+медианы), `results.json` + `results.md` (последние результаты).
 
 | Бенчмарк | Что меряет | Гейтит этап |
 |---|---|---|
-| [`parallel_sort/`](parallel_sort/README.md) | параллельная сортировка слиянием против Nim; крупное зерно, ускорение seq→par | этап 1 — теперь **зелёный**: анализ доказывает изоляцию сам |
+| [`parallel_sort/`](parallel_sort/README.md) | параллельная сортировка слиянием против Nim; крупное зерно, ускорение seq→par | этап 1 — **зелёный**: анализ доказывает изоляцию сам |
 | [`fiber_spawn/`](fiber_spawn/README.md) | µs на пару `spawn`+`await`, пинг-понг и пакет из 8 задач | этапы 3 и 5 — проверка «медиана `k=1` не растёт с числом воркеров» |
 | [`channel_pingpong/`](channel_pingpong/README.md) | µs на пару `send`/`recv` и CPU «заблокированной» пары | этап 4 |
+| [`echo_server/`](echo_server/README.md) | qps и p50/p99 эхо-сервера при 1/64/512 соединениях | этап 6: POSIX-прогон — **гейт** (рост qps и p99), Windows — регресс-контроль |
+| [`timer_churn/`](timer_churn/README.md) | циклов `sleep(1)` в секунду из многих фибер; коалесинг команд и батчинг таймеров | этап 6 |
 
-## Запланированы, но ещё не реализованы
+## POSIX-прогон (этап 6)
 
-Нужны как критерии входа следующих этапов, а не как часть этапа 0:
+Правки event loop 6.1 — это epoll/eventfd, то есть POSIX-ветка. Она
+проверяется в Linux/WSL, а не на Windows (там сокеты обслуживает IOCP).
+Сборка компилятора для Linux — Nim 2.2 + gcc:
 
-- `echo_server/` — qps и p50/p99 эхо-сервера при 1/64/512 соединениях
-  (этап 6: event loop). Требует под-миллисекундных меток времени через FFI
-  `QueryPerformanceCounter`, как в `parallel_sort`.
-- `timer_churn/` — циклов `sleep(1)` в секунду из многих фибер (этап 6:
-  батчинг команд и таймеры event loop).
+```sh
+mkdir -p ~/.local/nim && cd ~/.local/nim
+curl -sL https://nim-lang.org/download/nim-2.2.0-linux_x64.tar.xz | tar -xJ --strip-components=1
+cd /path/to/Convulsions
+~/.local/nim/bin/nim c -d:release --path:src -o:bin/cvn src/cvn.nim
+```
+
+Дальше:
+
+```sh
+sh tests/rt/run_posix.sh                       # C-юниты рантайма + strace-проверка syscall'ов
+cd bench/echo_server && sh run_bench.sh        # гейт этапа 6 на POSIX
+```
+
+`tests/rt/run_posix.sh` обязателен после любой правки POSIX-ветки: до этапа 6
+она не собиралась под `-std=c11` (не были выставлены feature-макросы glibc),
+и это не проявлялось на Windows-сборке.
 
 ## Что смотреть при регрессии
 
@@ -35,10 +51,16 @@ bin/cvn build bench/parallel_sort/parallel_sort.conv --emit-c=out --dump-isolati
 (`unknown-region`, `overlapping-regions`, `parent-touches-window`,
 `callee-not-safe`). См. `docs/LANGUAGE.md` §9.1.
 
+`echo_server`/`timer_churn` — гейт этапа 6. Их проверки привязаны к счётчикам
+`CVN_STATS=1`: `fd_waits`/`fd_regs` (один регистрационный syscall на парковку),
+`fd_probes`/`fd_lookups` (O(1) поиска fd), `loop_cmds`/`wake_writes`
+(коалесинг пробуждений). Расшифровка — в `README.md` самих бенчмарков.
+
 ## Правила замеров
 
 - Число воркеров — **флаг сборки** (`--fiber-workers`), а не параметр запуска,
-  поэтому скрипт пересобирает бинарник на каждую точку матрицы.
+  поэтому скрипт пересобирает бинарник на каждую точку матрицы (кроме
+  `echo_server`: серверу нужен один воркер, а матрица — по числу соединений).
 - Медиана не менее чем по трём повторам; в `results.json` рядом с медианой
   лежат min/max — на шумной машине разброс доходит до 2×.
 - Программы печатают метрики строками `key=value`; скрипт парсит их, считает
@@ -49,10 +71,12 @@ bin/cvn build bench/parallel_sort/parallel_sort.conv --emit-c=out --dump-isolati
   (приёмка этапа 5): порог `2 × median(w=min) + 0.3 µs`, подробности — в
   `results.md` в разделе «Проверки». Результаты `bench/parallel_sort`
   перезамерены после этапа 5 (сравнение — в `FIBER-PLAN.md` §5).
+- `echo_server`/`timer_churn` сравниваются с baseline-снимком
+  (`-Tag baseline` / `TAG=baseline`), а не с числами из чужой сессии.
 
 ## Связанное
 
 План оптимизаций и обоснование приоритетов — [`../FIBER-PLAN.md`](../FIBER-PLAN.md).
 Счётчики рантайма для отладки: `CVN_STATS=1` печатает в `stderr` одну строку
 `cvn-stats ...` (спавны, запуски по линиям, парковки, переключения, обороты
-event loop).
+event loop, fd-ожидания, команды loop'а).

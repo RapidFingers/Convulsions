@@ -909,8 +909,10 @@ sleep(20)
   `socketCount`) — потокобезопасный реестр активных соединений для
   graceful shutdown; `shutdownAll` делает `SHUT_RDWR`, handler после этого
   делает `removeSocket`+`close`.
-- `close` из другой фибры будит ожидающий accept/read (POSIX —
-  `CVN_LOOP_FD_CLOSE`; Windows — IOCP cancellation).
+- `close` из другой фибры будит ожидающий accept/read: POSIX — команда
+  `CVN_LOOP_FD_CLOSE` в event loop (loop снимает регистрацию и будит задачу с
+  ошибкой), Windows — отмена IOCP-операции или AFD-опроса. Гарантия та же:
+  ожидающий не остаётся припаркованным.
 - Нет DNS/IPv6/UDP/TLS, отмены, `select`, fan-in, миграции задач.
 
 ### 9.1. Модель потоков: serial lane + чистые задачи

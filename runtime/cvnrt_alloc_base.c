@@ -1,4 +1,9 @@
 /* Базовые аллокаторы: null/c/page, byte-API, память. */
+#ifndef _WIN32
+/* MAP_ANONYMOUS виден только при _DEFAULT_SOURCE: драйвер собирает с -std=c11,
+   то есть в strict-ANSI режиме glibc прячет расширения. */
+#define _DEFAULT_SOURCE 1
+#endif
 #include "cvnrt_alloc_internal.h"
 
 #include <limits.h>

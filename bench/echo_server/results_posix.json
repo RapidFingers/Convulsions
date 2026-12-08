@@ -1,0 +1,16 @@
+{
+  "tool": "echo_server",
+  "platform": "posix",
+  "tag": "",
+  "workers": 1,
+  "msgs_per_conn": 50,
+  "payload": 64,
+  "repeats": 3,
+  "medians": [
+    {"conns": 1, "qps": 11311.449, "p50_us": 87.000, "p99_us": 177.000},
+    {"conns": 64, "qps": 27377.571, "p50_us": 2312.000, "p99_us": 2562.000},
+    {"conns": 512, "qps": 25831.502, "p50_us": 18929.000, "p99_us": 45261.000}
+  ],
+  "baseline_compare": "ok",
+  "ok": true
+}

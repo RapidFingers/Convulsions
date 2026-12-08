@@ -1,0 +1,104 @@
+{.profile: kernel.}
+# Эхо-сервер для замера event loop: qps и p99 round-trip на 1/64/512 соединениях.
+#
+# Сервер — предмет замера (одна serial lane + поток event loop); нагрузчик
+# живёт отдельным процессом (client.c), чтобы клиентская работа не делила
+# воркер с сервером. Формат вывода — key=value, как в остальных бенчмарках.
+#
+# Параметры через окружение (argv в языке нет):
+#   BENCH_CONNS    — сколько соединений принять и обслужить (по умолчанию 64)
+#   BENCH_PAYLOAD  — размер эхо-сообщения в байтах (по умолчанию 64)
+#   BENCH_PORT     — порт; 0 — эфемерный (по умолчанию 0)
+#   BENCH_WAIT_MS  — страховочный таймаут ожидания handler'ов (120000)
+#
+# Вывод: port= ready=1 conns= msgs= ok=
+
+import core/concurrency
+import core/fmt
+import core/io
+import core/mem
+import core/net
+import core/slice
+import core/string
+import core/sync
+
+# --- FFI: только getenv/atoi (argv в языке нет) ------------------------------
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int, minValue: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < minValue:
+    return def
+  return v
+
+proc emitNum(a: Allocator, key: string, v: int): !void {.propagate.} =
+  var num = try formatInt(a, v)
+  defer: num.destroy()
+  var line = concat(a, key, num)
+  defer: line.destroy()
+  try println(line)
+
+# --- Общее состояние: только serial lane, поэтому без блокировок ------------
+type
+  Stats = object
+    msgs: int
+
+# Одно соединение: читаем порциями и эхо-отвечаем тем же объёмом. Владелец
+# сокета — handler (закрывает сам). Счётчик общий: impure-задачи исполняются
+# только на воркере 0, гонки нет.
+proc handle(c: Socket, wg: WaitGroup, st: ptr Stats, capacity: int): !void =
+  defer: wg.waitGroupDone()
+  defer: c.close()
+  let a = cAllocator()
+  let buf = try newBuffer(a, capacity)
+  defer: buf.destroy()
+  let data = buf.slice()
+  var open = true
+  while open:
+    let n = c.readInto(data) catch:
+      error.Closed => 0
+      error.Cancelled => 0
+      else => propagate
+    if n == 0:
+      open = false
+    else:
+      try c.write(buf.view(n))
+      st.msgs = st.msgs + 1
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let conns = envInt("BENCH_CONNS", 64, 1)
+  let payload = envInt("BENCH_PAYLOAD", 64, 1)
+  let port = envInt("BENCH_PORT", 0, 0)
+  let waitMs = envInt("BENCH_WAIT_MS", 120000, 1000)
+
+  let wg = try newWaitGroup()
+  defer: wg.destroy()
+  let st = try a.create(Stats)
+  defer: a.free(st)
+
+  let l = try listen("127.0.0.1", port)
+  defer: l.close()
+  try emitNum(a, "port=", l.localPort())
+  try println("ready=1")
+
+  var accepted = 0
+  while accepted < conns:
+    let c = try l.accept()
+    c.setNoDelay(true)
+    wg.waitGroupAdd(1)
+    discard spawn handle(c, wg, st, payload + 256)
+    accepted = accepted + 1
+
+  # Handler'ы выходят по EOF: клиент закрывает соединения после своих сообщений.
+  let done = wg.waitTimeout(waitMs)
+  try emitNum(a, "conns=", accepted)
+  try emitNum(a, "msgs=", st.msgs)
+  if done:
+    try println("ok=1")
+  else:
+    try println("ok=0")

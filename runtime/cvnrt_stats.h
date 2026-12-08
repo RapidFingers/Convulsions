@@ -31,6 +31,13 @@ typedef enum {
   CVN_ST_FIBERS_REUSED,    /* выдач фибры из пула воркера */
   CVN_ST_TASKS_FREED,      /* освобождённых записей задач */
   CVN_ST_IDLE_WAKES,       /* пробуждений воркера из простоя без работы */
+  CVN_ST_FD_WAITS,         /* парковок на готовность дескриптора */
+  CVN_ST_FD_REGS,          /* регистрационных syscall'ов (epoll_ctl / AFD poll) */
+  CVN_ST_FD_LOOKUPS,       /* поисков задачи по fd (событие/взведение/закрытие) */
+  CVN_ST_FD_PROBES,        /* просмотренных слотов хеша при поиске */
+  CVN_ST_FD_CONFLICTS,     /* отказов «второй ждущий на том же fd» */
+  CVN_ST_IO_POLLS,         /* итераций опроса WSAPoll (Windows, до AFD) */
+  CVN_ST_LOOP_CMDS,        /* команд, поставленных в очередь loop'а */
   CVN_ST_COUNT
 } cvn_stats_counter;
 

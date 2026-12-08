@@ -28,7 +28,7 @@ done
 cc_bin="${CC:-cc}"
 fail=0
 
-for t in test_park test_lane test_fiber test_channel; do
+for t in test_park test_lane test_fiber test_channel test_fdwait test_timer_batch; do
   src="$here/$t.c"
   [ -f "$src" ] || continue
   exe="$out/$t"
@@ -43,6 +43,8 @@ for t in test_park test_lane test_fiber test_channel; do
   case "$t" in
     test_lane) args="4" ;;
     test_park) args="8" ;;
+    test_fdwait) args="64 4" ;;
+    test_timer_batch) args="64 4" ;;
     *) args="" ;;
   esac
   echo "tsan: запуск $t $args"

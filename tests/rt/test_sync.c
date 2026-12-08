@@ -12,6 +12,7 @@
 #include "cvnrt_sync.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32

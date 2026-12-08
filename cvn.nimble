@@ -15,3 +15,6 @@ task test, "build compiler and run unit + e2e tests":
 task smoke, "compile and run examples/hello.conv":
   exec "bin/cvn build examples/hello.conv -o build/hello"
   exec "build/hello"
+
+task testPosix, "build C runtime units on POSIX and run them (needs gcc/cc)":
+  exec "sh tests/rt/run_posix.sh"

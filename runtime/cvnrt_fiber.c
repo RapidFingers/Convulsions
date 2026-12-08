@@ -1,5 +1,11 @@
 /* Fiber executor: M:N-пул воркеров, парковка/пробуждение, event loop. */
+#ifdef _WIN32
 #define _WIN32_WINNT 0x0601
+#else
+/* -std=c11 включает strict-ANSI режим glibc: без этого не видны MAP_ANONYMOUS,
+   pthread_condattr_setclock и eventfd. */
+#define _DEFAULT_SOURCE 1
+#endif
 
 #include "cvnrt.h"
 #include "cvnrt_internal.h"
@@ -17,6 +23,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include "cvnrt_async.h"
+#include "cvnrt_afd.h"
 #else
 #include <pthread.h>
 #include <ucontext.h>
@@ -26,6 +33,9 @@
 #include <time.h>
 #include <fcntl.h>
 #include <errno.h>
+#if defined(__linux__)
+#include <sys/eventfd.h>
+#endif
 #endif
 
 #define CVN_MAX_WORKERS 64
@@ -80,6 +90,11 @@ struct cvn_task {
   cvn_task *all_next;
   cvn_task *all_prev; /* двусвязный список: освобождение требует O(1) отцепки */
   cvn_fiber *fiber;
+  /* Windows: узел AFD-опроса встроен в задачу. Ожидание fd у задачи всегда
+     одно, поэтому узел переиспользуется без аллокаций. */
+#ifdef _WIN32
+  cvn_afd_poll afd;
+#endif
   /* Ссылки: исполнитель + хендл (если задача не отсоединена). Запись живёт до
      последней ссылки — иначе исполнитель и ожидающий гонялись бы за free. */
   _Atomic int refs;
@@ -467,14 +482,23 @@ static cvn_task *pop_locked(cvn_worker *w) {
 
 /* ---------------------------------------------------------- event loop --- */
 
-enum { CVN_LOOP_TIMER = 1, CVN_LOOP_FD = 2, CVN_LOOP_STOP = 3, CVN_LOOP_FD_CLOSE = 4 };
+/* Команды loop'а: узел берётся из пула, а не аллоцируется на каждую парковку.
+   Встраивать узел в задачу нельзя: у неё бывает две команды в полёте (старый
+   таймер `cvn_event_wait_timeout`, который ещё не разобран loop'ом, и новая
+   парковка), а к моменту разбора запись задачи может быть уже освобождена. */
+enum {
+  CVN_LOOP_TIMER = 1,
+  CVN_LOOP_FD = 2,
+  CVN_LOOP_STOP = 3,
+  CVN_LOOP_FD_CLOSE = 4
+};
 
 typedef struct cvn_loop_cmd {
   int kind;
-  int64_t deadline;
-  cvn_task *task;
   int fd;
   uint32_t events;
+  int64_t deadline;
+  cvn_task *task;
   struct cvn_loop_cmd *next;
 } cvn_loop_cmd;
 
@@ -482,14 +506,6 @@ typedef struct {
   int64_t deadline;
   cvn_task *task;
 } cvn_timer;
-
-#ifndef _WIN32
-typedef struct {
-  int fd;
-  uint32_t events;
-  cvn_task *task;
-} cvn_fdentry;
-#endif
 
 #ifdef _WIN32
 #define CVN_IOCP_WAKE ((ULONG_PTR)1)
@@ -500,22 +516,51 @@ static HANDLE g_loop_thread = NULL;
 static cvn_async_op *g_async_ops = NULL;
 #else
 static pthread_mutex_t g_loop_lock;
-static int g_wake_pipe[2] = {-1, -1};
 static pthread_t g_loop_thread;
 static int g_epoll_fd = -1;
+static int g_wake_fd = -1;    /* eventfd (Linux) либо read-end pipe */
+static int g_wake_write = -1; /* write-end pipe; для eventfd совпадает с g_wake_fd */
+static int g_wake_is_eventfd = 0;
+
+/* Реестр ожидания fd. Владелец — только поток loop'а: воркер присылает
+   команду, loop взводит/снимает регистрацию. Запись живёт от первого взведения
+   до закрытия fd (или shutdown): это позволяет использовать EPOLL_CTL_MOD
+   вместо пары ADD/DEL на каждую парковку. */
+typedef struct cvn_fdentry {
+  int fd;
+  uint32_t events; /* заявленные события последнего ожидания */
+  cvn_task *task;  /* ожидающая задача либо NULL */
+  int registered;  /* fd уже известен epoll'у (нужен MOD, а не ADD) */
+  struct cvn_fdentry *next;
+} cvn_fdentry;
+
+static cvn_fdentry **g_fd_map = NULL;
+static int g_fd_map_cap = 0;
+static int g_fd_map_count = 0;
+static cvn_fdentry *g_fd_freelist = NULL; /* переиспользование записей */
 #endif
 
 static cvn_loop_cmd *g_cmd_head = NULL;
 static cvn_loop_cmd *g_cmd_tail = NULL;
+static cvn_loop_cmd *g_cmd_freelist = NULL; /* под g_loop_lock */
 static cvn_timer *g_timers = NULL;
 static int g_timer_count = 0;
 static int g_timer_cap = 0;
-#ifndef _WIN32
-static cvn_fdentry *g_fds = NULL;
-static int g_fd_count = 0;
-static int g_fd_cap = 0;
-#endif
-static volatile int g_loop_stop = 0;
+static _Atomic int g_loop_stop = 0;
+static int g_loop_running = 0;
+
+/* Батч пробуждений: все готовые fd и истёкшие таймеры одного оборота
+   собираются сюда и будятся под одним захватом g_lock. */
+#define CVN_WAKE_BATCH 64
+
+typedef struct {
+  cvn_task *task;
+  uint32_t events;
+  int release; /* таймер держал ссылку на запись задачи */
+} cvn_wake_item;
+
+static cvn_wake_item g_wake_batch[CVN_WAKE_BATCH];
+static int g_wake_count = 0;
 
 static int64_t now_ms(void) {
 #ifdef _WIN32
@@ -543,37 +588,110 @@ static void loop_lock_leave(void) {
 #endif
 }
 
+/* Безусловное пробуждение потока loop'а. Async-signal-safe на POSIX (одна
+   запись в eventfd/pipe), поэтому годится для обработчика сигнала. */
 static void loop_wake(void) {
 #ifdef _WIN32
-  /* Будим loop пакетом завершения: отдельный wake-сокет не нужен. */
   if (g_iocp != NULL) {
     cvn_stats_inc(CVN_ST_WAKE_WRITES);
     (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_WAKE, NULL);
   }
 #else
-  char b = 1;
-  if (g_wake_pipe[1] >= 0) {
+  if (g_wake_is_eventfd) {
+    uint64_t one = 1;
+    ssize_t n;
+    if (g_wake_fd < 0)
+      return;
     cvn_stats_inc(CVN_ST_WAKE_WRITES);
-    (void)write(g_wake_pipe[1], &b, 1);
+    n = write(g_wake_fd, &one, sizeof one);
+    (void)n;
+  } else {
+    char b = 1;
+    ssize_t n;
+    if (g_wake_write < 0)
+      return;
+    cvn_stats_inc(CVN_ST_WAKE_WRITES);
+    n = write(g_wake_write, &b, 1);
+    (void)n;
   }
 #endif
 }
 
-static void loop_submit(cvn_loop_cmd *cmd) {
+/* Внешнее пробуждение loop'а (сигналы, сторонние потоки): всегда пишет, без
+   коалесинга — в обработчике сигнала нельзя брать замок очереди. */
+void cvn_loop_wake_async(void) { loop_wake(); }
+
+/* Узел команды: сначала freelist, malloc — только когда пул пуст. */
+static cvn_loop_cmd *cmd_alloc_locked(void) {
+  cvn_loop_cmd *c = g_cmd_freelist;
+  if (c != NULL) {
+    g_cmd_freelist = c->next;
+    memset(c, 0, sizeof *c);
+    return c;
+  }
+  c = (cvn_loop_cmd *)calloc(1, sizeof *c);
+  return c;
+}
+
+static void cmd_free_list_locked(cvn_loop_cmd *list) {
+  while (list != NULL) {
+    cvn_loop_cmd *next = list->next;
+    list->next = g_cmd_freelist;
+    g_cmd_freelist = list;
+    list = next;
+  }
+}
+
+/* Постановка команды из воркера/фибры. Коалесинг: в wake-fd пишем только если
+   очередь была пуста. Если она уже непуста, loop её разберёт; если он успел
+   опустошить её и уснуть, следующая постановка увидит пустую очередь и
+   разбудит его. Правило держится на том, что drain и sleep разделены вызовом
+   epoll_wait/IOCP-ожидания. */
+static void loop_post(int kind, cvn_task *task, int fd, uint32_t events,
+                      int64_t deadline) {
+  cvn_loop_cmd *cmd;
+  int wake_loop;
   loop_lock_enter();
+  cmd = cmd_alloc_locked();
+  if (cmd == NULL) {
+    loop_lock_leave();
+    fatal("loop command allocation failed");
+  }
+  cmd->kind = kind;
+  cmd->task = task;
+  cmd->fd = fd;
+  cmd->events = events;
+  cmd->deadline = deadline;
   cmd->next = NULL;
+  wake_loop = (g_cmd_head == NULL);
   if (g_cmd_tail != NULL)
     g_cmd_tail->next = cmd;
   else
     g_cmd_head = cmd;
   g_cmd_tail = cmd;
+  cvn_stats_inc(CVN_ST_LOOP_CMDS);
   loop_lock_leave();
-  loop_wake();
+  if (wake_loop)
+    loop_wake();
 }
 
-/* Асинхронно-безопасное пробуждение loop'а: в POSIX-обработчике сигнала
-   допустим только write(), на Windows — PostQueuedCompletionStatus. */
-void cvn_loop_wake_async(void) { loop_wake(); }
+static cvn_loop_cmd *loop_take_cmds(void) {
+  cvn_loop_cmd *head;
+  loop_lock_enter();
+  head = g_cmd_head;
+  g_cmd_head = NULL;
+  g_cmd_tail = NULL;
+  loop_lock_leave();
+  return head;
+}
+
+static void loop_return_cmds(cvn_loop_cmd *list) {
+  if (list == NULL)
+    return;
+  loop_lock_enter();
+  cmd_free_list_locked(list);
+  loop_lock_leave();
+}
 
 static void (*g_loop_poll_hook)(void) = NULL;
 
@@ -625,22 +743,6 @@ static cvn_timer timer_pop(void) {
   return top;
 }
 
-#ifndef _WIN32
-static void fd_add(int fd, uint32_t events, cvn_task *t) {
-  if (g_fd_count == g_fd_cap) {
-    g_fd_cap = g_fd_cap == 0 ? 16 : g_fd_cap * 2;
-    g_fds = (cvn_fdentry *)realloc(g_fds,
-                                   (size_t)g_fd_cap * sizeof *g_fds);
-    if (g_fds == NULL)
-      fatal("fd set allocation failed");
-  }
-  g_fds[g_fd_count].fd = fd;
-  g_fds[g_fd_count].events = events;
-  g_fds[g_fd_count].task = t;
-  g_fd_count++;
-}
-#endif /* !_WIN32 */
-
 /* Пробуждение припаркованной задачи. Единственная реализация для await,
    события, таймера и I/O. Предусловие: g_lock удерживается.
    Если задача ещё не переключилась к планировщику (parked == 0), ставить её в
@@ -660,13 +762,6 @@ static int wake_parked_locked(cvn_task *t) {
   return 1;
 }
 
-static void wake_task(cvn_task *t, uint32_t events) {
-  lock_enter();
-  t->io_events = events;
-  wake_parked_locked(t);
-  lock_leave();
-}
-
 /* Завершение асинхронной операции: результат кладётся в задачу, и если она
    уже припаркована — будится. Если фибра ещё не успела припарковаться,
    результат заберёт cvn_io_wait. */
@@ -677,6 +772,40 @@ static void wake_task_io(cvn_task *t, int64_t bytes, int32_t code) {
   t->io_ready = 1;
   wake_parked_locked(t);
   lock_leave();
+}
+
+/* Батч пробуждений: один захват g_lock на пачку. Ссылки, взятые таймерами,
+   отпускаем уже без замка (`task_release_ref` берёт его сам). */
+static void wake_flush(void) {
+  int i;
+  int n = g_wake_count;
+  if (n == 0)
+    return;
+  g_wake_count = 0;
+  lock_enter();
+  for (i = 0; i < n; i++) {
+    cvn_task *t = g_wake_batch[i].task;
+    if (t == NULL)
+      continue;
+    t->io_events = g_wake_batch[i].events;
+    wake_parked_locked(t);
+  }
+  lock_leave();
+  for (i = 0; i < n; i++) {
+    if (g_wake_batch[i].release)
+      task_release_ref(g_wake_batch[i].task);
+  }
+}
+
+static void wake_add(cvn_task *t, uint32_t events, int release) {
+  if (t == NULL)
+    return;
+  if (g_wake_count == CVN_WAKE_BATCH)
+    wake_flush();
+  g_wake_batch[g_wake_count].task = t;
+  g_wake_batch[g_wake_count].events = events;
+  g_wake_batch[g_wake_count].release = release;
+  g_wake_count++;
 }
 
 #ifdef _WIN32
@@ -746,14 +875,42 @@ static void iocp_drain(void) {
     ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, 0);
     if (pov == NULL)
       return;
+    if (key == CVN_IOCP_AFD) {
+      void *owner = NULL;
+      uint32_t ev = 0;
+      if (cvn_afd_dispatch(pov, &owner, &ev))
+        wake_add((cvn_task *)owner, ev, 0);
+      wake_flush();
+      continue;
+    }
     iocp_dispatch((cvn_async_op *)pov, ok ? 0u : GetLastError(), bytes);
   }
+}
+
+/* Команды loop'а на Windows: таймеры и остановка. Готовность сырых fd
+   приходит не командами, а через AFD/IOCP. */
+static void loop_process_cmds(cvn_loop_cmd *head, int *stopping) {
+  cvn_loop_cmd *cmd = head;
+  cvn_loop_cmd *done = NULL;
+  while (cmd != NULL) {
+    cvn_loop_cmd *next = cmd->next;
+    cmd->next = NULL;
+    if (cmd->kind == CVN_LOOP_TIMER) {
+      timer_push(cmd->deadline, cmd->task);
+    } else if (cmd->kind == CVN_LOOP_STOP) {
+      *stopping = 1;
+    }
+    cmd->next = done;
+    done = cmd;
+    cmd = next;
+  }
+  loop_return_cmds(done);
 }
 
 static DWORD WINAPI loop_thread_proc(LPVOID p) {
   (void)p;
   for (;;) {
-    cvn_loop_cmd *cmd;
+    cvn_loop_cmd *cmds;
     int stopping = 0;
     int timeout = 1000;
     DWORD bytes = 0;
@@ -765,22 +922,9 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
     if (g_loop_poll_hook != NULL)
       g_loop_poll_hook();
 
-    loop_lock_enter();
-    cmd = g_cmd_head;
-    g_cmd_head = NULL;
-    g_cmd_tail = NULL;
-    loop_lock_leave();
-    while (cmd != NULL) {
-      cvn_loop_cmd *next = cmd->next;
-      if (cmd->kind == CVN_LOOP_TIMER) {
-        timer_push(cmd->deadline, cmd->task);
-      } else if (cmd->kind == CVN_LOOP_STOP) {
-        stopping = 1;
-      }
-      free(cmd);
-      cmd = next;
-    }
-    if (stopping || g_loop_stop)
+    cmds = loop_take_cmds();
+    loop_process_cmds(cmds, &stopping);
+    if (stopping || atomic_load_explicit(&g_loop_stop, memory_order_acquire))
       break;
 
     if (g_timer_count > 0) {
@@ -790,7 +934,14 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
 
     ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, (DWORD)timeout);
     if (pov != NULL) {
-      iocp_dispatch((cvn_async_op *)pov, ok ? 0u : GetLastError(), bytes);
+      if (key == CVN_IOCP_AFD) {
+        void *owner = NULL;
+        uint32_t ev = 0;
+        if (cvn_afd_dispatch(pov, &owner, &ev))
+          wake_add((cvn_task *)owner, ev, 0);
+      } else {
+        iocp_dispatch((cvn_async_op *)pov, ok ? 0u : GetLastError(), bytes);
+      }
     } else if (ok) {
       if (key == CVN_IOCP_STOP)
         break;
@@ -803,9 +954,9 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
       int64_t now = now_ms();
       while (g_timer_count > 0 && g_timers[0].deadline <= now) {
         cvn_timer t = timer_pop();
-        wake_task(t.task, 0);
-        task_release_ref(t.task); /* таймер держал ссылку */
+        wake_add(t.task, 0, 1);
       }
+      wake_flush();
     }
   }
   return 0;
@@ -815,7 +966,9 @@ static void loop_lock_init(void) {
   InitializeCriticalSection(&g_loop_lock);
 }
 
-static void loop_start(void) {
+/* Ресурсы loop'а создаются до старта воркеров: иначе первый же спящий воркер
+   мог бы поставить команду в loop, у которого ещё нет ни порта, ни потока. */
+static void loop_prepare(void) {
   WSADATA wsa;
   loop_lock_init();
   if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0)
@@ -823,15 +976,32 @@ static void loop_start(void) {
   g_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
   if (g_iocp == NULL)
     fatal("IOCP creation failed");
-  g_loop_stop = 0;
+  /* AFD не обязателен: если драйвер/режим недоступны, wait_fd остаётся на
+     legacy-пути WSAPoll (счётчик io_polls это покажет). */
+  (void)cvn_afd_init(g_iocp);
+}
+
+static void loop_start_thread(void) {
+  atomic_store_explicit(&g_loop_stop, 0, memory_order_relaxed);
   g_loop_thread = CreateThread(NULL, 0, loop_thread_proc, NULL, 0, NULL);
   if (g_loop_thread == NULL)
     fatal("event loop thread failed");
+  g_loop_running = 1;
 }
 
 static void loop_shutdown(void) {
   async_cancel_all();
-  g_loop_stop = 1;
+  cvn_afd_cancel_all();
+  /* Отменённые AFD-опросы завершаются пакетами; даём loop'у их разобрать,
+     чтобы задачи не остались припаркованными, а узлы — в списке активных. */
+  {
+    int spin = 0;
+    while (cvn_afd_pending() > 0 && spin < 500) {
+      Sleep(1);
+      spin++;
+    }
+  }
+  atomic_store_explicit(&g_loop_stop, 1, memory_order_release);
   if (g_iocp != NULL)
     (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_STOP, NULL);
   if (g_loop_thread != NULL) {
@@ -839,174 +1009,403 @@ static void loop_shutdown(void) {
     CloseHandle(g_loop_thread);
     g_loop_thread = NULL;
   }
+  g_loop_running = 0;
   iocp_drain();
+  cvn_afd_shutdown();
   if (g_iocp != NULL) {
     CloseHandle(g_iocp);
     g_iocp = NULL;
   }
   WSACleanup();
+  {
+    cvn_loop_cmd *left;
+    loop_lock_enter();
+    left = g_cmd_head;
+    g_cmd_head = NULL;
+    g_cmd_tail = NULL;
+    cmd_free_list_locked(left);
+    while (g_cmd_freelist != NULL) {
+      cvn_loop_cmd *next = g_cmd_freelist->next;
+      free(g_cmd_freelist);
+      g_cmd_freelist = next;
+    }
+    loop_lock_leave();
+  }
   DeleteCriticalSection(&g_loop_lock);
 }
 #else
-/* POSIX: epoll + pipe, ucontext. */
-static void loop_lock_init(void) {
-  pthread_mutex_init(&g_loop_lock, NULL);
+/* POSIX: epoll + eventfd/pipe, ucontext. */
+
+static unsigned fd_map_hash(int fd, int cap) {
+  unsigned x = (unsigned)fd * 2654435761u;
+  x ^= x >> 15;
+  return x & (unsigned)(cap - 1);
 }
+
+static void fd_map_rehash(int new_cap) {
+  cvn_fdentry **buckets =
+      (cvn_fdentry **)calloc((size_t)new_cap, sizeof *buckets);
+  int i;
+  if (buckets == NULL)
+    fatal("fd map allocation failed");
+  for (i = 0; i < g_fd_map_cap; i++) {
+    cvn_fdentry *e = g_fd_map[i];
+    while (e != NULL) {
+      cvn_fdentry *next = e->next;
+      unsigned h = fd_map_hash(e->fd, new_cap);
+      e->next = buckets[h];
+      buckets[h] = e;
+      e = next;
+    }
+  }
+  free(g_fd_map);
+  g_fd_map = buckets;
+  g_fd_map_cap = new_cap;
+}
+
+static cvn_fdentry *fd_map_find(int fd) {
+  cvn_fdentry *e;
+  if (g_fd_map_cap == 0)
+    return NULL;
+  cvn_stats_inc(CVN_ST_FD_LOOKUPS);
+  e = g_fd_map[fd_map_hash(fd, g_fd_map_cap)];
+  while (e != NULL) {
+    cvn_stats_inc(CVN_ST_FD_PROBES);
+    if (e->fd == fd)
+      return e;
+    e = e->next;
+  }
+  return NULL;
+}
+
+static cvn_fdentry *fd_map_acquire(int fd) {
+  cvn_fdentry *e = fd_map_find(fd);
+  unsigned h;
+  if (e != NULL)
+    return e;
+  if (g_fd_map_cap == 0)
+    fd_map_rehash(64);
+  else if (g_fd_map_count + 1 > g_fd_map_cap - g_fd_map_cap / 4)
+    fd_map_rehash(g_fd_map_cap * 2);
+  if (g_fd_freelist != NULL) {
+    e = g_fd_freelist;
+    g_fd_freelist = e->next;
+    memset(e, 0, sizeof *e);
+  } else {
+    e = (cvn_fdentry *)calloc(1, sizeof *e);
+    if (e == NULL)
+      fatal("fd entry allocation failed");
+  }
+  e->fd = fd;
+  h = fd_map_hash(fd, g_fd_map_cap);
+  e->next = g_fd_map[h];
+  g_fd_map[h] = e;
+  g_fd_map_count++;
+  return e;
+}
+
+static void fd_map_remove(int fd) {
+  cvn_fdentry **pp;
+  if (g_fd_map_cap == 0)
+    return;
+  pp = &g_fd_map[fd_map_hash(fd, g_fd_map_cap)];
+  while (*pp != NULL) {
+    if ((*pp)->fd == fd) {
+      cvn_fdentry *e = *pp;
+      *pp = e->next;
+      e->next = g_fd_freelist;
+      g_fd_freelist = e;
+      g_fd_map_count--;
+      return;
+    }
+    pp = &(*pp)->next;
+  }
+}
+
+static void fd_map_shutdown(void) {
+  int i;
+  for (i = 0; i < g_fd_map_cap; i++) {
+    cvn_fdentry *e = g_fd_map[i];
+    while (e != NULL) {
+      cvn_fdentry *next = e->next;
+      free(e);
+      e = next;
+    }
+  }
+  free(g_fd_map);
+  g_fd_map = NULL;
+  g_fd_map_cap = 0;
+  g_fd_map_count = 0;
+  while (g_fd_freelist != NULL) {
+    cvn_fdentry *next = g_fd_freelist->next;
+    free(g_fd_freelist);
+    g_fd_freelist = next;
+  }
+}
+
+/* Взведение ожидания в epoll. Первый раз — ADD, дальше — MOD: EPOLLONESHOT
+   снимает готовность автоматически, поэтому DEL на пробуждении больше не
+   нужен, а на парковку приходится один регистрационный syscall.
+   Возвращает 0 — взведено, -1 — ошибка fd, -2 — на этом fd уже кто-то ждёт. */
+static int fd_arm(int fd, uint32_t events, cvn_task *t) {
+  cvn_fdentry *e;
+  struct epoll_event ev;
+  int op;
+  int rc;
+  if (g_epoll_fd < 0)
+    return -1;
+  e = fd_map_acquire(fd);
+  if (e == NULL)
+    return -1;
+  if (e->task != NULL)
+    return -2; /* второй ждущий на том же fd — fail-closed, не вечный сон */
+  memset(&ev, 0, sizeof ev);
+  if (events & CVN_IO_READ)
+    ev.events |= EPOLLIN;
+  if (events & CVN_IO_WRITE)
+    ev.events |= EPOLLOUT;
+  ev.events |= EPOLLONESHOT;
+  ev.data.fd = fd;
+  op = e->registered ? EPOLL_CTL_MOD : EPOLL_CTL_ADD;
+  cvn_stats_inc(CVN_ST_FD_REGS);
+  rc = epoll_ctl(g_epoll_fd, op, fd, &ev);
+  if (rc != 0 && op == EPOLL_CTL_MOD && errno == ENOENT) {
+    /* fd переоткрыт без notify: epoll снял старую регистрацию сам. */
+    cvn_stats_inc(CVN_ST_FD_REGS);
+    rc = epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, fd, &ev);
+  } else if (rc != 0 && op == EPOLL_CTL_ADD && errno == EEXIST) {
+    cvn_stats_inc(CVN_ST_FD_REGS);
+    rc = epoll_ctl(g_epoll_fd, EPOLL_CTL_MOD, fd, &ev);
+  }
+  if (rc != 0) {
+    if (!e->registered)
+      fd_map_remove(fd);
+    return -1;
+  }
+  e->registered = 1;
+  e->events = events;
+  e->task = t;
+  return 0;
+}
+
+/* Готовность fd: событие из epoll'а. ONESHOT уже разоружил fd — снимаем только
+   ожидающего и кладём пробуждение в батч. Неизвестный fd — застарелое событие
+   (DEL не нужен, см. fd_notify_close), игнорируем. */
+static void fd_dispatch(int fd, uint32_t events) {
+  cvn_fdentry *e = fd_map_find(fd);
+  cvn_task *t;
+  if (e == NULL || e->task == NULL)
+    return;
+  t = e->task;
+  e->task = NULL;
+  wake_add(t, events, 0);
+}
+
+/* Закрытие: разбудить ожидающего и снять запись. DEL не нужен: close(2) сам
+   снимает регистрацию, а при переиспользовании номера fd взведение уйдёт в
+   MOD/ADD self-heal. Это убирает и гонку «DEL по уже переиспользованному fd». */
+static void fd_notify_close(int fd) {
+  cvn_fdentry *e = fd_map_find(fd);
+  if (e == NULL)
+    return;
+  if (e->task != NULL) {
+    wake_add(e->task, CVN_IO_ERR, 0);
+    e->task = NULL;
+  }
+  fd_map_remove(fd);
+}
+
+static int wake_fd_init(void) {
+#if defined(__linux__)
+  g_wake_fd = eventfd(0u, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (g_wake_fd >= 0) {
+    g_wake_is_eventfd = 1;
+    g_wake_write = g_wake_fd;
+    return 0;
+  }
+#endif
+  {
+    int p[2];
+    int flags;
+    if (pipe(p) != 0)
+      return -1;
+    flags = fcntl(p[0], F_GETFL, 0);
+    (void)fcntl(p[0], F_SETFL, flags | O_NONBLOCK);
+    flags = fcntl(p[1], F_GETFL, 0);
+    (void)fcntl(p[1], F_SETFL, flags | O_NONBLOCK);
+    g_wake_fd = p[0];
+    g_wake_write = p[1];
+    g_wake_is_eventfd = 0;
+    return 0;
+  }
+}
+
 static void loop_drain_wake(void) {
-  char buf[256];
-  (void)read(g_wake_pipe[0], buf, sizeof buf);
+  if (g_wake_is_eventfd) {
+    uint64_t v;
+    ssize_t n = read(g_wake_fd, &v, sizeof v);
+    (void)n;
+  } else {
+    char buf[256];
+    ssize_t n = read(g_wake_fd, buf, sizeof buf);
+    (void)n;
+  }
 }
+
+static void loop_process_cmds(cvn_loop_cmd *head, int *stopping) {
+  cvn_loop_cmd *cmd = head;
+  cvn_loop_cmd *done = NULL;
+  while (cmd != NULL) {
+    cvn_loop_cmd *next = cmd->next;
+    cmd->next = NULL;
+    if (cmd->kind == CVN_LOOP_TIMER) {
+      timer_push(cmd->deadline, cmd->task);
+    } else if (cmd->kind == CVN_LOOP_FD) {
+      int rc = fd_arm(cmd->fd, cmd->events, cmd->task);
+      if (rc != 0) {
+        /* Конфликт или ошибка регистрации: задача не должна остаться
+           припаркованной. */
+        if (rc == -2)
+          cvn_stats_inc(CVN_ST_FD_CONFLICTS);
+        wake_add(cmd->task, CVN_IO_ERR, 0);
+      }
+    } else if (cmd->kind == CVN_LOOP_FD_CLOSE) {
+      fd_notify_close(cmd->fd);
+    } else if (cmd->kind == CVN_LOOP_STOP) {
+      *stopping = 1;
+    }
+    cmd->next = done;
+    done = cmd;
+    cmd = next;
+  }
+  loop_return_cmds(done);
+}
+
 static void *loop_thread_proc(void *p) {
   (void)p;
   struct epoll_event evs[64];
   for (;;) {
-    cvn_loop_cmd *cmd;
+    cvn_loop_cmd *cmds;
     int stopping = 0;
     int timeout = 1000;
+    int n;
+    int i;
+
     cvn_stats_inc(CVN_ST_LOOP_ROUNDS);
     if (g_loop_poll_hook != NULL)
       g_loop_poll_hook();
-    loop_lock_enter();
-    cmd = g_cmd_head;
-    g_cmd_head = NULL;
-    g_cmd_tail = NULL;
-    loop_lock_leave();
-    while (cmd != NULL) {
-      cvn_loop_cmd *next = cmd->next;
-      if (cmd->kind == CVN_LOOP_TIMER) {
-        timer_push(cmd->deadline, cmd->task);
-      } else if (cmd->kind == CVN_LOOP_FD) {
-        fd_add(cmd->fd, cmd->events, cmd->task);
-#ifndef _WIN32
-        {
-          struct epoll_event ev;
-          memset(&ev, 0, sizeof ev);
-          if (cmd->events & CVN_IO_READ)
-            ev.events |= EPOLLIN;
-          if (cmd->events & CVN_IO_WRITE)
-            ev.events |= EPOLLOUT;
-          ev.data.fd = cmd->fd;
-          (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, cmd->fd, &ev);
-        }
-#endif
-      } else if (cmd->kind == CVN_LOOP_FD_CLOSE) {
-        /* Закрытый дескриптор: будим ожидающих его задач (epoll сам не
-           сообщит — fd уже закрыт). */
-#ifndef _WIN32
-        {
-          int fd = cmd->fd;
-          int j = 0;
-          while (j < g_fd_count) {
-            if (g_fds[j].fd == fd) {
-              wake_task(g_fds[j].task, CVN_IO_ERR);
-              g_fds[j] = g_fds[g_fd_count - 1];
-              g_fd_count--;
-              continue;
-            }
-            j++;
-          }
-          (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_DEL, fd, NULL);
-        }
-#endif
-      } else if (cmd->kind == CVN_LOOP_STOP) {
-        stopping = 1;
-      }
-      free(cmd);
-      cmd = next;
-    }
-    if (stopping || g_loop_stop)
+
+    cmds = loop_take_cmds();
+    loop_process_cmds(cmds, &stopping);
+    if (stopping || atomic_load_explicit(&g_loop_stop, memory_order_acquire))
       break;
+
     if (g_timer_count > 0) {
       int64_t d = g_timers[0].deadline - now_ms();
       timeout = d <= 0 ? 0 : (int)(d > 1000 ? 1000 : d);
     }
-    {
-      int n = epoll_wait(g_epoll_fd, evs, 64, timeout);
-      int i;
-      for (i = 0; i < n; i++) {
-        int fd = evs[i].data.fd;
-        uint32_t ev = 0;
-        if (fd == g_wake_pipe[0]) {
-          loop_drain_wake();
-          continue;
-        }
-        if (evs[i].events & (EPOLLIN | EPOLLHUP))
-          ev |= CVN_IO_READ;
-        if (evs[i].events & EPOLLOUT)
-          ev |= CVN_IO_WRITE;
-#if defined(EPOLLERR)
-        if (evs[i].events & EPOLLERR)
-          ev |= CVN_IO_ERR;
-#endif
-        if (ev == 0)
-          ev = CVN_IO_ERR;
-        {
-          int j = 0;
-          while (j < g_fd_count) {
-            if (g_fds[j].fd == fd) {
-              cvn_fdentry e = g_fds[j];
-              g_fds[j] = g_fds[g_fd_count - 1];
-              g_fd_count--;
-              (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_DEL, fd, NULL);
-              wake_task(e.task, ev);
-              break;
-            }
-            j++;
-          }
-        }
+    /* Разбор команд мог накопить пробуждения (ошибки взведения, закрытия). */
+    wake_flush();
+
+    n = epoll_wait(g_epoll_fd, evs, 64, timeout);
+    for (i = 0; i < n; i++) {
+      int fd = evs[i].data.fd;
+      uint32_t ev = 0;
+      if (fd == g_wake_fd) {
+        loop_drain_wake();
+        continue;
       }
+      if (evs[i].events & (EPOLLIN | EPOLLHUP))
+        ev |= CVN_IO_READ;
+      if (evs[i].events & EPOLLOUT)
+        ev |= CVN_IO_WRITE;
+#if defined(EPOLLERR)
+      if (evs[i].events & EPOLLERR)
+        ev |= CVN_IO_ERR;
+#endif
+      if (ev == 0)
+        ev = CVN_IO_ERR;
+      fd_dispatch(fd, ev);
     }
+
+    /* Истёкшие таймеры — в тот же батч и под тот же захват g_lock. */
     {
       int64_t now = now_ms();
       while (g_timer_count > 0 && g_timers[0].deadline <= now) {
         cvn_timer t = timer_pop();
-        wake_task(t.task, 0);
-        task_release_ref(t.task); /* таймер держал ссылку */
+        wake_add(t.task, 0, 1);
       }
     }
+    wake_flush();
   }
   return NULL;
 }
-static void loop_start(void) {
+
+static void loop_lock_init(void) {
+  pthread_mutex_init(&g_loop_lock, NULL);
+}
+
+static void loop_prepare(void) {
   struct epoll_event ev;
   loop_lock_init();
-  if (pipe(g_wake_pipe) != 0)
-    fatal("wake pipe failed");
-  {
-    int flags = fcntl(g_wake_pipe[0], F_GETFL, 0);
-    (void)fcntl(g_wake_pipe[0], F_SETFL, flags | O_NONBLOCK);
-    flags = fcntl(g_wake_pipe[1], F_GETFL, 0);
-    (void)fcntl(g_wake_pipe[1], F_SETFL, flags | O_NONBLOCK);
-  }
+#ifdef EPOLL_CLOEXEC
+  g_epoll_fd = epoll_create1(EPOLL_CLOEXEC);
+#else
   g_epoll_fd = epoll_create1(0);
+#endif
   if (g_epoll_fd < 0)
     fatal("epoll_create1 failed");
+  if (wake_fd_init() != 0)
+    fatal("wake fd creation failed");
   memset(&ev, 0, sizeof ev);
   ev.events = EPOLLIN;
-  ev.data.fd = g_wake_pipe[0];
-  (void)epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, g_wake_pipe[0], &ev);
-  g_loop_stop = 0;
+  ev.data.fd = g_wake_fd;
+  if (epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, g_wake_fd, &ev) != 0)
+    fatal("wake fd registration failed");
+  fd_map_rehash(64);
+}
+
+static void loop_start_thread(void) {
+  atomic_store_explicit(&g_loop_stop, 0, memory_order_relaxed);
   if (pthread_create(&g_loop_thread, NULL, loop_thread_proc, NULL) != 0)
     fatal("event loop thread failed");
+  g_loop_running = 1;
 }
+
 static void loop_shutdown(void) {
-  cvn_loop_cmd *cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd != NULL) {
-    cmd->kind = CVN_LOOP_STOP;
-    loop_submit(cmd);
-  }
-  g_loop_stop = 1;
-  loop_wake();
+  cvn_loop_cmd *left;
+  loop_post(CVN_LOOP_STOP, NULL, 0, 0, 0);
+  atomic_store_explicit(&g_loop_stop, 1, memory_order_release);
   pthread_join(g_loop_thread, NULL);
-  if (g_epoll_fd >= 0)
+  g_loop_running = 0;
+  if (g_epoll_fd >= 0) {
     close(g_epoll_fd);
-  g_epoll_fd = -1;
-  if (g_wake_pipe[0] >= 0) {
-    close(g_wake_pipe[0]);
-    close(g_wake_pipe[1]);
-    g_wake_pipe[0] = g_wake_pipe[1] = -1;
+    g_epoll_fd = -1;
   }
+  if (g_wake_fd >= 0) {
+    close(g_wake_fd);
+    g_wake_fd = -1;
+  }
+  if (!g_wake_is_eventfd && g_wake_write >= 0) {
+    close(g_wake_write);
+    g_wake_write = -1;
+  }
+  g_wake_is_eventfd = 0;
+  /* Узлы, поставленные после STOP (из ещё живых воркеров), разбирать некому:
+     освобождаем и их, и пул. Записи задач снимаются shutdown'ом. */
+  loop_lock_enter();
+  left = g_cmd_head;
+  g_cmd_head = NULL;
+  g_cmd_tail = NULL;
+  cmd_free_list_locked(left);
+  while (g_cmd_freelist != NULL) {
+    cvn_loop_cmd *next = g_cmd_freelist->next;
+    free(g_cmd_freelist);
+    g_cmd_freelist = next;
+  }
+  loop_lock_leave();
   pthread_mutex_destroy(&g_loop_lock);
+  fd_map_shutdown();
 }
 #endif
 
@@ -1401,6 +1800,16 @@ static void task_park_begin(cvn_task *t) {
   cvn_stats_inc(CVN_ST_PARKS);
 }
 
+#ifdef _WIN32
+/* Отмена парковки, если взвести ожидание не удалось (Windows/AFD: ошибка
+   регистрации). Предусловие — g_lock удерживается. */
+static void task_park_abort(cvn_task *t) {
+  task_state_set(t, CVN_TASK_RUNNING);
+  t->parked = 0;
+  t->pending = 0;
+}
+#endif
+
 /* Результат для await: NULL означает отказ задачи, и сгенерированный код
    превращает его в error.Task для любого типа результата. */
 static void *task_result_of(cvn_task *t) {
@@ -1557,7 +1966,6 @@ void cvn_event_wait(cvn_event *e) {
 
 bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
   cvn_task *cur = tls_task;
-  cvn_loop_cmd *cmd;
   bool ok;
   int found;
   if (e == NULL)
@@ -1579,13 +1987,8 @@ bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
   /* Ссылку отпустит таймер: он переживает парковку. */
   task_ref(cur);
   lock_leave();
-  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd == NULL)
-    fatal("event timeout command allocation failed");
-  cmd->kind = CVN_LOOP_TIMER;
-  cmd->deadline = now_ms() + ms;
-  cmd->task = cur;
-  loop_submit(cmd);
+  /* Узел команды — из пула loop'а: аллокации на парковку нет. */
+  loop_post(CVN_LOOP_TIMER, cur, 0, 0, now_ms() + ms);
   switch_to_sched();
   /* Проснулись: либо событие, либо таймаут. Если таймаут — надо снять себя из
      списка ждущих, иначе event_set позже разбудит уже освобождённую задачу. */
@@ -1611,7 +2014,6 @@ bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
 
 void cvn_sleep_ms(int64_t ms) {
   cvn_task *t = tls_task;
-  cvn_loop_cmd *cmd;
   if (t == NULL)
     fatal("sleep outside task");
   if (ms <= 0) {
@@ -1619,12 +2021,6 @@ void cvn_sleep_ms(int64_t ms) {
     cvn_task_yield();
     return;
   }
-  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd == NULL)
-    fatal("sleep command allocation failed");
-  cmd->kind = CVN_LOOP_TIMER;
-  cmd->deadline = now_ms() + ms;
-  cmd->task = t;
   lock_enter();
   task_park_begin(t);
   /* Таймер переживает парковку и держит ссылку на запись: иначе после
@@ -1632,20 +2028,59 @@ void cvn_sleep_ms(int64_t ms) {
      указывал бы на неё. */
   task_ref(t);
   lock_leave();
-  loop_submit(cmd);
+  loop_post(CVN_LOOP_TIMER, t, 0, 0, now_ms() + ms);
   switch_to_sched();
 }
 
 int cvn_task_wait_fd(int fd, uint32_t events) {
 #ifdef _WIN32
-  /* Legacy-путь: на Windows сокеты работают через IOCP (операция сама
-     завершается пакетом). Для сырых дескрипторов готовность опрашивается
-     кооперативно: фибра уступает воркер планировщику между проверками. */
   WSAPOLLFD p;
-  if (tls_task == NULL)
+  cvn_task *t = tls_task;
+  if (t == NULL)
     fatal("wait_fd outside task");
   if (fd < 0)
     return 0;
+  cvn_stats_inc(CVN_ST_FD_WAITS);
+  if (cvn_afd_available()) {
+    int rc;
+    lock_enter();
+    t->io_events = 0;
+    task_park_begin(t);
+    lock_leave();
+    rc = cvn_afd_arm(&t->afd, fd, events, t);
+    if (rc == 1) {
+      /* Опрос завершился синхронно: пакета не будет, парковка не нужна. */
+      int got;
+      lock_enter();
+      task_park_abort(t);
+      got = (int)t->afd.ready;
+      lock_leave();
+      return got;
+    }
+    if (rc == -2) {
+      lock_enter();
+      task_park_abort(t);
+      lock_leave();
+      cvn_stats_inc(CVN_ST_FD_CONFLICTS);
+      return CVN_IO_ERR;
+    }
+    if (rc < 0) {
+      lock_enter();
+      task_park_abort(t);
+      lock_leave();
+      return CVN_IO_ERR;
+    }
+    switch_to_sched();
+    lock_enter();
+    {
+      int got = (int)t->io_events;
+      lock_leave();
+      return got;
+    }
+  }
+  /* Legacy-путь: AFD недоступен. На Windows сокеты работают через IOCP
+     (операция сама завершается пакетом); для сырых дескрипторов готовность
+     опрашивается кооперативно: фибра уступает воркер планировщику. */
   for (;;) {
     int r;
     uint32_t out = 0;
@@ -1655,6 +2090,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
       p.events |= POLLRDNORM;
     if (events & CVN_IO_WRITE)
       p.events |= POLLWRNORM;
+    cvn_stats_inc(CVN_ST_IO_POLLS);
     r = WSAPoll(&p, 1, 0);
     if (r < 0)
       return 0;
@@ -1671,23 +2107,16 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   }
 #else
   cvn_task *t = tls_task;
-  cvn_loop_cmd *cmd;
   if (t == NULL)
     fatal("wait_fd outside task");
-  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd == NULL)
-    fatal("fd command allocation failed");
-  cmd->kind = CVN_LOOP_FD;
-  cmd->task = t;
-  cmd->fd = fd;
-  cmd->events = events;
+  cvn_stats_inc(CVN_ST_FD_WAITS);
   /* io_events принадлежит wake_task (пишет под локом), значит и сбрасывать,
      и читать его нужно тоже под локом. */
   lock_enter();
   t->io_events = 0;
   task_park_begin(t);
   lock_leave();
-  loop_submit(cmd);
+  loop_post(CVN_LOOP_FD, t, fd, events, 0);
   switch_to_sched();
   lock_enter();
   {
@@ -1701,17 +2130,14 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
 /* Разбудить ожидающих fd после close: epoll сам не сообщит о закрытом fd. */
 void cvn_task_notify_fd_close(int fd) {
 #ifndef _WIN32
-  cvn_loop_cmd *cmd;
-  if (fd < 0)
+  if (fd < 0 || !g_loop_running)
     return;
-  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
-  if (cmd == NULL)
-    return;
-  cmd->kind = CVN_LOOP_FD_CLOSE;
-  cmd->fd = fd;
-  loop_submit(cmd);
+  loop_post(CVN_LOOP_FD_CLOSE, NULL, fd, 0, 0);
 #else
-  (void)fd;
+  /* AFD: отменяем опрос — завершение придёт как CANCELLED и разбудит задачу
+     с ошибкой. На legacy-пути отменять нечего. */
+  if (fd >= 0)
+    cvn_afd_cancel_fd(fd);
 #endif
 }
 
@@ -2019,14 +2445,17 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   g_all_tasks = NULL;
   g_root = NULL;
   g_timer_count = 0;
-#ifndef _WIN32
-  g_fd_count = 0;
-#endif
   g_cmd_head = NULL;
   g_cmd_tail = NULL;
+  g_cmd_freelist = NULL;
 
+  /* Ресурсы loop'а (epoll/eventfd/IOCP/хеш fd) готовятся до старта воркеров:
+     иначе первый же припарковавшийся воркер поставил бы команду в loop, у
+     которого ещё нет ни epoll'а, ни wake-fd. Сам поток loop'а стартует после
+     воркеров, как и раньше. */
+  loop_prepare();
   workers_start(workers, stack_kb);
-  loop_start();
+  loop_start_thread();
 
   re = (cvn_root_env *)calloc(1, sizeof *re);
   if (re == NULL)
@@ -2093,10 +2522,6 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   }
   free(g_timers);
   g_timers = NULL;
-#ifndef _WIN32
-  free(g_fds);
-  g_fds = NULL;
-#endif
 
 #ifdef _WIN32
   if (g_workers[0].sched != NULL)

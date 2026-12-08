@@ -778,6 +778,7 @@ static int reserve_slot_locked(int32_t policy) {
 static void format_utc_seconds(int64_t sec, char *out, size_t cap) {
   time_t t = (time_t)sec;
   struct tm tmv;
+  int year;
   memset(&tmv, 0, sizeof tmv);
 #ifdef _WIN32
   if (gmtime_s(&tmv, &t) != 0)
@@ -786,9 +787,16 @@ static void format_utc_seconds(int64_t sec, char *out, size_t cap) {
   if (gmtime_r(&t, &tmv) == NULL)
     memset(&tmv, 0, sizeof tmv);
 #endif
-  (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ",
-                 tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour,
-                 tmv.tm_min, tmv.tm_sec);
+  /* Год ограничен четырьмя цифрами: иначе -Wformat-truncation на POSIX
+     доказывает, что в 32-байтный буфер помещается не всегда. */
+  year = tmv.tm_year + 1900;
+  if (year < 0)
+    year = 0;
+  if (year > 9999)
+    year = 9999;
+  (void)snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ", year,
+                 tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min,
+                 tmv.tm_sec);
 }
 
 void cvn_log_access(cvn_string method, cvn_string target,
