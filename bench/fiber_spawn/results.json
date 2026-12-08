@@ -8,7 +8,7 @@
     "workers": "1,2,4,12",
     "convVersion": "cvn 0.30.0",
     "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
-    "date": "2026-12-08 14:17:24 +03:00"
+    "date": "2026-12-08 15:20:01 +03:00"
   },
   "builds": {
     "w1": "bin/cvn build bench/fiber_spawn/fiber_spawn.conv --release --fiber-workers=1",
@@ -39,9 +39,9 @@
       "repeat": 1,
       "exitCode": 0,
       "usPerOp": 0,
-      "usPerOpF": 0.8,
-      "opsPerSec": 1250000,
-      "elapsedMs": 16,
+      "usPerOpF": 0.75,
+      "opsPerSec": 1333333,
+      "elapsedMs": 15,
       "sum": "10010000",
       "ok": "1"
     },
@@ -67,9 +67,9 @@
       "repeat": 3,
       "exitCode": 0,
       "usPerOp": 0,
-      "usPerOpF": 0.75,
-      "opsPerSec": 1333333,
-      "elapsedMs": 15,
+      "usPerOpF": 0.8,
+      "opsPerSec": 1250000,
+      "elapsedMs": 16,
       "sum": "10010000",
       "ok": "1"
     },
@@ -122,10 +122,10 @@
       "mode": "seq",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 1,
-      "usPerOpF": 1.0,
-      "opsPerSec": 0,
-      "elapsedMs": 0,
+      "usPerOp": 0,
+      "usPerOpF": 0.75,
+      "opsPerSec": 1333333,
+      "elapsedMs": 15,
       "sum": "10010000",
       "ok": "1"
     },
@@ -136,10 +136,10 @@
       "mode": "seq",
       "repeat": 2,
       "exitCode": 0,
-      "usPerOp": 1,
-      "usPerOpF": 1.0,
-      "opsPerSec": 0,
-      "elapsedMs": 0,
+      "usPerOp": 0,
+      "usPerOpF": 0.8,
+      "opsPerSec": 1250000,
+      "elapsedMs": 16,
       "sum": "10010000",
       "ok": "1"
     },
@@ -150,10 +150,10 @@
       "mode": "seq",
       "repeat": 3,
       "exitCode": 0,
-      "usPerOp": 1,
-      "usPerOpF": 1.0,
-      "opsPerSec": 0,
-      "elapsedMs": 0,
+      "usPerOp": 0,
+      "usPerOpF": 0.8,
+      "opsPerSec": 1250000,
+      "elapsedMs": 16,
       "sum": "10010000",
       "ok": "1"
     },
@@ -179,9 +179,9 @@
       "repeat": 2,
       "exitCode": 0,
       "usPerOp": 0,
-      "usPerOpF": 0.8,
-      "opsPerSec": 1250000,
-      "elapsedMs": 16,
+      "usPerOpF": 0.75,
+      "opsPerSec": 1333333,
+      "elapsedMs": 15,
       "sum": "90000",
       "ok": "1"
     },
@@ -207,9 +207,9 @@
       "repeat": 1,
       "exitCode": 0,
       "usPerOp": 0,
-      "usPerOpF": 0.8,
-      "opsPerSec": 1250000,
-      "elapsedMs": 16,
+      "usPerOpF": 0.75,
+      "opsPerSec": 1333333,
+      "elapsedMs": 15,
       "sum": "10010000",
       "ok": "1"
     },
@@ -221,9 +221,9 @@
       "repeat": 2,
       "exitCode": 0,
       "usPerOp": 0,
-      "usPerOpF": 0.8,
-      "opsPerSec": 1250000,
-      "elapsedMs": 16,
+      "usPerOpF": 0.75,
+      "opsPerSec": 1333333,
+      "elapsedMs": 15,
       "sum": "10010000",
       "ok": "1"
     },
@@ -235,9 +235,9 @@
       "repeat": 3,
       "exitCode": 0,
       "usPerOp": 0,
-      "usPerOpF": 0.75,
-      "opsPerSec": 1333333,
-      "elapsedMs": 15,
+      "usPerOpF": 0.8,
+      "opsPerSec": 1250000,
+      "elapsedMs": 16,
       "sum": "10010000",
       "ok": "1"
     },
@@ -262,10 +262,10 @@
       "mode": "batch8",
       "repeat": 2,
       "exitCode": 0,
-      "usPerOp": 0,
-      "usPerOpF": 0.8,
-      "opsPerSec": 1250000,
-      "elapsedMs": 16,
+      "usPerOp": 1,
+      "usPerOpF": 1.55,
+      "opsPerSec": 645161,
+      "elapsedMs": 31,
       "sum": "90000",
       "ok": "1"
     },
@@ -276,10 +276,10 @@
       "mode": "batch8",
       "repeat": 3,
       "exitCode": 0,
-      "usPerOp": 0,
-      "usPerOpF": 0.8,
-      "opsPerSec": 1250000,
-      "elapsedMs": 16,
+      "usPerOp": 1,
+      "usPerOpF": 1.6,
+      "opsPerSec": 625000,
+      "elapsedMs": 32,
       "sum": "90000",
       "ok": "1"
     },
@@ -290,10 +290,10 @@
       "mode": "seq",
       "repeat": 1,
       "exitCode": 0,
-      "usPerOp": 1,
-      "usPerOpF": 1.0,
-      "opsPerSec": 0,
-      "elapsedMs": 0,
+      "usPerOp": 0,
+      "usPerOpF": 0.75,
+      "opsPerSec": 1333333,
+      "elapsedMs": 15,
       "sum": "10010000",
       "ok": "1"
     },
@@ -333,9 +333,9 @@
       "repeat": 1,
       "exitCode": 0,
       "usPerOp": 3,
-      "usPerOpF": 3.1,
-      "opsPerSec": 322580,
-      "elapsedMs": 62,
+      "usPerOpF": 3.15,
+      "opsPerSec": 317460,
+      "elapsedMs": 63,
       "sum": "90000",
       "ok": "1"
     },
@@ -361,9 +361,9 @@
       "repeat": 3,
       "exitCode": 0,
       "usPerOp": 3,
-      "usPerOpF": 3.1,
-      "opsPerSec": 322580,
-      "elapsedMs": 62,
+      "usPerOpF": 3.15,
+      "opsPerSec": 317460,
+      "elapsedMs": 63,
       "sum": "90000",
       "ok": "1"
     }
@@ -395,9 +395,9 @@
       "k": 1,
       "mode": "seq",
       "repeats": 3,
-      "usPerOpMedian": 1.0,
-      "usPerOpMin": 1.0,
-      "usPerOpMax": 1.0
+      "usPerOpMedian": 0.8,
+      "usPerOpMin": 0.75,
+      "usPerOpMax": 0.8
     },
     {
       "workers": 2,
@@ -405,7 +405,7 @@
       "k": 8,
       "mode": "batch8",
       "repeats": 3,
-      "usPerOpMedian": 0.8,
+      "usPerOpMedian": 0.75,
       "usPerOpMin": 0.75,
       "usPerOpMax": 0.8
     },
@@ -415,7 +415,7 @@
       "k": 1,
       "mode": "seq",
       "repeats": 3,
-      "usPerOpMedian": 0.8,
+      "usPerOpMedian": 0.75,
       "usPerOpMin": 0.75,
       "usPerOpMax": 0.8
     },
@@ -425,9 +425,9 @@
       "k": 8,
       "mode": "batch8",
       "repeats": 3,
-      "usPerOpMedian": 0.8,
+      "usPerOpMedian": 1.55,
       "usPerOpMin": 0.8,
-      "usPerOpMax": 0.8
+      "usPerOpMax": 1.6
     },
     {
       "workers": 12,
@@ -436,8 +436,8 @@
       "mode": "seq",
       "repeats": 3,
       "usPerOpMedian": 0.8,
-      "usPerOpMin": 0.8,
-      "usPerOpMax": 1.0
+      "usPerOpMin": 0.75,
+      "usPerOpMax": 0.8
     },
     {
       "workers": 12,
@@ -445,9 +445,9 @@
       "k": 8,
       "mode": "batch8",
       "repeats": 3,
-      "usPerOpMedian": 3.1,
+      "usPerOpMedian": 3.15,
       "usPerOpMin": 3.1,
-      "usPerOpMax": 3.1
+      "usPerOpMax": 3.15
     }
   ],
   "checks": [
@@ -465,6 +465,11 @@
       "name": "контрольные суммы совпадают с ожидаемыми",
       "ok": true,
       "detail": "суммы совпали с ожидаемыми"
+    },
+    {
+      "name": "медиана k=1 не растёт с числом воркеров",
+      "ok": true,
+      "detail": "w=1:0.750 w=2:0.800 w=4:0.750 w=12:0.800, порог 1.80 µs"
     }
   ],
   "ok": true

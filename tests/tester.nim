@@ -1354,10 +1354,25 @@ block:
   checkEq stealB.code, 0, "c-steal: сборка (" & stealB.output & ")"
   if stealB.code == 0:
     for workers in ["8", "2"]:
-      let r = run(stealExe, @[workers])
-      checkEq r.code, 0, "c-steal: запуск workers=" & workers &
-        " (" & r.output & ")"
-      check "c-steal-ok" in r.output, "c-steal: маркер workers=" & workers
+      # Под CVN_STATS=1 проверяется не только разлёт пачки, но и сам счётчик
+      # краж: юнит заявляет `steals > 0` в шапке, поэтому это надо видеть в
+      # сводке, а не принимать на веру.
+      let stats = if workers == "8": "1" else: "0"
+      withEnv("CVN_STATS", stats):
+        let r = run(stealExe, @[workers])
+        checkEq r.code, 0, "c-steal: запуск workers=" & workers &
+          " (" & r.output & ")"
+        check "c-steal-ok" in r.output, "c-steal: маркер workers=" & workers
+        if workers == "8":
+          let line = findStatsLine(r.output)
+          check line.len > 0, "c-steal: строка cvn-stats"
+          if line.len > 0:
+            check statsInt(line, "steals") > 0,
+                  "c-steal: работа снималась кражами"
+            check statsInt(line, "spawned_serial") >= 1,
+                  "c-steal: impure-блокиратор классифицирован как serial"
+            check statsInt(line, "tasks_run_serial") >= 1,
+                  "c-steal: лейн 0 действительно исполнял задачи"
 
 # ----------------------------- C-юнит стоимости и жизненного цикла задачи
 # 200 000 пар spawn+await+release, вложенные ожидания и отсоединённые задачи.
@@ -2642,8 +2657,10 @@ block:
             "fiber_lane(stats): корень шёл на воркере 0"
       check statsInt(line, "tasks_done") >= 5,
             "fiber_lane(stats): завершённые задачи учтены"
-      checkEq statsInt(line, "steals"), 0,
-              "fiber_lane(stats): кражи работы ещё нет"
+      # Про steals здесь ничего не проверяем: в этой фикстуре нет локальных
+      # деков, поэтому нулевое значение ничего не доказывает, а ненулевое —
+      # законный результат кражи. Кража проверяется в test_steal (счётчик и
+      # разлёт пачки) и в fiber_await_parallel (дерево задач).
 
 block:
   let b = buildFixture("fiber_error.conv", "fiber_error", @["--debug"])

@@ -36,9 +36,12 @@ static int failures = 0;
   } while (0)
 
 /* Ребёнок: крутит короткий цикл (чтобы работа жила дольше, чем нужно вору
-   проснуться и дойти до дека), записывает номер воркера и возвращает его. */
+   проснуться и дойти до дека), записывает номер воркера и возвращает его.
+   Цикл достаточно длинный, чтобы проверка «пачка разошлась минимум на три
+   воркера» была устойчивой: на 20 000 итераций разлёт иногда укладывался
+   всего в два воркера, и проверка мигала. */
 #ifndef CHILD_SPIN
-#define CHILD_SPIN 20000
+#define CHILD_SPIN 100000
 #endif
 
 static void child_task(void *p) {
@@ -134,8 +137,12 @@ static cvn_error run_tests(void) {
   printf("steal_workers_used=%d\n", distinct);
   /* Воркер 0 — serial lane: он не берёт параллельную работу и не крадёт её,
      поэтому при одном параллельном воркере (g_workers == 2) вся пачка честно
-     ложится на него одного. Разлёт проверяем там, где есть кому подхватить. */
-  if (g_workers > 2)
+     ложится на него одного. Разлёт проверяем там, где есть кому подхватить:
+     при трёх и более параллельных воркерах пачка обязана уйти минимум на три
+     (замер на 8 воркерах даёт 7). */
+  if (g_workers >= 4)
+    CHECK(distinct >= 3, "batch was spread over at least three workers");
+  else if (g_workers > 2)
     CHECK(distinct >= 2, "batch was spread over more than one worker");
 
   return cvn_error_make(failures == 0 ? CVN_OK : CVN_ERR_TASK);

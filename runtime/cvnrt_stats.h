@@ -26,7 +26,7 @@ typedef enum {
   CVN_ST_LOOP_ROUNDS,      /* итераций потока event loop */
   CVN_ST_WAKE_WRITES,      /* пробуждений потока loop (pipe/IOCP) */
   CVN_ST_WAITER_WAKES,     /* разбуженных ожидающих (await/event/io) */
-  CVN_ST_STEALS,           /* резерв этапа 5: сейчас всегда 0 */
+  CVN_ST_STEALS,           /* задач снято с чужого локального дека (кража) */
   CVN_ST_FIBERS_CREATED,   /* созданий фибр (CreateFiberEx/mmap) */
   CVN_ST_FIBERS_REUSED,    /* выдач фибры из пула воркера */
   CVN_ST_TASKS_FREED,      /* освобождённых записей задач */
