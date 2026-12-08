@@ -1737,6 +1737,8 @@ block:
                ("task_detached.conv", "task_detached",
                 "detached-ran\ndetached-ok\n",
                 @["--debug", "--fiber-workers=4"]),
+               ("channel_stress.conv", "channel_stress",
+                "channel-stress-ok\n", @["--debug", "--fiber-workers=4"]),
                ("atomic_basic.conv", "atomic_basic", "atomic-basic-ok\n",
                 @["--debug"]),
                ("threads_explicit.conv", "threads_explicit",
@@ -1750,6 +1752,23 @@ block:
       let r = run(b.exe, @[])
       checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
       checkEq r.output, item[2], item[0] & ": stdout"
+
+# Этап 4: канал ёмкости 1 должен парковать стороны, а не крутить уступку через
+# event loop. Признак — парковки есть, а поток loop почти не просыпался.
+block:
+  let b = buildFixture("channel_stress.conv", "channel_stress_stats",
+                       @["--debug", "--fiber-workers=4"])
+  checkEq b.code, 0, "channel_stress(stats): собирается (" & b.output & ")"
+  if b.code == 0:
+    withEnv("CVN_STATS", "1"):
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "channel_stress(stats): exit code"
+      let line = findStatsLine(r.output)
+      check line.len > 0, "channel_stress(stats): строка cvn-stats"
+      check statsInt(line, "parks") > 1000,
+            "channel_stress: стороны действительно парковались"
+      check statsInt(line, "wake_writes") == 0,
+            "channel_stress: event loop не участвовал в передачах"
 
 # Изоляция аргументов: доказанная изоляция уводит в параллельную линию,
 # недоказанная — оставляет в serial (fail-closed). Проверяется по счётчикам,

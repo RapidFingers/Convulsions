@@ -882,10 +882,17 @@ sleep(20)
   строки/объекты копируются поверхностно.
 - `Channel` — bounded, строковый: `newChannel(a, cap)`, `send`, `recv`,
   `closeChannel`, `.destroy()`. `send` передаёт владение, `recv` возвращает;
-  закрытие/EOF — `error.Closed`. Ожидание — cooperative yield.
+  закрытие/EOF — `error.Closed`. Ожидание — **парковка фибры**: `send` при
+  полном буфере и `recv` при пустом спят до появления места/значения, а не
+  крутят уступку. `closeChannel` будит всех ждущих, и они получают
+  `error.Closed`. Канал нельзя уничтожать, пока на нём кто-то ждёт.
 - `core/sync`: `WaitGroup` (`newWaitGroup`, `waitGroupAdd`,
   `waitGroupDone`, `waitTimeout`) для in-flight задач и `Cancel`
   (`newCancel`, `cancel`, `isCancelled`). Без глобальных переменных.
+  `waitGroupWait`/`wait()` паркует фибру до обнуления счётчика; `waitTimeout`
+  паркуется с дедлайном (точность — системная гранулярность таймера, единицы
+  мс). `WaitGroup` одноразовый: после обнуления повторный `add` не
+  поддерживается.
 - Сокеты — TCP IPv4, nonblocking: `listen(host,port)`, `accept`, `connect`,
   `readInto(s, Slice[byte])`, `write(s, Slice[byte])`, `close`,
   `shutdown`, `shutdownWrite`, `localPort`, `peerAddr(a, s)`.

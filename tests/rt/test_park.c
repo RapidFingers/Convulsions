@@ -41,6 +41,9 @@ static int failures = 0;
 #ifndef SLEEP1_ROUNDS
 #define SLEEP1_ROUNDS 16
 #endif
+#ifndef YIELD_ROUNDS
+#define YIELD_ROUNDS 4000
+#endif
 
 /* ---------- плоский цикл: spawn → await ---------- */
 
@@ -86,6 +89,24 @@ static void outer_task(void *p) {
   }
   got = (int64_t *)cvn_task_await(inner);
   r = (got != NULL) ? *got + 1 : -1;
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+/* ---------- уступка (yield) внутри задачи ----------
+   С этапа 4 это не круг через event loop, а самопостановка в хвост локальной
+   очереди; счётчики парковок при этом растут. */
+
+typedef struct {
+  int rounds;
+} yield_env;
+
+static void yield_task(void *p) {
+  yield_env *e = (yield_env *)p;
+  int i;
+  int64_t r;
+  for (i = 0; i < e->rounds; i++)
+    cvn_task_yield();
+  r = e->rounds;
   cvn_task_finish_current(&r, (int64_t)sizeof r);
 }
 
@@ -219,6 +240,29 @@ static cvn_error run_tests(void) {
       cvn_task_release(t);
       if (bad) {
         CHECK(0, "sleep1 result");
+        break;
+      }
+    }
+  }
+
+  /* 4. Уступка: задача несколько раз отдаёт управление и завершается. */
+  for (i = 0; i < YIELD_ROUNDS; i++) {
+    yield_env e;
+    cvn_task *t;
+    int64_t *got;
+    e.rounds = 3;
+    t = cvn_task_spawn_ex(yield_task, &e, (int64_t)sizeof e,
+                          (int64_t)sizeof(int64_t), 1);
+    if (t == NULL) {
+      CHECK(0, "yield spawn");
+      break;
+    }
+    got = (int64_t *)cvn_task_await(t);
+    {
+      int bad = (got == NULL) || (*got != 3);
+      cvn_task_release(t);
+      if (bad) {
+        CHECK(0, "yield result");
         break;
       }
     }

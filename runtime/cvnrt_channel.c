@@ -1,14 +1,18 @@
-/* Ограниченный fiber-aware канал строк (v0.12). */
+/* Ограниченный fiber-aware канал строк (v0.12; парковка с этапа 4).
+ *
+ * Всё состояние канала — кольцо и списки ждущих — под замком рантайма
+ * (cvn_rt_lock). Это принципиально: проверка условия и парковка должны быть
+ * под одним замком, иначе пробуждение теряется между «буфер пуст» и «задача
+ * легла спать». Своего замка у канала больше нет — прежний давал ровно эту
+ * щель, и ожидание приходилось делать активным циклом с уступкой.
+ *
+ * Списки ждущих живут на поле wait_next самой задачи: задача ждёт ровно один
+ * объект за раз, отдельной модели ожидания не нужно. */
 #include "cvnrt.h"
+#include "cvnrt_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
-
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <pthread.h>
-#endif
 
 typedef struct cvn_channel {
   cvn_allocator alloc;
@@ -18,11 +22,8 @@ typedef struct cvn_channel {
   int64_t head;
   int64_t count;
   bool closed;
-#ifdef _WIN32
-  CRITICAL_SECTION lock;
-#else
-  pthread_mutex_t lock;
-#endif
+  cvn_task *recv_waiters; /* ждут, когда появится значение */
+  cvn_task *send_waiters; /* ждут, когда освободится место */
 } cvn_channel;
 
 static cvn_result_ptr chan_ptr_ok(void *p) {
@@ -57,38 +58,6 @@ static cvn_result_string chan_str_err(int32_t code) {
   return r;
 }
 
-static void chan_lock_init(cvn_channel *c) {
-#ifdef _WIN32
-  InitializeCriticalSection(&c->lock);
-#else
-  pthread_mutex_init(&c->lock, NULL);
-#endif
-}
-
-static void chan_lock(cvn_channel *c) {
-#ifdef _WIN32
-  EnterCriticalSection(&c->lock);
-#else
-  pthread_mutex_lock(&c->lock);
-#endif
-}
-
-static void chan_unlock(cvn_channel *c) {
-#ifdef _WIN32
-  LeaveCriticalSection(&c->lock);
-#else
-  pthread_mutex_unlock(&c->lock);
-#endif
-}
-
-static void chan_lock_destroy(cvn_channel *c) {
-#ifdef _WIN32
-  DeleteCriticalSection(&c->lock);
-#else
-  pthread_mutex_destroy(&c->lock);
-#endif
-}
-
 cvn_result_ptr cvn_channel_new(cvn_allocator a, int64_t capacity) {
   cvn_channel *c;
   cvn_result_ptr cr;
@@ -118,7 +87,8 @@ cvn_result_ptr cvn_channel_new(cvn_allocator a, int64_t capacity) {
   c->head = 0;
   c->count = 0;
   c->closed = false;
-  chan_lock_init(c);
+  c->recv_waiters = NULL;
+  c->send_waiters = NULL;
   return chan_ptr_ok(c);
 }
 
@@ -128,20 +98,24 @@ cvn_error cvn_channel_send(void *state, cvn_string value) {
     return cvn_error_make(CVN_ERR_INVALID);
   for (;;) {
     int64_t tail;
-    chan_lock(c);
+    cvn_rt_lock();
     if (c->closed) {
-      chan_unlock(c);
+      cvn_rt_unlock();
       return cvn_error_make(CVN_ERR_CLOSED);
     }
     if (c->count < c->capacity) {
       tail = (c->head + c->count) % c->capacity;
       c->slots[tail] = value;
       c->count++;
-      chan_unlock(c);
+      /* Появилось значение — будим одного получателя. */
+      (void)cvn_rt_wake_one_locked(&c->recv_waiters);
+      cvn_rt_unlock();
       return cvn_error_make(CVN_OK);
     }
-    chan_unlock(c);
-    cvn_task_yield();
+    /* Буфер полон: паркуемся до освобождения места или закрытия. */
+    cvn_rt_park_locked(&c->send_waiters);
+    cvn_rt_unlock();
+    cvn_rt_switch();
   }
 }
 
@@ -150,21 +124,25 @@ cvn_result_string cvn_channel_recv(void *state) {
   if (c == NULL || c->slots == NULL)
     return chan_str_err(CVN_ERR_INVALID);
   for (;;) {
-    chan_lock(c);
+    cvn_rt_lock();
     if (c->count > 0) {
       cvn_string v = c->slots[c->head];
       memset(&c->slots[c->head], 0, sizeof(cvn_string));
       c->head = (c->head + 1) % c->capacity;
       c->count--;
-      chan_unlock(c);
+      /* Освободилось место — будим одного отправителя. */
+      (void)cvn_rt_wake_one_locked(&c->send_waiters);
+      cvn_rt_unlock();
       return chan_str_ok(v);
     }
     if (c->closed) {
-      chan_unlock(c);
+      cvn_rt_unlock();
       return chan_str_err(CVN_ERR_CLOSED);
     }
-    chan_unlock(c);
-    cvn_task_yield();
+    /* Буфер пуст: паркуемся до появления значения или закрытия. */
+    cvn_rt_park_locked(&c->recv_waiters);
+    cvn_rt_unlock();
+    cvn_rt_switch();
   }
 }
 
@@ -172,9 +150,13 @@ void cvn_channel_close(void *state) {
   cvn_channel *c = (cvn_channel *)state;
   if (c == NULL || c->slots == NULL)
     return;
-  chan_lock(c);
+  cvn_rt_lock();
   c->closed = true;
-  chan_unlock(c);
+  /* Будим всех: и получатели, и отправители увидят closed на следующей
+     итерации своего цикла и получат error.Closed. */
+  cvn_rt_wake_all_locked(&c->recv_waiters);
+  cvn_rt_wake_all_locked(&c->send_waiters);
+  cvn_rt_unlock();
 }
 
 void cvn_channel_free(void *state) {
@@ -182,6 +164,9 @@ void cvn_channel_free(void *state) {
   int64_t i;
   if (c == NULL)
     return;
+  /* Уничтожать канал, на котором кто-то ждёт, нельзя: объект исчез бы из-под
+     припаркованной задачи. Это контракт владельца канала (как и для любого
+     объекта синхронизации), проверять его в рантайме нечем. */
   if (c->slots != NULL) {
     for (i = 0; i < c->count; i++) {
       int64_t idx = (c->head + i) % c->capacity;
@@ -189,6 +174,5 @@ void cvn_channel_free(void *state) {
     }
     cvn_free_bytes(c->alloc, c->slots, c->slot_bytes);
   }
-  chan_lock_destroy(c);
   cvn_free_bytes(c->alloc, c, (int64_t)sizeof *c);
 }

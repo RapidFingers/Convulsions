@@ -124,7 +124,12 @@ struct cvn_worker {
 
 #ifdef _WIN32
 static CRITICAL_SECTION g_lock;
+static int g_lock_ready = 0;
+
 static void lock_init(void) {
+  if (g_lock_ready)
+    return;
+  g_lock_ready = 1;
   InitializeCriticalSection(&g_lock);
 }
 static void lock_enter(void) { EnterCriticalSection(&g_lock); }
@@ -143,7 +148,12 @@ static pthread_mutex_t g_lock;
    системных часов (NTP, ручной перевод) смещает простой воркеров.
    Флаг выставляется один раз в lock_init, до старта потоков. */
 static int g_cond_monotonic = 0;
+static int g_lock_ready = 0;
+
 static void lock_init(void) {
+  if (g_lock_ready)
+    return;
+  g_lock_ready = 1;
   pthread_mutex_init(&g_lock, NULL);
 #if defined(CLOCK_MONOTONIC) && !defined(__APPLE__)
   {
@@ -238,6 +248,10 @@ static void task_state_set(cvn_task *t, int s) {
 static void task_state_publish(cvn_task *t, int s) {
   atomic_store_explicit(&t->state, s, memory_order_release);
 }
+
+/* Ссылки на запись задачи: используются таймерами (они переживают парковку). */
+static void task_ref(cvn_task *t);
+static void task_release_ref(cvn_task *t);
 
 static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   if (t->queued)
@@ -488,9 +502,9 @@ static void fd_add(int fd, uint32_t events, cvn_task *t) {
    Если задача ещё не переключилась к планировщику (parked == 0), ставить её в
    очередь нельзя — она исполняется. Вместо этого поднимаем pending, и хвост
    run_task поставит её в очередь сразу после переключения. */
-static void wake_parked_locked(cvn_task *t) {
+static int wake_parked_locked(cvn_task *t) {
   if (task_state(t) != CVN_TASK_WAITING)
-    return; /* уже разбудили или задача завершилась */
+    return 0; /* уже разбудили или задача завершилась */
   cvn_stats_inc(CVN_ST_WAITER_WAKES);
   if (t->parked) {
     task_state_publish(t, CVN_TASK_READY);
@@ -499,6 +513,7 @@ static void wake_parked_locked(cvn_task *t) {
   } else {
     t->pending = 1;
   }
+  return 1;
 }
 
 static void wake_task(cvn_task *t, uint32_t events) {
@@ -645,6 +660,7 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
       while (g_timer_count > 0 && g_timers[0].deadline <= now) {
         cvn_timer t = timer_pop();
         wake_task(t.task, 0);
+        task_release_ref(t.task); /* таймер держал ссылку */
       }
     }
   }
@@ -801,6 +817,7 @@ static void *loop_thread_proc(void *p) {
       while (g_timer_count > 0 && g_timers[0].deadline <= now) {
         cvn_timer t = timer_pop();
         wake_task(t.task, 0);
+        task_release_ref(t.task); /* таймер держал ссылку */
       }
     }
   }
@@ -1126,6 +1143,11 @@ int64_t cvn_task_live_count(void) {
 /* Снятие одной ссылки. Запись исчезает на последней, поэтому исполнитель и
    ожидающий могут отпускать её в любом порядке: если первым отпустит
    ожидающий, запись доживёт до выхода из run_task, и наоборот. */
+static void task_ref(cvn_task *t) {
+  if (t != NULL)
+    (void)atomic_fetch_add_explicit(&t->refs, 1, memory_order_relaxed);
+}
+
 static void task_release_ref(cvn_task *t) {
   int left;
   if (t == NULL)
@@ -1266,9 +1288,67 @@ void *cvn_task_await(cvn_task *t) {
 }
 
 void cvn_task_yield(void) {
-  /* Кооперативная уступка через планировщик: паркуем задачу на 0 мс.
-     Это надёжнее прямого enqueue при одном воркере. */
-  cvn_sleep_ms(0);
+  /* Кооперативная уступка без круга через event loop: паркуемся и сразу
+     поднимаем pending — будить нас некому, планировщик поставит задачу в хвост
+     локальной очереди сам. Справедливость FIFO сохраняется, цена — одно
+     переключение контекста. */
+  cvn_task *t = tls_task;
+  if (t == NULL)
+    return;
+  lock_enter();
+  task_park_begin(t);
+  t->pending = 1;
+  lock_leave();
+  switch_to_sched();
+}
+
+/* ---- внутренний API для каналов и синхронизации (cvnrt_internal.h) ----
+ * Проверка условия и парковка должны быть под одним замком, иначе пробуждение
+ * теряется. Поэтому владелец объекта держит cvn_rt_lock на время проверки и
+ * использует cvn_rt_park_locked для самой парковки. */
+
+void cvn_rt_lock(void) {
+  /* Ленивая инициализация: каналом и WaitGroup можно пользоваться и вне
+     исполнителя (C-юниты). В исполнителе замок уже инициализирован до старта
+     воркеров, так что здесь остаётся только проверка флага. */
+  lock_init();
+  lock_enter();
+}
+void cvn_rt_unlock(void) { lock_leave(); }
+void cvn_rt_switch(void) { switch_to_sched(); }
+bool cvn_rt_in_task(void) { return tls_task != NULL; }
+
+void cvn_rt_park_locked(cvn_task **list) {
+  cvn_task *t = tls_task;
+  if (t == NULL)
+    fatal("park outside task");
+  if (t->wait_next != NULL)
+    fatal("already waiting");
+  task_park_begin(t);
+  t->wait_next = *list;
+  *list = t;
+}
+
+int cvn_rt_wake_one_locked(cvn_task **list) {
+  while (*list != NULL) {
+    cvn_task *t = *list;
+    *list = t->wait_next;
+    t->wait_next = NULL;
+    if (wake_parked_locked(t))
+      return 1;
+    /* Голова не ждёт (уже разбудили таймаутом) — идём дальше, иначе
+       пробуждение пропадёт. */
+  }
+  return 0;
+}
+
+void cvn_rt_wake_all_locked(cvn_task **list) {
+  while (*list != NULL) {
+    cvn_task *t = *list;
+    *list = t->wait_next;
+    t->wait_next = NULL;
+    (void)wake_parked_locked(t);
+  }
 }
 
 /* ------------------------------------------------------------- события --- */
@@ -1331,19 +1411,82 @@ void cvn_event_wait(cvn_event *e) {
   switch_to_sched();
 }
 
+bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
+  cvn_task *cur = tls_task;
+  cvn_loop_cmd *cmd;
+  bool ok;
+  int found;
+  if (e == NULL)
+    return true;
+  if (ms < 0) {
+    cvn_event_wait(e);
+    return cvn_event_is_set(e);
+  }
+  if (cur == NULL)
+    return cvn_event_is_set(e);
+  lock_enter();
+  if (e->set) {
+    lock_leave();
+    return true;
+  }
+  task_park_begin(cur);
+  cur->wait_next = e->waiters;
+  e->waiters = cur;
+  /* Ссылку отпустит таймер: он переживает парковку. */
+  task_ref(cur);
+  lock_leave();
+  cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
+  if (cmd == NULL)
+    fatal("event timeout command allocation failed");
+  cmd->kind = CVN_LOOP_TIMER;
+  cmd->deadline = now_ms() + ms;
+  cmd->task = cur;
+  loop_submit(cmd);
+  switch_to_sched();
+  /* Проснулись: либо событие, либо таймаут. Если таймаут — надо снять себя из
+     списка ждущих, иначе event_set позже разбудит уже освобождённую задачу. */
+  lock_enter();
+  found = 0;
+  {
+    cvn_task **pp = &e->waiters;
+    while (*pp != NULL) {
+      if (*pp == cur) {
+        *pp = cur->wait_next;
+        cur->wait_next = NULL;
+        found = 1;
+        break;
+      }
+      pp = &(*pp)->wait_next;
+    }
+  }
+  (void)found;
+  ok = e->set != 0;
+  lock_leave();
+  return ok;
+}
+
 void cvn_sleep_ms(int64_t ms) {
   cvn_task *t = tls_task;
   cvn_loop_cmd *cmd;
   if (t == NULL)
     fatal("sleep outside task");
+  if (ms <= 0) {
+    /* Нулевой сон — это уступка: без команды в loop и без таймера. */
+    cvn_task_yield();
+    return;
+  }
   cmd = (cvn_loop_cmd *)calloc(1, sizeof *cmd);
   if (cmd == NULL)
     fatal("sleep command allocation failed");
   cmd->kind = CVN_LOOP_TIMER;
-  cmd->deadline = now_ms() + (ms > 0 ? ms : 0);
+  cmd->deadline = now_ms() + ms;
   cmd->task = t;
   lock_enter();
   task_park_begin(t);
+  /* Таймер переживает парковку и держит ссылку на запись: иначе после
+     пробуждения задачи запись могла бы освободиться, а таймер всё ещё
+     указывал бы на неё. */
+  task_ref(t);
   lock_leave();
   loop_submit(cmd);
   switch_to_sched();

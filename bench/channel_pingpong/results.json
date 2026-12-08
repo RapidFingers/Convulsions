@@ -8,11 +8,9 @@
     "workers": 4,
     "convVersion": "cvn 0.30.0",
     "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
-    "date": "2026-12-07 15:57:59 +03:00"
+    "date": "2026-12-08 12:19:56 +03:00"
   },
-  "builds": {
-    "conv": "bin/cvn build bench/channel_pingpong/channel_pingpong.conv --release --fiber-workers=4"
-  },
+  "builds": {},
   "parameters": {
     "caps": [
       1,
@@ -28,39 +26,39 @@
       "pairs": 20000,
       "repeat": 1,
       "exitCode": 0,
-      "usPerPair": 14,
-      "usPerPairF": 14.056,
-      "elapsedUs": 281122,
+      "usPerPair": 0,
+      "usPerPairF": 0.627,
+      "elapsedUs": 12540,
       "sum": "20000",
       "ok": "1",
-      "cpuPercent": 74.8,
-      "wallMs": 459.411
+      "cpuPercent": 4.7,
+      "wallMs": 332.602
     },
     {
       "cap": 1,
       "pairs": 20000,
       "repeat": 2,
       "exitCode": 0,
-      "usPerPair": 14,
-      "usPerPairF": 14.06,
-      "elapsedUs": 281204,
+      "usPerPair": 0,
+      "usPerPairF": 0.641,
+      "elapsedUs": 12828,
       "sum": "20000",
       "ok": "1",
-      "cpuPercent": 80.1,
-      "wallMs": 428.972
+      "cpuPercent": 8.8,
+      "wallMs": 177.746
     },
     {
       "cap": 1,
       "pairs": 20000,
       "repeat": 3,
       "exitCode": 0,
-      "usPerPair": 14,
-      "usPerPairF": 14.958,
-      "elapsedUs": 299162,
+      "usPerPair": 0,
+      "usPerPairF": 0.656,
+      "elapsedUs": 13119,
       "sum": "20000",
       "ok": "1",
-      "cpuPercent": 80.5,
-      "wallMs": 446.567
+      "cpuPercent": 9.7,
+      "wallMs": 161.314
     },
     {
       "cap": 16,
@@ -68,64 +66,64 @@
       "repeat": 1,
       "exitCode": 0,
       "usPerPair": 0,
-      "usPerPairF": 0.808,
-      "elapsedUs": 16168,
-      "sum": "20000",
-      "ok": "1",
-      "cpuPercent": 19.0,
-      "wallMs": 164.45
-    },
-    {
-      "cap": 16,
-      "pairs": 20000,
-      "repeat": 2,
-      "exitCode": 0,
-      "usPerPair": 0,
-      "usPerPairF": 0.98,
-      "elapsedUs": 19593,
-      "sum": "20000",
-      "ok": "1",
-      "cpuPercent": 28.5,
-      "wallMs": 164.412
-    },
-    {
-      "cap": 16,
-      "pairs": 20000,
-      "repeat": 3,
-      "exitCode": 0,
-      "usPerPair": 1,
-      "usPerPairF": 1.021,
-      "elapsedUs": 20411,
-      "sum": "20000",
-      "ok": "1",
-      "cpuPercent": 9.0,
-      "wallMs": 172.885
-    },
-    {
-      "cap": 1024,
-      "pairs": 20000,
-      "repeat": 1,
-      "exitCode": 0,
-      "usPerPair": 0,
-      "usPerPairF": 0.155,
-      "elapsedUs": 3095,
-      "sum": "20000",
-      "ok": "1",
-      "cpuPercent": 19.0,
-      "wallMs": 164.489
-    },
-    {
-      "cap": 1024,
-      "pairs": 20000,
-      "repeat": 2,
-      "exitCode": 0,
-      "usPerPair": 0,
-      "usPerPairF": 0.152,
-      "elapsedUs": 3033,
+      "usPerPairF": 0.171,
+      "elapsedUs": 3423,
       "sum": "20000",
       "ok": "1",
       "cpuPercent": 9.5,
-      "wallMs": 164.692
+      "wallMs": 164.809
+    },
+    {
+      "cap": 16,
+      "pairs": 20000,
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerPair": 0,
+      "usPerPairF": 0.172,
+      "elapsedUs": 3440,
+      "sum": "20000",
+      "ok": "1",
+      "cpuPercent": 9.6,
+      "wallMs": 163.202
+    },
+    {
+      "cap": 16,
+      "pairs": 20000,
+      "repeat": 3,
+      "exitCode": 0,
+      "usPerPair": 0,
+      "usPerPairF": 0.169,
+      "elapsedUs": 3385,
+      "sum": "20000",
+      "ok": "1",
+      "cpuPercent": 0.0,
+      "wallMs": 164.365
+    },
+    {
+      "cap": 1024,
+      "pairs": 20000,
+      "repeat": 1,
+      "exitCode": 0,
+      "usPerPair": 0,
+      "usPerPairF": 0.149,
+      "elapsedUs": 2973,
+      "sum": "20000",
+      "ok": "1",
+      "cpuPercent": 0.0,
+      "wallMs": 163.903
+    },
+    {
+      "cap": 1024,
+      "pairs": 20000,
+      "repeat": 2,
+      "exitCode": 0,
+      "usPerPair": 0,
+      "usPerPairF": 0.148,
+      "elapsedUs": 2970,
+      "sum": "20000",
+      "ok": "1",
+      "cpuPercent": 0.0,
+      "wallMs": 164.192
     },
     {
       "cap": 1024,
@@ -133,12 +131,12 @@
       "repeat": 3,
       "exitCode": 0,
       "usPerPair": 0,
-      "usPerPairF": 0.151,
-      "elapsedUs": 3018,
+      "usPerPairF": 0.148,
+      "elapsedUs": 2968,
       "sum": "20000",
       "ok": "1",
       "cpuPercent": 0.0,
-      "wallMs": 164.495
+      "wallMs": 163.998
     }
   ],
   "summary": [
@@ -146,28 +144,28 @@
       "cap": 1,
       "pairs": 20000,
       "repeats": 3,
-      "usPerPairMedian": 14.06,
-      "usPerPairMin": 14.056,
-      "usPerPairMax": 14.958,
-      "cpuPercentMedian": 80.1
+      "usPerPairMedian": 0.64,
+      "usPerPairMin": 0.627,
+      "usPerPairMax": 0.656,
+      "cpuPercentMedian": 8.8
     },
     {
       "cap": 16,
       "pairs": 20000,
       "repeats": 3,
-      "usPerPairMedian": 0.98,
-      "usPerPairMin": 0.808,
-      "usPerPairMax": 1.021,
-      "cpuPercentMedian": 19.0
+      "usPerPairMedian": 0.17,
+      "usPerPairMin": 0.169,
+      "usPerPairMax": 0.172,
+      "cpuPercentMedian": 9.5
     },
     {
       "cap": 1024,
       "pairs": 20000,
       "repeats": 3,
       "usPerPairMedian": 0.15,
-      "usPerPairMin": 0.151,
-      "usPerPairMax": 0.155,
-      "cpuPercentMedian": 9.5
+      "usPerPairMin": 0.148,
+      "usPerPairMax": 0.149,
+      "cpuPercentMedian": 0.0
     }
   ],
   "checks": [

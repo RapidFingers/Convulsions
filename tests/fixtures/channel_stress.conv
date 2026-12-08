@@ -1,0 +1,40 @@
+{.profile: kernel.}
+# Стресс канала ёмкости 1: каждая передача требует парковки одной из сторон.
+# До этапа 4 обе стороны крутили активный цикл с уступкой через event loop;
+# теперь это парковка на списке ждущих. Проверяется, что ни одно сообщение не
+# теряется и что задачи действительно парковались (по CVN_STATS в тестере).
+import core/mem
+import core/string
+import core/io
+import core/concurrency
+
+proc producer(ch: Channel, n: int): !int =
+  var i = 0
+  while i < n:
+    # Свежая строка на каждое сообщение: send передаёт владение.
+    var payload = try fromCString(cAllocator(), toCString("x"))
+    try ch.send(payload)
+    i = i + 1
+  ch.closeChannel()
+  return n
+
+proc consumer(ch: Channel): !int =
+  var total = 0
+  while true:
+    let item = ch.recv() catch:
+      error.Closed => break
+      else => propagate
+    total = total + item.len
+    item.destroy()
+  return total
+
+proc main(): !void =
+  var ch = try newChannel(cAllocator(), 1)
+  defer: ch.destroy()
+  let p = spawn producer(ch, 2000)
+  let c = spawn consumer(ch)
+  let produced = try await p
+  let got = try await c
+  assert(produced == 2000)
+  assert(got == 2000)
+  try println("channel-stress-ok")

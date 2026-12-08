@@ -62,6 +62,55 @@ static void consumer(void *p) {
   cvn_task_finish_current(&total, (int64_t)sizeof total);
 }
 
+/* Стресс: продюсер шлёт n сообщений, консьюмер считает. */
+typedef struct {
+  void *ch;
+  int n;
+  int total;
+} bulk_env;
+
+static void bulk_producer(void *p) {
+  bulk_env *e = (bulk_env *)p;
+  int i;
+  int ok = 1;
+  for (i = 0; i < e->n; i++) {
+    if (cvn_channel_send(e->ch, lit("x")).code != 0) {
+      ok = 0;
+      break;
+    }
+  }
+  cvn_channel_close(e->ch);
+  cvn_task_finish_current(&ok, (int64_t)sizeof ok);
+}
+
+static void bulk_consumer(void *p) {
+  bulk_env *e = (bulk_env *)p;
+  int total = 0;
+  for (;;) {
+    cvn_result_string r = cvn_channel_recv(e->ch);
+    if (r.tag != 0u)
+      break;
+    total++;
+    cvn_str_destroy(&r.u.ok);
+  }
+  cvn_task_finish_current(&total, (int64_t)sizeof total);
+}
+
+/* Получатель, который заведомо успеет припарковаться: канал пуст. */
+typedef struct {
+  void *ch;
+  int got;
+} park_env;
+
+static void parked_consumer(void *p) {
+  park_env *e = (park_env *)p;
+  cvn_result_string r = cvn_channel_recv(e->ch);
+  int v = (r.tag == 0u) ? 1 : 0; /* 0 — получили Closed, то есть проснулись */
+  if (r.tag == 0u)
+    cvn_str_destroy(&r.u.ok);
+  cvn_task_finish_current(&v, (int64_t)sizeof v);
+}
+
 static cvn_error run_tests(void) {
   cvn_result_ptr cr = cvn_channel_new(cvn_c_allocator(), 1);
   producer_env pe;
@@ -95,6 +144,58 @@ static cvn_error run_tests(void) {
   cr = cvn_channel_new(cvn_c_allocator(), 0);
   CHECK(cr.tag == 1u && cr.u.err.code == CVN_ERR_INVALID,
         "invalid capacity");
+
+  /* Стресс ёмкости 1: каждая передача требует парковки одной из сторон. */
+  {
+    cr = cvn_channel_new(cvn_c_allocator(), 1);
+    CHECK(cr.tag == 0u, "stress channel new");
+    if (cr.tag == 0u) {
+      bulk_env be;
+      cvn_task *bt;
+      cvn_task *bct;
+      int *bpr;
+      int *bcr;
+      be.ch = cr.u.ok;
+      be.n = 5000;
+      be.total = 0;
+      bt = cvn_task_spawn(bulk_producer, &be, (int64_t)sizeof be,
+                          (int64_t)sizeof(int));
+      bct = cvn_task_spawn(bulk_consumer, &be, (int64_t)sizeof be,
+                           (int64_t)sizeof(int));
+      bpr = (int *)cvn_task_await(bt);
+      CHECK(bpr != NULL && *bpr == 1, "stress producer ok");
+      cvn_task_release(bt);
+      bcr = (int *)cvn_task_await(bct);
+      CHECK(bcr != NULL && *bcr == 5000, "stress consumer got all");
+      cvn_task_release(bct);
+      CHECK(cvn_channel_recv(cr.u.ok).u.err.code == CVN_ERR_CLOSED,
+            "stress recv on closed empty");
+      cvn_channel_free(cr.u.ok);
+    }
+  }
+
+  /* Закрытие при припаркованном получателе: он обязан проснуться, а не
+     дождаться следующего опроса (опроса больше нет). */
+  {
+    cr = cvn_channel_new(cvn_c_allocator(), 1);
+    CHECK(cr.tag == 0u, "parked-close channel new");
+    if (cr.tag == 0u) {
+      park_env pk;
+      cvn_task *pct;
+      int *pcr;
+      pk.ch = cr.u.ok;
+      pk.got = -1;
+      pct = cvn_task_spawn(parked_consumer, &pk, (int64_t)sizeof pk,
+                           (int64_t)sizeof(int));
+      cvn_sleep_ms(5); /* дать получателю припарковаться */
+      cvn_channel_close(cr.u.ok);
+      pcr = (int *)cvn_task_await(pct);
+      CHECK(pcr != NULL && *pcr == 0, "parked consumer woke on close");
+      cvn_task_release(pct);
+      cvn_channel_free(cr.u.ok);
+    }
+  }
+
   return cvn_error_make(failures == 0 ? CVN_OK : CVN_ERR_TASK);
 }
 

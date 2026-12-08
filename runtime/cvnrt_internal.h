@@ -52,6 +52,27 @@ bool       cvn_event_is_set(cvn_event *e);
 /* Парковка текущей фиберы; вне фиберы возвращается сразу. */
 void       cvn_event_wait(cvn_event *e);
 
+/* --- Парковка для каналов и синхронизации -----------------------------
+ * Проверка условия и парковка обязаны быть под одним замком, иначе
+ * пробуждение теряется. Владелец объекта держит cvn_rt_lock на время проверки,
+ * паркуется через cvn_rt_park_locked и отпускает замок перед cvn_rt_switch. */
+
+void cvn_rt_lock(void);
+void cvn_rt_unlock(void);
+void cvn_rt_switch(void);  /* переключение к планировщику; замок уже отпущен */
+bool cvn_rt_in_task(void);
+
+/* Текущая задача встаёт в ожидание и попадает в *list. Под cvn_rt_lock. */
+void cvn_rt_park_locked(cvn_task **list);
+/* Снять с учёта и разбудить одного ждущего (идёт по списку мимо тех, кого уже
+   разбудил таймаут). Возвращает 1, если разбудил. Под cvn_rt_lock. */
+int  cvn_rt_wake_one_locked(cvn_task **list);
+void cvn_rt_wake_all_locked(cvn_task **list);
+
+/* Ожидание события с дедлайном: ms < 0 — без ограничения.
+   Возвращает true, если событие наступило, false по таймауту. */
+bool cvn_event_wait_timeout(cvn_event *e, int64_t ms);
+
 /* --- Пробуждение и обход event loop'а из внешних потоков ---------------
  * cvn_loop_wake_async безопасен в обработчике сигнала (POSIX: write в
  * wake-pipe; Windows: PostQueuedCompletionStatus).
