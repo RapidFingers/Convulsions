@@ -271,6 +271,53 @@ const char *cvn_pool_name(int id);        /* NULL, если пула нет */
    В release кодогенератор метки не emit-ит, вызов становится no-op. */
 void        cvn_task_mark(const char *where);
 
+/* --- Raw threads: без исполнителя, только ОС-примитивы -----------------
+ * Режим {.threads: raw.}: поток создаётся ОС, планировщика и парковки нет.
+ * Контракты (подробно — docs/THREADS-RAW.md):
+ *   - тело потока — proc(ctx: pointer): !void; результаты — через разделяемую
+ *     память, ошибка тела (включая Panic) возвращается из join;
+ *   - хендл линеен: ровно один join, либо detach; повторный/перекрёстный
+ *     вызов — UB. Деструктора у хендла нет: запись освобождает рантайм;
+ *   - аллокатор хендла обязан пережить поток (запись освобождается из того
+ *     потока, который отпустил последнюю ссылку);
+ *   - join после Panic оставляет текст паники в TLS джойнера (panicMessage());
+ *   - паника в отсоединённом потоке печатается в stderr и не убивает процесс.
+ * В raw-сборке (-DCVN_RAW_RUNTIME=1) fiber-единицы не линкуются. */
+
+typedef cvn_error (*cvn_thread_fn)(void *ctx);
+
+cvn_result_ptr cvn_thread_start(cvn_allocator a, cvn_thread_fn fn,
+                                void *ctx, int64_t stack_bytes);
+cvn_error      cvn_thread_join(void *t);      /* освобождает запись */
+void           cvn_thread_detach(void *t);    /* освободит сама */
+int64_t        cvn_thread_self_id(void);
+void           cvn_thread_sleep_ms(int64_t ms);
+
+cvn_result_ptr cvn_mutex_new(cvn_allocator a);
+void           cvn_mutex_free(void *m);
+cvn_error      cvn_mutex_lock(void *m);
+cvn_error      cvn_mutex_unlock(void *m);
+bool           cvn_mutex_trylock(void *m);
+
+cvn_result_ptr cvn_cond_new(cvn_allocator a);
+void           cvn_cond_free(void *c);
+cvn_error      cvn_cond_wait(void *c, void *m);
+cvn_error      cvn_cond_timedwait(void *c, void *m, int64_t ms); /* Timeout */
+void           cvn_cond_signal(void *c);
+void           cvn_cond_broadcast(void *c);
+
+cvn_result_ptr cvn_once_new(cvn_allocator a);
+void           cvn_once_free(void *o);
+cvn_error      cvn_once_call(void *o, cvn_thread_fn fn, void *ctx);
+
+cvn_result_ptr cvn_sem_new(cvn_allocator a, int64_t initial);
+void           cvn_sem_free(void *s);
+cvn_error      cvn_sem_wait(void *s);
+cvn_error      cvn_sem_timedwait(void *s, int64_t ms); /* Timeout */
+bool           cvn_sem_trywait(void *s);
+void           cvn_sem_post(void *s);
+int64_t        cvn_sem_count(void *s);
+
 cvn_result_string cvn_str_concat(cvn_allocator a, cvn_string x, cvn_string y);
 cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p);
 cvn_result_string cvn_str_from_bytes_len(cvn_allocator a, const char *p,

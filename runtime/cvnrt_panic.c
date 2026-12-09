@@ -11,8 +11,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define CVN_PANIC_MSG_MAX 256
-
 typedef struct cvn_panic_frame {
   jmp_buf jb;
   struct cvn_panic_frame *prev;
@@ -110,3 +108,16 @@ cvn_error cvn_recover_call(cvn_panic_handler fn, void *ctx) {
 const char *cvn_last_panic(void) { return g_last; }
 
 int64_t cvn_last_panic_len(void) { return g_last_len; }
+
+void cvn_panic_set_last(const char *msg, int64_t len) {
+  int64_t n;
+  if (msg == NULL || len <= 0) {
+    g_last[0] = '\0';
+    g_last_len = 0;
+    return;
+  }
+  n = len < CVN_PANIC_MSG_MAX - 1 ? len : CVN_PANIC_MSG_MAX - 1;
+  memcpy(g_last, msg, (size_t)n);
+  g_last[n] = '\0';
+  g_last_len = n;
+}

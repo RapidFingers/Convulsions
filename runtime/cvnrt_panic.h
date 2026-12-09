@@ -15,6 +15,10 @@ extern "C" {
 
 typedef cvn_error (*cvn_panic_handler)(void *ctx);
 
+/* Ёмкость буфера текста паники (включая завершающий NUL). Сюда же кладут
+ * копию текста записи raw-потока/once, чтобы отдать её джойнеру. */
+#define CVN_PANIC_MSG_MAX 256
+
 cvn_error   cvn_recover_call(cvn_panic_handler fn, void *ctx);
 
 /* Для планировщика фибер: сохранить/восстановить рамки текущей фибры. */
@@ -25,6 +29,13 @@ void        cvn_panic_top_restore(void *top);
  * паники/recover в этом потоке). */
 const char *cvn_last_panic(void);
 int64_t     cvn_last_panic_len(void);
+
+/* Записать текст в TLS-слот последней паники текущего потока. Нужно, чтобы
+ * panicMessage() в потоке-джойнере давал текст паники рабочего потока:
+ * cvn_last_panic thread-local, и сообщение иначе теряется на границе join.
+ * msg == NULL или len <= 0 очищают сообщение; len обрезается до
+ * CVN_PANIC_MSG_MAX - 1. Указатель не сохраняется — текст копируется. */
+void        cvn_panic_set_last(const char *msg, int64_t len);
 
 #ifdef __cplusplus
 }

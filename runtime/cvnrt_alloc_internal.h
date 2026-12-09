@@ -34,8 +34,12 @@ cvn_allocator cvn_c_allocator_raw(void);
 /* Привязка к домену-пулу (этап 7). arena/stack/fixed не потокобезопасны:
    они запоминают домен создания и работают только в нём. Проверка живёт в
    debug-сборке — как и потокобезопасный cAllocator под debug-обёрткой, это
-   диагностика, а не публичный контракт. */
-#ifndef NDEBUG
+   диагностика, а не публичный контракт.
+   В raw-сборке (CVN_RAW_RUNTIME) проверки выключены: иначе arena/fixed/stack
+   ссылаются на cvn_pool_id() из cvnrt_fiber.c, и линковщик подтягивает
+   fiber-исполнитель в raw-программу, которому там не место. В raw-режиме
+   домены-пулы не существуют (sema даёт E-POOL-RAW), проверять нечего. */
+#if !defined(NDEBUG) && !defined(CVN_RAW_RUNTIME)
 static inline int cvn_alloc_pool_now(void) { return cvn_pool_id(); }
 static inline void cvn_alloc_pool_check(int owner, const char *name) {
   int cur = cvn_pool_id();
