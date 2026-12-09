@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
   cvn_error e;
   if (argc > 1)
     g_workers = atoi(argv[1]);
-  e = cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC, run_tests, g_workers, 256);
+  e = cvn_exec_run_mode(CVN_THREADS_FIBER, run_tests, g_workers, 256);
   if (e.code != 0) {
     fprintf(stderr, "exec error: %d\n", (int)e.code);
     return 2;

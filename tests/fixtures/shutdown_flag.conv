@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/signals
+import core/fiber/signals
 import core/io
 
 # Флаг завершения: установка обработчиков, программный запрос, счётчики.

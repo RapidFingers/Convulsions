@@ -1,5 +1,5 @@
-{.threads: fiber-sync.}
-{.threads: fiber-sync.}
+{.threads: fiber.}
+{.threads: fiber.}
 
 import core/io
 

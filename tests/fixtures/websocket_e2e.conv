@@ -1,14 +1,14 @@
 {.profile: system.}
-import core/concurrency
-import core/http
+import core/fiber/concurrency
+import core/fiber/http
 import core/mem
-import core/net
+import core/fiber/net
 import core/seq
 import core/slice
 import core/string
 import core/io
 
-# E2E WebSocket: сервер на core/http + независимый raw-клиент.
+# E2E WebSocket: сервер на core/fiber/http + независимый raw-клиент.
 # Проверяем handshake (вектор RFC 6455), text/binary, фрагменты, ping/pong,
 # close и протокольную ошибку на unmasked-кадр.
 

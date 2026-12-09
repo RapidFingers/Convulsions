@@ -165,7 +165,7 @@ int main(int argc, char **argv) {
     g_workers = 1;
   if (g_workers > 16)
     g_workers = 16;
-  e = cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC, run_tests, g_workers, 64);
+  e = cvn_exec_run_mode(CVN_THREADS_FIBER, run_tests, g_workers, 64);
   if (e.code != 0) {
     fprintf(stderr, "exec error: %d\n", (int)e.code);
     return 2;

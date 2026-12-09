@@ -1,8 +1,8 @@
 {.threads: raw.}
 
-# core/concurrency помечен {.threads: fiber-sync.} — raw-программа не может его
+# core/fiber/concurrency помечен {.threads: fiber.} — raw-программа не может его
 # импортировать.
-import core/concurrency
+import core/fiber/concurrency
 import core/io
 
 proc main(): !void =

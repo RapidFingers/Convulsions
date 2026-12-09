@@ -1,6 +1,6 @@
 {.profile: system.}
-import core/net
-import core/concurrency
+import core/fiber/net
+import core/fiber/concurrency
 import core/slice
 import core/mem
 import core/string

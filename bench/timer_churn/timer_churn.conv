@@ -14,12 +14,12 @@
 # коалесинг пробуждений (wake_writes <= loop_rounds + 2) и то, что каждая
 # парковка действительно прошла через очередь команд (loop_cmds >= sleeps).
 
-import core/concurrency
+import core/fiber/concurrency
 import core/fmt
 import core/io
 import core/mem
 import core/string
-import core/sync
+import core/fiber/sync
 import core/time
 
 # --- FFI: только getenv/atoi (argv в языке нет) ------------------------------

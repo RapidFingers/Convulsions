@@ -369,7 +369,7 @@ int main(int argc, char **argv) {
   cvn_error e;
   if (argc > 1 && strcmp(argv[1], "arena-cross") == 0) {
     /* Ожидается фатальный отказ guard'а аллокатора (exit 3). */
-    (void)cvn_exec_run_pools(CVN_THREADS_FIBER_SYNC, run_arena_cross, 3, 64,
+    (void)cvn_exec_run_pools(CVN_THREADS_FIBER, run_arena_cross, 3, 64,
                              g_specs, 2);
     fprintf(stderr, "FAIL: guard аллокатора не сработал\n");
     return 5;
@@ -378,7 +378,7 @@ int main(int argc, char **argv) {
     g_workers = atoi(argv[1]);
   if (g_workers < DB_WORKERS + 1)
     g_workers = DB_WORKERS + 1;
-  e = cvn_exec_run_pools(CVN_THREADS_FIBER_SYNC, run_tests, g_workers, 64,
+  e = cvn_exec_run_pools(CVN_THREADS_FIBER, run_tests, g_workers, 64,
                          g_specs, 2);
   if (e.code != 0) {
     fprintf(stderr, "exec error: %d\n", (int)e.code);

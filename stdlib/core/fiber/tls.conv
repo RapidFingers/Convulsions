@@ -1,8 +1,8 @@
 {.profile: system.}
-{.threads: fiber-sync.}
+{.threads: fiber.}
 {.header: "<cvnrt_tls.h>".}
 import core/mem
-import core/net
+import core/fiber/net
 
 # TLS поверх сокетов на mbedtls (3.x).
 #

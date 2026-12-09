@@ -1,8 +1,8 @@
 {.profile: system.}
-import core/http
+import core/fiber/http
 import core/file
 import core/fs
-import core/net
+import core/fiber/net
 import core/mem
 import core/slice
 import core/seq

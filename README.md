@@ -114,7 +114,7 @@ proc main(): !void =
 каналы паркуют фибру в event loop — поток в это время занят другой работой,
 а не блокирован.
 
-По умолчанию действует `{.threads: fiber-sync.}`: impure-задачи исполняются
+По умолчанию действует `{.threads: fiber.}`: impure-задачи исполняются
 на выделенном воркере (serial lane) по одной, поэтому общий изменяемый
 state безопасен **без `Mutex`**. Чистые задачи, которые компилятор признал
 безопасными (или помеченные `{.pure.}`/`{.lockfree.}`), идут параллельно на
@@ -168,8 +168,62 @@ let total = await c
 
 Файлы тоже умеют асинхронный путь: `openFileAsync` паркует фибру, пока идёт
 ввод-вывод (на Windows — overlapped I/O через общий порт завершения с
-сокетами). Он живёт в fiber-модуле `core/asyncfile`; синхронный `openFile` и
-`core/file` работают везде и не тянут fiber-рантайм.
+сокетами). Он живёт в fiber-модуле `core/fiber/asyncfile`; синхронный
+`openFile` и `core/file` работают везде и не тянут fiber-рантайм.
+
+Ручные ОС-потоки — режим `{.threads: raw.}`: планировщика нет, поток создаёт
+ОС, синхронизация — `Mutex`, `CondVar`, `Once`, `Semaphore` из `core/raw/sync`:
+
+```conv
+{.profile: system.}
+{.threads: raw.}
+import core/mem
+import core/raw/thread
+import core/raw/sync
+
+type Counter = object
+  m: Mutex
+  n: int64
+
+proc worker(ctx: pointer): !void =
+  let c = ptrCast[Counter](ctx)
+  try mutexLock(c.m)
+  c.n = c.n + 1
+  try mutexUnlock(c.m)
+
+proc main(): !void =
+  let a = cAllocator()
+  let c = try a.create(Counter)
+  defer: a.free(c)
+  c.m = try mutexNew(a)
+  c.n = 0
+  let t = try start(a, worker, c, 0)   # ptr Counter -> pointer
+  try join(t)                          # ошибка тела и Panic — здесь
+  assert(c.n == 1)
+  c.m.destroy()
+```
+
+`join` возвращает ошибку тела (и `error.Panic` с текстом в `panicMessage()`),
+`detach` отпускает хендл сразу. Fiber-модули в raw недоступны
+(`E-THREADS-CONFLICT`), асинхронный файл — только через `core/fiber/asyncfile`.
+Подробности и ограничения — [THREADS-RAW.md](docs/THREADS-RAW.md), запускаемый
+пример — [examples/raw_threads.conv](examples/raw_threads.conv), плагин в
+DLL/so с C-хостом — `examples/raw_dll/`.
+
+### Структура стандартной библиотеки
+
+Модули стдлиба разложены по режимам исполнения:
+
+- `stdlib/core/*.conv` — общие модули (`core/mem`, `core/string`, `core/io`,
+  `core/file`, …): работают и в `fiber`, и в `raw`;
+- `stdlib/core/fiber/*.conv` — fiber-модули, импортируются как `core/fiber/*`
+  (`core/fiber/net`, `core/fiber/http`, `core/fiber/sync`, …); в raw
+  недоступны;
+- `stdlib/core/raw/*.conv` — raw-модули (`core/raw/thread`, `core/raw/sync`);
+  в fiber недоступны.
+
+Режим по умолчанию называется `fiber` (прежнее имя `fiber-sync`). Переименование
+жёсткое, без alias: `{.threads: fiber-sync.}` — `E-THREADS-MODE` с подсказкой.
 
 ### Итераторы и коллекции в `for`
 
@@ -209,6 +263,7 @@ $ nimble build
 $ bin/cvn run examples/hello.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
+$ bin/cvn run examples/raw_threads.conv
 $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/file_io.conv
 $ bin/cvn run examples/fs_walk.conv
@@ -268,8 +323,8 @@ proc main(): !void =
 | SQLite: binding + системный runtime без dev-пакета | да |
 | Файлы: sync `open/read/write/seek/flush/close` | да |
 | Файлы: `readFile`/`writeFileAll` (целиком, бинарно) | да (`core/file`) |
-| MIME и traversal-safe статика | да (`core/mime`, `core/http`) |
-| Файлы: async (Windows: overlapped + IOCP) | да (`core/asyncfile`) |
+| MIME и traversal-safe статика | да (`core/mime`, `core/fiber/http`) |
+| Файлы: async (Windows: overlapped + IOCP) | да (`core/fiber/asyncfile`) |
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |
 | Дата/время/интервалы: Time, Date, DateTime, Span | да (`core/time`; DateTime 12 байт) |
@@ -281,7 +336,7 @@ proc main(): !void =
 | Router-контекст без глобальных переменных | да (`addRouteCtx`) |
 | HTTP Response: owned body/headers через arena | да (`newResponse`) |
 | HTTP reason phrases: стандартные 1xx–5xx | да (`reasonPhrase`) |
-| Graceful shutdown: WaitGroup, Cancel, read timeout | да (`core/sync`) |
+| Graceful shutdown: WaitGroup, Cancel, read timeout | да (`core/fiber/sync`) |
 | Логирование: уровни, приёмники, цвета, без блокировки | да |
 | Access-log: `METHOD TARGET STATUS LATENCYms` | да (`logAccess`) |
 | Access-log: гарантия доставки, block/backpressure | да |
@@ -291,14 +346,17 @@ proc main(): !void =
 | Аргументы командной строки: флаги, опции, `--help`, UTF-8 | да |
 | TLS-сокеты и HTTPS (mbedtls 3.x) | да |
 | SHA-1 и base64 (`core/crypto`, `core/base64`) | да |
-| WebSocket: handshake, кадры, ping/pong, close | да (`core/http`) |
+| WebSocket: handshake, кадры, ping/pong, close | да (`core/fiber/http`) |
 | Модель потоков: serial lane + lock-free задачи, `core/atomic` | да |
 | Домены-пулы: `{.pool. "name".}`, свой лейн у домена, кросс-пуловые `await`/каналы | да (этап 7) |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union` | нет |
-| Режимы `{.threads: tasks/raw/off.}`, ручной `Mutex` | нет |
+| Raw-режим: `{.threads: raw.}`, ОС-потоки без исполнителя | да (`core/raw/thread`) |
+| Raw-синхронизация: Mutex, CondVar, Once, Semaphore | да (`core/raw/sync`) |
+| Raw-плагин в DLL/so (`cvn build --lib`) + C-хост | да (`examples/raw_dll`) |
+| Режимы `{.threads: tasks/off.}` | нет |
 
 ## Логирование
 
@@ -380,7 +438,7 @@ re.destroy()
 ## Сигналы и graceful shutdown
 
 ```conv
-import core/signals
+import core/fiber/signals
 
 proc main(): !void =
   try installSignalHandlers()
@@ -408,7 +466,7 @@ proc main(): !void =
   дескриптор.
 - При закрытии консоли/logoff Windows обработчик ждёт завершения до
   `CVN_SHUTDOWN_GRACE_MS` (по умолчанию 5000 мс), затем ОС завершает процесс.
-- Импорт `core/signals` включает fiber-исполнитель: `awaitShutdown` паркует
+- Импорт `core/fiber/signals` включает fiber-исполнитель: `awaitShutdown` паркует
   фиберу и без loop'а была бы no-op.
 - Гранулярность: `cvnrt_signal.c` линкуется только если сигналы используются.
 
@@ -453,7 +511,7 @@ if args.hasFlag("verbose"):
 ## TLS и HTTPS
 
 ```conv
-import core/tls
+import core/fiber/tls
 
 let srv = try tlsServerInit("cert.pem", "key.pem")
 let c = l.accept()
@@ -461,7 +519,7 @@ let sec = try tlsAccept(srv, c)      # sec — тот же сокет, но с T
 var conn = try newHttpConn(a, sec, defaultHttpConfig())   # HTTP как обычно
 ```
 
-- `core/tls` — TLS поверх обычных сокетов на **mbedtls 3.x**: сервер
+- `core/fiber/tls` — TLS поверх обычных сокетов на **mbedtls 3.x**: сервер
   (`tlsServerInit` + `tlsAccept`) и клиент (`tlsClientInit` + `tlsConnect` или
   `tlsUpgradeClient`). HTTP-модуль про TLS не знает: `newHttpConn`,
   `readRequest`, `writeResponse` работают без изменений — так получается HTTPS.
@@ -486,14 +544,14 @@ var conn = try newHttpConn(a, sec, defaultHttpConfig())   # HTTP как обыч
   (в msys2 — пакет `ca-certificates`).
 - Ограничения: нет ALPN, HTTP/2, session resumption, OCSP/CRL, mTLS
   (клиентских сертификатов) и таймаутов рукопожатия/чтения. HTTP-клиента в
-  проекте нет — `core/tls` даёт TLS-сокет, поверх которого можно его построить.
+  проекте нет — `core/fiber/tls` даёт TLS-сокет, поверх которого можно его построить.
 - Гранулярность: `cvnrt_tls.c` линкуется только если TLS используется;
-  программа без `core/tls` не требует mbedtls.
+  программа без `core/fiber/tls` не требует mbedtls.
 
 ## WebSocket
 
 ```conv
-import core/http
+import core/fiber/http
 
 proc hWs(ctx: pointer, req: Request, res: var Response): !void =
   if not wsIsUpgrade(req):
@@ -510,7 +568,7 @@ proc hWs(ctx: pointer, req: Request, res: var Response): !void =
       try wsSendText(ws, f.value.payload)
 ```
 
-- Серверная сторона RFC 6455 в `core/http`: `wsIsUpgrade`, `wsAccept`,
+- Серверная сторона RFC 6455 в `core/fiber/http`: `wsIsUpgrade`, `wsAccept`,
   `wsRead`, `wsSendText`/`wsSendBinary`/`wsSendPing`/`wsSendClose`, `wsEnd`,
   `wsEncodeFrame` (для клиентов/тестов). Handshake сам пишет
   `101 Switching Protocols` с `Sec-WebSocket-Accept`.
@@ -528,7 +586,7 @@ proc hWs(ctx: pointer, req: Request, res: var Response): !void =
 - Ограничения: только серверный handshake, нет permessage-deflate и
   subprotocol negotiation; broadcast-чат возможен без `Mutex` (serial lane),
   но требует аккуратного ownership соединений; WSS — через TLS-обёрнутый
-  сокет (`core/tls`), отдельно не тестировался.
+  сокет (`core/fiber/tls`), отдельно не тестировался.
 
 ## CLI
 
@@ -539,13 +597,25 @@ cvn clean [--cache-dir=DIR] [--older-than=DAYS] [--max-size=MB] [--dry-run]
 cvn version
 ```
 
-Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--cc`, `--cflags`,
-`--ldflags`, `--path`, `--runtime-path`, `--define=NAME`, `--target-os=OS`,
-`--cache-dir=DIR`, `--no-cache`,
+Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--lib`, `--extra-c=FILE`,
+`--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`, `--define=NAME`,
+`--target-os=OS`, `--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
 `--workers`), `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
 `--dump-hir`, `--dump-isolation`, `--dump-pools`, `--keep-temp`, `--quiet`,
 `--verbose`.
+
+`--lib` собирает разделяемую библиотеку (`DLL`/`so`) вместо исполняемого
+файла: `main` не нужен и `main.c` не генерируется, точками входа ABI
+становятся экспортируемые (`*`) процедуры входного модуля (C-имена
+`cvn_m_<module>_<proc>`), а `--extra-c=FILE` добавляет C-файлы в ту же
+линковку — например, мост с `cvn_recover_call`. Библиотеки собираются только
+в режиме `{.threads: raw.}`.
+
+```console
+$ cd examples/raw_dll
+$ ../../bin/cvn build plugin.conv --lib --extra-c=bridge.c -o build/plugin.dll --release
+```
 
 ### Стилизованный вывод
 
@@ -566,7 +636,8 @@ code page; на старых консолях без VT автоматическ
 ### Инкрементальная сборка
 
 Компилятор генерирует отдельный C-файл и заголовок на модуль и компилирует
-только достижимые процедуры. Runtime разбит на мелкие единицы (core, string,
+только достижимые процедуры — от `main` (или от экспортов входного модуля в
+режиме `--lib`). Runtime разбит на мелкие единицы (core, string,
 utf8, io, http, alloc/fixed/arena/stack/debug, fiber, net, channel, seq, hash,
 json); они выбираются по фактически вызванным `cvn_*`-символам, а не по
 фиксированному списку. Неиспользуемые функции удаляются
@@ -598,6 +669,9 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **sqlite** — системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`), без
   `sqlite3.h` и `-lsqlite3`.
 - **fibers / producer_consumer** — `spawn`/`await`, канал.
+- **raw_threads** — ручные ОС-потоки: `start`/`join`, счётчик под `Mutex`.
+- **raw_dll** — плагин в DLL/so без планировщика + C-хост, вызывающий экспорт
+  из двух своих потоков (`build.ps1` / `build.sh`).
 - **echo_client** — нужен запущенный `echo_server`.
 - **file_io** — синхронный и асинхронный файловый ввод-вывод в одной программе.
 - **logging** — уровни, приёмники, цвета; запись не блокирует фиберу.

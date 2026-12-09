@@ -1,6 +1,6 @@
 import core/io
 
-{.threads: fiber-sync.}
+{.threads: fiber.}
 
 proc main(): !void =
   try println("never")

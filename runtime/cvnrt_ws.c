@@ -1,7 +1,7 @@
 /* WebSocket (RFC 6455): кадровый кодек без I/O.
  *
  * Разбор заголовка, каноничная длина, маскирование payload и сборка
- * серверного/клиентского заголовка. Сокеты, фибры и handshake — в core/http.
+ * серверного/клиентского заголовка. Сокеты, фибры и handshake — в core/fiber/http.
  */
 #include "cvnrt_ws.h"
 #include "cvnrt_internal.h"

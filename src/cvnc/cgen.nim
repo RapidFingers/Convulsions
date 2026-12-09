@@ -788,10 +788,10 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
           usesFiber = true
   var usesArgs = false
   for m in prog.modules:
-    if m.path == "core/net":
+    if m.path == "core/fiber/net":
       usesFiber = true
     # awaitShutdown паркует фиберу — без executor'а она была бы no-op.
-    if m.path == "core/signals":
+    if m.path == "core/fiber/signals":
       usesFiber = true
     # Аргументы передаются из main: без них argv недоступен рантайму.
     if m.path == "core/args":
@@ -943,6 +943,12 @@ proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
     for hp in byModule[mp]:
       emitProc(acc, prog, hp)
     result.add GeneratedFile(name: moduleFileBase(mp) & ".c", content: acc)
+
+  # Библиотека (--lib): точки входа — экспортируемые процедуры входного
+  # модуля, а `main` и main.c не нужны: линковку делает вызывающая сторона
+  # (C-хост, другой язык).
+  if prog.opts.lib or prog.entryMain.isNil:
+    return
 
   let entryKey =
     if prog.entryMain.modulePath.len > 0: prog.entryMain.modulePath

@@ -21,7 +21,7 @@ import core/mem
 import core/string
 import core/io
 import core/fmt
-import core/concurrency
+import core/fiber/concurrency
 
 # --- FFI: таймер и переменные окружения -------------------------------------
 proc qpc(p: pointer): int {.importc: "QueryPerformanceCounter", header: "<windows.h>", cdecl.}

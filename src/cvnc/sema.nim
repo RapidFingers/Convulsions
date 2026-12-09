@@ -3071,6 +3071,10 @@ proc analyzeModuleBodies(s: Sema; m: ModuleInfo) =
       s.analyzeProcBody(sym)
 
 proc findMain(s: Sema) =
+  # Библиотеке (--lib) точка входа не нужна: её ABI — экспортируемые
+  # процедуры входного модуля, main.c не генерируется.
+  if s.prog.opts.lib:
+    return
   let m = s.prog.entry
   var sym: Symbol = nil
   for stmt in m.ast.stmts:

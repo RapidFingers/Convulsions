@@ -61,18 +61,23 @@ cvn version
   `true`, `false`, `not`, `and`, `or`.
 - Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
   `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`, `{.derive: json.}`,
-  `{.link: "...".}`, `{.autodestroy.}`, `{.threads: fiber-sync.}` (модуль),
-  `{.pure.}` и `{.lockfree.}` (процедуры).
+  `{.link: "...".}`, `{.autodestroy.}`, `{.threads: fiber.}` /
+  `{.threads: raw.}` (модуль), `{.pure.}` и `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
 - `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
   `E-DUP-SYMBOL`.
 - `*` после имени — экспорт.
-- Стандартные модули: `core/mem`, `core/string`, `core/io`, `core/slice`,
-  `core/seq`, `core/table`, `core/option`, `core/iter`, `core/concurrency`,
-  `core/net`, `core/http`, `core/router`, `core/json`, `core/sqlite`,
-  `core/fs`, `core/time`, `core/random`, `core/html`, `core/fmt`,
-  `core/log`, `core/panic`, `core/atomic`, `core/crypto`, `core/base64`.
+- Стандартные модули: общие — `core/mem`, `core/string`, `core/io`,
+  `core/slice`, `core/seq`, `core/table`, `core/option`, `core/iter`,
+  `core/json`, `core/sqlite`, `core/fs`, `core/time`, `core/random`,
+  `core/html`, `core/fmt`, `core/log`, `core/panic`, `core/atomic`,
+  `core/crypto`, `core/base64`, `core/file`, `core/args`, `core/mime`,
+  `core/query`; fiber — `core/fiber/concurrency`, `core/fiber/net`,
+  `core/fiber/http`, `core/fiber/router`, `core/fiber/sync`,
+  `core/fiber/signals`, `core/fiber/tls`, `core/fiber/asyncfile`;
+  raw — `core/raw/thread`, `core/raw/sync`. Fiber-модули лежат в
+  `stdlib/core/fiber/`, raw-модули — в `stdlib/core/raw/`.
 
 ## 3. Типы
 
@@ -745,7 +750,7 @@ try writeFileAll(a, "data/out.bin", data.asSlice())
   handle-API `openFile`/`readIntoFile`/`writeFile` не меняется.
 - Синхронный `core/file` — общий модуль: им пользуются и fiber-, и raw-программы
   (`{.threads: raw.}`). Асинхронное открытие вынесено в отдельный fiber-модуль
-  `core/asyncfile`: `openFileAsync` паркует фиберу, поэтому raw-программа
+  `core/fiber/asyncfile`: `openFileAsync` паркует фиберу, поэтому raw-программа
   импортировать его не может (`E-THREADS-CONFLICT`).
 
 `core/mime` — MIME по расширению, без аллокаций:
@@ -764,10 +769,10 @@ let raw = mimeForPath("img/photo.bin")   # application/octet-stream
   webp/avif/ico, woff/woff2/ttf/otf, wasm, pdf, zip, gz; остальное —
   `application/octet-stream`.
 
-`core/http` — traversal-safe статика:
+`core/fiber/http` — traversal-safe статика:
 
 ```conv
-import core/http
+import core/fiber/http
 
 proc hStatic(req: Request, res: var Response): !void =
   discard try serveStatic(res, "public", req.target, 8 * 1024 * 1024)
@@ -819,7 +824,7 @@ let dec = try base64Decode(a, enc)               # сырые байты в stri
 - Декодер строгий: длина кратна 4, только алфавит, padding только в конце;
   иначе `error.Invalid`. Пробелы и переводы строк не допускаются.
 
-Серверный WebSocket (RFC 6455) — в `core/http`:
+Серверный WebSocket (RFC 6455) — в `core/fiber/http`:
 
 ```conv
 proc hWs(ctx: pointer, req: Request, res: var Response): !void =
@@ -895,7 +900,7 @@ sleep(20)
   полном буфере и `recv` при пустом спят до появления места/значения, а не
   крутят уступку. `closeChannel` будит всех ждущих, и они получают
   `error.Closed`. Канал нельзя уничтожать, пока на нём кто-то ждёт.
-- `core/sync`: `WaitGroup` (`newWaitGroup`, `waitGroupAdd`,
+- `core/fiber/sync`: `WaitGroup` (`newWaitGroup`, `waitGroupAdd`,
   `waitGroupDone`, `waitTimeout`) для in-flight задач и `Cancel`
   (`newCancel`, `cancel`, `isCancelled`). Без глобальных переменных.
   `waitGroupWait`/`wait()` паркует фибру до обнуления счётчика; `waitTimeout`
@@ -923,10 +928,13 @@ sleep(20)
 
 ### 9.1. Модель потоков: serial lane + чистые задачи
 
-Программа по умолчанию собирается в модели `{.threads: fiber-sync.}`
-(модульная прагма; все модули обязаны объявлять один режим, иначе
-`E-THREADS-CONFLICT`). Режимы `tasks`, `raw`, `off` пока не реализованы и
-отклоняются (`E-THREADS-UNSUPPORTED`).
+Режим программы задаёт **входной модуль** своей прагмой `{.threads: …}`;
+если её нет — это `fiber`. Модули без `{.threads.}` считаются общими и
+совместимы с любым режимом, а модуль с явной прагмой обязан совпадать с
+режимом программы, иначе `E-THREADS-CONFLICT`. Реализованы `fiber` и
+`raw` (§9.4); `tasks` и `off` отклоняются с `E-THREADS-UNSUPPORTED`.
+Прежнее имя `fiber-sync` переименовано в `fiber` без alias:
+`{.threads: fiber-sync.}` — `E-THREADS-MODE` с подсказкой.
 
 - **Serial lane.** Impure-задачи (и `main`) привязаны к лейну своего домена
   (у домена `main` это воркер 0) и исполняются только там. Общий изменяемый
@@ -1007,13 +1015,12 @@ sleep(20)
   `fiber error: …` и завершает процесс кодом 3. Это предусловие кражи работы
   между воркерами.
 - **Будущее.** `{.threads: tasks.}` (Task API как в C#, ручные
-  `Mutex`/атомики), `{.threads: raw.}` (ручные потоки), `{.threads: off.}`
-  (без потоков), буферы через copy-on-spawn/borrow, yield-точки для
-  синхронного I/O.
+  `Mutex`/атомики), `{.threads: off.}` (без потоков), буферы через
+  copy-on-spawn/borrow, yield-точки для синхронного I/O.
 
 ### 9.2. Контекст хендлеров без глобалов
 
-`core/router` поддерживает два вида хендлеров:
+`core/fiber/router` поддерживает два вида хендлеров:
 
 ```conv
 Handler* = proc(req: Request, res: var Response): !void
@@ -1126,6 +1133,64 @@ proc main(): !void =
 - `addRoute` без контекста остаётся совместимым.
 - Глобальных переменных и closures не требуется.
 
+### 9.4. Raw-режим (`{.threads: raw.}`)
+
+Полный отказ от fiber-исполнителя: потоки создаёт ОС, парковки, каналов,
+пулов и async I/O нет, синхронизация — только примитивами ОС. Нужен для
+плагинов/DLL и утилит, где планировщик нежелателен; подробности, ограничения
+и рецепт сборки библиотеки — [THREADS-RAW.md](THREADS-RAW.md).
+
+```conv
+{.profile: system.}
+{.threads: raw.}
+import core/mem
+import core/raw/thread
+import core/raw/sync
+
+type Shared = object
+  m: Mutex
+  n: int64
+
+proc worker(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  try mutexLock(env.m)         # общий state — только под замком
+  env.n = env.n + 1
+  try mutexUnlock(env.m)
+
+proc main(): !void =
+  let a = cAllocator()
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.m = try mutexNew(a)
+  env.n = 0
+  let t = try start(a, worker, env, 0)   # ptr Shared -> pointer
+  try join(t)                            # ошибка тела и Panic — здесь
+  assert(env.n == 1)
+  env.m.destroy()
+```
+
+- Режим задаёт входной модуль; модули без `{.threads.}` — общие. Fiber-модули
+  (`core/fiber/concurrency`, `core/fiber/sync`, `core/fiber/net`,
+  `core/fiber/http`, `core/fiber/router`, `core/fiber/signals`,
+  `core/fiber/tls`, `core/fiber/asyncfile`) в raw недоступны —
+  `E-THREADS-CONFLICT`; импорт `core/raw/*` из fiber-программы — тоже.
+  Синхронный `core/file` и остальные общие модули доступны.
+- `spawn`/`await` — `E-SPAWN-RAW`/`E-AWAIT-RAW`; `{.pool.}`/`{.poolsize.}` —
+  `E-POOL-RAW`; `tasks`/`off` — `E-THREADS-UNSUPPORTED`.
+- `core/raw/thread`: `start`/`join`/`detach`/`sleepMs`/`selfId`; тело —
+  `proc (ctx: pointer): !void`; хендл линеен (ровно один `join` либо
+  `detach`), деструктора у `Thread` нет.
+- `core/raw/sync`: `Mutex`, `CondVar`, `Once`, `Semaphore`; операции с
+  таймаутом возвращают `error.Timeout`; деструкторы освобождают состояние и
+  обнуляют его.
+- Паника тела: `join` → `error.Panic`, текст доступен в `panicMessage()`;
+  паника в отсоединённом потоке печатается и процесс не убивает; `defer` при
+  панике не выполняется.
+- Аллокаторы: `cAllocator` потокобезопасен; `arena`/`fixed`/`stack` — только
+  в потоке-создателе.
+- Пример: `examples/raw_threads.conv`; плагин-DLL и C-хост —
+  `examples/raw_dll/`.
+
 ## 10. FFI и SQLite
 
 ```conv
@@ -1182,7 +1247,7 @@ try s.step()
 
 ## 11. HTTP/1.1, router, JSON
 
-`core/http` — parser/writer поверх `core/net` и fibers.
+`core/fiber/http` — parser/writer поверх `core/fiber/net` и fibers.
 
 ```conv
 var conn = try newHttpConn(a, sock, defaultHttpConfig())
@@ -1240,7 +1305,7 @@ while true:
 - `HttpConfig.readTimeoutMs` (0 = выключено) ограничивает всё чтение запроса,
   включая keep-alive idle и slowloris. Истечение — `error.Timeout` (12);
   `serve` закрывает соединение. Таймаут реализован через
-  `acceptTimeout`/`readIntoTimeout` (`core/net`).
+  `acceptTimeout`/`readIntoTimeout` (`core/fiber/net`).
 - Chunked/streaming responses нет: response body всегда с `Content-Length`.
 - `write2` — два write-вызова с `TCP_NODELAY`; `Date` кэшируется.
 - `readTimeoutMs` закрывает slowloris/idle keep-alive; отдельного write
@@ -1308,11 +1373,18 @@ defer: copy.destroy()
 - Generated C: `main.c`, `cvn_types.h`, `cvn_mod_*.h`, агрегатор
   `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`, по одному
   `cvn_mod_*.c` на модуль.
+- `--lib` — разделяемая библиотека (`.dll`/`.so`): `main.c` не генерируется,
+  точки входа — экспортируемые (`*`) процедуры входного модуля (C-имена
+  `cvn_m_<module>_<proc>`); `--extra-c=FILE` добавляет C-файлы (мост ABI,
+  обёртка `cvn_recover_call`) в ту же линковку. Библиотеки собираются только
+  в `{.threads: raw.}`.
 - Runtime разбит на `cvnrt_core.c`, `cvnrt_string.c`, `cvnrt_utf8.c`,
   `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
   `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
   `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_hash.c`,
-  `cvnrt_json.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`, `cvnrt_ws.c`;
+  `cvnrt_json.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`, `cvnrt_ws.c`,
+  `cvnrt_thread.c` (raw-потоки), `cvnrt_rawsync.c` (raw-примитивы синхронизации),
+  `cvnrt_panic.c` (recover/panic);
   выбираются по вызванным `cvn_*`-символам с учётом препроцессора.
 - `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
   убирают неиспользуемые функции/данные.
@@ -1358,19 +1430,21 @@ defer: copy.destroy()
 - `Channel` только строковый, bounded; busy-yield вместо wait queue.
 - Сокеты: TCP IPv4 numeric/`localhost`; нет DNS/IPv6/UDP/TLS.
 - HTTP: нет HTTP/2, chunked/streaming responses, middleware/route groups,
-  отдельного write timeout; TLS — через `core/tls`, не в `core/http`.
+  отдельного write timeout; TLS — через `core/fiber/tls`, не в `core/fiber/http`.
 - WebSocket: только серверный handshake (клиентского `wsConnect` нет),
   без permessage-deflate/расширений и subprotocol negotiation; один
-  writer-фибер на соединение, broadcast-чат возможен в fiber-sync без
+  writer-фибер на соединение, broadcast-чат возможен в fiber без
   `Mutex` (serial lane), но требует аккуратного ownership соединений;
   64-битные длины ограничены `maxPayload`; WSS возможен через
   TLS-обёрнутый сокет, но отдельно не тестировался.
 - Модель потоков: impure-фибры исполняются на одном воркере (serial lane)
   без GIL; параллелизм — только у задач, признанных lock-free. Lock-free
   v1: только scalar/atomic-параметры и scalar-возврат, без alloc/IO/буферов.
-  Синхронные file/sqlite/FFI держат serial lane. `Mutex`/ручных примитивов
-  синхронизации нет (общие счётчики — `core/atomic`); режимы
-  `tasks`/`raw`/`off` не реализованы.
+  Синхронные file/sqlite/FFI держат serial lane. `Mutex`/условные переменные
+  есть только в raw-режиме (`core/raw/sync`); в fiber общие счётчики —
+  `core/atomic`, а общий state безопасен благодаря serial lane. Ручные
+  ОС-потоки — `{.threads: raw.}` (§9.4, `docs/THREADS-RAW.md`); режимы
+  `tasks`/`off` не реализованы.
 - Access-log по умолчанию блокирует продюсера при полном кольце
   (backpressure); медленный/зависший приёмник останавливает impure-фибры.
   Асинхронного sink с собственным backpressure нет; гарантия заканчивается
@@ -1408,7 +1482,7 @@ defer: copy.destroy()
   умеет append; обе операции синхронные.
 - `core/mime`: фиксированная таблица расширений, без content sniffing;
   незнакомое расширение — `application/octet-stream`.
-- `core/http` статика: нет streaming/Range/ETag/Last-Modified и авто-index;
+- `core/fiber/http` статика: нет streaming/Range/ETag/Last-Modified и авто-index;
   файл целиком в памяти, `maxBytes` ограничивает размер; dotfiles и
   symlink-компоненты не отдаются; проверка symlink не устраняет TOCTOU, `root`
   должен быть доверенным; URL-путь ограничен 1024 байтами.
@@ -1417,17 +1491,20 @@ defer: copy.destroy()
   процесс с кодом 2.
 - `core/log`: access-log — текстовый формат, не JSON; latency задаёт
   вызывающий; `logSetTimestamps(false)`/`logSetLevel` на access не влияют.
-- `core/sync`: `WaitGroup.waitTimeout` — polling 1ms; отмена кооперативная
+- `core/fiber/sync`: `WaitGroup.waitTimeout` — polling 1ms; отмена кооперативная
   (`Cancel` + `SocketSet.shutdownAll`), preemptive cancel нет; `WaitGroup`
   destructor — после `wait`/всех `done`.
-- `core/net`: таймауты — polling готовности (точность десятки мс); TLS-shutdown
+- `core/fiber/net`: таймауты — polling готовности (точность десятки мс); TLS-shutdown
   raw, без close_notify orchestration; `ms<=0` — `Invalid`.
-- `core/http`: `readTimeoutMs` покрывает чтение, не write; keep-alive/partial
+- `core/fiber/http`: `readTimeoutMs` покрывает чтение, не write; keep-alive/partial
   header закрываются без 408 (v1).
-- `core/http`: `Response` body/headers владеет per-request arena; `Response`
+- `core/fiber/http`: `Response` body/headers владеет per-request arena; `Response`
   без `newResponse` не поддерживает `addHeader`/`setBody`/`setBodyOwned`;
   lifetime — до `writeResponse`/`arenaReset`.
-- `core/router`: контекст — `pointer` без проверки типа/lifetime; `ptr T ->
+- Библиотеки (`--lib`): только raw-режим; экспортируется весь `*`-набор
+  процедур входного модуля (выборочного списка/`.def` нет); `main` в
+  библиотеке не нужен; кросс-сборка не поддерживается.
+- `core/fiber/router`: контекст — `pointer` без проверки типа/lifetime; `ptr T ->
   pointer` разрешён только в аргументах вызова; closures/типизированного
   generic-context нет.
 - `core/html`: только text/attribute-escaping `& < > " '`; нет

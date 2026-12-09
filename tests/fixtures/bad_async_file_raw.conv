@@ -1,9 +1,9 @@
 {.threads: raw.}
 
-# Асинхронный файл паркует фиберу и живёт в fiber-модуле core/asyncfile:
+# Асинхронный файл паркует фиберу и живёт в fiber-модуле core/fiber/asyncfile:
 # raw-программа не может его импортировать (E-THREADS-CONFLICT). Синхронный
 # core/file — общий модуль и в raw разрешён.
-import core/asyncfile
+import core/fiber/asyncfile
 import core/mem
 
 proc main(): !void =

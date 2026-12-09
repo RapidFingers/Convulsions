@@ -20,7 +20,7 @@
 | Вопрос | Решение |
 |---|---|
 | Переименование профиля | Жёсткое: `kernel` больше не принимается. Ошибка `E-PROFILE-CONFLICT` с подсказкой «профиль kernel переименован в system». Обратного alias нет. |
-| Режим программы | Определяет **входной модуль**: его явная `{.threads.}`; если её нет — `fiber-sync`. Модуль без прагмы — «общий» и совместим с любым режимом. Явная прагма должна совпадать с режимом программы. |
+| Режим программы | Определяет **входной модуль**: его явная `{.threads.}`; если её нет — `fiber`. Модуль без прагмы — «общий» и совместим с любым режимом. Явная прагма должна совпадать с режимом программы. |
 | Generic `startFn` из docx | Не делаем в MVP: `thunkRun[T]` как значение функции невозможен (`E-GENERIC-VALUE`), а дефолтных параметров в языке нет. API — только `start(a, body, ctx, stackBytes)`. |
 | Тело потока | Только `proc(ctx: pointer): !void` (function values в языке поддержаны только для `!void`). Результаты — через разделяемую память. |
 | DLL | Новый флаг `--shared` в компилятор **не** добавляем. Делаем документированный рецепт + пример `examples/raw_dll/` со скриптами сборки. |
@@ -72,7 +72,7 @@
 ## 3. Этап 1 — компилятор: режим raw
 
 ### 3.1. `src/cvnc/threads.nim`
-- `threadsImplemented`: `m in {tmFiberSync, tmRaw}`; комментарий «tasks/off — будущее».
+- `threadsImplemented`: `m in {tmFiber, tmRaw}`; комментарий «tasks/off — будущее».
 - Остальные функции не меняются.
 
 ### 3.2. `src/cvnc/symbols.nim`
@@ -82,14 +82,14 @@
 
 ### 3.3. `src/cvnc/modules.nim`
 - При разборе `of "threads"`: `m.threads = ...`, `m.threadsExplicit = true`, `m.threadsLine = stmt.line`.
-- Default `threadsExplicit = false`, `threads = tmFiberSync` (значение не используется как «режим общего модуля», только как заглушка).
+- Default `threadsExplicit = false`, `threads = tmFiber` (значение не используется как «режим общего модуля», только как заглушка).
 - Default `profile = "system"`; правила профиля из этапа 0.
 
 ### 3.4. `src/cvnc/driver.nim` — правило режима программы
 Заменить блок «строгое равенство по всем модулям» (строки ~474–492) на:
 
 ```nim
-var programThreads = tmFiberSync
+var programThreads = tmFiber
 if mods.len > 0:
   var entry: ModuleInfo = nil
   for m in mods:
@@ -102,7 +102,7 @@ if mods.len > 0:
     if m.threadsExplicit and not threadsImplemented(m.threads):
       fail("E-THREADS-UNSUPPORTED", m.file, m.threadsLine, 0,
            "режим потоков '" & threadsModeName(m.threads) & "' ещё не реализован",
-           "сейчас поддержаны fiber-sync и raw")
+           "сейчас поддержаны fiber и raw")
 
   for m in mods:
     if not m.threadsExplicit: continue
@@ -240,28 +240,28 @@ proc selfId*(): int64 {.importc: "cvn_thread_self_id", cdecl.}
 Оба модуля помечены `{.threads: raw.}`: импорт в fiber-программу — `E-THREADS-CONFLICT`.
 
 ### 5.2. Разметка fiber-модулей
-Добавить `{.threads: fiber-sync.}` после `{.profile: system.}` в:
-`core/concurrency`, `core/sync`, `core/net`, `core/http`, `core/router`, `core/signals`, `core/tls`.
-(`core/ws` как модуля нет — WebSocket живёт в `core/http`.)
+Добавить `{.threads: fiber.}` после `{.profile: system.}` в:
+`core/fiber/concurrency`, `core/fiber/sync`, `core/fiber/net`, `core/fiber/http`, `core/fiber/router`, `core/fiber/signals`, `core/fiber/tls`.
+(`core/ws` как модуля нет — WebSocket живёт в `core/fiber/http`.)
 
 ### 5.3. Разнос `core/file`
 - `core/file.conv` остаётся общим: убрать `cvnFileOpenAsync` и `openFileAsync`.
 - Добавить экспортируемый конструктор для обёрток: `proc fileFromState*(st: pointer): File` (внутри модуля, поле `state` приватное).
-- Новый `stdlib/core/asyncfile.conv`:
+- Новый `stdlib/core/fiber/asyncfile.conv`:
   ```
   {.profile: system.}
-  {.threads: fiber-sync.}
+  {.threads: fiber.}
   import core/file
   import core/mem
   proc cvnFileOpenAsync(...): !pointer {.importc: "cvn_file_open_async", cdecl.}
   proc openFileAsync*(a: Allocator, path, mode: string): !File =
     return fileFromState(try cvnFileOpenAsync(a, path, mode))
   ```
-- Обновить импорты: `examples/file_io.conv`, `tests/fixtures/file_async.conv`, `file_async_solo.conv` (добавить `import core/asyncfile`), README/docs.
+- Обновить импорты: `examples/file_io.conv`, `tests/fixtures/file_async.conv`, `file_async_solo.conv` (добавить `import core/fiber/asyncfile`), README/docs.
 - `cgen.emitMain` продолжает поднимать fiber по cname `cvn_file_open_async`.
 
 ### 5.4. Конвенция «общий модуль»
-Модуль без `{.threads.}` — общий; он не должен использовать `spawn/await/каналы/парковку`. Закрепить CI-фикстурой `raw_common_imports.conv`, импортирующей все общие модули (кроме `core/tls`: mbedtls): `mem,string,seq,slice,table,option,iter,fmt,json,base64,crypto,regex,random,atomic,time,log,fs,io,args,panic,html,mime,query,file,sqlite`. Если общий модуль станет fiber-зависимым, фикстура сломается.
+Модуль без `{.threads.}` — общий; он не должен использовать `spawn/await/каналы/парковку`. Закрепить CI-фикстурой `raw_common_imports.conv`, импортирующей все общие модули (кроме `core/fiber/tls`: mbedtls): `mem,string,seq,slice,table,option,iter,fmt,json,base64,crypto,regex,random,atomic,time,log,fs,io,args,panic,html,mime,query,file,sqlite`. Если общий модуль станет fiber-зависимым, фикстура сломается.
 
 ---
 
@@ -284,7 +284,7 @@ proc selfId*(): int64 {.importc: "cvn_thread_self_id", cdecl.}
 - `bad_spawn_raw.conv`  `E-SPAWN-RAW`
 - `bad_await_raw.conv`  `E-AWAIT-RAW`
 - `bad_pool_raw.conv`, `bad_pool_proc_raw.conv`  `E-POOL-RAW`
-- `bad_fiber_import_raw.conv` (raw + `import core/concurrency`)  `E-THREADS-CONFLICT`
+- `bad_fiber_import_raw.conv` (raw + `import core/fiber/concurrency`)  `E-THREADS-CONFLICT`
 - `bad_raw_import_fiber.conv` (обычная программа + `import core/raw/thread`)  `E-THREADS-CONFLICT`
 - `bad_profile_kernel.conv`  `E-PROFILE-CONFLICT`
 - `threads_tasks.conv`, `threads_off.conv` — остаются `E-THREADS-UNSUPPORTED`.
@@ -341,9 +341,9 @@ proc selfId*(): int64 {.importc: "cvn_thread_self_id", cdecl.}
 |---|---|
 | `spawn/await` в raw (включая `discard spawn`) | `E-SPAWN-RAW`/`E-AWAIT-RAW` до проверок типов spawn. |
 | `{.pool.}`/`{.poolsize.}` в raw на модуле/процедуре | `E-POOL-RAW`; `poolsize` без `pool` по-прежнему сначала даёт `E-POOL`. |
-| Raw-входной модуль импортирует `core/net/http/router/sync/signals/tls/concurrency/asyncfile` | `E-THREADS-CONFLICT` с указанием модуля. |
+| Raw-входной модуль импортирует `core/fiber/net/http/router/sync/signals/tls/concurrency/asyncfile` | `E-THREADS-CONFLICT` с указанием модуля. |
 | Обычная программа импортирует `core/raw/*` | `E-THREADS-CONFLICT`. |
-| Вход без прагмы импортирует raw-модуль | Программа fiber-sync  `E-THREADS-CONFLICT` + hint «пометьте входной модуль `{.threads: raw.}`». |
+| Вход без прагмы импортирует raw-модуль | Программа fiber  `E-THREADS-CONFLICT` + hint «пометьте входной модуль `{.threads: raw.}`». |
 | Два разных явных режима | `E-THREADS-CONFLICT` на первом несовпавшем. |
 | `tasks`/`off` где угодно | `E-THREADS-UNSUPPORTED`. |
 | `join` после `detach`, повторный `join/detach` | UB; документировано; `join` отсоединённого возвращает `CVN_ERR_INVALID`, если запись ещё жива. |
@@ -382,4 +382,4 @@ proc selfId*(): int64 {.importc: "cvn_thread_self_id", cdecl.}
 
 ---
 
-**Основные файлы изменений:** `src/cvnc/{threads,symbols,modules,driver,sema,cgen,options}.nim`, `src/cvn.nim`, `runtime/{cvnrt.h,cvnrt_panic.h,cvnrt_panic.c,cvnrt_alloc_internal.h}` + новые `runtime/cvnrt_thread.c`, `runtime/cvnrt_rawsync.c`, `stdlib/core/raw/{thread,sync}.conv`, `stdlib/core/asyncfile.conv`, `stdlib/core/{concurrency,sync,net,http,router,signals,tls,file}.conv`, `tests/tester.nim`, `tests/rt/{test_thread,test_rawsync}.c`, `tests/rt/{run_posix,run_tsan}.sh`, фикстуры, `docs/{THREADS-RAW,LANGUAGE,ERRORS}.md`, `README.md`, `examples/raw_threads.conv`, `examples/raw_dll/*`.
+**Основные файлы изменений:** `src/cvnc/{threads,symbols,modules,driver,sema,cgen,options}.nim`, `src/cvn.nim`, `runtime/{cvnrt.h,cvnrt_panic.h,cvnrt_panic.c,cvnrt_alloc_internal.h}` + новые `runtime/cvnrt_thread.c`, `runtime/cvnrt_rawsync.c`, `stdlib/core/raw/{thread,sync}.conv`, `stdlib/core/fiber/asyncfile.conv`, `stdlib/core/{concurrency,sync,net,http,router,signals,tls,file}.conv`, `tests/tester.nim`, `tests/rt/{test_thread,test_rawsync}.c`, `tests/rt/{run_posix,run_tsan}.sh`, фикстуры, `docs/{THREADS-RAW,LANGUAGE,ERRORS}.md`, `README.md`, `examples/raw_threads.conv`, `examples/raw_dll/*`.

@@ -6,7 +6,7 @@
 import core/mem
 import core/string
 import core/io
-import core/concurrency
+import core/fiber/concurrency
 
 proc producer(ch: Channel, n: int): !int =
   var i = 0

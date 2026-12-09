@@ -1,0 +1,8 @@
+{.threads: fiber-sync.}
+
+# Старое имя режима переименовано без alias: E-THREADS-MODE с подсказкой.
+
+import core/io
+
+proc main(): !void =
+  try println("never")

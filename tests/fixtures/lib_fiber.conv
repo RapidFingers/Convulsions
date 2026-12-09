@@ -1,0 +1,7 @@
+{.profile: system.}
+
+# Негатив --lib: fiber-режим библиотеке не подходит — исполнителю негде
+# запуститься (E-LIB-THREADS). Режим без прагмы — fiber по умолчанию.
+
+proc libValue*(): int =
+  return 1

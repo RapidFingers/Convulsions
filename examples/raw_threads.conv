@@ -1,0 +1,55 @@
+{.profile: system.}
+{.threads: raw.}
+
+import core/mem
+import core/io
+import core/raw/thread
+import core/raw/sync
+
+# Ручные ОС-потоки без fiber-исполнителя.
+#
+# В raw-режиме планировщика нет: поток создаёт ОС, парковки и каналов нет, а
+# синхронизация — только примитивами ОС из core/raw/sync. Общий изменяемый
+# state безопасен лишь под мьютексом: serial lane, как в fiber, здесь не
+# работает.
+#
+# Тело потока — proc (ctx: pointer): !void. Контекст передаётся как pointer
+# (ptr T приводится к нему неявно только в аргументах вызова), внутри —
+# ptrCast[T](ctx). Хендл линеен: ровно один join либо detach.
+
+type
+  Shared = object
+    m: Mutex
+    n: int64
+    iters: int
+
+proc worker(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  var i = 0
+  while i < env.iters:
+    try mutexLock(env.m)
+    env.n = env.n + 1
+    try mutexUnlock(env.m)
+    i = i + 1
+
+proc main(): !void =
+  let a = cAllocator()
+
+  # Разделяемое состояние живёт в памяти, выделенной явно: переменные модуля
+  # в языке отсутствуют, поэтому контекст потока — это указатель.
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.m = try mutexNew(a)
+  env.n = 0
+  env.iters = 1000
+
+  let t1 = try start(a, worker, env, 0)
+  let t2 = try start(a, worker, env, 0)
+  try join(t1)
+  try join(t2)
+
+  # Без гонки: инкременты шли под мьютексом, join дождался обоих потоков.
+  assert(env.n == 2000)
+
+  env.m.destroy()
+  try println("raw-threads-ok")

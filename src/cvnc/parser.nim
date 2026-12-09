@@ -107,7 +107,8 @@ proc parsePragmaBlock(p: var Parser): seq[AstNode] =
         value = p.cur.text
         let wasIdent = p.cur.kind == tkIdent
         discard p.advance()
-        # Дефисные значения вида {.threads: fiber-sync.}: ident'-'ident...
+        # Дефисные значения (например, старое {.threads: fiber-sync.}):
+        # ident'-'ident... — собираем целиком, чтобы диагностика увидела имя.
         if wasIdent:
           while p.atOp("-") and p.peek(1).kind == tkIdent:
             discard p.advance()

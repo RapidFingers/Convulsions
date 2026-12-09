@@ -519,9 +519,13 @@ proc main(): !void =
 | `E-CASE-TYPE: case не поддерживает тип T` | селектор `case` — float64/объект/Seq, либо тип паттерна не совпал | брать int/char/bool/string/enum, паттерн того же типа |
 | `E-CASE-PATTERN: значение ветки case должно быть константой` | в `of` стоит переменная или вызов `!T` | литерал, `const`, член enum или `T(<константа>)` |
 | `E-PURE: процедура с {.pure.} не чистая` | alloc/I/O/ptr/string/Slice/atomic/spawn или вызов impure-процедуры в теле | убрать эффект или объявить `{.lockfree.}` (с внешней синхронизацией) |
-| `E-THREADS-MODE: неизвестный режим потоков` | опечатка в `{.threads: ...}` | `fiber-sync`, `tasks`, `raw`, `off` |
-| `E-THREADS-UNSUPPORTED: режим потоков не реализован` | `tasks`/`raw`/`off` до их реализации | пока только `{.threads: fiber-sync.}` |
-| `E-THREADS-CONFLICT: разные режимы потоков у модулей` | строгое равенство режимов нарушено | объявить один режим во всех импортируемых модулях |
+| `E-THREADS-MODE: неизвестный режим потоков` | опечатка в `{.threads: ...}` или старое имя `fiber-sync` | `fiber`, `tasks`, `raw`, `off`; `fiber-sync` переименован в `fiber` |
+| `E-THREADS-UNSUPPORTED: режим потоков не реализован` | `tasks`/`off` (raw реализован) | `{.threads: fiber.}` или `{.threads: raw.}` |
+| `E-THREADS-CONFLICT: режим модуля не совпал с режимом программы` | режим задаёт входной модуль, а модуль с явной `{.threads.}` объявил другой | не смешивайте режимы: fiber-модули (`core/fiber/net`, `core/fiber/http`, `core/fiber/asyncfile`, …) в raw недоступны, `core/raw/*` — в fiber |
+| `E-SPAWN-RAW: spawn недоступен в raw` | `spawn` в `{.threads: raw.}` | `core/raw/thread`: `start`/`join` |
+| `E-AWAIT-RAW: await недоступен в raw` | `await` в `{.threads: raw.}` | `join` из `core/raw/thread` |
+| `E-POOL-RAW: домены недоступны в raw` | `{.pool.}`/`{.poolsize.}` в `{.threads: raw.}` | домены — механизм fiber-исполнителя; синхронизация — `core/raw/sync` |
+| `E-PROFILE-CONFLICT: профиль не поддержан` | `{.profile: kernel.}`/`--profile=kernel` (переименован в `system`) или `user` | пишите `{.profile: system.}` (или уберите прагму) |
 | `E-DUP-PRAGMA: повторная прагма {.threads.}` | режим объявлен дважды в модуле | оставить одну прагму |
 | `E-POOL: некорректное имя/размер пула` | пустое имя, символ вне латиницы/цифр/`_`, длина > 31, `poolsize` вне 1..63, `poolsize` без `pool` или на процедуре | `{.pool: "db", poolsize: 2.}` у модуля; выбирайте пул на процедуре без размера |
 | `E-POOL: неизвестный пул у процедуры` | `{.pool.}` ссылается на домен, который нигде не объявлен | объявите домен прагмой модуля (это защита от опечаток) |
@@ -532,6 +536,29 @@ proc main(): !void =
 | `E-POOL-XFER: регионы пересекаются с другим сайтом` | два одновременных сайта домена получили один регион | делите буфер через `sub()` |
 | `E-POOL-CALL: процедура домена вызывается синхронно из другого домена` | прямой вызов `{.pool.}`-процедуры из чужого домена | вызывайте через `spawn`/`await` |
 | `E-CLI: --fiber-workers требует целого числа` | нечисловое/отрицательное значение | целое `N >= 0` (0 = auto) |
+| `E-MAIN-MISSING: во входном модуле нет 'proc main'` | обычной сборке нужна точка входа `main(): !void` | добавьте `main` или собирайте библиотеку с `--lib` |
+| `E-LIB-THREADS: библиотека только в raw-режиме` | `--lib` при `{.threads: fiber.}` | добавьте `{.threads: raw.}`: исполнителю в библиотеке негде запуститься |
+| `E-LIB-NO-EXPORTS: библиотеке нечего экспортировать` | `--lib`, но во входном модуле нет `*`-процедур | пометьте `*` процедуры — они станут точками входа ABI |
+| `E-CLI: не найден --extra-c файл` | путь в `--extra-c` не существует | путь задаётся относительно текущего каталога |
+
+Режимы не смешиваются: fiber-модуль в raw-программе (и наоборот) — конфликт
+на импорте, до semantic-анализа. Модули режимов лежат отдельно:
+`stdlib/core/fiber/*.conv` (`core/fiber/*`) и `stdlib/core/raw/*.conv`
+(`core/raw/*`); остальные модули — общие. Старое имя режима `fiber-sync`
+переименовано в `fiber` без alias — прагма `{.threads: fiber-sync.}` даёт
+`E-THREADS-MODE` с подсказкой.
+
+```conv
+{.threads: raw.}
+
+# Не компилируется намеренно: E-THREADS-CONFLICT — core/fiber/concurrency
+# помечен {.threads: fiber.}, а режим программы — raw.
+import core/fiber/concurrency
+import core/io
+
+proc main(): !void =
+  try println("never")
+```
 
 ## 12. Чек-лист
 

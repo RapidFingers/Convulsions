@@ -1,8 +1,8 @@
 {.profile: system.}
-import core/concurrency
+import core/fiber/concurrency
 import core/mem
-import core/net
-import core/tls
+import core/fiber/net
+import core/fiber/tls
 import core/io
 
 # Проверка сертификата: без CA и с verify=true рукопожатие обязано падать,

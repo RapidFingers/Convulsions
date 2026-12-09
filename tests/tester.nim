@@ -167,7 +167,7 @@ proc buildFixture(file, exeName: string;
      fileExists(result.exe & ExeSuffix):
     result.exe.add ExeSuffix
 
-# --- mbedtls (для core/tls) --------------------------------------------------
+# --- mbedtls (для core/fiber/tls) --------------------------------------------------
 
 proc findMbedtlsDir(): string =
   ## Зеркалит авто-обнаружение драйвера: env, затем известные каталоги.
@@ -453,6 +453,32 @@ block:
             "emitProgram: types без прототипов"
   check hasModule, "emitProgram: модульная единица"
   check hasModuleHeader, "emitProgram: модульный заголовок"
+
+# ------------------------------------------- unit: --lib (библиотека без main)
+block:
+  let entry = fixtures / "lib_export.conv"
+  var opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  opts.lib = true
+  let mods = loadProgram(entry, opts)
+  let prog = analyze(mods, opts)
+  check prog.entryMain.isNil, "lib: main не требуется"
+  let allHirs = lowerProgram(prog)
+  let hirs = pruneProgram(prog, allHirs)
+  checkEq hirs.len, 1, "lib: ровно один корень (экспорт)"
+  checkEq prog.syms[hirs[0].symId].name, "libValue", "lib: корень — экспорт"
+  let files = emitProgram(prog, hirs)
+  var libNames: seq[string]
+  for f in files:
+    libNames.add f.name
+  check "main.c" notin libNames, "lib: main.c не генерируется"
+  check "cvn_program.h" in libNames, "lib: агрегатор заголовков"
+  var libHeader = ""
+  for f in files:
+    if f.name.startsWith("cvn_mod_") and f.name.endsWith(".h"):
+      libHeader.add f.content
+  check "libValue(void)" in libHeader, "lib: прототип экспорта"
 
 block:
   let entry = root / "examples" / "fibers.conv"
@@ -2059,6 +2085,7 @@ block:
 # ------------------------------------------------ e2e: негативы прагм/чистоты
 block:
   let items = [("threads_unknown.conv", "E-THREADS-MODE"),
+               ("threads_old_name.conv", "E-THREADS-MODE"),
                ("threads_tasks.conv", "E-THREADS-UNSUPPORTED"),
                ("threads_off.conv", "E-THREADS-UNSUPPORTED"),
                ("bad_spawn_raw.conv", "E-SPAWN-RAW"),
@@ -2111,7 +2138,7 @@ block:
   checkEq b.code, 0, "fiber workers: сборка (" & b.output & ")"
   if b.code == 0:
     let mainC = readFile(emitDir / "main.c")
-    check "cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC" in mainC,
+    check "cvn_exec_run_mode(CVN_THREADS_FIBER" in mainC,
           "fiber workers: exec_run_mode"
     check "fiber workers: 3" in mainC, "fiber workers: значение"
 
@@ -2227,15 +2254,73 @@ block:
     checkEq r.code, 0, "raw arena debug: exit code (" & r.output & ")"
     checkEq r.output, "raw-arena-debug-ok\n", "raw arena debug: stdout"
 
+# ------------------------------------- e2e: --lib (разделяемая библиотека)
+block:
+  let emit = tmp / "lib_c"
+  let suffix = when defined(windows): ".dll" else: ".so"
+  let libPath = tmp / ("lib_export" & suffix)
+  if dirExists(emit):
+    removeDir(emit)
+  let b = run(cvn, @["build", fixtures / "lib_export.conv", "--lib",
+                     "--emit-c=" & emit, "-o", libPath,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime])
+  checkEq b.code, 0, "lib: сборка (" & b.output & ")"
+  if b.code == 0:
+    check fileExists(libPath), "lib: артефакт создан"
+    check not fileExists(emit / "main.c"), "lib: main.c не генерируется"
+    var header = ""
+    for f in walkFiles(emit / "cvn_mod_*.h"):
+      header.add readFile(f)
+    check "libValue(void)" in header, "lib: прототип экспорта"
+
+block:
+  let suffix = when defined(windows): ".dll" else: ".so"
+  let b = run(cvn, @["build", fixtures / "lib_fiber.conv", "--lib",
+                     "-o", tmp / ("lib_fiber" & suffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime])
+  checkEq b.code, 1, "lib fiber: exit code"
+  check "E-LIB-THREADS" in b.output, "lib fiber: код ошибки"
+
+block:
+  let suffix = when defined(windows): ".dll" else: ".so"
+  let b = run(cvn, @["build", fixtures / "lib_no_exports.conv", "--lib",
+                     "-o", tmp / ("lib_noexp" & suffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime])
+  checkEq b.code, 1, "lib no exports: exit code"
+  check "E-LIB-NO-EXPORTS" in b.output, "lib no exports: код ошибки"
+
+block:
+  let b = run(cvn, @["run", fixtures / "lib_export.conv", "--lib",
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime])
+  checkEq b.code, 1, "lib run: exit code"
+  check "E-CLI" in b.output, "lib run: код ошибки"
+
+block:
+  let suffix = when defined(windows): ".dll" else: ".so"
+  let b = run(cvn, @["build", fixtures / "lib_export.conv", "--lib",
+                     "--extra-c=" & (fixtures / "nope_missing.c"),
+                     "-o", tmp / ("lib_extra" & suffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime])
+  checkEq b.code, 1, "lib extra-c: exit code"
+  check "E-CLI" in b.output, "lib extra-c: код ошибки"
+  check "extra-c" in b.output, "lib extra-c: сообщение о файле"
+
 # ------------------------------------------------ unit: модель потоков
 block:
-  checkEq parseThreadsMode("fiber-sync"), 0, "threads: parse fiber-sync"
+  checkEq parseThreadsMode("fiber"), 0, "threads: parse fiber"
+  checkEq parseThreadsMode("fiber-sync"), -1,
+          "threads: старое имя fiber-sync отклонено"
   checkEq parseThreadsMode("tasks"), 1, "threads: parse tasks"
   checkEq parseThreadsMode("raw"), 2, "threads: parse raw"
   checkEq parseThreadsMode("off"), 3, "threads: parse off"
   checkEq parseThreadsMode("other"), -1, "threads: неизвестный режим"
-  checkEq threadsModeName(tmFiberSync), "fiber-sync", "threads: имя"
-  checkEq threadsModeCName(tmFiberSync), "CVN_THREADS_FIBER_SYNC",
+  checkEq threadsModeName(tmFiber), "fiber", "threads: имя"
+  checkEq threadsModeCName(tmFiber), "CVN_THREADS_FIBER",
           "threads: C-имя"
   checkEq threadsModeCName(tmTasks), "CVN_THREADS_TASKS",
           "threads: C-имя tasks"
@@ -2243,16 +2328,16 @@ block:
           "threads: C-имя raw"
   checkEq threadsModeCName(tmOff), "CVN_THREADS_OFF",
           "threads: C-имя off"
-  check threadsImplemented(tmFiberSync), "threads: fiber-sync реализован"
+  check threadsImplemented(tmFiber), "threads: fiber реализован"
   check not threadsImplemented(tmTasks), "threads: tasks не реализован"
   check threadsImplemented(tmRaw), "threads: raw реализован"
   check not threadsImplemented(tmOff), "threads: off не реализован"
-  checkEq threadsConflict(@[tmFiberSync, tmFiberSync]), -1,
+  checkEq threadsConflict(@[tmFiber, tmFiber]), -1,
           "threads: равенство режимов"
-  checkEq threadsConflict(@[tmFiberSync, tmRaw]), 1,
+  checkEq threadsConflict(@[tmFiber, tmRaw]), 1,
           "threads: конфликт режимов"
   let h = readFile(runtime / "cvnrt.h")
-  check "CVN_THREADS_FIBER_SYNC = 0" in h, "runtime: режим 0"
+  check "CVN_THREADS_FIBER = 0" in h, "runtime: режим 0"
   check "CVN_THREADS_TASKS = 1" in h, "runtime: режим 1"
   check "CVN_THREADS_RAW = 2" in h, "runtime: режим 2"
   check "CVN_THREADS_OFF = 3" in h, "runtime: режим 3"
@@ -3053,7 +3138,7 @@ block:
     let mainC = readFile(emitPlain / "main.c")
     check "cvn_exec_run_pools(" notin mainC,
           "pools plain: без таблицы пулов"
-    check "cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC" in mainC,
+    check "cvn_exec_run_mode(CVN_THREADS_FIBER" in mainC,
           "pools plain: exec_run_mode"
     check "pools: 1" in mainC, "pools plain: один домен в комментарии"
 

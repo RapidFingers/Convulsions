@@ -1,9 +1,9 @@
 {.profile: system.}
 import core/mem
 import core/slice
-import core/net
-import core/sync
-import core/concurrency
+import core/fiber/net
+import core/fiber/sync
+import core/fiber/concurrency
 import core/io
 
 proc worker(wg: WaitGroup): !void =

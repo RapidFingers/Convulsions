@@ -2734,7 +2734,7 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
     fatal("threads mode raw not implemented");
   if (mode == CVN_THREADS_OFF)
     return fn();
-  g_serial_lane = (mode == CVN_THREADS_FIBER_SYNC) ? 1 : 0;
+  g_serial_lane = (mode == CVN_THREADS_FIBER) ? 1 : 0;
 
   if (workers <= 0) {
 #ifdef _WIN32

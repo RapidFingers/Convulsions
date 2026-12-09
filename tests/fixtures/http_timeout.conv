@@ -1,6 +1,6 @@
 {.profile: system.}
-import core/http
-import core/net
+import core/fiber/http
+import core/fiber/net
 import core/slice
 import core/mem
 import core/io

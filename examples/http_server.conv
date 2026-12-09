@@ -1,7 +1,7 @@
 {.profile: system.}
-import core/http
-import core/router
-import core/net
+import core/fiber/http
+import core/fiber/router
+import core/fiber/net
 import core/seq
 import core/slice
 import core/string

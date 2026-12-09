@@ -1,11 +1,11 @@
 {.profile: system.}
-import core/concurrency
-import core/http
+import core/fiber/concurrency
+import core/fiber/http
 import core/io
 import core/log
 import core/mem
-import core/net
-import core/router
+import core/fiber/net
+import core/fiber/router
 import core/seq
 import core/slice
 

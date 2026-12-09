@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/net
+import core/fiber/net
 
 proc main(): !void =
   let l = try listen("127.0.0.1", 0)

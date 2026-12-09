@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/concurrency
+import core/fiber/concurrency
 
 proc bump(x: var int): void =
   x = x + 1

@@ -1,4 +1,4 @@
-{.threads: fiber.}
+{.threads: unknown.}
 
 import core/io
 

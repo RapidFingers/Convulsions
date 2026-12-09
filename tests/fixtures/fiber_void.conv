@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/concurrency
+import core/fiber/concurrency
 import core/io
 
 proc note(): !void =

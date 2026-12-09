@@ -1,5 +1,5 @@
 {.profile: system.}
-{.threads: fiber-sync.}
+{.threads: fiber.}
 
 proc helperValue*(): int =
   return 1

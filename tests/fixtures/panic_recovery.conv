@@ -3,7 +3,7 @@ import core/panic
 import core/mem
 import core/string
 import core/io
-import core/concurrency
+import core/fiber/concurrency
 
 proc boom(ctx: pointer): !void =
   discard ctx

@@ -1,6 +1,6 @@
 {.profile: system.}
-{.threads: fiber-sync.}
-import core/http
+{.threads: fiber.}
+import core/fiber/http
 import core/seq
 import core/mem
 import core/slice

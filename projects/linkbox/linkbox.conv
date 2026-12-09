@@ -1,26 +1,26 @@
 {.profile: system.}
 import core/args
-import core/concurrency
+import core/fiber/concurrency
 import core/fmt
 import core/fs
 from core/html import Builder, newBuilder, writeEscaped, writeSlice, finish
-import core/http
+import core/fiber/http
 import core/io
 import core/json
 import core/log
 import core/mem
-import core/net
+import core/fiber/net
 import core/option
 import core/panic
 import core/query
 import core/random
-import core/router
+import core/fiber/router
 import core/seq
-import core/signals
+import core/fiber/signals
 import core/slice
 import core/sqlite
 import core/string
-import core/sync
+import core/fiber/sync
 import core/time
 
 # LinkBox — сервер коротких ссылок на Convulsions (ТЗ: linkbox.md).

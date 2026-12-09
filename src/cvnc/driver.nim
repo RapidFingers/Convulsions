@@ -9,6 +9,9 @@ import diag, options, modules, symbols, sema, lower, cgen, hir, ast, progress,
        usage, cacheclean, threads, effects, isolation, pools
 
 const exeSuffix = when defined(windows): ".exe" else: ""
+const libSuffix = when defined(windows): ".dll"
+                  elif defined(macosx): ".dylib"
+                  else: ".so"
 
 type
   BuildCache = object
@@ -65,7 +68,7 @@ proc addFlags(args: var seq[string]; text: string) =
     if f.len > 0:
       args.add f
 
-# --- mbedtls: поиск библиотеки для core/tls ---------------------------------
+# --- mbedtls: поиск библиотеки для core/fiber/tls ---------------------------------
 
 proc mbedtlsDirOk(dir: string): bool =
   if not fileExists(dir / "include" / "mbedtls" / "ssl.h"):
@@ -143,6 +146,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
            absolutePath(runtimeDir) & "\0" & cc & "\0" & ccVersion & "\0" &
            (if opts.release: "release" else: "debug") & "\0" &
            "threads=" & threadsModeName(opts.threads) & "\0" &
+           "lib=" & $(opts.lib) & "\0" &
            "leak=" & $opts.leakCheck & "\0" &
            opts.cflags & "\0" & runtimeHeadersHash(runtimeDir) &
            "\0sections-gc-v1"
@@ -351,11 +355,18 @@ proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
     # аллокаторов (см. runtime/cvnrt_alloc_internal.h). Имя не CVN_THREADS_RAW:
     # так называется enum-константа в cvnrt.h.
     result.add "-DCVN_RAW_RUNTIME=1"
+  if opts.lib:
+    when not defined(windows):
+      # Разделяемая библиотека: PIC обязателен, а наружу должны торчать только
+      # экспорты моста (--extra-c) — сгенерированные cvn_m_* остаются скрытыми.
+      result.add @["-fPIC", "-fvisibility=hidden"]
   result.addFlags(opts.cflags)
 
 proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
               objects: seq[string]): seq[string] =
   result = @["-o", outAbs]
+  if opts.lib:
+    result.add "-shared"
   for obj in objects:
     result.add obj
   when defined(windows) or defined(linux):
@@ -368,6 +379,10 @@ proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
     result.add "-pthread"
   when defined(linux):
     result.add "-ldl"
+    if opts.lib:
+      # ELF по умолчанию разрешает неразрешённые символы в .so; запрещаем,
+      # чтобы link-repair подтянул недостающие runtime-юниты.
+      result.add "-Wl,--no-undefined"
   for m in prog.modules:
     for lib in m.links:
       if lib.len > 0:
@@ -478,9 +493,9 @@ proc build*(opts0: BuildOptions): string =
                      " (" & m.file & ")")
 
   # Модель потоков: режим программы задаёт входной модуль (его явная прагма;
-  # без неё — fiber-sync). Модуль без {.threads.} — общий и совместим с любым
+  # без неё — fiber). Модуль без {.threads.} — общий и совместим с любым
   # режимом, а явно объявленный режим обязан совпадать с режимом программы.
-  var programThreads = tmFiberSync
+  var programThreads = tmFiber
   if mods.len > 0:
     var entry: ModuleInfo = nil
     for m in mods:
@@ -496,7 +511,7 @@ proc build*(opts0: BuildOptions): string =
         fail("E-THREADS-UNSUPPORTED", m.file, m.threadsLine, 0,
              "режим потоков '" & threadsModeName(m.threads) &
                "' ещё не реализован",
-             "сейчас поддержаны fiber-sync и raw")
+             "сейчас поддержаны fiber и raw")
 
     for m in mods:
       if not m.threadsExplicit:
@@ -507,14 +522,22 @@ proc build*(opts0: BuildOptions): string =
                threadsModeName(m.threads) & "', а режим программы — '" &
                threadsModeName(programThreads) & "'",
              "режим задаёт входной модуль; модули без {.threads.} считаются " &
-               "общими, а fiber-модули (core/net, core/asyncfile, …) помечены " &
-               "{.threads: fiber-sync.} явно")
+               "общими, а fiber-модули (core/fiber/net, core/fiber/asyncfile, " &
+               "…) помечены {.threads: fiber.} явно")
 
-    # Отдельного списка fiber-модулей нет: core/concurrency, core/sync,
-    # core/net, core/http, core/router, core/signals, core/tls и
-    # core/asyncfile несут {.threads: fiber-sync.} в самих модулях, поэтому
-    # их импорт из raw-программы отклоняет общий цикл выше.
+    # Отдельного списка fiber-модулей нет: core/fiber/concurrency,
+    # core/fiber/sync, core/fiber/net, core/fiber/http, core/fiber/router,
+    # core/fiber/signals, core/fiber/tls и core/fiber/asyncfile несут
+    # {.threads: fiber.} в самих модулях, поэтому их импорт из raw-программы
+    # отклоняет общий цикл выше.
   opts.threads = programThreads
+  if opts.lib and programThreads != tmRaw:
+    # Библиотека не запускает исполнитель: cvn_exec_run вызывает только
+    # сгенерированный main, которого в библиотеке нет.
+    fail("E-LIB-THREADS", opts.entry, 0, 0,
+         "библиотека без исполнителя собирается только в raw-режиме",
+         "добавьте {.threads: raw.} во входной модуль: планировщику в " &
+           "библиотеке неоткуда взять cvn_exec_run")
   if programThreads == tmRaw and (opts.fiberWorkers > 0 or opts.stackKb > 0):
     progress.info("в raw-режиме --fiber-workers/--stack-size не используются")
   if opts.workersAlias:
@@ -525,14 +548,14 @@ proc build*(opts0: BuildOptions): string =
                     elif opts.fiberWorkers > 0: $opts.fiberWorkers
                     else: "auto"))
 
-  # core/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
+  # core/fiber/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
   # открытия кэша, чтобы ключ объектов учитывал include-путь.
-  if mods.anyIt(it.path == "core/tls"):
+  if mods.anyIt(it.path == "core/fiber/tls"):
     if "mbedtls" notin opts.cflags and "mbedtls" notin opts.ldflags:
       let dir = resolveMbedtlsDir()
       if dir.len == 0:
         fail("E-CLI", opts.entry, 0, 0,
-             "для core/tls не найден mbedtls (нужен 3.x)",
+             "для core/fiber/tls не найден mbedtls (нужен 3.x)",
              "установите mbedtls или укажите CVN_MBEDTLS_DIR / " &
                "--cflags=... --ldflags=...")
       let mf = mbedtlsFlags(dir)
@@ -550,6 +573,14 @@ proc build*(opts0: BuildOptions): string =
   progress.stageDone("процедур: " & $prog.procs.len & ", типов: " &
                      $prog.objectTypes.len)
   progress.verbose("символов: " & $prog.syms.len)
+  if opts.lib:
+    let exports = libRootIds(prog)
+    if exports.len == 0:
+      fail("E-LIB-NO-EXPORTS", opts.entry, 0, 0,
+           "библиотеке нечего экспортировать: во входном модуле нет " &
+             "экспортируемых процедур",
+           "пометьте `*` процедуры, которые должны стать точками входа ABI")
+    progress.verbose("экспортов библиотеки: " & $exports.len)
 
   progress.stage("понижение в HIR")
   let allHirs = lowerProgram(prog)
@@ -587,8 +618,9 @@ proc build*(opts0: BuildOptions): string =
   if programThreads == tmRaw:
     # Асинхронный файл паркует фиберу: в raw он недоступен. Проверка идёт по
     # достижимым вызовам после prune, чтобы импорт core/file ради sync-I/O
-    # оставался разрешён. Этап 3 вынесет openFileAsync в core/asyncfile и
-    # закроет это на уровне режимов модулей; проверка останется защитой.
+    # оставался разрешён. Сам fiber-модуль core/fiber/asyncfile уже закрыт для
+    # raw на уровне режимов; эта проверка — защита от прямого
+    # cvn_file_open_async.
     for hp in hirs:
       for ins in hp.instrs:
         if ins.op in {hiCall, hiFuncRef} and ins.symId >= 0 and
@@ -652,7 +684,7 @@ proc build*(opts0: BuildOptions): string =
       outPath = extractFilename(opts.entry)
       if outPath.toLowerAscii.endsWith(".conv"):
         outPath.setLen(outPath.len - 5)
-      outPath.add exeSuffix
+      outPath.add(if opts.lib: libSuffix else: exeSuffix)
     let outAbs = absolutePath(outPath)
     let outDir = parentDir(outAbs)
     if outDir.len > 0 and not dirExists(outDir):
@@ -680,6 +712,23 @@ proc build*(opts0: BuildOptions): string =
         objects.add compileUnit(cache, cc, cargs, src, f.name, f.content,
                                 unitDepsHash(f.content, headers), tmp)
 
+    # --extra-c: C-файлы пользователя (мост ABI/экспорт) компилируются тем же
+    # тулчейном и флагами, что и generated-единицы, и участвуют в линковке.
+    var extraSources: seq[(string, string)] # (абсолютный путь, содержимое)
+    for p in opts.extraCs:
+      let abs = absolutePath(p)
+      if not fileExists(abs):
+        fail("E-CLI", opts.entry, 0, 0,
+             "не найден --extra-c файл: " & p,
+             "путь задаётся относительно текущего каталога")
+      extraSources.add (abs, readFile(abs))
+    for es in extraSources:
+      let unitName = "extra_" & hashText(es[0])[0 ..< 12] & "_" &
+                     extractFilename(es[0])
+      objects.add compileUnit(cache, cc, cargs, es[0], unitName, es[1],
+                              unitDepsHash(es[1], headers) & "\0" &
+                                runtimeHeaders, tmp)
+
     var selected = initHashSet[string]()
     var needed = initHashSet[string]()
     var runtimeText = initTable[string, string]()
@@ -688,6 +737,9 @@ proc build*(opts0: BuildOptions): string =
       runtimeText[f] = preprocessRuntime(cache, cc, cargs, f, raw, tmp)
     for f in generated:
       for s in cvnIdentifiers(f.content):
+        needed.incl s
+    for es in extraSources:
+      for s in cvnIdentifiers(es[1]):
         needed.incl s
     var changed = true
     while changed:

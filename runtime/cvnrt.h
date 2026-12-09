@@ -164,7 +164,7 @@ enum { CVN_IO_READ = 1, CVN_IO_WRITE = 2, CVN_IO_ERR = 4 };
 
 /* Модель потоков программы (числа синхронизированы с cvnc/threads.nim). */
 typedef enum {
-  CVN_THREADS_FIBER_SYNC = 0,
+  CVN_THREADS_FIBER = 0,
   CVN_THREADS_TASKS = 1,
   CVN_THREADS_RAW = 2,
   CVN_THREADS_OFF = 3

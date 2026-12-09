@@ -10,6 +10,7 @@ proc usage() =
        "cvn " & Version & " — Convulsions compiler (system profile, MVP)")
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
+                         [--lib] [--extra-c=FILE]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
     [--debug|--release] [--leak-check=report|fail] [--define=NAME]
     [--target-os=OS] [--cache-dir=DIR] [--no-cache]
@@ -25,6 +26,12 @@ proc usage() =
   cvn version
 
 Only the system profile and the native (C11) backend are implemented.
+
+--lib собирает разделяемую библиотеку (.dll/.so) без main: точками входа
+становятся экспортируемые (`*`) процедуры входного модуля, C-имена —
+cvn_m_<module>_<proc>. --extra-c добавляет C-файлы в ту же линковку (мост
+ABI, обёртка с cvn_recover_call). Библиотеки собираются только в режиме
+{.threads: raw.}.
 """
 
 proc needValue(argv: seq[string]; i: var int; flag: string): string =
@@ -107,6 +114,12 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.emitCSingle = a["--emit-c-single=".len .. ^1]
     elif a == "--emit-c-single":
       result.opts.emitCSingle = needValue(argv, i, a)
+    elif a == "--lib":
+      result.opts.lib = true
+    elif a.startsWith("--extra-c="):
+      result.opts.extraCs.add a["--extra-c=".len .. ^1]
+    elif a == "--extra-c":
+      result.opts.extraCs.add needValue(argv, i, a)
     elif a.startsWith("--cc="):
       result.opts.cc = a["--cc=".len .. ^1]
     elif a == "--cc":
@@ -295,6 +308,10 @@ proc realMain(argv: seq[string]): int =
     discard build(opts)
     return 0
   else:
+    if opts.lib:
+      fail("E-CLI", opts.entry, 0, 0,
+           "--lib несовместим с run",
+           "соберите библиотеку командой cvn build --lib и вызывайте её из C")
     return runMain(opts, parsed.progArgs)
 
 proc main() =

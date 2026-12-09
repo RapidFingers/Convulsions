@@ -1,7 +1,7 @@
 /* Сетевые сокеты Convulsions: value-сокет, TCP IPv4, fibers, TLS-транспорт.
  *
  * TLS подключается через хуки (cvn_net_set_tls_hooks): сама сеть не знает
- * про mbedtls, поэтому программа без core/tls не тянет TLS-единицу и не
+ * про mbedtls, поэтому программа без core/fiber/tls не тянет TLS-единицу и не
  * требует библиотеку. Если у сокета поднят TLS (поле `tls`), чтение, запись,
  * закрытие и shutdown_write уходят в хуки.
  */
@@ -85,7 +85,7 @@ void              cvn_net_socketset_remove(cvn_socket_set *set, cvn_socket s);
 void              cvn_net_socketset_shutdown_all(cvn_socket_set *set);
 int32_t           cvn_net_socketset_count(cvn_socket_set *set);
 
-/* Регистрация TLS-транспорта (вызывает core/tls при первом использовании). */
+/* Регистрация TLS-транспорта (вызывает core/fiber/tls при первом использовании). */
 void cvn_net_set_tls_hooks(const cvn_tls_hooks *hooks);
 
 #ifdef __cplusplus

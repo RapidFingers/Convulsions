@@ -1,4 +1,4 @@
-import core/concurrency
+import core/fiber/concurrency
 import core/io
 
 proc gcd(a: int, b: int): !int {.pure.} =

@@ -4,8 +4,8 @@ import core/string
 import core/seq
 import core/option
 import core/slice
-import core/concurrency
-import core/router
+import core/fiber/concurrency
+import core/fiber/router
 import core/io
 
 type

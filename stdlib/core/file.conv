@@ -40,10 +40,10 @@ proc openFile*(a: Allocator, path: string, mode: string): !File =
   let st = try cvnFileOpen(a, path, mode)
   return File(state: st)
 
-# Обёртка File поверх state из другого модуля (core/asyncfile): поле state
+# Обёртка File поверх state из другого модуля (core/fiber/asyncfile): поле state
 # приватное, поэтому конструктор живёт здесь. core/file остаётся общим
 # модулем — им пользуются и fiber-, и raw-программы; асинхронный путь
-# (openFileAsync) вынесен в fiber-модуль core/asyncfile.
+# (openFileAsync) вынесен в fiber-модуль core/fiber/asyncfile.
 proc fileFromState*(st: pointer): File =
   return File(state: st)
 

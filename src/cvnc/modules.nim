@@ -47,7 +47,7 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
   var m = ModuleInfo(path: moduleName, file: file, profile: "system",
                      headers: @[], links: @[], exports: initTable[string, Symbol](),
                      importNodes: @[], imported: initTable[string, ModuleInfo](),
-                     threads: tmFiberSync)
+                     threads: tmFiber)
   let src = readFile(file)
   let toks = lex(src, file)
   m.ast = parseModule(toks, file)
@@ -84,6 +84,10 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
       of "threads":
         let idx = parseThreadsMode(stmt.pragmaValue)
         if idx < 0:
+          if stmt.pragmaValue == "fiber-sync":
+            fail("E-THREADS-MODE", file, stmt.line, stmt.col,
+                 "режим fiber-sync переименован в fiber",
+                 "замените {.threads: fiber-sync.} на {.threads: fiber.}")
           fail("E-THREADS-MODE", file, stmt.line, stmt.col,
                "неизвестный режим потоков: '" & stmt.pragmaValue & "'",
                "допустимы: " & ThreadsModeNames.join(", "))

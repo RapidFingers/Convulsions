@@ -49,7 +49,7 @@ static cvn_error net_err(int32_t code) {
   return cvn_error_make(code);
 }
 
-/* TLS-транспорт регистрирует core/tls; без него сокеты остаются обычным TCP. */
+/* TLS-транспорт регистрирует core/fiber/tls; без него сокеты остаются обычным TCP. */
 static const cvn_tls_hooks *g_tls_hooks = NULL;
 
 void cvn_net_set_tls_hooks(const cvn_tls_hooks *hooks) { g_tls_hooks = hooks; }

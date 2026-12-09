@@ -1,8 +1,8 @@
 {.profile: system.}
-import core/concurrency
-import core/signals
-import core/net
-import core/sync
+import core/fiber/concurrency
+import core/fiber/signals
+import core/fiber/net
+import core/fiber/sync
 import core/slice
 import core/mem
 import core/io

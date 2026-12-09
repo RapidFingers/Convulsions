@@ -1,8 +1,8 @@
 {.profile: system.}
-{.threads: fiber-sync.}
+{.threads: fiber.}
 {.header: "<cvnrt.h>".}
 {.header: "<cvnrt_ws.h>".}
-import core/net
+import core/fiber/net
 import core/slice
 import core/mem
 import core/seq

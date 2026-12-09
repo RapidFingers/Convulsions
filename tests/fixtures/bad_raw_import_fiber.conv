@@ -1,7 +1,7 @@
 {.profile: system.}
 
-# Обычная (fiber-sync) программа импортирует raw-модуль — конфликт режимов.
-# Режим задаёт входной модуль: без {.threads.} это fiber-sync.
+# Обычная (fiber) программа импортирует raw-модуль — конфликт режимов.
+# Режим задаёт входной модуль: без {.threads.} это fiber.
 
 import core/raw/thread
 import core/io

@@ -1,5 +1,5 @@
 when defined(cvn_test):
-  {.threads: fiber-sync.}
+  {.threads: fiber.}
 
 import core/io
 

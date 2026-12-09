@@ -13,14 +13,14 @@
 #
 # Вывод: port= ready=1 conns= msgs= ok=
 
-import core/concurrency
+import core/fiber/concurrency
 import core/fmt
 import core/io
 import core/mem
-import core/net
+import core/fiber/net
 import core/slice
 import core/string
-import core/sync
+import core/fiber/sync
 
 # --- FFI: только getenv/atoi (argv в языке нет) ------------------------------
 proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}

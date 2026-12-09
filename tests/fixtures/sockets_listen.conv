@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/net
+import core/fiber/net
 import core/io
 
 proc main(): !void =

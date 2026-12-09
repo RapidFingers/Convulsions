@@ -1,0 +1,8 @@
+{.profile: system.}
+{.threads: raw.}
+
+# Библиотека (--lib): main не нужен, точки входа ABI — экспортируемые
+# процедуры входного модуля (C-имя cvn_m_lib_export_libValue).
+
+proc libValue*(): int =
+  return 42

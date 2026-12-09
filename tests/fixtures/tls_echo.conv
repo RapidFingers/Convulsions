@@ -1,9 +1,9 @@
 {.profile: system.}
-import core/concurrency
+import core/fiber/concurrency
 import core/mem
-import core/net
+import core/fiber/net
 import core/slice
-import core/tls
+import core/fiber/tls
 import core/io
 
 # TLS-эхо: сервер и клиент в одном процессе, проверка сертификата включена

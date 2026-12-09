@@ -1,14 +1,14 @@
 {.profile: system.}
-import core/concurrency
-import core/http
-import core/net
-import core/router
+import core/fiber/concurrency
+import core/fiber/http
+import core/fiber/net
+import core/fiber/router
 import core/seq
 import core/slice
 import core/string
-import core/signals
+import core/fiber/signals
 import core/mem
-import core/tls
+import core/fiber/tls
 import core/io
 
 # HTTPS-сервер: HTTP/1.1 поверх TLS (mbedtls).
@@ -18,7 +18,7 @@ import core/io
 #
 # Сертификат самоподписанный (tests/fixtures/tls) — поэтому curl с -k.
 # Ctrl+C останавливает приём, дожидается текущего клиента и выходит с кодом 0.
-# core/http про TLS не знает: tlsAccept поднимает TLS на сокете, дальше
+# core/fiber/http про TLS не знает: tlsAccept поднимает TLS на сокете, дальше
 # newHttpConn/readRequest/writeResponse работают как с обычным TCP.
 
 proc handleRoot(req: Request, res: var Response): !void =

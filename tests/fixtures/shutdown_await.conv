@@ -1,6 +1,6 @@
 {.profile: system.}
-import core/concurrency
-import core/signals
+import core/fiber/concurrency
+import core/fiber/signals
 import core/io
 
 # awaitShutdown паркует main; таймер-фибера запрашивает завершение.

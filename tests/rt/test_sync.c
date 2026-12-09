@@ -245,7 +245,7 @@ int main(int argc, char **argv) {
       workers = 16;
   }
   cvn_rt_init();
-  e = cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC, run_tests, workers, 64);
+  e = cvn_exec_run_mode(CVN_THREADS_FIBER, run_tests, workers, 64);
   if (e.code != 0) {
     fprintf(stderr, "exec error: %d\n", (int)e.code);
     return 2;

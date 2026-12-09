@@ -26,6 +26,21 @@ proc addType(t: Type; seen: var HashSet[string]; typesOut: var seq[Type]) =
   else:
     discard
 
+proc libRootIds*(prog: Program): seq[int] =
+  ## Точки входа библиотеки (--lib): экспортируемые (`*`) процедуры входного
+  ## модуля с телом. ABI видит хост, поэтому корнями становятся именно они, а
+  ## не единственный `main`.
+  let entryPath = prog.entry.path
+  for sym in prog.procs:
+    if sym.kind != skProc or sym.isGeneric or sym.external or
+       not sym.exported:
+      continue
+    if sym.modulePath != entryPath:
+      continue
+    if sym.node.isNil or sym.node.body.isNil:
+      continue
+    result.add sym.id
+
 proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
   ## Оставляет только процедуры, достижимые из main по hiCall/hiSpawn/hiFuncRef.
   var byId = initTable[int, HirProc]()
@@ -41,6 +56,9 @@ proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
   var queue: seq[int]
   if not prog.entryMain.isNil:
     queue.add prog.entryMain.id
+  elif prog.opts.lib:
+    for id in libRootIds(prog):
+      queue.add id
 
   var seenTypes = initHashSet[string]()
   var usedTypes: seq[Type]

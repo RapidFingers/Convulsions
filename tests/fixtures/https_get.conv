@@ -1,13 +1,13 @@
 {.profile: system.}
-import core/concurrency
-import core/http
+import core/fiber/concurrency
+import core/fiber/http
 import core/mem
-import core/net
+import core/fiber/net
 import core/slice
-import core/tls
+import core/fiber/tls
 import core/io
 
-# HTTPS: HTTP/1.1 поверх TLS. Сервер — core/http на TLS-сокете, клиент —
+# HTTPS: HTTP/1.1 поверх TLS. Сервер — core/fiber/http на TLS-сокете, клиент —
 # наш TLS-клиент, который отправляет обычный GET и разбирает ответ.
 # HTTP-модуль про TLS ничего не знает: tlsAccept поднимает TLS на сокете,
 # дальше newHttpConn/readRequest/writeResponse работают как обычно.

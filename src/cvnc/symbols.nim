@@ -107,7 +107,7 @@ proc addExport*(m: ModuleInfo; sym: Symbol) =
 # процедуре. Разбор значения общий для обоих мест: парсер кладёт в
 # pragmaValue текст токена как есть, поэтому строковый литерал приходит с
 # кавычками (как {.header: "<cvnrt.h>".}), а голый идентификатор — без них
-# (как {.threads: fiber-sync.}).
+# (как {.threads: fiber.}).
 
 const MainPoolName* = "main"
 const PoolNameMaxLen* = 31

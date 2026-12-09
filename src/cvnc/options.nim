@@ -18,6 +18,11 @@ type
     outFile*: string
     emitCDir*: string
     emitCSingle*: string
+    ## --lib: собрать разделяемую библиотеку (.dll/.so) без main.
+    ## Точки входа ABI — экспортируемые (`*`) процедуры входного модуля.
+    lib*: bool
+    ## --extra-c: дополнительные C-файлы в линковку (мост/экспорт ABI).
+    extraCs*: seq[string]
     cc*: string
     cflags*: string
     ldflags*: string

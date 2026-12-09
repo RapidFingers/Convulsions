@@ -289,7 +289,7 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
   #    произвольным.
   for hp in hirs:
     var callerPool = explicitPool.getOrDefault(hp.symId, PoolInherit)
-    if hp.symId == prog.entryMain.id:
+    if not prog.entryMain.isNil and hp.symId == prog.entryMain.id:
       callerPool = 0
     if callerPool < 0:
       continue

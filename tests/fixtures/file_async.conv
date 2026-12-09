@@ -1,9 +1,9 @@
 {.profile: system.}
 import core/mem
 import core/file
-import core/asyncfile
+import core/fiber/asyncfile
 import core/slice
-import core/concurrency
+import core/fiber/concurrency
 import core/io
 
 # Асинхронный файл: операции паркуют фиберу в event loop.

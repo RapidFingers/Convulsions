@@ -1,7 +1,7 @@
 {.profile: system.}
-import core/concurrency
-import core/signals
-import core/net
+import core/fiber/concurrency
+import core/fiber/signals
+import core/fiber/net
 import core/io
 
 # Слушатель + accept-цикл в фибере: по запросу завершения main закрывает
