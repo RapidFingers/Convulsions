@@ -1,0 +1,14 @@
+{.profile: kernel.}
+# Ожидается E-POOL-CALL: процедура домена 'db' вызывается синхронно из main.
+# Такой вызов занял бы лейн вызывающего — ровно то, что домен должен исключать.
+{.pool: "db".}
+
+import core/io
+
+proc dbQuery(n: int): !int {.pool: "db".} =
+  return n + 1
+
+proc main(): !void =
+  let v = try dbQuery(1)
+  assert(v == 2)
+  try println("nope")

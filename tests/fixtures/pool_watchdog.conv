@@ -1,0 +1,30 @@
+{.profile: kernel.}
+# Watchdog (этап 7.1): impure-подобная задача домена держит лейн ~120 мс, пока
+# main спит. С CVN_WATCHDOG_MS=20 рантайм обязан напечатать точку в коде
+# (pool=db), без переменной — молчать: иначе любой debug-бинарник писал бы в
+# stderr и ломал сравнения stdout.
+{.pool: "db".}
+
+import core/atomic
+import core/concurrency
+import core/io
+import core/mem
+
+proc holdLane(flag: AtomicInt): !bool =
+  var i = 0
+  while i < 200000000:
+    if atomicIntLoad(flag) != 0:
+      return true
+    i = i + 1
+  return false
+
+proc main(): !void =
+  let a = cAllocator()
+  var flag = try atomicIntNew(a, 0)
+  defer: flag.destroy()
+  let t = spawn holdLane(flag)
+  sleep(120)
+  atomicIntStore(flag, 1)
+  let ok = try await t
+  assert(ok)
+  try println("pool-watchdog-ok")

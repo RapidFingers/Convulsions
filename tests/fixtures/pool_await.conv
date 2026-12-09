@@ -1,0 +1,18 @@
+{.profile: kernel.}
+{.pool: "db".}
+
+import core/io
+
+proc mainSide(n: int): !int {.pool: "main".} =
+  return n + 1
+
+proc dbSide(n: int): !int =
+  let t = spawn mainSide(n)
+  let v = try await t
+  return v * 10
+
+proc main(): !void =
+  let t = spawn dbSide(4)
+  let v = try await t
+  assert(v == 50)
+  try println("pool-await-ok")

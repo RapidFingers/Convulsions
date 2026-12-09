@@ -1,0 +1,6 @@
+{.profile: kernel.}
+# Второй домен: сумма размеров больше бюджета воркеров (63).
+{.pool: "big2", poolsize: 40.}
+
+proc work2*(n: int): !int =
+  return n

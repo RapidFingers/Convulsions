@@ -1,0 +1,5 @@
+{.profile: kernel.}
+{.pool: "dup", poolsize: 3.}
+
+proc work2*(n: int): !int =
+  return n

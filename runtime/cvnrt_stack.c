@@ -12,6 +12,7 @@ typedef struct {
   char *buf;
   int64_t cap;
   int64_t off;
+  int owner_pool; /* домен создания: stack не потокобезопасен */
 } stack_state;
 
 static void *stack_alloc(void *st, size_t size, size_t align) {
@@ -20,6 +21,7 @@ static void *stack_alloc(void *st, size_t size, size_t align) {
   int64_t off;
   if (s == NULL || s->magic != CVN_STACK_MAGIC || size == 0 || !is_pow2(a))
     return NULL;
+  cvn_alloc_pool_check(s->owner_pool, "stackAllocator");
   off = align_up(s->off, a);
   if (off < 0 || off + (int64_t)size > s->cap)
     return NULL;
@@ -90,6 +92,7 @@ cvn_allocator cvn_stack_allocator(cvn_allocator backing, int64_t size) {
   s->buf = buf;
   s->cap = size;
   s->off = 0;
+  s->owner_pool = cvn_alloc_pool_now();
   a.vtable = &stack_vtable;
   a.state = s;
   return a;
@@ -97,14 +100,17 @@ cvn_allocator cvn_stack_allocator(cvn_allocator backing, int64_t size) {
 
 int64_t cvn_stack_mark(cvn_allocator a) {
   stack_state *s = (stack_state *)a.state;
-  if (s != NULL && s->magic == CVN_STACK_MAGIC)
+  if (s != NULL && s->magic == CVN_STACK_MAGIC) {
+    cvn_alloc_pool_check(s->owner_pool, "stackAllocator");
     return s->off;
+  }
   return 0;
 }
 
 void cvn_stack_reset(cvn_allocator a, int64_t mark) {
   stack_state *s = (stack_state *)a.state;
   if (s != NULL && s->magic == CVN_STACK_MAGIC) {
+    cvn_alloc_pool_check(s->owner_pool, "stackAllocator");
     if (mark < 0 || mark > s->off)
       cvn_alloc_fatal("stack reset invalid mark");
     s->off = mark;
@@ -112,5 +118,8 @@ void cvn_stack_reset(cvn_allocator a, int64_t mark) {
 }
 
 void cvn_stack_destroy(cvn_allocator a) {
+  stack_state *s = (stack_state *)a.state;
+  if (s != NULL && s->magic == CVN_STACK_MAGIC)
+    cvn_alloc_pool_check(s->owner_pool, "stackAllocator");
   stack_destroy_state(a.state);
 }

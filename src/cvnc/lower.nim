@@ -323,6 +323,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     ins.args = argSlots
     ins.typeRef = n.typeRef
     ins.siteId = l.spawnSeq
+    # Позиция сайта: нужна кросс-пуловым правилам (E-POOL-XFER) и метке spawn
+    # в теле задачи для watchdog.
+    ins.where = l.curFile & ":" & $n.line
     inc l.spawnSeq
     l.emit(ins)
   of nkAwait:
@@ -665,6 +668,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     ins.dst = dst
     ins.symId = callee.id
     ins.args = argSlots
+    # Позиция вызова: метка для watchdog (фибра, застрявшая в вызове) и адрес
+    # ошибки E-POOL-CALL.
+    ins.where = l.curFile & ":" & $n.line
     l.emit(ins)
     result = dst
   of nkTryBlock:
@@ -823,6 +829,7 @@ proc lowerStmt(l: Lower; n: AstNode) =
     discard l.continueLabels.pop()
     var jb = newInstr(hiJmp)
     jb.label = startL
+    jb.where = l.curFile & ":" & $n.line
     l.emit(jb)
     l.emit(newInstr(hiLabel).withLabel(endL))
   of nkFor:
@@ -883,6 +890,7 @@ proc lowerStmt(l: Lower; n: AstNode) =
       discard l.continueLabels.pop()
       var jb = newInstr(hiJmp)
       jb.label = startL
+      jb.where = l.curFile & ":" & $n.line
       l.emit(jb)
       l.emit(newInstr(hiLabel).withLabel(endL))
     else:
@@ -986,6 +994,7 @@ proc lowerStmt(l: Lower; n: AstNode) =
       discard l.continueLabels.pop()
       var jb = newInstr(hiJmp)
       jb.label = startL
+      jb.where = l.curFile & ":" & $n.line
       l.emit(jb)
       l.emit(newInstr(hiLabel).withLabel(endL))
   of nkCase:

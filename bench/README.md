@@ -51,6 +51,11 @@ bin/cvn build bench/parallel_sort/parallel_sort.conv --emit-c=out --dump-isolati
 (`unknown-region`, `overlapping-regions`, `parent-touches-window`,
 `callee-not-safe`). См. `docs/LANGUAGE.md` §9.1.
 
+Если программа объявляет домены (`{.pool.}`), ту же роль играет
+`--dump-pools`: таблица доменов и их размеров, процедуры по доменам и
+кросс-пуловые сайты. Причина блокировки лейна видна по watchdog'у
+(`CVN_WATCHDOG_MS` в debug-сборке), см. `docs/LANGUAGE.md` §9.3.
+
 `echo_server`/`timer_churn` — гейт этапа 6. Их проверки привязаны к счётчикам
 `CVN_STATS=1`: `fd_waits`/`fd_regs` (один регистрационный syscall на парковку),
 `fd_probes`/`fd_lookups` (O(1) поиска fd), `loop_cmds`/`wake_writes`
@@ -73,6 +78,13 @@ bin/cvn build bench/parallel_sort/parallel_sort.conv --emit-c=out --dump-isolati
   перезамерены после этапа 5 (сравнение — в `FIBER-PLAN.md` §5).
 - `echo_server`/`timer_churn` сравниваются с baseline-снимком
   (`-Tag baseline` / `TAG=baseline`), а не с числами из чужой сессии.
+- Этап 7 (домены-пулы) **не добавляет бенчмарк**: его приёмка — не время, а
+  детерминированный барьер изоляции лейнов (`tests/fixtures/pool_isolation.conv`
+  и `tests/rt/test_pool.c`). Численная сторона этапа 7 — это отсутствие
+  регрессии у существующих бенчмарков: программы без `{.pool.}` живут в одном
+  домене (`pools=1` в `cvn-stats`), и `fiber_spawn`/`parallel_sort`/
+  `channel_pingpong` перезамерены после этапа 7 (сравнение — в
+  `FIBER-PLAN.md`, раздел этапа 7).
 
 ## Связанное
 

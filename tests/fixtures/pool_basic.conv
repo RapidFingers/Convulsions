@@ -1,0 +1,13 @@
+{.profile: kernel.}
+{.pool: "db".}
+
+import core/io
+
+proc dbDouble(n: int): !int =
+  return n * 2
+
+proc main(): !void =
+  let t = spawn dbDouble(21)
+  let v = try await t
+  assert(v == 42)
+  try println("pool-basic-ok")

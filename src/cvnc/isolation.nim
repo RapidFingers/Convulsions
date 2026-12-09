@@ -39,11 +39,13 @@ type
     unknown*: bool ## арифметика не выразима линейно (деление, произведение...)
 
   ProvKind* = enum
-    pvUnknown, pvRoot, pvPart
+    pvUnknown, pvRoot, pvPart, pvConst
 
   Prov* = object
     ## Регион буфера: корень + [off, off+len).
     ## pvRoot — регион совпадает с целым значением слота (параметр, выражение).
+    ## pvPart — под-регион, полученный через sub(base, off, len).
+    ## pvConst — строковый литерал: неизменяемая статика, гонки не бывает.
     ## pvUnknown — проследить не удалось, значит в параллель нельзя.
     kind*: ProvKind
     root*: int
@@ -57,6 +59,21 @@ type
     parallel*: bool
     reason*: string ## пусто, если parallel
     detail*: string
+    ## Сколько буферных аргументов у сайта: нужно кросс-пуловым правилам
+    ## (src/cvnc/pools.nim) — передача регионов между доменами.
+    buffers*: int
+    ## Из них с проверяемым провенансом (параметр/sub/литерал) и с
+    ## непроверяемым (результат вызова): для вторых правила доменов
+    ## предупреждают, а не запрещают.
+    knownBufs*: int
+    ## Сайт участвует в пересечении регионов (набор `overlapping`).
+    overlaps*: bool
+    ## Пересечение именно проверяемых регионов: это ошибка и для доменов.
+    overlapsKnown*: bool
+    ## Окно именно этого сайта: между его `spawn` и его `await` (для
+    ## отсоединённой задачи — до конца процедуры) родитель не обращается к
+    ## регионам с проверяемым провенансом. Пусто, если окно чистое.
+    windowIssue*: string
 
   IsolationInfo* = object
     parallelSites*: HashSet[(int, int)] ## (procSymId, spawn-siteId)
@@ -235,6 +252,9 @@ proc buildProvs(prog: Program; hp: HirProc; affs: seq[Aff]): seq[Prov] =
         result[d] = result[ins.a]
       else:
         result[d] = Prov(kind: pvUnknown)
+    of hiConstStr:
+      # Строковый литерал — неизменяемая статика: ни гонки, ни владения.
+      result[d] = Prov(kind: pvConst)
     of hiCall:
       if isSliceSub(prog, ins.symId) and ins.args.len == 3:
         let base = if ins.args[0] >= 0 and ins.args[0] < n:
@@ -268,6 +288,9 @@ proc buildProvs(prog: Program; hp: HirProc; affs: seq[Aff]): seq[Prov] =
 
 proc disjoint(a, b: Prov): bool =
   ## Регионы не пересекаются, если один целиком до другого.
+  ## Литерал — неизменяемая статика: гонки не бывает ни с чем.
+  if a.kind == pvConst or b.kind == pvConst:
+    return true
   if a.kind != pvPart and b.kind != pvPart:
     # Оба целые и с разными корнями — по контракту не пересекаются.
     return a.root != b.root
@@ -323,13 +346,90 @@ type
     argPos: seq[int]
     problem: string
 
+proc resolveHandleRoot(movSrc: Table[int, int]; slot: int): int =
+  ## Спуск по цепочке `mov` до слота, который создал значение: для `await`
+  ## хендла это dst соответствующего `hiSpawn`.
+  var cur = slot
+  var guard = 0
+  while cur >= 0 and guard < 16:
+    if not movSrc.hasKey(cur):
+      return cur
+    cur = movSrc[cur]
+    inc guard
+  cur
+
+proc slotIsRoot(provs: seq[Prov]; slot, root: int): bool =
+  slot >= 0 and slot < provs.len and
+    provs[slot].kind in {pvRoot, pvPart} and provs[slot].root == root
+
+proc instrRefersRoot(provs: seq[Prov]; ins: HirInstr; root: int): bool =
+  ## Обращается ли инструкция к региону с данным корнем. Для вызовов смотрим
+  ## аргументы (буфер передаётся ими или через hiAddrSlot/hiPathAddr, которые
+  ## тоже несут базовый слот), для остальных — операнды-слоты.
+  case ins.op
+  of hiSpawn, hiAwait, hiLabel, hiJmp, hiJmpIfFalse, hiRet, hiNop,
+     hiConstInt, hiConstU64, hiConstWide:
+    false
+  else:
+    if slotIsRoot(provs, ins.a, root) or slotIsRoot(provs, ins.b, root):
+      return true
+    for a in ins.args:
+      if slotIsRoot(provs, a, root):
+        return true
+    false
+
+proc siteWindows(hp: HirProc; sites: seq[SpawnSite];
+                 provs: seq[Prov]): Table[int, string] =
+  ## Окно каждого сайта отдельно: между его `spawn` и ожиданием его хендла
+  ## (для отсоединённой задачи — до конца процедуры) родитель не обращается к
+  ## регионам с проверяемым провенансом. Непроверяемые регионы (результаты
+  ## вызовов) здесь не проверяются: для них правило пересечения доменов —
+  ## предупреждение, а не запрет. Ключ — индекс инструкции `hiSpawn`.
+  var movSrc = initTable[int, int]()
+  for ins in hp.instrs:
+    if ins.op == hiMov and ins.dst >= 0 and ins.a >= 0:
+      movSrc[ins.dst] = ins.a
+  var awaitAt = initTable[int, int]()
+  for i, ins in hp.instrs:
+    if ins.op == hiAwait and ins.a >= 0:
+      awaitAt[resolveHandleRoot(movSrc, ins.a)] = i
+  for s in sites:
+    if s.index < 0 or s.index >= hp.instrs.len:
+      continue
+    let spawnIns = hp.instrs[s.index]
+    var roots: seq[int]
+    for pos in s.argPos:
+      if pos < 0 or pos >= spawnIns.args.len:
+        continue
+      let slot = spawnIns.args[pos]
+      if slot >= 0 and slot < provs.len and
+         provs[slot].kind in {pvRoot, pvPart} and provs[slot].root notin roots:
+        roots.add provs[slot].root
+    if roots.len == 0:
+      continue
+    let spawnDst = spawnIns.dst
+    let last = if spawnDst >= 0 and awaitAt.hasKey(spawnDst):
+                 awaitAt[spawnDst] - 1
+               else:
+                 hp.instrs.len - 1
+    var i = s.index + 1
+    while i <= last and i < hp.instrs.len:
+      for r in roots:
+        if instrRefersRoot(provs, hp.instrs[i], r):
+          result[s.index] = "parent-touches-window: " &
+                            $hp.instrs[i].op & "@" & $i
+          break
+      if result.hasKey(s.index):
+        break
+      inc i
+
 proc analyzeSpawnSites(prog: Program; hp: HirProc;
                        affs: seq[Aff]; provs: seq[Prov]): seq[SpawnSite] =
   let n = hp.slotTypes.len
-  for ins in hp.instrs:
+  for idx, ins in hp.instrs:
     if ins.op != hiSpawn:
       continue
-    var site = SpawnSite(index: -1, siteId: ins.siteId, callee: ins.symId)
+    var site = SpawnSite(index: idx, siteId: ins.siteId, callee: ins.symId)
     for k, a in ins.args:
       if a < 0 or a >= n:
         continue
@@ -352,6 +452,8 @@ proc siteDetail(prog: Program; s: SpawnSite): string =
                 $p.len.konst & "+len)"
     of pvUnknown:
       parts.add "unknown"
+    of pvConst:
+      parts.add "const"
   let name = if s.callee >= 0 and s.callee < prog.syms.len:
                prog.syms[s.callee].name
              else:
@@ -376,9 +478,15 @@ proc analyzeIsolation*(prog: Program; hirs: seq[HirProc];
       if site.bufs.len > 0:
         hasBufs = true
     let windowIssue = if hasBufs: windowProblem(hp) else: ""
+    let perSiteWindows = if hasBufs: siteWindows(hp, sites, provs)
+                         else: initTable[int, string]()
 
     # 1. Пересечение регионов: все пары сайтов и пары внутри сайта.
+    #    overlapsKnown — пересечение именно проверяемых регионов: оно опасно и
+    #    для доменов (дети живут одновременно), тогда как «неизвестный регион»
+    #    для доменов остаётся предупреждением.
     var overlapping = initHashSet[int]()
+    var overlappingKnown = initHashSet[int]()
     for i in 0 ..< sites.len:
       for j in 0 ..< sites.len:
         if j < i:
@@ -392,11 +500,24 @@ proc analyzeIsolation*(prog: Program; hirs: seq[HirProc];
             if not disjoint(sites[i].bufs[ai], sites[j].bufs[aj]):
               overlapping.incl i
               overlapping.incl j
+              let ka = sites[i].bufs[ai].kind in {pvRoot, pvPart}
+              let kb = sites[j].bufs[aj].kind in {pvRoot, pvPart}
+              if ka and kb:
+                overlappingKnown.incl i
+                overlappingKnown.incl j
 
     # 2. Вердикт по каждому сайту.
     for i, s in sites:
+      var knownBufs = 0
+      for p in s.bufs:
+        if p.kind in {pvRoot, pvPart, pvConst}:
+          inc knownBufs
       var info = SiteInfo(procId: hp.symId, siteId: s.siteId, callee: s.callee,
-                          detail: siteDetail(prog, s))
+                          detail: siteDetail(prog, s),
+                          buffers: s.bufs.len, knownBufs: knownBufs,
+                          overlaps: i in overlapping,
+                          overlapsKnown: i in overlappingKnown,
+                          windowIssue: perSiteWindows.getOrDefault(s.index, ""))
       let trusted = s.callee >= 0 and s.callee < prog.syms.len and
                     prog.syms[s.callee] != nil and
                     prog.syms[s.callee].isLockfreeTrusted

@@ -139,12 +139,24 @@ assert(atomicIntLoad(hits) == 1000)
 - `{.pure.}` — проверяемая чистая функция (scalar/atomic-параметры, без
   эффектов); `{.lockfree.}` — доверенное обещание для слоёв с внешней
   синхронизацией (например, БД).
-- `--fiber-workers=N` (alias `--workers`) задаёт размер пула; по умолчанию
+- `--fiber-workers=N` (alias `--workers`) задаёт **общее** число воркеров всех
+  доменов; по умолчанию
   берётся число логических процессоров (среза до 4 ядер больше нет), при `N=1`
   параллелизма нет. Уже запущенные задачи остаются на своём воркере, а ещё не
   начатые параллельные задачи могут сниматься кражей — поэтому параллельная
   задача иногда исполняется и на воркере 0, если он свободен. Синхронный
-  file/sqlite/FFI держит serial lane — для I/O используйте async API.
+  file/sqlite/FFI держит serial lane своего домена — для I/O используйте async
+  API, а для блокирующих вызовов — отдельный домен:
+  ```conv
+  {.pool: "db", poolsize: 1.}   # объявление домена
+  proc dbQuery(n: int): !int =  # задачи этого модуля — в домене db
+    return n + 1
+  ```
+  Домены (`{.pool. "name".}` на модуле/процедуре) дают несколько serial lane:
+  блокирующий вызов в `db` не останавливает сетевые хендлеры. Пересечение —
+  только `await` и каналы; подробности и контракт владения буферами —
+  [LANGUAGE.md §9.3](docs/LANGUAGE.md). Диагностика —
+  `--dump-pools`, watchdog в debug-сборке (`CVN_WATCHDOG_MS`).
 - Подробности и ограничения — в [LANGUAGE.md §9.1](docs/LANGUAGE.md).
 
 ```conv
@@ -280,6 +292,7 @@ proc main(): !void =
 | SHA-1 и base64 (`core/crypto`, `core/base64`) | да |
 | WebSocket: handshake, кадры, ping/pong, close | да (`core/http`) |
 | Модель потоков: serial lane + lock-free задачи, `core/atomic` | да |
+| Домены-пулы: `{.pool. "name".}`, свой лейн у домена, кросс-пуловые `await`/каналы | да (этап 7) |
 | `{.autodestroy.}` / `{.noautodestroy.}` | да |
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
@@ -530,7 +543,8 @@ cvn version
 `--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
 `--workers`), `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
-`--dump-hir`, `--keep-temp`, `--quiet`, `--verbose`.
+`--dump-hir`, `--dump-isolation`, `--dump-pools`, `--keep-temp`, `--quiet`,
+`--verbose`.
 
 ### Стилизованный вывод
 

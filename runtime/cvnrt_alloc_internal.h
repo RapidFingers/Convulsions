@@ -31,6 +31,23 @@ void cvn_alloc_fatal(const char *msg);
 void cvn_alloc_fatalf(const char *fmt, ...);
 cvn_allocator cvn_c_allocator_raw(void);
 
+/* Привязка к домену-пулу (этап 7). arena/stack/fixed не потокобезопасны:
+   они запоминают домен создания и работают только в нём. Проверка живёт в
+   debug-сборке — как и потокобезопасный cAllocator под debug-обёрткой, это
+   диагностика, а не публичный контракт. */
+#ifndef NDEBUG
+static inline int cvn_alloc_pool_now(void) { return cvn_pool_id(); }
+static inline void cvn_alloc_pool_check(int owner, const char *name) {
+  int cur = cvn_pool_id();
+  if (owner >= 0 && cur >= 0 && cur != owner)
+    cvn_alloc_fatalf("%s is not thread-safe: created in pool %d, "
+                     "used in pool %d", name, owner, cur);
+}
+#else
+#define cvn_alloc_pool_now() (-1)
+#define cvn_alloc_pool_check(owner, name) ((void)0)
+#endif
+
 #ifdef CVN_DEBUG_ALLOC
 cvn_allocator cvn_debug_global_allocator(void);
 #endif

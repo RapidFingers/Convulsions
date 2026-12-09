@@ -1,0 +1,24 @@
+{.profile: kernel.}
+# Ожидается E-POOL-XFER: два сайта домена получают один и тот же регион. Дети
+# разных доменов живут одновременно (в отличие от serial-очереди лейна), так
+# что пересечение — гонка.
+{.pool: "db".}
+
+import core/io
+
+proc dbA(s: string): !int =
+  return s.len
+
+proc dbB(s: string): !int =
+  return s.len + 1
+
+proc dispatch(s: string): !void =
+  let t1 = spawn dbA(s)
+  let t2 = spawn dbB(s)
+  let a = try await t1
+  let b = try await t2
+  assert(b == a + 1)
+
+proc main(): !void =
+  try dispatch("abcdef")
+  try println("nope")

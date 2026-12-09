@@ -1,0 +1,9 @@
+{.profile: kernel.}
+# Ожидается E-POOL: 'main' — домен по умолчанию, его размер не задаётся: он
+# получает остаток воркеров, чтобы программы без прагм не теряли воркеров.
+{.pool: "main", poolsize: 2.}
+
+import core/io
+
+proc main(): !void =
+  try println("nope")

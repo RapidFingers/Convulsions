@@ -1,0 +1,8 @@
+{.profile: kernel.}
+# Ожидается E-POOL: имя пула задаётся строкой из латиницы, цифр и '_'.
+{.pool: "db pool".}
+
+import core/io
+
+proc main(): !void =
+  try println("nope")

@@ -1374,6 +1374,40 @@ block:
             check statsInt(line, "tasks_run_serial") >= 1,
                   "c-steal: лейн 0 действительно исполнял задачи"
 
+# ------------------------------- C-юнит этапа 7: домены-пулы
+# test_pool: таблица пулов и размеры, маршрутизация impure/lock-free задач по
+# своему домену, свой serial lane у каждого домена (барьер изоляции), await и
+# канал между доменами, освобождение записей. Отдельный режим arena-cross
+# проверяет, что guard аллокатора отказывает в чужом домене (exit 3).
+block:
+  let poolExe = tmp / ("test_pool" & ExeSuffix)
+  var poolArgs = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+                   "-I", runtime, "-o", poolExe,
+                   root / "tests" / "rt" / "test_pool.c"] & runtimeCs
+  when defined(windows):
+    poolArgs.add "-lws2_32"
+  else:
+    poolArgs.add "-pthread"
+  let poolB = run("gcc", poolArgs)
+  checkEq poolB.code, 0, "c-pool: сборка (" & poolB.output & ")"
+  if poolB.code == 0:
+    for workers in ["6", "4"]:
+      withEnv("CVN_STATS", "1"):
+        let r = run(poolExe, @[workers])
+        checkEq r.code, 0, "c-pool: запуск workers=" & workers &
+          " (" & r.output & ")"
+        check "c-pool-ok" in r.output, "c-pool: маркер workers=" & workers
+        let line = findStatsLine(r.output)
+        check line.len > 0, "c-pool: строка cvn-stats"
+        if line.len > 0:
+          checkEq statsInt(line, "pools"), 2, "c-pool: два домена в сводке"
+          check statsInt(line, "pool_cross") > 0,
+                "c-pool: кросс-пуловые spawn учтены"
+    let guard = run(poolExe, @["arena-cross"])
+    checkEq guard.code, 3, "c-pool: guard аллокатора завершает процесс"
+    check "not thread-safe: created in pool 0, used in pool 1" in guard.output,
+          "c-pool: guard называет домены"
+
 # ----------------------------- C-юнит стоимости и жизненного цикла задачи
 # 200 000 пар spawn+await+release, вложенные ожидания и отсоединённые задачи.
 # Проверяется, что записи освобождаются (cvn_task_live_count) и что после
@@ -1961,7 +1995,16 @@ block:
                ("parallel_pragma_conflict.conv", "E-PARALLEL"),
                ("parallel_pragma_overlap.conv", "E-PARALLEL"),
                ("task_double_await.conv", "E-AWAIT-ONCE"),
-               ("task_leak_handle.conv", "E-AWAIT-ONCE")]
+               ("task_leak_handle.conv", "E-AWAIT-ONCE"),
+               ("pool_unknown.conv", "E-POOL"),
+               ("pool_bad_name.conv", "E-POOL"),
+               ("pool_size_on_proc.conv", "E-POOL"),
+               ("pool_reserved_main.conv", "E-POOL"),
+               ("pool_size_sum.conv", "E-POOL"),
+               ("pool_size_conflict.conv", "E-POOL"),
+               ("pool_xfer_window.conv", "E-POOL-XFER"),
+               ("pool_xfer_overlap.conv", "E-POOL-XFER"),
+               ("pool_call_sync.conv", "E-POOL-CALL")]
   for item in items:
     let b = buildFixture(item[0], item[0].splitFile.name)
     checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
@@ -2749,6 +2792,121 @@ block:
       # деков, поэтому нулевое значение ничего не доказывает, а ненулевое —
       # законный результат кражи. Кража проверяется в test_steal (счётчик и
       # разлёт пачки) и в fiber_await_parallel (дерево задач).
+      # Доменов без прагм нет: программа без {.pool.} живёт в одном пуле.
+      checkEq statsInt(line, "pools"), 1, "fiber_lane(stats): один домен"
+      checkEq statsInt(line, "pool_cross"), 0,
+              "fiber_lane(stats): кросс-пуловых spawn нет"
+
+# ---------------------------------------------- e2e: домены-пулы (этап 7)
+block:
+  let items = [("pool_basic.conv", "pool_basic", "pool-basic-ok\n"),
+               ("pool_await.conv", "pool_await", "pool-await-ok\n"),
+               ("pool_channel.conv", "pool_channel", "pool-channel-ok\n"),
+               ("pool_xfer.conv", "pool_xfer", "pool-xfer-ok\n")]
+  for item in items:
+    let b = buildFixture(item[0], item[1],
+                         @["--debug", "--fiber-workers=4"])
+    checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+      checkEq r.output, item[2], item[0] & ": stdout"
+
+# Изоляция доменов: две impure-задачи в разных пулах не блокируют друг друга.
+# Порядок маркеров — гонка, поэтому проверяется наличие, а не точный stdout.
+block:
+  let b = buildFixture("pool_isolation.conv", "pool_isolation",
+                       @["--debug", "--fiber-workers=4"])
+  checkEq b.code, 0, "pool_isolation: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "pool_isolation: exit code (" & r.output & ")"
+    check "pool-isolation-ok" in r.output,
+          "pool_isolation: домены не блокируют друг друга"
+    withEnv("CVN_STATS", "1"):
+      let s = run(b.exe, @[])
+      checkEq s.code, 0, "pool_isolation(stats): exit code"
+      let line = findStatsLine(s.output)
+      check line.len > 0, "pool_isolation(stats): строка cvn-stats"
+      if line.len > 0:
+        checkEq statsInt(line, "pools"), 2, "pool_isolation: два домена"
+        check statsInt(line, "pool_cross") > 0,
+              "pool_isolation: кросс-пуловые spawn учтены"
+
+# Watchdog (7.1): фибра, держащая лейн дольше порога, печатает точку в коде.
+# Без переменной рантайм обязан молчать, иначе любой debug-бинарник писал бы
+# в stderr и ломал сравнения stdout.
+block:
+  let b = buildFixture("pool_watchdog.conv", "pool_watchdog",
+                       @["--debug", "--fiber-workers=4"])
+  checkEq b.code, 0, "pool_watchdog: собирается (" & b.output & ")"
+  if b.code == 0:
+    let plain = run(b.exe, @[])
+    checkEq plain.code, 0, "pool_watchdog: exit code (" & plain.output & ")"
+    checkEq plain.output, "pool-watchdog-ok\n",
+            "pool_watchdog: без CVN_WATCHDOG_MS сводки нет"
+    withEnv("CVN_WATCHDOG_MS", "20"):
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "pool_watchdog(env): exit code"
+      var wd = ""
+      for ln in r.output.splitLines():
+        if ln.startsWith("cvn-watchdog: "):
+          wd = ln
+      check wd.len > 0, "pool_watchdog: строка cvn-watchdog"
+      check "pool=db" in wd, "pool_watchdog: назван домен"
+      check "mark=" in wd and "mark=-" notin wd,
+            "pool_watchdog: напечатана точка в коде"
+
+# Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
+# когда домены объявлены. Программа без прагм остаётся прежней.
+block:
+  let emitDir = tmp / "emit_pools"
+  let b = run(cvn, @["build", fixtures / "pool_basic.conv",
+                     "-o", tmp / ("pools_emit" & ExeSuffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--emit-c=" & emitDir,
+                     "--fiber-workers=4", "--quiet"])
+  checkEq b.code, 0, "pools emit: сборка (" & b.output & ")"
+  if b.code == 0:
+    let mainC = readFile(emitDir / "main.c")
+    check "cvn_exec_run_pools(" in mainC, "pools emit: exec_run_pools"
+    check "{\"db\", 1}" in mainC, "pools emit: таблица пулов"
+    var spawnText = ""
+    for f in walkFiles(emitDir / "*.c"):
+      let c = readFile(f)
+      if "cvn_task_spawn_typed" in c:
+        spawnText.add c
+    check ", 1);" in spawnText, "pools emit: spawn с id домена"
+    check ", -1);" notin spawnText,
+          "pools emit: в доменной программе наследования нет"
+
+  let emitPlain = tmp / "emit_pools_plain"
+  let b2 = run(cvn, @["build", fixtures / "fiber_parallel.conv",
+                      "-o", tmp / ("pools_plain" & ExeSuffix),
+                      "--path=" & fixtures, "--path=" & stdlib,
+                      "--runtime-path=" & runtime, "--emit-c=" & emitPlain,
+                      "--fiber-workers=4", "--quiet"])
+  checkEq b2.code, 0, "pools plain: сборка (" & b2.output & ")"
+  if b2.code == 0:
+    let mainC = readFile(emitPlain / "main.c")
+    check "cvn_exec_run_pools(" notin mainC,
+          "pools plain: без таблицы пулов"
+    check "cvn_exec_run_mode(CVN_THREADS_FIBER_SYNC" in mainC,
+          "pools plain: exec_run_mode"
+    check "pools: 1" in mainC, "pools plain: один домен в комментарии"
+
+# Разбор доменов: --dump-pools печатает таблицу, процедуры по доменам и
+# кросс-пуловые сайты.
+block:
+  let r = run(cvn, @["build", fixtures / "pool_basic.conv",
+                     "-o", tmp / ("pools_dump" & ExeSuffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--dump-pools", "--quiet"])
+  checkEq r.code, 0, "dump-pools: сборка (" & r.output & ")"
+  check "pools: count=2" in r.output, "dump-pools: число доменов"
+  check "pool 1 \"db\" size=1" in r.output, "dump-pools: объявление db"
+  check "domain 1 \"db\"" in r.output, "dump-pools: процедуры домена"
+  check "cross" in r.output, "dump-pools: кросс-пуловой сайт"
 
 block:
   let b = buildFixture("fiber_error.conv", "fiber_error", @["--debug"])

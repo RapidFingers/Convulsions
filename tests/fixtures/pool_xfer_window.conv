@@ -1,0 +1,23 @@
+{.profile: kernel.}
+# Ожидается E-POOL-XFER: задача домена получает буфер, а родитель обращается к
+# тому же региону до await. Провенанс параметра проверяемый (root слота), так
+# что правило срабатывает, а не превращается в предупреждение.
+{.pool: "db".}
+
+import core/io
+
+proc dbWorker(s: string): !int =
+  return s.len
+
+proc probe(s: string): int =
+  return s.len
+
+proc dispatch(s: string): !void =
+  let t = spawn dbWorker(s)
+  let n = probe(s)
+  let v = try await t
+  assert(n == v)
+
+proc main(): !void =
+  try dispatch("abcdef")
+  try println("nope")

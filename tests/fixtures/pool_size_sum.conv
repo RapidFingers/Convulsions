@@ -1,0 +1,11 @@
+{.profile: kernel.}
+# Ожидается E-POOL: сумма размеров доменов больше бюджета (63).
+import core/io
+from poolmod/big1 import work1
+from poolmod/big2 import work2
+
+proc main(): !void =
+  let t = spawn work1(1)
+  let v = try await t
+  assert(v == 1)
+  try println("nope")

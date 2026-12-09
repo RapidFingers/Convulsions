@@ -1,0 +1,14 @@
+{.profile: kernel.}
+import core/io
+
+# Ожидается E-POOL: пул 'db' не объявлен ни одним модулем. Опечатка в имени не
+# должна молча создавать новый домен.
+
+proc worker(n: int): !int {.pool: "db".} =
+  return n
+
+proc main(): !void =
+  let t = spawn worker(1)
+  let v = try await t
+  assert(v == 1)
+  try println("nope")

@@ -1,0 +1,24 @@
+{.profile: kernel.}
+{.pool: "db".}
+
+import core/io
+import core/mem
+import core/string
+
+# Передача владения буфером между доменами: строка из cAllocator построена в
+# main и уходит в задачу домена db. Провенанс не прослеживается (результат
+# вызова), поэтому это допустимая передача по контракту: родитель больше к
+# буферу не обращается. Аллокатор потокобезопасен (cAllocator), debug-сборка
+# заодно проверяет, что guard аллокатора не даёт ложных срабатываний.
+
+proc dbLen(s: string): !int =
+  return s.len
+
+proc main(): !void =
+  let a = cAllocator()
+  var owned = try concat(a, "pool", "-transfer")
+  let t = spawn dbLen(owned)
+  let n = try await t
+  assert(n == 13)
+  owned.destroy()
+  try println("pool-xfer-ok")

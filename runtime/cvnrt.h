@@ -193,11 +193,15 @@ enum {
 
 /* stackless: тело доказано не паркуется (чистый калибр) — задача исполняется
    прямым вызовом на стеке воркера, без фибры. Ставить 1 можно только из
-   кодогенератора, где это следует из анализа эффектов. */
+   кодогенератора, где это следует из анализа эффектов.
+   pool: домен-пул задачи (этап 7). -1 — наследовать пул порождающей задачи;
+   иначе id объявленного пула (0 — main). Задача исполняется только воркером
+   своего пула, нарушение — фатальная ошибка рантайма. */
 cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
                                int64_t env_size, int64_t result_size,
                                int32_t no_lock, int32_t result_kind,
-                               int32_t stackless, int32_t detached);
+                               int32_t stackless, int32_t detached,
+                               int32_t pool);
 
 /* Освобождение хендла задачи. Хендл линеен: после обработки результата
    `await` его нужно освободить ровно один раз. Отсоединённые задачи
@@ -243,6 +247,29 @@ void      cvn_task_panic_set_top(void *frame);
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
 cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn,
                             int workers, int stack_kb);
+
+/* Домены-пулы (этап 7). Таблица объявляется кодогенератором: пул 0 — main
+   (size игнорируется, ему достаётся остаток воркеров), остальные получают
+   size воркеров каждый (0 трактуется как 1). Общее число воркеров —
+   max(workers, 1 + сумма размеров), верхняя граница CVN_MAX_WORKERS. */
+typedef struct cvn_pool_spec {
+  const char *name;
+  int32_t size;
+} cvn_pool_spec;
+
+cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
+                             int stack_kb, const cvn_pool_spec *pools,
+                             int pool_count);
+
+/* Домен текущей задачи/воркера; -1 вне исполнителя. */
+int         cvn_pool_id(void);
+int         cvn_pool_count(void);
+int         cvn_pool_size(int id);        /* -1, если пула нет */
+const char *cvn_pool_name(int id);        /* NULL, если пула нет */
+
+/* «Точка в коде» для watchdog (debug): дешёвый store статической строки.
+   В release кодогенератор метки не emit-ит, вызов становится no-op. */
+void        cvn_task_mark(const char *where);
 
 cvn_result_string cvn_str_concat(cvn_allocator a, cvn_string x, cvn_string y);
 cvn_result_string cvn_str_from_cstr(cvn_allocator a, const char *p);

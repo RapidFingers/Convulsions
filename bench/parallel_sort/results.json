@@ -10,7 +10,7 @@
     "convVersion": "cvn 0.30.0",
     "nimVersion": "Nim Compiler Version 2.2.12 [Windows: amd64]",
     "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
-    "date": "2026-12-08 16:51:42 +03:00"
+    "date": "2026-12-08 18:48:14 +03:00"
   },
   "builds": {
     "conv": "bin/cvn build --release --workers=12 parallel_sort.conv",
@@ -35,12 +35,12 @@
       "lang": "conv",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 73796,
-      "genUs": 3190,
-      "verifyUs": 4012,
+      "sortUs": 74575,
+      "genUs": 3212,
+      "verifyUs": 3996,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 148.06
+      "wallMs": 127.519
     },
     {
       "n": 1048576,
@@ -48,12 +48,12 @@
       "lang": "nim",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 78543,
-      "genUs": 3207,
-      "verifyUs": 4124,
+      "sortUs": 77857,
+      "genUs": 3204,
+      "verifyUs": 4032,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 176.006
+      "wallMs": 129.339
     },
     {
       "n": 1048576,
@@ -61,12 +61,12 @@
       "lang": "nim",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 80571,
-      "genUs": 3208,
-      "verifyUs": 4235,
+      "sortUs": 78760,
+      "genUs": 3192,
+      "verifyUs": 4056,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 108.922
+      "wallMs": 108.306
     },
     {
       "n": 1048576,
@@ -74,12 +74,12 @@
       "lang": "conv",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 73303,
-      "genUs": 3211,
-      "verifyUs": 3983,
+      "sortUs": 74947,
+      "genUs": 3265,
+      "verifyUs": 3962,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 103.499
+      "wallMs": 106.338
     },
     {
       "n": 1048576,
@@ -87,12 +87,12 @@
       "lang": "conv",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 74010,
-      "genUs": 3193,
-      "verifyUs": 4033,
+      "sortUs": 75300,
+      "genUs": 3189,
+      "verifyUs": 4061,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 104.172
+      "wallMs": 106.675
     },
     {
       "n": 1048576,
@@ -100,12 +100,12 @@
       "lang": "nim",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 78452,
-      "genUs": 3191,
-      "verifyUs": 4020,
+      "sortUs": 88951,
+      "genUs": 3261,
+      "verifyUs": 4097,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 106.129
+      "wallMs": 117.776
     },
     {
       "n": 1048576,
@@ -113,25 +113,25 @@
       "lang": "conv",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 19741,
-      "genUs": 3223,
-      "verifyUs": 3999,
-      "sum": "1519404944",
-      "sorted": "ok",
-      "wallMs": 48.431
-    },
-    {
-      "n": 1048576,
-      "depth": 4,
-      "lang": "nim",
-      "repeat": 1,
-      "exitCode": 0,
-      "sortUs": 26171,
+      "sortUs": 19755,
       "genUs": 3202,
-      "verifyUs": 4060,
+      "verifyUs": 4238,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 52.431
+      "wallMs": 50.712
+    },
+    {
+      "n": 1048576,
+      "depth": 4,
+      "lang": "nim",
+      "repeat": 1,
+      "exitCode": 0,
+      "sortUs": 20340,
+      "genUs": 3194,
+      "verifyUs": 4047,
+      "sum": "1519404944",
+      "sorted": "ok",
+      "wallMs": 47.912
     },
     {
       "n": 1048576,
@@ -139,12 +139,12 @@
       "lang": "nim",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 22155,
-      "genUs": 3197,
-      "verifyUs": 4043,
+      "sortUs": 21632,
+      "genUs": 3262,
+      "verifyUs": 4117,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 47.722
+      "wallMs": 47.403
     },
     {
       "n": 1048576,
@@ -152,12 +152,12 @@
       "lang": "conv",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 21437,
-      "genUs": 3203,
-      "verifyUs": 4024,
+      "sortUs": 20514,
+      "genUs": 3275,
+      "verifyUs": 4234,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 49.728
+      "wallMs": 49.633
     },
     {
       "n": 1048576,
@@ -165,12 +165,12 @@
       "lang": "conv",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 19987,
-      "genUs": 3207,
-      "verifyUs": 4076,
+      "sortUs": 20951,
+      "genUs": 3257,
+      "verifyUs": 4036,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 51.688
+      "wallMs": 51.262
     },
     {
       "n": 1048576,
@@ -178,12 +178,12 @@
       "lang": "nim",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 22036,
-      "genUs": 3213,
-      "verifyUs": 4389,
+      "sortUs": 21074,
+      "genUs": 3195,
+      "verifyUs": 4022,
       "sum": "1519404944",
       "sorted": "ok",
-      "wallMs": 47.802
+      "wallMs": 46.038
     },
     {
       "n": 4194304,
@@ -191,12 +191,12 @@
       "lang": "conv",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 332918,
-      "genUs": 13194,
-      "verifyUs": 15975,
+      "sortUs": 339113,
+      "genUs": 12822,
+      "verifyUs": 16322,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 394.711
+      "wallMs": 399.025
     },
     {
       "n": 4194304,
@@ -204,64 +204,64 @@
       "lang": "nim",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 343340,
-      "genUs": 12812,
+      "sortUs": 344701,
+      "genUs": 13037,
+      "verifyUs": 16165,
+      "sum": "54926399",
+      "sorted": "ok",
+      "wallMs": 402.65
+    },
+    {
+      "n": 4194304,
+      "depth": 0,
+      "lang": "nim",
+      "repeat": 2,
+      "exitCode": 0,
+      "sortUs": 348494,
+      "genUs": 12828,
+      "verifyUs": 17801,
+      "sum": "54926399",
+      "sorted": "ok",
+      "wallMs": 407.113
+    },
+    {
+      "n": 4194304,
+      "depth": 0,
+      "lang": "conv",
+      "repeat": 2,
+      "exitCode": 0,
+      "sortUs": 337817,
+      "genUs": 12800,
+      "verifyUs": 16357,
+      "sum": "54926399",
+      "sorted": "ok",
+      "wallMs": 398.67
+    },
+    {
+      "n": 4194304,
+      "depth": 0,
+      "lang": "conv",
+      "repeat": 3,
+      "exitCode": 0,
+      "sortUs": 336520,
+      "genUs": 13097,
+      "verifyUs": 16127,
+      "sum": "54926399",
+      "sorted": "ok",
+      "wallMs": 397.145
+    },
+    {
+      "n": 4194304,
+      "depth": 0,
+      "lang": "nim",
+      "repeat": 3,
+      "exitCode": 0,
+      "sortUs": 349743,
+      "genUs": 12791,
       "verifyUs": 16492,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 402.841
-    },
-    {
-      "n": 4194304,
-      "depth": 0,
-      "lang": "nim",
-      "repeat": 2,
-      "exitCode": 0,
-      "sortUs": 346443,
-      "genUs": 12812,
-      "verifyUs": 16205,
-      "sum": "54926399",
-      "sorted": "ok",
-      "wallMs": 406.797
-    },
-    {
-      "n": 4194304,
-      "depth": 0,
-      "lang": "conv",
-      "repeat": 2,
-      "exitCode": 0,
-      "sortUs": 321887,
-      "genUs": 12829,
-      "verifyUs": 16090,
-      "sum": "54926399",
-      "sorted": "ok",
-      "wallMs": 383.582
-    },
-    {
-      "n": 4194304,
-      "depth": 0,
-      "lang": "conv",
-      "repeat": 3,
-      "exitCode": 0,
-      "sortUs": 326270,
-      "genUs": 12835,
-      "verifyUs": 16211,
-      "sum": "54926399",
-      "sorted": "ok",
-      "wallMs": 387.891
-    },
-    {
-      "n": 4194304,
-      "depth": 0,
-      "lang": "nim",
-      "repeat": 3,
-      "exitCode": 0,
-      "sortUs": 347048,
-      "genUs": 12802,
-      "verifyUs": 16714,
-      "sum": "54926399",
-      "sorted": "ok",
-      "wallMs": 408.658
+      "wallMs": 407.736
     },
     {
       "n": 4194304,
@@ -269,12 +269,12 @@
       "lang": "conv",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 106109,
-      "genUs": 12820,
-      "verifyUs": 16040,
+      "sortUs": 101667,
+      "genUs": 13030,
+      "verifyUs": 15925,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 167.341
+      "wallMs": 161.856
     },
     {
       "n": 4194304,
@@ -282,12 +282,12 @@
       "lang": "nim",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 117028,
-      "genUs": 12803,
-      "verifyUs": 16098,
+      "sortUs": 118244,
+      "genUs": 12978,
+      "verifyUs": 16136,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 175.275
+      "wallMs": 175.507
     },
     {
       "n": 4194304,
@@ -295,12 +295,12 @@
       "lang": "nim",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 115953,
-      "genUs": 12811,
-      "verifyUs": 16102,
+      "sortUs": 116901,
+      "genUs": 12787,
+      "verifyUs": 16074,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 173.528
+      "wallMs": 173.773
     },
     {
       "n": 4194304,
@@ -308,12 +308,12 @@
       "lang": "conv",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 105821,
-      "genUs": 12854,
-      "verifyUs": 15978,
+      "sortUs": 98844,
+      "genUs": 12977,
+      "verifyUs": 15907,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 166.112
+      "wallMs": 158.487
     },
     {
       "n": 4194304,
@@ -321,12 +321,12 @@
       "lang": "conv",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 107978,
-      "genUs": 12839,
-      "verifyUs": 15962,
+      "sortUs": 102030,
+      "genUs": 12832,
+      "verifyUs": 15952,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 168.845
+      "wallMs": 160.968
     },
     {
       "n": 4194304,
@@ -334,12 +334,12 @@
       "lang": "nim",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 122755,
-      "genUs": 12821,
-      "verifyUs": 16197,
+      "sortUs": 109204,
+      "genUs": 12782,
+      "verifyUs": 16424,
       "sum": "54926399",
       "sorted": "ok",
-      "wallMs": 180.619
+      "wallMs": 166.321
     },
     {
       "n": 16777216,
@@ -347,12 +347,12 @@
       "lang": "conv",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 1410644,
-      "genUs": 51290,
-      "verifyUs": 63976,
+      "sortUs": 1426636,
+      "genUs": 51316,
+      "verifyUs": 62852,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 1605.203
+      "wallMs": 1614.751
     },
     {
       "n": 16777216,
@@ -360,12 +360,12 @@
       "lang": "nim",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 1502387,
-      "genUs": 51583,
-      "verifyUs": 64620,
+      "sortUs": 1468863,
+      "genUs": 51370,
+      "verifyUs": 64370,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 1693.183
+      "wallMs": 1659.916
     },
     {
       "n": 16777216,
@@ -373,12 +373,12 @@
       "lang": "nim",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 1496094,
-      "genUs": 51977,
-      "verifyUs": 66353,
+      "sortUs": 1462401,
+      "genUs": 51319,
+      "verifyUs": 64960,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 1690.808
+      "wallMs": 1651.48
     },
     {
       "n": 16777216,
@@ -386,12 +386,12 @@
       "lang": "conv",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 1444641,
-      "genUs": 51450,
-      "verifyUs": 67587,
+      "sortUs": 1407631,
+      "genUs": 51343,
+      "verifyUs": 63916,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 1643.286
+      "wallMs": 1597.915
     },
     {
       "n": 16777216,
@@ -399,12 +399,12 @@
       "lang": "conv",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 1435510,
-      "genUs": 51508,
-      "verifyUs": 64834,
+      "sortUs": 1399855,
+      "genUs": 50936,
+      "verifyUs": 63155,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 1647.534
+      "wallMs": 1591.215
     },
     {
       "n": 16777216,
@@ -412,12 +412,12 @@
       "lang": "nim",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 1540540,
-      "genUs": 51594,
-      "verifyUs": 65591,
+      "sortUs": 1473284,
+      "genUs": 50860,
+      "verifyUs": 63440,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 1735.606
+      "wallMs": 1660.465
     },
     {
       "n": 16777216,
@@ -425,12 +425,12 @@
       "lang": "conv",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 511152,
-      "genUs": 51484,
-      "verifyUs": 65286,
+      "sortUs": 451336,
+      "genUs": 51334,
+      "verifyUs": 63766,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 707.548
+      "wallMs": 641.939
     },
     {
       "n": 16777216,
@@ -438,12 +438,12 @@
       "lang": "nim",
       "repeat": 1,
       "exitCode": 0,
-      "sortUs": 560145,
-      "genUs": 51494,
-      "verifyUs": 66414,
+      "sortUs": 478302,
+      "genUs": 51194,
+      "verifyUs": 64695,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 753.256
+      "wallMs": 666.702
     },
     {
       "n": 16777216,
@@ -451,12 +451,12 @@
       "lang": "nim",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 568951,
-      "genUs": 51496,
-      "verifyUs": 67915,
+      "sortUs": 502047,
+      "genUs": 51249,
+      "verifyUs": 64858,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 766.022
+      "wallMs": 689.703
     },
     {
       "n": 16777216,
@@ -464,12 +464,12 @@
       "lang": "conv",
       "repeat": 2,
       "exitCode": 0,
-      "sortUs": 531902,
-      "genUs": 51380,
-      "verifyUs": 68586,
+      "sortUs": 456391,
+      "genUs": 51254,
+      "verifyUs": 63748,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 733.398
+      "wallMs": 646.424
     },
     {
       "n": 16777216,
@@ -477,12 +477,12 @@
       "lang": "conv",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 561745,
-      "genUs": 51549,
-      "verifyUs": 69203,
+      "sortUs": 465079,
+      "genUs": 50801,
+      "verifyUs": 63780,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 765.364
+      "wallMs": 654.589
     },
     {
       "n": 16777216,
@@ -490,12 +490,12 @@
       "lang": "nim",
       "repeat": 3,
       "exitCode": 0,
-      "sortUs": 599127,
-      "genUs": 51846,
-      "verifyUs": 68150,
+      "sortUs": 480220,
+      "genUs": 51257,
+      "verifyUs": 64790,
       "sum": "17859137",
       "sorted": "ok",
-      "wallMs": 797.446
+      "wallMs": 667.914
     }
   ],
   "summary": [
@@ -504,11 +504,11 @@
       "depth": 0,
       "lang": "conv",
       "runs": 3,
-      "sortMsMedian": 73.796,
-      "sortMsMin": 73.303,
-      "genMsMedian": 3.193,
-      "verifyMsMedian": 4.012,
-      "wallMsMedian": 104.172,
+      "sortMsMedian": 74.947,
+      "sortMsMin": 74.575,
+      "genMsMedian": 3.212,
+      "verifyMsMedian": 3.996,
+      "wallMsMedian": 106.675,
       "sum": "1519404944"
     },
     {
@@ -516,11 +516,11 @@
       "depth": 0,
       "lang": "nim",
       "runs": 3,
-      "sortMsMedian": 78.543,
-      "sortMsMin": 78.452,
-      "genMsMedian": 3.207,
-      "verifyMsMedian": 4.124,
-      "wallMsMedian": 108.922,
+      "sortMsMedian": 78.76,
+      "sortMsMin": 77.857,
+      "genMsMedian": 3.204,
+      "verifyMsMedian": 4.056,
+      "wallMsMedian": 117.776,
       "sum": "1519404944"
     },
     {
@@ -528,11 +528,11 @@
       "depth": 4,
       "lang": "conv",
       "runs": 3,
-      "sortMsMedian": 19.987,
-      "sortMsMin": 19.741,
-      "genMsMedian": 3.207,
-      "verifyMsMedian": 4.024,
-      "wallMsMedian": 49.728,
+      "sortMsMedian": 20.514,
+      "sortMsMin": 19.755,
+      "genMsMedian": 3.257,
+      "verifyMsMedian": 4.234,
+      "wallMsMedian": 50.712,
       "sum": "1519404944"
     },
     {
@@ -540,11 +540,11 @@
       "depth": 4,
       "lang": "nim",
       "runs": 3,
-      "sortMsMedian": 22.155,
-      "sortMsMin": 22.036,
-      "genMsMedian": 3.202,
-      "verifyMsMedian": 4.06,
-      "wallMsMedian": 47.802,
+      "sortMsMedian": 21.074,
+      "sortMsMin": 20.34,
+      "genMsMedian": 3.195,
+      "verifyMsMedian": 4.047,
+      "wallMsMedian": 47.403,
       "sum": "1519404944"
     },
     {
@@ -552,11 +552,11 @@
       "depth": 0,
       "lang": "conv",
       "runs": 3,
-      "sortMsMedian": 326.27,
-      "sortMsMin": 321.887,
-      "genMsMedian": 12.835,
-      "verifyMsMedian": 16.09,
-      "wallMsMedian": 387.891,
+      "sortMsMedian": 337.817,
+      "sortMsMin": 336.52,
+      "genMsMedian": 12.822,
+      "verifyMsMedian": 16.322,
+      "wallMsMedian": 398.67,
       "sum": "54926399"
     },
     {
@@ -564,11 +564,11 @@
       "depth": 0,
       "lang": "nim",
       "runs": 3,
-      "sortMsMedian": 346.443,
-      "sortMsMin": 343.34,
-      "genMsMedian": 12.812,
+      "sortMsMedian": 348.494,
+      "sortMsMin": 344.701,
+      "genMsMedian": 12.828,
       "verifyMsMedian": 16.492,
-      "wallMsMedian": 406.797,
+      "wallMsMedian": 407.113,
       "sum": "54926399"
     },
     {
@@ -576,11 +576,11 @@
       "depth": 4,
       "lang": "conv",
       "runs": 3,
-      "sortMsMedian": 106.109,
-      "sortMsMin": 105.821,
-      "genMsMedian": 12.839,
-      "verifyMsMedian": 15.978,
-      "wallMsMedian": 167.341,
+      "sortMsMedian": 101.667,
+      "sortMsMin": 98.844,
+      "genMsMedian": 12.977,
+      "verifyMsMedian": 15.925,
+      "wallMsMedian": 160.968,
       "sum": "54926399"
     },
     {
@@ -588,11 +588,11 @@
       "depth": 4,
       "lang": "nim",
       "runs": 3,
-      "sortMsMedian": 117.028,
-      "sortMsMin": 115.953,
-      "genMsMedian": 12.811,
-      "verifyMsMedian": 16.102,
-      "wallMsMedian": 175.275,
+      "sortMsMedian": 116.901,
+      "sortMsMin": 109.204,
+      "genMsMedian": 12.787,
+      "verifyMsMedian": 16.136,
+      "wallMsMedian": 173.773,
       "sum": "54926399"
     },
     {
@@ -600,11 +600,11 @@
       "depth": 0,
       "lang": "conv",
       "runs": 3,
-      "sortMsMedian": 1435.51,
-      "sortMsMin": 1410.644,
-      "genMsMedian": 51.45,
-      "verifyMsMedian": 64.834,
-      "wallMsMedian": 1643.286,
+      "sortMsMedian": 1407.631,
+      "sortMsMin": 1399.855,
+      "genMsMedian": 51.316,
+      "verifyMsMedian": 63.155,
+      "wallMsMedian": 1597.915,
       "sum": "17859137"
     },
     {
@@ -612,11 +612,11 @@
       "depth": 0,
       "lang": "nim",
       "runs": 3,
-      "sortMsMedian": 1502.387,
-      "sortMsMin": 1496.094,
-      "genMsMedian": 51.594,
-      "verifyMsMedian": 65.591,
-      "wallMsMedian": 1693.183,
+      "sortMsMedian": 1468.863,
+      "sortMsMin": 1462.401,
+      "genMsMedian": 51.319,
+      "verifyMsMedian": 64.37,
+      "wallMsMedian": 1659.916,
       "sum": "17859137"
     },
     {
@@ -624,11 +624,11 @@
       "depth": 4,
       "lang": "conv",
       "runs": 3,
-      "sortMsMedian": 531.902,
-      "sortMsMin": 511.152,
-      "genMsMedian": 51.484,
-      "verifyMsMedian": 68.586,
-      "wallMsMedian": 733.398,
+      "sortMsMedian": 456.391,
+      "sortMsMin": 451.336,
+      "genMsMedian": 51.254,
+      "verifyMsMedian": 63.766,
+      "wallMsMedian": 646.424,
       "sum": "17859137"
     },
     {
@@ -636,11 +636,11 @@
       "depth": 4,
       "lang": "nim",
       "runs": 3,
-      "sortMsMedian": 568.951,
-      "sortMsMin": 560.145,
-      "genMsMedian": 51.496,
-      "verifyMsMedian": 67.915,
-      "wallMsMedian": 766.022,
+      "sortMsMedian": 480.22,
+      "sortMsMin": 478.302,
+      "genMsMedian": 51.249,
+      "verifyMsMedian": 64.79,
+      "wallMsMedian": 667.914,
       "sum": "17859137"
     }
   ],
@@ -648,32 +648,32 @@
     {
       "size": 1048576,
       "lang": "conv",
-      "value": 3.692
+      "value": 3.653
     },
     {
       "size": 1048576,
       "lang": "nim",
-      "value": 3.545
+      "value": 3.737
     },
     {
       "size": 16777216,
       "lang": "conv",
-      "value": 2.699
+      "value": 3.084
     },
     {
       "size": 16777216,
       "lang": "nim",
-      "value": 2.641
+      "value": 3.059
     },
     {
       "size": 4194304,
       "lang": "conv",
-      "value": 3.075
+      "value": 3.323
     },
     {
       "size": 4194304,
       "lang": "nim",
-      "value": 2.96
+      "value": 2.981
     }
   ],
   "checks": [

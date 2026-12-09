@@ -1,6 +1,7 @@
 ## Символы, области видимости, модули.
 
 import std/tables
+import std/strutils
 import ast, types, threads
 
 type
@@ -49,6 +50,9 @@ type
     ## параллельно. Прагма ничего не разрешает — она требует, чтобы анализ
     ## с этим согласился, иначе E-PARALLEL.
     wantsParallel*: bool
+    ## {.pool: "name".} на процедуре: домен, которому она принадлежит.
+    ## Пусто — домен не задан явно (наследуется от порождающей задачи).
+    poolName*: string
 
   Scope* = ref object
     parent*: Scope
@@ -68,6 +72,11 @@ type
     isEntry*: bool
     autodestroy*: bool
     threads*: ThreadsMode
+    ## {.pool: "name".} на модуле: объявление домена и домен по умолчанию
+    ## для тел задач этого модуля (см. src/cvnc/pools.nim).
+    poolName*: string
+    poolSize*: int
+    poolLine*: int
 
 proc newScope*(parent: Scope = nil): Scope =
   Scope(parent: parent, syms: initTable[string, Symbol]())
@@ -88,3 +97,33 @@ proc hasOwn*(s: Scope; name: string): bool =
 
 proc addExport*(m: ModuleInfo; sym: Symbol) =
   m.exports[sym.name] = sym
+
+# --------------------------------------------------------------- домены ---
+# Прагма {.pool: "name".} объявляет домен-пул на модуле и выбирает его на
+# процедуре. Разбор значения общий для обоих мест: парсер кладёт в
+# pragmaValue текст токена как есть, поэтому строковый литерал приходит с
+# кавычками (как {.header: "<cvnrt.h>".}), а голый идентификатор — без них
+# (как {.threads: fiber-sync.}).
+
+const MainPoolName* = "main"
+const PoolNameMaxLen* = 31
+
+proc poolPragmaValue*(raw: string): string =
+  ## Значение прагмы домена без обрамляющих кавычек.
+  result = raw.strip()
+  if result.len >= 2 and result[0] == '"' and result[^1] == '"':
+    result = result[1 ..< result.len - 1]
+
+proc poolNameProblem*(name: string): string =
+  ## Пусто, если имя синтаксически допустимо, иначе причина.
+  ## Зарезервированное имя "main" проверяется отдельно на месте объявления:
+  ## выбирать его на процедуре можно.
+  if name.len == 0:
+    return "пустое имя пула"
+  if name.len > PoolNameMaxLen:
+    return "имя пула длиннее " & $PoolNameMaxLen & " символов"
+  for c in name:
+    if not (c in {'A' .. 'Z', 'a' .. 'z', '0' .. '9', '_'}):
+      return "недопустимый символ '" & $c &
+             "' в имени пула (разрешены латиница, цифры и '_')"
+  ""

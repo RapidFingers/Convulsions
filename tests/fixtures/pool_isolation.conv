@@ -1,0 +1,37 @@
+{.profile: kernel.}
+# Главный гейт этапа 7: два impure-домена не блокируют друг друга.
+# Обе задачи impure (println — внешний вызов), значит каждая пиннится на лейн
+# своего домена. Если бы домены не разводились по воркерам, обе жили бы на
+# одном лейне и `dbBlocking` не дал бы `netSet` выставить флаг — тест упал бы
+# по assert, а не по таймауту.
+{.pool: "db".}
+
+import core/atomic
+import core/io
+import core/mem
+
+proc dbBlocking(flag: AtomicInt): !bool =
+  try println("db-busy")
+  var i = 0
+  while i < 20000000:
+    if atomicIntLoad(flag) != 0:
+      return true
+    i = i + 1
+  return false
+
+proc netSet(flag: AtomicInt): !bool {.pool: "main".} =
+  try println("net-set")
+  atomicIntStore(flag, 1)
+  return true
+
+proc main(): !void =
+  let a = cAllocator()
+  var flag = try atomicIntNew(a, 0)
+  defer: flag.destroy()
+  let db = spawn dbBlocking(flag)
+  let net = spawn netSet(flag)
+  let dbOk = try await db
+  let netOk = try await net
+  assert(dbOk)
+  assert(netOk)
+  try println("pool-isolation-ok")

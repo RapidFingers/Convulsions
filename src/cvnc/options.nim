@@ -31,6 +31,7 @@ type
     dumpAst*: bool
     dumpHir*: bool
     dumpIsolation*: bool
+    dumpPools*: bool
     keepTemp*: bool
     cacheDir*: string
     noCache*: bool

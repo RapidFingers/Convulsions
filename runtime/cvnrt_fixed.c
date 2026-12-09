@@ -11,6 +11,7 @@ typedef struct {
   char *buf;
   int64_t size;
   int64_t used;
+  int owner_pool; /* домен создания: fixed не потокобезопасен */
 } fixed_state;
 
 static void *fixed_alloc(void *st, size_t size, size_t align) {
@@ -19,6 +20,7 @@ static void *fixed_alloc(void *st, size_t size, size_t align) {
   int64_t off;
   if (s == NULL || s->magic != CVN_FIXED_MAGIC || size == 0 || !is_pow2(a))
     return NULL;
+  cvn_alloc_pool_check(s->owner_pool, "fixedAllocator");
   off = align_up(s->used, a);
   if (off < 0 || off + (int64_t)size > s->size)
     return NULL;
@@ -68,6 +70,7 @@ cvn_allocator cvn_fixed_allocator(void *buf, int64_t size) {
   s->buf = (char *)buf;
   s->size = size;
   s->used = 0;
+  s->owner_pool = cvn_alloc_pool_now();
   a.vtable = &fixed_vtable;
   a.state = s;
   return a;
@@ -75,10 +78,15 @@ cvn_allocator cvn_fixed_allocator(void *buf, int64_t size) {
 
 void cvn_fixed_reset(cvn_allocator a) {
   fixed_state *s = (fixed_state *)a.state;
-  if (s != NULL && s->magic == CVN_FIXED_MAGIC)
+  if (s != NULL && s->magic == CVN_FIXED_MAGIC) {
+    cvn_alloc_pool_check(s->owner_pool, "fixedAllocator");
     s->used = 0;
+  }
 }
 
 void cvn_fixed_destroy(cvn_allocator a) {
+  fixed_state *s = (fixed_state *)a.state;
+  if (s != NULL && s->magic == CVN_FIXED_MAGIC)
+    cvn_alloc_pool_check(s->owner_pool, "fixedAllocator");
   fixed_destroy_state(a.state);
 }

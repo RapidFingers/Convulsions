@@ -4,6 +4,12 @@ import core/mem
 
 proc sleep*(ms: int): void {.importc: "cvn_sleep_ms", cdecl.}
 
+## Домен-пул текущей задачи (этап 7): 0 — main, остальные — объявленные
+## домены; -1 вне исполнителя. Вызов внешней функции делает тело задачи
+## impure, поэтому poolId() — отладочный помощник, а не способ ветвления в
+## параллельной задаче.
+proc poolId*(): int {.importc: "cvn_pool_id", cdecl.}
+
 type
   Channel* = object
     state: pointer

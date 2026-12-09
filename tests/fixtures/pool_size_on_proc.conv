@@ -1,0 +1,14 @@
+{.profile: kernel.}
+# Ожидается E-POOL: размер пула задаётся у объявления модуля, а не у процедуры.
+{.pool: "db".}
+
+import core/io
+
+proc worker(n: int): !int {.pool: "db", poolsize: 2.} =
+  return n
+
+proc main(): !void =
+  let t = spawn worker(1)
+  let v = try await t
+  assert(v == 1)
+  try println("nope")

@@ -66,6 +66,9 @@ struct cvn_task {
   _Atomic int state;
   int home;
   int no_lock;
+  /* Домен-пул задачи (этап 7). Инвариант: задача исполняется только воркером
+     своего пула, иначе run_task убивает процесс. */
+  int pool;
   int32_t result_kind;
   int32_t panic_code;
   int worker_id; /* диагностика для отладчика; логика его не читает */
@@ -123,6 +126,7 @@ struct cvn_fiber {
 
 struct cvn_worker {
   int id;
+  int pool;           /* индекс в g_pools: домен, в котором исполняется воркер */
   cvn_fiber *sched;
   cvn_fiber *free_fibers; /* пул фибр: создание фибры ушло из горячего пути */
   int free_count;
@@ -130,6 +134,13 @@ struct cvn_worker {
   cvn_task *local_tail;
   cvn_task *runnext;  /* слот «следующая своя задача»: пинг-понг без хопа */
   int sleeping;       /* воркер паркуется в condvar */
+  /* Watchdog (debug): когда воркер начал текущий заход в run_task и где задача
+     сейчас находится. Поля принадлежат воркеру, а не записи задачи: watchdog
+     читает их из другого потока и не должен разыменовывать запись, которую
+     может освободить refcount. */
+  _Atomic int64_t busy_since;
+  _Atomic int64_t busy_reported;
+  _Atomic(const char *) busy_mark;
 #ifdef _WIN32
   LPVOID sched_handle;
   CONDITION_VARIABLE cv;
@@ -140,6 +151,21 @@ struct cvn_worker {
   ucontext_t sched_ctx;
 #endif
 };
+
+/* Домен-пул: именованный набор воркеров со своей очередью и своим serial
+   lane. Лейн — первый воркер пула: impure-задачи пула пиннятся на него, он не
+   берёт очередь пула и не крадёт (если в пуле больше одного воркера). */
+typedef struct cvn_pool {
+  const char *name;
+  int id;
+  int first;   /* первый worker id */
+  int size;
+  int lane;    /* worker id лейна */
+  cvn_task *ready_head;
+  cvn_task *ready_tail;
+  int sleeping;   /* сколько воркеров пула спит в condvar */
+  int wake_cursor;
+} cvn_pool;
 
 /* ----------------------------------------------------------- общий lock --- */
 
@@ -237,11 +263,8 @@ static int g_worker_count = 0;
 static int g_stop = 0;
 static int g_serial_lane = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
-/* Сколько воркеров спит в condvar: нужно, чтобы будить только их. */
-static int g_sleeping = 0;
-static int g_wake_cursor = 0;
-static cvn_task *g_ready_head = NULL;
-static cvn_task *g_ready_tail = NULL;
+static cvn_pool *g_pools = NULL;
+static int g_pool_count = 0;
 static cvn_task *g_all_tasks = NULL;
 /* Живые записи задач: растёт в task_alloc, убывает в task_destroy. */
 static _Atomic int g_live_tasks = 0;
@@ -277,9 +300,23 @@ static void task_state_publish(cvn_task *t, int s) {
 static void task_ref(cvn_task *t);
 static void task_release_ref(cvn_task *t);
 
-static void wake_one_locked(void);
+static cvn_pool *pool_of(int id) {
+  if (id < 0 || id >= g_pool_count)
+    return NULL;
+  return &g_pools[id];
+}
+
+static cvn_pool *task_pool(cvn_task *t) {
+  cvn_pool *p = pool_of(t->pool);
+  return p != NULL ? p : &g_pools[0];
+}
+
+static int worker_pool_of(int worker_id);
+
+static void wake_one_locked(cvn_pool *p);
 
 static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
+  cvn_pool *p = pool_of(w->pool);
   if (t->queued)
     fatal("double enqueue"); /* та же задача уже в очереди */
   t->next = NULL;
@@ -292,48 +329,50 @@ static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   w->local_tail = t;
   if (w->sleeping) {
     cond_wake(w);
-  } else if (g_sleeping > 0 && t->prev != NULL) {
+  } else if (p != NULL && p->sleeping > 0 && t->prev != NULL) {
     /* Владелец занят, и в его деке уже не одна задача: разбудим одного
-       спящего, чтобы он снял работу кражи. Порог в две задачи отсекает
-       пробуждения ради задачи, которую владелец всё равно возьмёт сразу. */
-    wake_one_locked();
+       спящего своего же пула, чтобы он снял работу кражи. Порог в две задачи
+       отсекает пробуждения ради задачи, которую владелец всё равно возьмёт
+       сразу. */
+    wake_one_locked(p);
   }
 }
 
-/* Будит одного спящего воркера. Курсор по кругу не даёт одному воркеру
+/* Будит одного спящего воркера пула. Курсор по кругу не даёт одному воркеру
    принимать всю работу. Если спящих нет, будить некого: занятый воркер сам
    найдёт задачу, когда вернётся в цикл. */
-static void wake_one_locked(void) {
+static void wake_one_locked(cvn_pool *p) {
   int i;
-  if (g_sleeping <= 0)
+  if (p == NULL || p->sleeping <= 0)
     return;
-  for (i = 0; i < g_worker_count; i++) {
-    int id = (g_wake_cursor + i) % g_worker_count;
-    /* Воркер 0 в serial-режиме не берёт глобальную parallel-очередь и не
-       крадёт её, поэтому будить его «за компанию» нельзя: задача из общей
-       очереди осталась бы лежать. Остальные воркеры в это время или работают
-       (и сами заберут работу), или спят — и тогда их и разбудим. */
-    if (g_serial_lane && g_worker_count > 1 && id == 0)
+  for (i = 0; i < p->size; i++) {
+    int off = (p->wake_cursor + i) % p->size;
+    int id = p->first + off;
+    /* Лейн пула в serial-режиме не берёт общую очередь пула и не крадёт её,
+       поэтому будить его «за компанию» нельзя: задача из очереди осталась бы
+       лежать. Остальные воркеры пула или работают (и сами заберут работу),
+       или спят — и тогда их и разбудим. */
+    if (g_serial_lane && p->size > 1 && id == p->lane)
       continue;
     if (g_workers[id].sleeping) {
-      g_wake_cursor = (id + 1) % g_worker_count;
+      p->wake_cursor = (off + 1) % p->size;
       cond_wake(&g_workers[id]);
       return;
     }
   }
 }
 
-static void enqueue_global_locked(cvn_task *t) {
+static void enqueue_pool_locked(cvn_pool *p, cvn_task *t) {
   if (t->queued)
     fatal("double enqueue");
   t->next = NULL;
   t->queued = 1;
-  if (g_ready_tail != NULL)
-    g_ready_tail->next = t;
+  if (p->ready_tail != NULL)
+    p->ready_tail->next = t;
   else
-    g_ready_head = t;
-  g_ready_tail = t;
-  wake_one_locked();
+    p->ready_head = t;
+  p->ready_tail = t;
+  wake_one_locked(p);
 }
 
 /* Единственная точка постановки задачи в очередь. Инвариант — задача готова к
@@ -342,6 +381,7 @@ static void enqueue_global_locked(cvn_task *t) {
    приходилось глушить заплаткой в хвосте run_task. */
 static void enqueue_ready_locked(cvn_task *t) {
   cvn_worker *cw = tls_worker;
+  cvn_pool *p = task_pool(t);
   int target;
   if (task_state(t) != CVN_TASK_READY)
     fatal("enqueue non-ready task");
@@ -351,19 +391,19 @@ static void enqueue_ready_locked(cvn_task *t) {
      воркеру. Пинг-понг spawn+await перестаёт быть межворкерным хопом.
      Слот забирает цикл воркера сразу после того, как родитель припарковался,
      поэтому межпоточного пробуждения нет. */
-  if (cw != NULL && t->fiber == NULL) {
+  if (cw != NULL && t->pool == cw->pool && t->fiber == NULL) {
     int keep = 0;
     if (target == cw->id) {
       /* Своя задача (или уже привязанная к этому воркеру) — всегда себе. */
       keep = 1;
     } else if (target < 0) {
-      /* Параллельный ребёнок: у непустого воркера копим его у себя, работу
-         снимут кражи. У serial lane — только если у него пусто и слот, и дек:
-         иначе второй и следующий дети вставали бы в дек лейна и исполнялись
-         последовательно, лишая `spawn × N` параллельности. Исключение для
-         лейна осознанное: первый ребёнок исполняется на воркере 0, и именно
-         это делает spawn+await из main дешёвым (см. FIBER-PLAN §5). */
-      keep = (cw->id != 0) ||
+      /* Параллельный ребёнок своего домена: у непустого воркера копим его у
+         себя, работу снимут кражи. У лейна пула — только если у него пусто и
+         слот, и дек: иначе второй и следующий дети вставали бы в дек лейна и
+         исполнялись последовательно, лишая `spawn × N` параллельности.
+         Исключение для лейна осознанное: первый ребёнок исполняется на лейне,
+         и именно это делает spawn+await из main дешёвым (см. FIBER-PLAN §5). */
+      keep = (cw->id != p->lane) ||
              (cw->runnext == NULL && cw->local_head == NULL);
     }
     if (keep) {
@@ -378,10 +418,13 @@ static void enqueue_ready_locked(cvn_task *t) {
       return;
     }
   }
-  if (target >= 0)
+  /* Задача обязана попасть в очередь своего домена: воркер чужого пула её не
+     возьмёт (run_task проверит инвариант). home из другого пула — признак
+     ошибки, поэтому такой home игнорируем и кладём задачу в очередь пула. */
+  if (target >= 0 && g_workers[target].pool == t->pool)
     enqueue_local_locked(&g_workers[target], t);
   else
-    enqueue_global_locked(t);
+    enqueue_pool_locked(p, t);
 }
 
 /* Сколько записей с хвоста чужого дека просматриваем в поисках кражи:
@@ -412,13 +455,13 @@ static cvn_task *pop_local_locked(cvn_worker *w) {
   return t;
 }
 
-static cvn_task *pop_global_locked(void) {
-  cvn_task *t = g_ready_head;
+static cvn_task *pop_pool_locked(cvn_pool *p) {
+  cvn_task *t = p->ready_head;
   if (t == NULL)
     return NULL;
-  g_ready_head = t->next;
-  if (g_ready_head == NULL)
-    g_ready_tail = NULL;
+  p->ready_head = t->next;
+  if (p->ready_head == NULL)
+    p->ready_tail = NULL;
   t->next = NULL;
   t->queued = 0;
   return t;
@@ -426,19 +469,23 @@ static cvn_task *pop_global_locked(void) {
 
 /* Красть можно только задачу, которая ещё не начиналась: у начатой есть фибра,
    а фибру Windows нельзя переключить с чужого потока. Impure-задачи не крадутся
-   никогда — они носитель инварианта serial lane. */
+   никогда — они носитель инварианта serial lane. Кража — только внутри своего
+   домена: задача чужого пула в этом воркере не исполнится. */
 static int task_stealable_locked(cvn_task *t) {
   return t->no_lock && t->fiber == NULL;
 }
 
 static cvn_task *steal_locked(cvn_worker *w) {
+  cvn_pool *p = pool_of(w->pool);
   int k;
-  for (k = 1; k < g_worker_count; k++) {
-    cvn_worker *v = &g_workers[(w->id + k) % g_worker_count];
+  if (p == NULL)
+    return NULL;
+  for (k = 1; k < p->size; k++) {
+    cvn_worker *v = &g_workers[p->first + (w->id - p->first + k) % p->size];
     cvn_task *t = v->local_tail;
     int probe = 0;
     while (t != NULL && probe < CVN_STEAL_PROBE) {
-      if (task_stealable_locked(t)) {
+      if (t->pool == w->pool && task_stealable_locked(t)) {
         if (t->prev != NULL)
           t->prev->next = t->next;
         else
@@ -461,6 +508,7 @@ static cvn_task *steal_locked(cvn_worker *w) {
 }
 
 static cvn_task *pop_locked(cvn_worker *w) {
+  cvn_pool *p = pool_of(w->pool);
   cvn_task *t;
   t = pop_runnext_locked(w);
   if (t != NULL)
@@ -468,13 +516,16 @@ static cvn_task *pop_locked(cvn_worker *w) {
   t = pop_local_locked(w);
   if (t != NULL)
     return t;
-  /* Воркер 0 — выделенная serial-lane: не берёт глобальную parallel-очередь
-     и не крадёт, пока есть другие воркеры. При одном воркере он вынужден
-     брать всё. Свой слот runnext он при этом забирает (см. enqueue_ready),
-     поэтому первая параллельная задача может исполниться и на лейне. */
-  if (g_serial_lane && w->id == 0 && g_worker_count > 1)
+  if (p == NULL)
     return NULL;
-  t = pop_global_locked();
+  /* Лейн пула — выделенная serial-lane домена: не берёт общую очередь пула и
+     не крадёт, пока в пуле есть другие воркеры. При пуле из одного воркера он
+     вынужден брать всё (как `--fiber-workers=1` до этапа 7). Свой слот runnext
+     он при этом забирает (см. enqueue_ready), поэтому первая параллельная
+     задача может исполниться и на лейне. */
+  if (g_serial_lane && p->size > 1 && w->id == p->lane)
+    return NULL;
+  t = pop_pool_locked(p);
   if (t != NULL)
     return t;
   return steal_locked(w);
@@ -1619,7 +1670,7 @@ static void switch_to_sched(void) {
 static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
                             int64_t result_size, int32_t no_lock,
                             int32_t result_kind, int32_t stackless,
-                            int32_t detached) {
+                            int32_t detached, int32_t pool) {
   int64_t inline_sz = env_size + result_size;
   int use_inline = inline_sz > 0 && inline_sz <= CVN_TASK_INLINE_MAX;
   cvn_task *t;
@@ -1654,6 +1705,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   task_state_set(t, CVN_TASK_READY);
   t->home = -1;
   t->worker_id = -1;
+  t->pool = pool;
   t->detached = detached;
   /* 1 — исполнитель; хендл добавляет вторую ссылку. */
   atomic_init(&t->refs, detached ? 1 : 2);
@@ -1716,15 +1768,25 @@ void cvn_task_release(cvn_task *t) { task_release_ref(t); }
 static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
                                  int64_t env_size, int64_t result_size,
                                  int32_t no_lock, int32_t result_kind,
-                                 int32_t stackless, int32_t detached) {
+                                 int32_t stackless, int32_t detached,
+                                 int32_t pool) {
   cvn_task *t;
+  int spawner_pool = tls_worker != NULL ? tls_worker->pool : 0;
   if (fn == NULL || result_size <= 0)
     return NULL;
+  /* -1 — наследовать домен порождающей задачи (так программы без прагм
+     остаются в main). Явный id обязан существовать. */
+  if (pool < 0)
+    pool = spawner_pool;
+  if (pool_of(pool) == NULL)
+    fatal("unknown pool id");
   t = task_alloc(fn, env, env_size, result_size, no_lock, result_kind,
-                 stackless, detached);
+                 stackless, detached, pool);
   if (g_serial_lane && !no_lock)
-    t->home = 0;
+    t->home = g_pools[pool].lane;
   cvn_stats_inc(CVN_ST_SPAWNS);
+  if (pool != spawner_pool)
+    cvn_stats_inc(CVN_ST_POOL_CROSS);
   cvn_stats_inc(t->home >= 0 ? CVN_ST_SPAWNED_SERIAL
                              : CVN_ST_SPAWNED_PARALLEL);
   lock_enter();
@@ -1741,21 +1803,22 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
 cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env, int64_t env_size,
                             int64_t result_size, int32_t no_lock) {
   return task_spawn_impl(fn, env, env_size, result_size, no_lock,
-                         CVN_RESULT_OPAQUE_KIND, 0, 0);
+                         CVN_RESULT_OPAQUE_KIND, 0, 0, -1);
 }
 
 cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
                                int64_t env_size, int64_t result_size,
                                int32_t no_lock, int32_t result_kind,
-                               int32_t stackless, int32_t detached) {
+                               int32_t stackless, int32_t detached,
+                               int32_t pool) {
   return task_spawn_impl(fn, env, env_size, result_size, no_lock, result_kind,
-                         stackless, detached);
+                         stackless, detached, pool);
 }
 
 cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env, int64_t env_size,
                          int64_t result_size) {
   return task_spawn_impl(fn, env, env_size, result_size, 0,
-                         CVN_RESULT_OPAQUE_KIND, 0, 0);
+                         CVN_RESULT_OPAQUE_KIND, 0, 0, -1);
 }
 
 void cvn_task_finish_current(const void *result, int64_t result_size) {
@@ -2200,11 +2263,206 @@ int cvn_worker_id(void) {
   return tls_worker != NULL ? tls_worker->id : -1;
 }
 
+int cvn_pool_id(void) {
+  if (tls_task != NULL)
+    return tls_task->pool;
+  if (tls_worker != NULL)
+    return tls_worker->pool;
+  return -1;
+}
+
+int cvn_pool_count(void) { return g_pool_count; }
+
+int cvn_pool_size(int id) {
+  cvn_pool *p = pool_of(id);
+  return p != NULL ? p->size : -1;
+}
+
+const char *cvn_pool_name(int id) {
+  cvn_pool *p = pool_of(id);
+  return p != NULL ? p->name : NULL;
+}
+
+/* --------------------------------------------------------------- watchdog --- */
+/* Диагностика «фибра держит воркер»: если заход в run_task длится дольше
+   порога CVN_WATCHDOG_MS, печатаем домен, воркер и последнюю точку в коде.
+   По умолчанию выключен (иначе любой debug-бинарник писал бы в stderr и ломал
+   сравнения stdout), в release не компилируется вовсе. Метка — статическая
+   строка, положенная кодогенерацией (cvn_task_mark) перед вызовом, на обратном
+   переходе цикла и в прологе spawn-обёртки. */
+
+static const char *pool_name_of(int id) {
+  cvn_pool *p = pool_of(id);
+  return p != NULL ? p->name : "main";
+}
+
+/* Нарушение инварианта домена: сообщение с именами пулов (без имён такое
+   падение ничего не объясняет). Фатальный исход — процесс и так завершается,
+   поэтому буфер статический. */
+static void fatal_pool_mismatch(int task_pool, int worker_pool) {
+  static char buf[192];
+  snprintf(buf, sizeof buf, "task of pool '%s' ran in pool '%s'",
+           pool_name_of(task_pool), pool_name_of(worker_pool));
+  fatal(buf);
+}
+
+void cvn_task_mark(const char *where) {
+  if (tls_worker != NULL)
+    atomic_store_explicit(&tls_worker->busy_mark, where, memory_order_relaxed);
+}
+
+#ifndef NDEBUG
+/* Порог читается до старта воркеров (watchdog_begin), поток поднимается после
+   них, поэтому порог и флаг остановки — атомарные: их читают и пишут разные
+   потоки (TSan ловит обычный int как гонку). */
+static _Atomic int g_watchdog_ms = 0;
+static _Atomic int g_watchdog_stop = 0;
+#ifdef _WIN32
+static HANDLE g_watchdog_thread = NULL;
+#else
+static pthread_t g_watchdog_thread;
+static int g_watchdog_thread_valid = 0;
+#endif
+
+static int watchdog_threshold(void) {
+  return (int)atomic_load_explicit(&g_watchdog_ms, memory_order_relaxed);
+}
+
+static void watchdog_begin(cvn_worker *w) {
+  if (watchdog_threshold() <= 0)
+    return;
+  atomic_store_explicit(&w->busy_mark, (const char *)NULL, memory_order_relaxed);
+  atomic_store_explicit(&w->busy_reported, 0, memory_order_relaxed);
+  atomic_store_explicit(&w->busy_since, now_ms(), memory_order_relaxed);
+}
+
+static void watchdog_end(cvn_worker *w) {
+  atomic_store_explicit(&w->busy_since, 0, memory_order_relaxed);
+  atomic_store_explicit(&w->busy_mark, (const char *)NULL, memory_order_relaxed);
+}
+
+static void watchdog_scan(void) {
+  int i;
+  int64_t now = now_ms();
+  int threshold = watchdog_threshold();
+  for (i = 0; i < g_worker_count; i++) {
+    cvn_worker *w = &g_workers[i];
+    int64_t since = atomic_load_explicit(&w->busy_since, memory_order_relaxed);
+    int64_t reported;
+    const char *mark;
+    if (since == 0 || now - since < threshold)
+      continue;
+    reported = atomic_load_explicit(&w->busy_reported, memory_order_relaxed);
+    if (reported == since)
+      continue; /* про этот эпизод занятости уже сообщили */
+    atomic_store_explicit(&w->busy_reported, since, memory_order_relaxed);
+    mark = atomic_load_explicit(&w->busy_mark, memory_order_relaxed);
+    cvn_stats_inc(CVN_ST_WATCHDOG_HITS);
+    fprintf(stderr, "cvn-watchdog: pool=%s worker=%d elapsed_ms=%lld mark=%s\n",
+            pool_name_of(w->pool), w->id, (long long)(now - since),
+            mark != NULL ? mark : "-");
+    fflush(stderr);
+  }
+}
+
+static void watchdog_sleep_ms(int ms) {
+#ifdef _WIN32
+  Sleep((DWORD)ms);
+#else
+  struct timespec ts;
+  ts.tv_sec = ms / 1000;
+  ts.tv_nsec = (long)(ms % 1000) * 1000000L;
+  (void)nanosleep(&ts, NULL);
+#endif
+}
+
+#ifdef _WIN32
+static DWORD WINAPI watchdog_thread_proc(LPVOID p) {
+  (void)p;
+#else
+static void *watchdog_thread_proc(void *p) {
+  (void)p;
+#endif
+  for (;;) {
+    int step = watchdog_threshold() / 4;
+    if (step < 5)
+      step = 5;
+    if (step > 50)
+      step = 50;
+    watchdog_sleep_ms(step);
+    if (atomic_load_explicit(&g_watchdog_stop, memory_order_acquire))
+      break;
+    watchdog_scan();
+  }
+  return 0;
+}
+
+/* Читает CVN_WATCHDOG_MS. Вызывается до старта воркеров: порог нужен уже в
+   первом run_task, иначе первые задачи не попали бы под наблюдение. */
+static void watchdog_configure(void) {
+  const char *v = getenv("CVN_WATCHDOG_MS");
+  int ms = 0;
+  if (v != NULL)
+    ms = atoi(v);
+  if (ms < 0)
+    ms = 0;
+  atomic_store_explicit(&g_watchdog_ms, ms, memory_order_relaxed);
+  atomic_store_explicit(&g_watchdog_stop, 0, memory_order_relaxed);
+}
+
+static void watchdog_start_thread(void) {
+  if (watchdog_threshold() <= 0)
+    return;
+#ifdef _WIN32
+  g_watchdog_thread = CreateThread(NULL, 0, watchdog_thread_proc, NULL, 0, NULL);
+  if (g_watchdog_thread == NULL)
+    fatal("watchdog thread failed");
+#else
+  if (pthread_create(&g_watchdog_thread, NULL, watchdog_thread_proc, NULL) != 0)
+    fatal("watchdog thread failed");
+  g_watchdog_thread_valid = 1;
+#endif
+}
+
+static void watchdog_stop(void) {
+  if (watchdog_threshold() <= 0)
+    return;
+  atomic_store_explicit(&g_watchdog_stop, 1, memory_order_release);
+#ifdef _WIN32
+  if (g_watchdog_thread != NULL) {
+    WaitForSingleObject(g_watchdog_thread, 5000);
+    CloseHandle(g_watchdog_thread);
+    g_watchdog_thread = NULL;
+  }
+#else
+  if (g_watchdog_thread_valid) {
+    pthread_join(g_watchdog_thread, NULL);
+    g_watchdog_thread_valid = 0;
+  }
+#endif
+  atomic_store_explicit(&g_watchdog_ms, 0, memory_order_relaxed);
+}
+#endif /* !NDEBUG */
+
+#ifndef NDEBUG
+#define CVN_WATCHDOG_BEGIN(w) watchdog_begin(w)
+#define CVN_WATCHDOG_END(w) watchdog_end(w)
+#else
+#define CVN_WATCHDOG_BEGIN(w) ((void)0)
+#define CVN_WATCHDOG_END(w) ((void)0)
+#endif
+
 static void run_task(cvn_worker *w, cvn_task *t) {
   cvn_fiber *f = NULL;
+  cvn_pool *p;
   if (t == NULL || task_state_acquire(t) == CVN_TASK_DONE)
     return;
-  if (g_serial_lane && !t->no_lock && w->id != 0)
+  /* Инвариант домена: задача исполняется только воркером своего пула. Он же
+     ловит ошибку маршрутизации кросс-пулового spawn (этап 7.3). */
+  if (t->pool != w->pool)
+    fatal_pool_mismatch(t->pool, w->pool);
+  p = pool_of(w->pool);
+  if (g_serial_lane && !t->no_lock && (p == NULL || w->id != p->lane))
     fatal("serial task outside serial lane");
   if (!t->stackless) {
     if (t->fiber == NULL) {
@@ -2218,8 +2476,8 @@ static void run_task(cvn_worker *w, cvn_task *t) {
       f = t->fiber;
     }
   }
-  cvn_stats_inc(w->id == 0 ? CVN_ST_TASKS_RUN_SERIAL
-                           : CVN_ST_TASKS_RUN_PARALLEL);
+  cvn_stats_inc((p != NULL && w->id == p->lane) ? CVN_ST_TASKS_RUN_SERIAL
+                                                : CVN_ST_TASKS_RUN_PARALLEL);
   lock_enter();
   if (t->pending)
     fatal("stale pending on resume");
@@ -2228,6 +2486,9 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   task_state_set(t, CVN_TASK_RUNNING);
   t->worker_id = w->id;
   lock_leave();
+  /* Watchdog: эпизод занятости воркера. Метка обнуляется — задачу помечает
+     либо её spawn-пролог, либо первый вызов внутри неё. */
+  CVN_WATCHDOG_BEGIN(w);
   tls_task = t;
   cvn_panic_top_restore(t->panic_top);
   cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
@@ -2264,6 +2525,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
     cvn_fiber *dead = t->fiber;
     t->fiber = NULL;
     lock_leave();
+    CVN_WATCHDOG_END(w);
     if (dead != NULL)
       fiber_release(w, dead);
     /* Исполнитель больше не трогает запись: снимаем его ссылку последней. */
@@ -2277,6 +2539,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
     enqueue_ready_locked(t);
   }
   lock_leave();
+  CVN_WATCHDOG_END(w);
 }
 
 static void worker_loop(cvn_worker *w) {
@@ -2294,8 +2557,10 @@ static void worker_loop(cvn_worker *w) {
          Таймаут нужен не для «опроса», а чтобы ошибка в пробуждениях не
          превратилась в вечный сон: 5000 мс — это 0.2 пробуждения в секунду
          против прежних ста. Любое пробуждение без работы считается фоном. */
+      cvn_pool *p = pool_of(w->pool);
       w->sleeping = 1;
-      g_sleeping++;
+      if (p != NULL)
+        p->sleeping++;
       while (t == NULL && !g_stop) {
         cond_wait(w, CVN_IDLE_WAIT_MS);
         if (g_stop)
@@ -2304,7 +2569,8 @@ static void worker_loop(cvn_worker *w) {
         if (t == NULL)
           cvn_stats_inc(CVN_ST_IDLE_WAKES);
       }
-      g_sleeping--;
+      if (p != NULL)
+        p->sleeping--;
       w->sleeping = 0;
       if (t == NULL) {
         lock_leave();
@@ -2368,6 +2634,7 @@ static void workers_start(int count, int stack_kb) {
     fatal("workers allocation failed");
   for (i = 0; i < count; i++) {
     g_workers[i].id = i;
+    g_workers[i].pool = worker_pool_of(i);
     cond_init(&g_workers[i]);
   }
 #ifdef _WIN32
@@ -2408,8 +2675,56 @@ static void root_entry(void *p) {
   cvn_task_finish_current(&err, (int64_t)sizeof err);
 }
 
-cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
-                            int stack_kb) {
+/* Раскладка пулов по воркерам: main первым непрерывным диапазоном, остальные
+   в порядке объявления. Лейн пула — его первый воркер. Сумма размеров уже
+   проверена (extra + 1 <= CVN_MAX_WORKERS), main получает остаток. */
+static void pools_setup(const cvn_pool_spec *specs, int count,
+                        int total_workers) {
+  int i;
+  int extra = 0;
+  int first = 0;
+  if (count <= 0 || specs == NULL)
+    count = 1;
+  g_pools = (cvn_pool *)calloc((size_t)count, sizeof *g_pools);
+  if (g_pools == NULL)
+    fatal("pools allocation failed");
+  g_pool_count = count;
+  g_pools[0].name = "main";
+  for (i = 1; i < count; i++) {
+    if (specs[i].name == NULL || specs[i].name[0] == '\0')
+      fatal("pool without name");
+    g_pools[i].name = specs[i].name;
+    g_pools[i].size = specs[i].size > 0 ? (int)specs[i].size : 1;
+    extra += g_pools[i].size;
+  }
+  g_pools[0].size = total_workers - extra;
+  if (g_pools[0].size < 1)
+    g_pools[0].size = 1;
+  for (i = 0; i < count; i++) {
+    g_pools[i].id = i;
+    g_pools[i].first = first;
+    g_pools[i].lane = first;
+    g_pools[i].ready_head = NULL;
+    g_pools[i].ready_tail = NULL;
+    g_pools[i].sleeping = 0;
+    g_pools[i].wake_cursor = 0;
+    first += g_pools[i].size;
+  }
+}
+
+static int worker_pool_of(int worker_id) {
+  int i;
+  for (i = 0; i < g_pool_count; i++) {
+    if (worker_id >= g_pools[i].first &&
+        worker_id < g_pools[i].first + g_pools[i].size)
+      return i;
+  }
+  return 0;
+}
+
+cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
+                             int stack_kb, const cvn_pool_spec *pools,
+                             int pool_count) {
   cvn_root_env *re;
   cvn_task *root;
   cvn_error result;
@@ -2434,28 +2749,47 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   }
   if (workers > CVN_MAX_WORKERS)
     workers = CVN_MAX_WORKERS;
+  /* Домены забирают воркеров из общего пула: main обязан получить хотя бы
+     одного, поэтому общее число поднимается до суммы объявленных размеров. */
+  if (pools != NULL && pool_count > 1) {
+    int extra = 0;
+    for (i = 1; i < pool_count; i++) {
+      int s = pools[i].size > 0 ? (int)pools[i].size : 1;
+      extra += s;
+    }
+    if (extra + 1 > CVN_MAX_WORKERS)
+      fatal("too many pool workers");
+    if (workers < extra + 1)
+      workers = extra + 1;
+  }
 
   lock_init();
   cvn_stats_init();
   g_stop = 0;
-  g_sleeping = 0;
-  g_wake_cursor = 0;
-  g_ready_head = NULL;
-  g_ready_tail = NULL;
   g_all_tasks = NULL;
   g_root = NULL;
   g_timer_count = 0;
   g_cmd_head = NULL;
   g_cmd_tail = NULL;
   g_cmd_freelist = NULL;
+  pools_setup(pools, pool_count, workers);
 
   /* Ресурсы loop'а (epoll/eventfd/IOCP/хеш fd) готовятся до старта воркеров:
      иначе первый же припарковавшийся воркер поставил бы команду в loop, у
      которого ещё нет ни epoll'а, ни wake-fd. Сам поток loop'а стартует после
      воркеров, как и раньше. */
   loop_prepare();
+  /* Порог watchdog'а нужен уже первому run_task, поэтому читается до старта
+     воркеров; поток наблюдения поднимается после них (ему нужен
+     g_worker_count). */
+#ifndef NDEBUG
+  watchdog_configure();
+#endif
   workers_start(workers, stack_kb);
   loop_start_thread();
+#ifndef NDEBUG
+  watchdog_start_thread();
+#endif
 
   re = (cvn_root_env *)calloc(1, sizeof *re);
   if (re == NULL)
@@ -2463,7 +2797,7 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   re->fn = fn;
   root = task_alloc(root_entry, re, (int64_t)sizeof *re,
                     (int64_t)sizeof(cvn_error), 0,
-                    CVN_RESULT_OPAQUE_KIND, 0, 0);
+                    CVN_RESULT_OPAQUE_KIND, 0, 0, 0);
   free(re);
   root->home = 0;
   root->worker_id = 0;
@@ -2523,6 +2857,12 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   free(g_timers);
   g_timers = NULL;
 
+  /* Watchdog гасится до stats: его поток не должен писать в stderr после
+     сводки. */
+#ifndef NDEBUG
+  watchdog_stop();
+#endif
+
 #ifdef _WIN32
   if (g_workers[0].sched != NULL)
     free(g_workers[0].sched);
@@ -2538,9 +2878,17 @@ cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   free(g_workers);
   g_workers = NULL;
   g_worker_count = 0;
+  free(g_pools);
+  g_pools = NULL;
+  g_pool_count = 0;
   tls_worker = NULL;
   tls_task = NULL;
   return result;
+}
+
+cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn, int workers,
+                            int stack_kb) {
+  return cvn_exec_run_pools(mode, fn, workers, stack_kb, NULL, 0);
 }
 
 /* Legacy-вход: параллельное исполнение без serial-lane (C-юниты). */

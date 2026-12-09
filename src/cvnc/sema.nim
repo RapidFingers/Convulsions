@@ -28,6 +28,12 @@ type
     ## Спавн-сайты, доказанно безопасные для параллельной линии:
     ## пары (символ процедуры-владельца, id сайта).
     parallelSites*: HashSet[(int, int)]
+    ## Домены-пулы (этап 7): имена и размеры объявленных пулов (индексы — id
+    ## пула, 0 = main всегда первый) и карта «калибр → пул» для маршрутизации
+    ## spawn. -1 в карте означает «наследовать пул порождающей задачи».
+    poolNames*: seq[string]
+    poolSizes*: seq[int]
+    procPool*: Table[int, int]
 
   Sema = ref object
     prog: Program
@@ -1069,7 +1075,7 @@ proc declareProc(s: Sema; n: AstNode) =
   s.validatePragmas(n.procPragmas,
                     @["importc", "cdecl", "header", "propagate",
                       "destructor", "autodestroy", "noautodestroy",
-                      "pure", "lockfree", "parallel"],
+                      "pure", "lockfree", "parallel", "pool", "poolsize"],
                     "процедуры")
   let wantDestructor = hasPragma(n.procPragmas, "destructor")
   let wantPropagate = hasPragma(n.procPragmas, "propagate")
@@ -1078,6 +1084,23 @@ proc declareProc(s: Sema; n: AstNode) =
   let wantPure = hasPragma(n.procPragmas, "pure")
   let wantLockfree = hasPragma(n.procPragmas, "lockfree")
   let wantParallel = hasPragma(n.procPragmas, "parallel")
+  let wantPool = hasPragma(n.procPragmas, "pool")
+  var poolName = ""
+  if wantPool:
+    poolName = poolPragmaValue(pragmaVal(n.procPragmas, "pool"))
+    let problem = poolNameProblem(poolName)
+    if problem.len > 0:
+      fail("E-POOL", s.curMod.file, n.line, n.col,
+           "некорректное имя пула: " & problem,
+           "имя задаётся строкой: {.pool: \"db\".}")
+  if hasPragma(n.procPragmas, "poolsize"):
+    fail("E-POOL", s.curMod.file, n.line, n.col,
+         "{.poolsize.} задаётся у объявления модуля, а не у процедуры",
+         "объявите размер рядом с прагмой модуля: {.pool: \"db\", poolsize: 2.}")
+  if wantPool and wantDestructor:
+    fail("E-POOL", s.curMod.file, n.line, n.col,
+         "деструктор не может принадлежать пулу",
+         "деструктор исполняется там, где умирает значение, а не в домене")
   if wantPure and wantLockfree:
     fail("E-PURE", s.curMod.file, n.line, n.col,
          "{.pure.} и {.lockfree.} несовместимы на одной процедуре",
@@ -1108,7 +1131,7 @@ proc declareProc(s: Sema; n: AstNode) =
                      isGeneric: true, genericParams: n.genericParams,
                      propagate: wantPropagate, autoDestroy: autoDestroy,
                      isPure: wantPure, isLockfreeTrusted: wantLockfree,
-                     wantsParallel: wantParallel)
+                     wantsParallel: wantParallel, poolName: poolName)
     for p in n.params:
       sym.paramNames.add p.paramName
       sym.paramVars.add p.paramVar
@@ -1149,6 +1172,10 @@ proc declareProc(s: Sema; n: AstNode) =
     fail("E-PURE", s.curMod.file, n.line, n.col,
          "{.pure.} несовместима с {.importc.}",
          "чистоту C-функции компилятор проверить не может")
+  if isExternal and wantPool:
+    fail("E-POOL", s.curMod.file, n.line, n.col,
+         "{.pool.} несовместима с {.importc.}",
+         "домен определяет маршрут задачи, а у C-функции нет тела-задачи")
   if isExternal and wantLockfree:
     # Доверенный FFI допустим: автор обещает, что функция потокобезопасна.
     discard
@@ -1167,7 +1194,8 @@ proc declareProc(s: Sema; n: AstNode) =
                    autoDestroy: autoDestroy,
                    isPure: wantPure,
                    isLockfreeTrusted: wantLockfree,
-                     wantsParallel: wantParallel)
+                     wantsParallel: wantParallel,
+                     poolName: poolName)
   sym.paramNames = pnames
   sym.paramVars = pvars
   sym.typeEnv = initTable[string, Type]()
@@ -1249,7 +1277,8 @@ proc instantiateProc(s: Sema; tmpl: Symbol; args: seq[Type];
                     autoDestroy: tmpl.autoDestroy,
                     isPure: tmpl.isPure,
                     isLockfreeTrusted: tmpl.isLockfreeTrusted,
-                     wantsParallel: tmpl.wantsParallel)
+                     wantsParallel: tmpl.wantsParallel,
+                     poolName: tmpl.poolName)
   discard s.addSym(inst)
   for i, p in clone.params:
     let psym = Symbol(kind: skParam, name: p.paramName,

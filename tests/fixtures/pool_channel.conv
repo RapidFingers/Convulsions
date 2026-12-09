@@ -1,0 +1,21 @@
+{.profile: kernel.}
+{.pool: "db".}
+
+import core/concurrency
+import core/io
+import core/mem
+
+proc dbSender(ch: Channel, msg: string): !bool =
+  try send(ch, msg)
+  return true
+
+proc main(): !void =
+  let a = cAllocator()
+  let ch = try newChannel(a, 1)
+  defer: ch.destroy()
+  let t = spawn dbSender(ch, "hello-from-db")
+  let got = try recv(ch)
+  let ok = try await t
+  assert(ok)
+  assert(got == "hello-from-db")
+  try println("pool-channel-ok")

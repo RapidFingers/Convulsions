@@ -6,7 +6,7 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 import std/sha1
 {.pop.}
 import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage,
-       cacheclean, threads, effects, isolation
+       cacheclean, threads, effects, isolation, pools
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 
@@ -541,6 +541,19 @@ proc build*(opts0: BuildOptions): string =
                    $isolation.sites.len)
   if opts.dumpIsolation:
     echo dumpIsolation(prog, isolation)
+  # Домены-пулы (этап 7): маршрутизация spawn по пулам и правила пересечения.
+  # Разбор идёт после изоляции: кросс-пуловые правила используют её вердикты
+  # (буферные аргументы, окно сайта, пересечение регионов).
+  let poolInfo = analyzePools(prog, allHirs, isolation)
+  if poolInfo.decls.len > 1:
+    progress.verbose("пулов: " & $poolInfo.decls.len & ", кросс-пуловых сайтов: " &
+                     $poolInfo.crossCount)
+    if poolInfo.warnCount > 0:
+      progress.verbose("передач буферов между доменами с непроверяемым " &
+                       "провенансом: " & $poolInfo.warnCount &
+                       " (владение — по контракту, см. docs/LANGUAGE.md §9.1)")
+  if opts.dumpPools:
+    echo dumpPools(prog, poolInfo)
   let hirs = pruneProgram(prog, allHirs)
   var instrCount = 0
   for hp in hirs:

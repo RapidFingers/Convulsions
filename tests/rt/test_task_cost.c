@@ -149,7 +149,7 @@ static cvn_error run_tests(void) {
     e.x = i;
     (void)cvn_task_spawn_typed(leaf_task, &e, (int64_t)sizeof e,
                                (int64_t)sizeof(int64_t), 1,
-                               CVN_RESULT_OPAQUE_KIND, 0, 1);
+                               CVN_RESULT_OPAQUE_KIND, 0, 1, -1);
   }
   CHECK(settle_to(live_before) == live_before,
         "отсоединённые задачи освободились сами");

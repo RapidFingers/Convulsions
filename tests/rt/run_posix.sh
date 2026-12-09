@@ -60,6 +60,7 @@ run_unit test_idle 4
 run_unit test_steal 4
 run_unit test_fdwait 256 4
 run_unit test_timer_batch 64 4
+run_unit test_pool 6
 
 # --- OS-уровневое подтверждение «один syscall на парковку» -------------------
 # test_fdwait с малым N: парковок ~ 2N+3, epoll_ctl должен быть ровно столько

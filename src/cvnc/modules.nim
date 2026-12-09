@@ -54,6 +54,8 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
   resolveWhens(m.ast, l.defines, file)
 
   var sawThreads = false
+  var sawPool = false
+  var sawPoolSize = false
   for stmt in m.ast.stmts:
     case stmt.kind
     of nkPragma:
@@ -87,11 +89,47 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
         else:
           m.threads = threadsModeFromIndex(idx)
           sawThreads = true
+      of "pool":
+        # {.pool: "db".} на модуле объявляет домен и делает его доменом по
+        # умолчанию для тел задач этого модуля (см. src/cvnc/pools.nim).
+        if sawPool:
+          fail("E-DUP-PRAGMA", file, stmt.line, stmt.col,
+               "повторная прагма {.pool.} в модуле",
+               "объявите домен ровно один раз")
+        let name = poolPragmaValue(stmt.pragmaValue)
+        let problem = poolNameProblem(name)
+        if problem.len > 0:
+          fail("E-POOL", file, stmt.line, stmt.col,
+               "некорректное имя пула: " & problem,
+               "имя задаётся строкой: {.pool: \"db\".}")
+        if name == MainPoolName:
+          fail("E-POOL", file, stmt.line, stmt.col,
+               "имя пула 'main' зарезервировано",
+               "домен main существует всегда; объявите домен с другим именем")
+        m.poolName = name
+        m.poolLine = stmt.line
+        sawPool = true
+      of "poolsize":
+        if sawPoolSize:
+          fail("E-DUP-PRAGMA", file, stmt.line, stmt.col,
+               "повторная прагма {.poolsize.} в модуле",
+               "размер пула задаётся ровно один раз")
+        var n = -1
+        try:
+          n = parseInt(stmt.pragmaValue.strip())
+        except ValueError:
+          n = -1
+        if n < 1 or n > 63:
+          fail("E-POOL", file, stmt.line, stmt.col,
+               "размер пула должен быть целым в диапазоне 1..63",
+               "например: {.pool: \"db\", poolsize: 2.}")
+        m.poolSize = n
+        sawPoolSize = true
       else:
         fail("E-PRAGMA-UNSUPPORTED", file, stmt.line, stmt.col,
              "прагма модуля '{" & stmt.pragmaName & ".}' не поддерживается в v0.1",
              "допустимы {.profile.}, {.header.}, {.link.}, {.autodestroy.}, " &
-               "{.threads.}")
+               "{.threads.}, {.pool.}, {.poolsize.}")
     of nkFromImport:
       let childFile = resolveModuleFile(stmt.modulePath, file, l.opts.searchPaths)
       if childFile.len == 0:
@@ -103,6 +141,11 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
       m.importNodes.add stmt
     else:
       discard
+
+  if sawPoolSize and not sawPool:
+    fail("E-POOL", file, 0, 0,
+         "прагма {.poolsize.} без {.pool.}: размер пула нечему задавать",
+         "объявите домен: {.pool: \"db\", poolsize: 2.}")
 
   l.state[file] = 2
   l.cache[file] = m

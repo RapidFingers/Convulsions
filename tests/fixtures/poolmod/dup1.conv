@@ -1,0 +1,6 @@
+{.profile: kernel.}
+# Конфликт размера: тот же домен объявлен в двух модулях с разными размерами.
+{.pool: "dup", poolsize: 1.}
+
+proc work1*(n: int): !int =
+  return n

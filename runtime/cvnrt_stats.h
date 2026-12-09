@@ -38,6 +38,8 @@ typedef enum {
   CVN_ST_FD_CONFLICTS,     /* отказов «второй ждущий на том же fd» */
   CVN_ST_IO_POLLS,         /* итераций опроса WSAPoll (Windows, до AFD) */
   CVN_ST_LOOP_CMDS,        /* команд, поставленных в очередь loop'а */
+  CVN_ST_POOL_CROSS,       /* spawn в другой домен-пул (этап 7) */
+  CVN_ST_WATCHDOG_HITS,    /* срабатываний watchdog (только debug) */
   CVN_ST_COUNT
 } cvn_stats_counter;
 

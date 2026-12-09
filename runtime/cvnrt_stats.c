@@ -5,6 +5,7 @@
 #endif
 
 #include "cvnrt_stats.h"
+#include "cvnrt.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -56,7 +57,8 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           "waiter_wakes=%llu steals=%llu fibers_created=%llu "
           "fibers_reused=%llu tasks_freed=%llu idle_wakes=%llu "
           "fd_waits=%llu fd_regs=%llu fd_lookups=%llu fd_probes=%llu "
-          "fd_conflicts=%llu io_polls=%llu loop_cmds=%llu\n",
+          "fd_conflicts=%llu io_polls=%llu loop_cmds=%llu "
+          "pools=%d pool_cross=%llu watchdog_hits=%llu\n",
           workers, stack_kb,
           (unsigned long long)stats_get(CVN_ST_SPAWNS),
           (unsigned long long)stats_get(CVN_ST_SPAWNED_SERIAL),
@@ -80,6 +82,9 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           (unsigned long long)stats_get(CVN_ST_FD_PROBES),
           (unsigned long long)stats_get(CVN_ST_FD_CONFLICTS),
           (unsigned long long)stats_get(CVN_ST_IO_POLLS),
-          (unsigned long long)stats_get(CVN_ST_LOOP_CMDS));
+          (unsigned long long)stats_get(CVN_ST_LOOP_CMDS),
+          cvn_pool_count(),
+          (unsigned long long)stats_get(CVN_ST_POOL_CROSS),
+          (unsigned long long)stats_get(CVN_ST_WATCHDOG_HITS));
   fflush(f);
 }
