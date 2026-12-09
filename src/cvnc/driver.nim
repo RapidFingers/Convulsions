@@ -507,20 +507,13 @@ proc build*(opts0: BuildOptions): string =
                threadsModeName(m.threads) & "', а режим программы — '" &
                threadsModeName(programThreads) & "'",
              "режим задаёт входной модуль; модули без {.threads.} считаются " &
-               "общими")
+               "общими, а fiber-модули (core/net, core/asyncfile, …) помечены " &
+               "{.threads: fiber-sync.} явно")
 
-    if programThreads == tmRaw:
-      # До этапа 3 fiber-модули не размечены прагмами. Список временный:
-      # этап 3 заменит его на {.threads: fiber-sync.} в самих модулях.
-      const rawFiberModules = ["core/concurrency", "core/sync", "core/net",
-                               "core/http", "core/router", "core/signals",
-                               "core/tls"]
-      for m in mods:
-        if m.path in rawFiberModules:
-          fail("E-THREADS-CONFLICT", m.file, 1, 1,
-               "fiber-модуль '" & m.path & "' недоступен в {.threads: raw.}",
-               "raw-программа не использует fiber-исполнитель; оставьте " &
-                 "{.threads: fiber-sync.} или перейдите на core/raw/*")
+    # Отдельного списка fiber-модулей нет: core/concurrency, core/sync,
+    # core/net, core/http, core/router, core/signals, core/tls и
+    # core/asyncfile несут {.threads: fiber-sync.} в самих модулях, поэтому
+    # их импорт из raw-программы отклоняет общий цикл выше.
   opts.threads = programThreads
   if programThreads == tmRaw and (opts.fiberWorkers > 0 or opts.stackKb > 0):
     progress.info("в raw-режиме --fiber-workers/--stack-size не используются")

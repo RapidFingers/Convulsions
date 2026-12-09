@@ -743,6 +743,10 @@ try writeFileAll(a, "data/out.bin", data.asSlice())
   родительские каталоги не создаёт (`createDirs` — отдельно), атомарности нет.
 - Обе операции синхронные, блокируют текущую фиберу/воркер; существующий
   handle-API `openFile`/`readIntoFile`/`writeFile` не меняется.
+- Синхронный `core/file` — общий модуль: им пользуются и fiber-, и raw-программы
+  (`{.threads: raw.}`). Асинхронное открытие вынесено в отдельный fiber-модуль
+  `core/asyncfile`: `openFileAsync` паркует фиберу, поэтому raw-программа
+  импортировать его не может (`E-THREADS-CONFLICT`).
 
 `core/mime` — MIME по расширению, без аллокаций:
 

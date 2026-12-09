@@ -1,0 +1,41 @@
+{.threads: raw.}
+
+import core/mem
+import core/io
+import core/raw/thread
+import core/raw/sync
+
+# CondVar в raw: worker ждёт флаг под мьютексом, main взводит флаг и сигналит.
+
+type
+  Shared = object
+    m: Mutex
+    c: CondVar
+    ready: bool
+
+proc worker(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  try mutexLock(env.m)
+  while not env.ready:
+    try condWait(env.c, env.m)
+  try mutexUnlock(env.m)
+
+proc main(): !void =
+  let a = cAllocator()
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.m = try mutexNew(a)
+  env.c = try condNew(a)
+  env.ready = false
+
+  let t = try start(a, worker, env, 0)
+  sleepMs(20)
+  try mutexLock(env.m)
+  env.ready = true
+  condSignal(env.c)
+  try mutexUnlock(env.m)
+  try join(t)
+
+  env.c.destroy()
+  env.m.destroy()
+  try println("raw-cond-ok")

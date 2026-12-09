@@ -1,6 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/file
+import core/asyncfile
 import core/slice
 import core/io
 

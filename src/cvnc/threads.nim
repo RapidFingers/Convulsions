@@ -9,7 +9,7 @@ type
   ThreadsMode* = enum
     tmFiberSync, ## serial lane + parallel lock-free задачи (по умолчанию)
     tmTasks,     ## параллельные Task'и с ручной синхронизацией (будущее)
-    tmRaw,       ## ручные потоки без фибер-планировщика (будущее)
+    tmRaw,       ## ручные ОС-потоки без фибер-планировщика (этап 2)
     tmOff        ## без потоков, прямой вызов main (будущее)
 
 const ThreadsModeNames* = ["fiber-sync", "tasks", "raw", "off"]

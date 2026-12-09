@@ -28,7 +28,7 @@ done
 cc_bin="${CC:-cc}"
 fail=0
 
-for t in test_park test_lane test_fiber test_channel test_fdwait test_timer_batch test_pool; do
+for t in test_park test_lane test_fiber test_channel test_fdwait test_timer_batch test_pool test_thread test_rawsync; do
   src="$here/$t.c"
   [ -f "$src" ] || continue
   exe="$out/$t"

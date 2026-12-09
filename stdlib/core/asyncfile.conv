@@ -1,0 +1,19 @@
+{.profile: system.}
+{.threads: fiber-sync.}
+{.header: "<cvnrt_file.h>".}
+
+import core/file
+import core/mem
+
+# Асинхронный файл: операции паркуют фиберу в event loop, поэтому модуль
+# fiber-only — raw-программа не может его импортировать (E-THREADS-CONFLICT).
+# Синхронный handle-API и readFile/writeFileAll живут в общем core/file и
+# доступны любому режиму потоков.
+
+proc cvnFileOpenAsync(a: Allocator, path: string, mode: string): !pointer
+  {.importc: "cvn_file_open_async", cdecl.}
+
+# На платформах без async-backend'а возвращает error.Io.
+# File собирается через fileFromState: поле state приватно для core/file.
+proc openFileAsync*(a: Allocator, path: string, mode: string): !File =
+  return fileFromState(try cvnFileOpenAsync(a, path, mode))

@@ -1,0 +1,61 @@
+{.profile: system.}
+{.threads: raw.}
+{.header: "<cvnrt.h>".}
+
+import core/mem
+
+# Ручные ОС-потоки без fiber-планировщика: режим {.threads: raw.}.
+#
+# Поток создаёт ОС; планировщика, парковки, каналов и пула нет — синхронизация
+# только в core/raw/sync. Тело потока обязано иметь тип proc (ctx: pointer):
+# !void: контекст передаётся как pointer (ptr T неявно приводится к pointer
+# только в аргументах вызова), внутри — ptrCast[T](ctx). Результаты — через
+# разделяемую память; ошибка тела (включая Panic) возвращается из join.
+#
+# У Thread нет деструктора: хендл линейный — ровно один join либо detach.
+# Повторный/перекрёстный вызов и копирование хендла — UB; запись освобождает
+# рантайм, а аллокатор хендла обязан пережить поток.
+#
+# Паника в теле: join вернёт error.Panic, panicMessage() в потоке-джойнере даст
+# текст; паника в отсоединённом потоке печатается в stderr и процесс не
+# убивает. defer внутри тела при longjmp не выполняется.
+
+type
+  ThreadBody* = proc (ctx: pointer): !void
+
+  Thread* = object
+    state: pointer
+
+proc cvnThreadStart(a: Allocator, body: ThreadBody, ctx: pointer,
+                    stackBytes: int): !pointer
+  {.importc: "cvn_thread_start", cdecl.}
+
+# stackBytes <= 0 — стек ОС по умолчанию; малое значение клампится к минимуму
+# платформы. Аллокатор a освобождает запись потока, когда её отпустит
+# последний владелец, поэтому он должен жить дольше потока.
+proc start*(a: Allocator, body: ThreadBody, ctx: pointer,
+            stackBytes: int): !Thread =
+  let st = try cvnThreadStart(a, body, ctx, stackBytes)
+  return Thread(state: st)
+
+proc cvnThreadJoin(t: pointer): !void
+  {.importc: "cvn_thread_join", cdecl.}
+
+# Ждёт завершения и освобождает хендл. Возвращает ошибку тела (Join после
+# паники — error.Panic с текстом в panicMessage) или error.Invalid, если
+# поток уже отсоединён.
+proc join*(t: Thread): !void {.propagate.} =
+  cvnThreadJoin(t.state)
+
+proc cvnThreadDetach(t: pointer): void
+  {.importc: "cvn_thread_detach", cdecl.}
+
+# Отпускает хендл: поток завершится сам, запись освободит его последний
+# владелец. Результат detached-потока некому вернуть — ошибка/паника
+# сообщается только печатью в stderr.
+proc detach*(t: Thread): void =
+  cvnThreadDetach(t.state)
+
+proc sleepMs*(ms: int): void {.importc: "cvn_thread_sleep_ms", cdecl.}
+
+proc selfId*(): int64 {.importc: "cvn_thread_self_id", cdecl.}

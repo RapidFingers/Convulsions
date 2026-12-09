@@ -1,4 +1,5 @@
 {.profile: system.}
+{.threads: fiber-sync.}
 {.header: "<cvnrt_net.h>".}
 import core/slice
 import core/mem

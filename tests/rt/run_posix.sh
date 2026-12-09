@@ -55,6 +55,8 @@ run_unit test_lane 4
 run_unit test_park 8
 run_unit test_channel
 run_unit test_sync
+run_unit test_thread
+run_unit test_rawsync
 run_unit test_net
 run_unit test_idle 4
 run_unit test_steal 4

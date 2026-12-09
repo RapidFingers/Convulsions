@@ -1,4 +1,5 @@
 {.profile: system.}
+{.threads: fiber-sync.}
 import core/http
 import core/seq
 import core/mem

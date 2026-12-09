@@ -1,0 +1,119 @@
+{.threads: raw.}
+
+# Конвенция «общий модуль»: raw-программа обязана уметь импортировать весь
+# набор общих модулей стдлиба (кроме core/tls — mbedtls). Импорт сам по себе
+# ничего не проверяет: неиспользуемые процедуры prune'ятся, поэтому фикстура
+# дёргает по одной функции из каждого модуля. Если общий модуль незаметно
+# станет fiber-зависимым или получит {.threads: fiber-sync.}, эта сборка
+# сломается.
+
+import core/mem
+import core/string
+import core/seq
+import core/slice
+import core/table
+import core/option
+import core/iter
+import core/fmt
+import core/json
+import core/base64
+import core/crypto
+import core/regex
+import core/random
+import core/atomic
+import core/time
+import core/log
+import core/fs
+import core/io
+import core/args
+import core/panic
+import core/html
+import core/mime
+import core/query
+import core/file
+import core/sqlite
+
+type
+  Pair* = object {.derive: json.}
+    x*: int
+
+proc quiet(ctx: pointer): !void =
+  discard ctx
+
+proc main(): !void =
+  let a = cAllocator()
+
+  # mem / string / io
+  assert(isNull(nullPointer()))
+  let s = try concat(a, "raw-", "common")
+  defer: s.destroy()
+  assert(equal(s, "raw-common"))
+
+  # seq / slice
+  var xs = try newSeq[int](a, 2)
+  defer: xs.destroy()
+  xs.set(0, 1)
+  let buf = try newBuffer(a, 8)
+  defer: buf.destroy()
+
+  # table / option / iter
+  var t = try newTable[string, int](a)
+  defer: t.destroy()
+  try t.put("k", 1)
+  assert(t.len() == 1)
+  let o = none[int]()
+  assert(not isSome(o))
+
+  # fmt / json / base64 / crypto
+  let f = try formatInt(a, 42)
+  defer: f.destroy()
+  assert(equal(f, "42"))
+  let p = Pair(x: 7)
+  let js = try toJson(p, a)
+  defer: js.destroy()
+  let b64 = try base64EncodeText(a, "hi")
+  defer: b64.destroy()
+  let h = try sha1HexText(a, "hi")
+  defer: h.destroy()
+
+  # regex / random / atomic
+  let re = try compileRegex(a, "ab+")
+  defer: re.destroy()
+  assert(regexMatches(re, "abbb"))
+  discard try randomU64()
+  var n = try atomicIntNew(a, 1)
+  defer: n.destroy()
+  assert(atomicIntLoad(n) == 1)
+
+  # time / log / fs (logLevelInfo — без записи в лог: stdout фикстуры чистый)
+  let tm = fromUnix(0)
+  assert(toUnix(tm) == 0)
+  assert(logLevelInfo() == 2)
+  assert(not pathExists("definitely_missing_raw_probe.bin"))
+
+  # args / panic
+  assert(rawArgsCount() >= 0)
+  try recover(quiet, nullPointer())
+
+  # html / mime / query
+  var b = try newBuilder(a)
+  try b.write("x")
+  let out = try b.finish()
+  defer: out.destroy()
+  b.destroy()
+  let m = mimeForPath("a.txt")
+  assert(m.len > 0)
+  var q = try parseQuery(a, "a=1")
+  defer: q.destroy()
+  assert(queryLen(q) == 1)
+
+  # file / sqlite
+  var fh = try openFile(a, "tests/tmp/raw_common_imports.tmp", "w+")
+  try writeFile(fh, "x".bytes())
+  try flushFile(fh)
+  try closeFile(fh)
+  fh.destroy()
+  try removeFile("tests/tmp/raw_common_imports.tmp")
+  assert(sqliteOk() == 0)
+
+  try println("raw-common-ok")

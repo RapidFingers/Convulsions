@@ -168,7 +168,8 @@ let total = await c
 
 Файлы тоже умеют асинхронный путь: `openFileAsync` паркует фибру, пока идёт
 ввод-вывод (на Windows — overlapped I/O через общий порт завершения с
-сокетами). Синхронный `openFile` работает везде и не тянет fiber-рантайм.
+сокетами). Он живёт в fiber-модуле `core/asyncfile`; синхронный `openFile` и
+`core/file` работают везде и не тянут fiber-рантайм.
 
 ### Итераторы и коллекции в `for`
 
@@ -268,7 +269,7 @@ proc main(): !void =
 | Файлы: sync `open/read/write/seek/flush/close` | да |
 | Файлы: `readFile`/`writeFileAll` (целиком, бинарно) | да (`core/file`) |
 | MIME и traversal-safe статика | да (`core/mime`, `core/http`) |
-| Файлы: async (Windows: overlapped + IOCP) | да |
+| Файлы: async (Windows: overlapped + IOCP) | да (`core/asyncfile`) |
 | Файлы: async на Linux/macOS | нет (заглушка `error.Io`) |
 | Каталоги: create/list/walk/find/move/remove/stat | да (`core/fs`) |
 | Дата/время/интервалы: Time, Date, DateTime, Span | да (`core/time`; DateTime 12 байт) |

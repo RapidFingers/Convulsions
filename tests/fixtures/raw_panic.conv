@@ -1,0 +1,31 @@
+{.threads: raw.}
+
+import core/mem
+import core/string
+import core/io
+import core/panic
+import core/raw/thread
+
+# Паника в теле потока не убивает процесс: join возвращает error.Panic, а
+# текст паники переносится в TLS потока-джойнера (panicMessage).
+
+proc worker(ctx: pointer): !void =
+  discard ctx
+  panic("raw-boom")
+
+proc main(): !void =
+  let a = cAllocator()
+  let t = try start(a, worker, nullPointer(), 0)
+
+  var caught = false
+  join(t) catch:
+    error.Panic =>
+      caught = true
+    else => propagate
+  assert(caught)
+
+  let msg = try panicMessage(a)
+  defer: msg.destroy()
+  assert(equal(msg, "raw-boom"))
+
+  try println("raw-panic-ok")

@@ -1,9 +1,10 @@
 {.threads: raw.}
 
-# openFileAsync паркует фиберу и в raw недоступен. Синхронный core/file —
-# можно, поэтому проверка идёт по достижимому вызову, а не по импорту.
+# Асинхронный файл паркует фиберу и живёт в fiber-модуле core/asyncfile:
+# raw-программа не может его импортировать (E-THREADS-CONFLICT). Синхронный
+# core/file — общий модуль и в raw разрешён.
+import core/asyncfile
 import core/mem
-import core/file
 
 proc main(): !void =
   let a = cAllocator()

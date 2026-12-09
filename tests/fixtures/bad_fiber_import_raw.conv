@@ -1,7 +1,7 @@
 {.threads: raw.}
 
-# core/concurrency пока не размечен {.threads: fiber-sync.}; до этапа 3 его
-# блокирует временный список fiber-модулей драйвера.
+# core/concurrency помечен {.threads: fiber-sync.} — raw-программа не может его
+# импортировать.
 import core/concurrency
 import core/io
 
