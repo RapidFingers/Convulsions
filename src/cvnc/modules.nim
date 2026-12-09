@@ -93,6 +93,8 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
                "объявите режим ровно один раз")
         else:
           m.threads = threadsModeFromIndex(idx)
+          m.threadsExplicit = true
+          m.threadsLine = stmt.line
           sawThreads = true
       of "pool":
         # {.pool: "db".} на модуле объявляет домен и делает его доменом по

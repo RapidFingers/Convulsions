@@ -3,4 +3,4 @@
 import core/io
 
 proc main(): !void =
-  try println("never")
+  try println("threads-raw-ok")

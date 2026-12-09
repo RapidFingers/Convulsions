@@ -1,7 +1,7 @@
 ## Семантический анализ: имена, типы, импорты, профиль, builtin destroy/free.
 
 import std/[tables, strutils, algorithm, sets]
-import diag, ast, types, symbols, options, numlit
+import diag, ast, types, symbols, options, numlit, threads
 
 proc literalText(n: AstNode): string
 proc intTarget(t: Type; bits: var int; signed: var bool): bool
@@ -1085,6 +1085,12 @@ proc declareProc(s: Sema; n: AstNode) =
   let wantLockfree = hasPragma(n.procPragmas, "lockfree")
   let wantParallel = hasPragma(n.procPragmas, "parallel")
   let wantPool = hasPragma(n.procPragmas, "pool")
+  if s.prog.opts.threads == tmRaw and
+     (wantPool or hasPragma(n.procPragmas, "poolsize")):
+    fail("E-POOL-RAW", s.curMod.file, n.line, n.col,
+         "{.pool.}/{.poolsize.} — механизм fiber-исполнителя и несовместимы " &
+           "с {.threads: raw.}",
+         "домены в raw недоступны; синхронизация — core/raw/sync")
   var poolName = ""
   if wantPool:
     poolName = poolPragmaValue(pragmaVal(n.procPragmas, "pool"))
@@ -2298,6 +2304,10 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     fail("E-GENERIC-VALUE", s.curMod.file, n.line, n.col,
          "generic-тип '" & n.appliedName & "' использован как значение")
   of nkSpawn:
+    if s.prog.opts.threads == tmRaw:
+      fail("E-SPAWN-RAW", s.curMod.file, n.line, n.col,
+           "spawn недоступен в {.threads: raw.}",
+           "ручные потоки: start/join из core/raw/thread")
     let call = n.spawnCall
     if call.kind != nkCall:
       fail("E-SPAWN-CALL", s.curMod.file, n.line, n.col,
@@ -2325,6 +2335,10 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     n.typeRef = rt
     n.typ = taskType(rt.elem)
   of nkAwait:
+    if s.prog.opts.threads == tmRaw:
+      fail("E-AWAIT-RAW", s.curMod.file, n.line, n.col,
+           "await недоступен в {.threads: raw.}",
+           "дождитесь потока через join из core/raw/thread")
     let t = s.analExpr(n.awaitTask)
     if t.kind != tyTask:
       fail("E-TYPE", s.curMod.file, n.line, n.col,
@@ -3105,6 +3119,15 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
                      objectTypes: @[], procTypes: @[], jsonTypes: @[],
                      strings: @[])
+  if opts.threads == tmRaw:
+    # Домены-пулы — часть fiber-исполнителя. Проверяем до разбора тел, чтобы
+    # raw-модуль с {.pool.} не дошёл до анализа пулов.
+    for m in modules:
+      if m.poolName.len > 0:
+        fail("E-POOL-RAW", m.file, m.poolLine, 0,
+             "домен-пул '" & m.poolName & "' несовместим с {.threads: raw.}",
+             "в raw-режиме домены не поддерживаются; синхронизация — " &
+               "core/raw/sync")
   var s = Sema(prog: prog, builtins: makeBuiltins(),
                builtinSizes: initTable[string, Symbol](),
                typeCache: initTable[string, Type](),

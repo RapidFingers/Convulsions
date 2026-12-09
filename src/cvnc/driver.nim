@@ -5,8 +5,8 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import diag, options, modules, sema, lower, cgen, hir, ast, progress, usage,
-       cacheclean, threads, effects, isolation, pools
+import diag, options, modules, symbols, sema, lower, cgen, hir, ast, progress,
+       usage, cacheclean, threads, effects, isolation, pools
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 
@@ -142,6 +142,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
   let ns = CvnVersion & "\0" & hostOS & "\0" & hostCPU & "\0" &
            absolutePath(runtimeDir) & "\0" & cc & "\0" & ccVersion & "\0" &
            (if opts.release: "release" else: "debug") & "\0" &
+           "threads=" & threadsModeName(opts.threads) & "\0" &
            "leak=" & $opts.leakCheck & "\0" &
            opts.cflags & "\0" & runtimeHeadersHash(runtimeDir) &
            "\0sections-gc-v1"
@@ -345,6 +346,11 @@ proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
                  "-DCVN_DEBUG_ALLOC=1"]
     if opts.leakCheck == lcFail:
       result.add "-DCVN_DEBUG_LEAK_FAIL=1"
+  if opts.threads == tmRaw:
+    # Raw-сборка не должна тянуть fiber-исполнитель даже через debug-проверки
+    # аллокаторов (см. runtime/cvnrt_alloc_internal.h). Имя не CVN_THREADS_RAW:
+    # так называется enum-константа в cvnrt.h.
+    result.add "-DCVN_RAW_RUNTIME=1"
   result.addFlags(opts.cflags)
 
 proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
@@ -471,30 +477,60 @@ proc build*(opts0: BuildOptions): string =
     progress.verbose("модуль: " & (if m.path.len > 0: m.path else: "<entry>") &
                      " (" & m.file & ")")
 
-  # Модель потоков: действует строгое равенство по всем модулям (модуль без
-  # прагмы считается fiber-sync). Нереализованные режимы отклоняем до анализа.
+  # Модель потоков: режим программы задаёт входной модуль (его явная прагма;
+  # без неё — fiber-sync). Модуль без {.threads.} — общий и совместим с любым
+  # режимом, а явно объявленный режим обязан совпадать с режимом программы.
   var programThreads = tmFiberSync
   if mods.len > 0:
-    programThreads = mods[0].threads
+    var entry: ModuleInfo = nil
     for m in mods:
-      if not threadsImplemented(m.threads):
-        fail("E-THREADS-UNSUPPORTED", m.file, 0, 0,
+      if m.isEntry:
+        entry = m
+    if entry != nil and entry.threadsExplicit:
+      programThreads = entry.threads
+
+    # Нереализованные режимы отклоняем до конфликтов: tasks/off должны давать
+    # собственный код ошибки, а не «конфликт режимов».
+    for m in mods:
+      if m.threadsExplicit and not threadsImplemented(m.threads):
+        fail("E-THREADS-UNSUPPORTED", m.file, m.threadsLine, 0,
              "режим потоков '" & threadsModeName(m.threads) &
                "' ещё не реализован",
-             "сейчас поддержан только {.threads: fiber-sync.}")
-    let conflict = threadsConflict(mods.mapIt(it.threads))
-    if conflict >= 0:
-      fail("E-THREADS-CONFLICT", mods[conflict].file, 0, 0,
-           "модуль объявляет режим потоков '" &
-             threadsModeName(mods[conflict].threads) & "', а у остальных — '" &
-             threadsModeName(mods[0].threads) & "'",
-           "все модули программы обязаны объявлять один режим {.threads.}")
+             "сейчас поддержаны fiber-sync и raw")
+
+    for m in mods:
+      if not m.threadsExplicit:
+        continue
+      if m.threads != programThreads:
+        fail("E-THREADS-CONFLICT", m.file, m.threadsLine, 0,
+             "модуль '" & m.path & "' объявляет режим '" &
+               threadsModeName(m.threads) & "', а режим программы — '" &
+               threadsModeName(programThreads) & "'",
+             "режим задаёт входной модуль; модули без {.threads.} считаются " &
+               "общими")
+
+    if programThreads == tmRaw:
+      # До этапа 3 fiber-модули не размечены прагмами. Список временный:
+      # этап 3 заменит его на {.threads: fiber-sync.} в самих модулях.
+      const rawFiberModules = ["core/concurrency", "core/sync", "core/net",
+                               "core/http", "core/router", "core/signals",
+                               "core/tls"]
+      for m in mods:
+        if m.path in rawFiberModules:
+          fail("E-THREADS-CONFLICT", m.file, 1, 1,
+               "fiber-модуль '" & m.path & "' недоступен в {.threads: raw.}",
+               "raw-программа не использует fiber-исполнитель; оставьте " &
+                 "{.threads: fiber-sync.} или перейдите на core/raw/*")
   opts.threads = programThreads
+  if programThreads == tmRaw and (opts.fiberWorkers > 0 or opts.stackKb > 0):
+    progress.info("в raw-режиме --fiber-workers/--stack-size не используются")
   if opts.workersAlias:
     progress.verbose("флаг --workers устарел, используйте --fiber-workers")
   progress.verbose("модель потоков: " & threadsModeName(programThreads) &
                    ", fiber workers: " &
-                   (if opts.fiberWorkers > 0: $opts.fiberWorkers else: "auto"))
+                   (if programThreads == tmRaw: "n/a"
+                    elif opts.fiberWorkers > 0: $opts.fiberWorkers
+                    else: "auto"))
 
   # core/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
   # открытия кэша, чтобы ключ объектов учитывал include-путь.
@@ -555,6 +591,20 @@ proc build*(opts0: BuildOptions): string =
   if opts.dumpPools:
     echo dumpPools(prog, poolInfo)
   let hirs = pruneProgram(prog, allHirs)
+  if programThreads == tmRaw:
+    # Асинхронный файл паркует фиберу: в raw он недоступен. Проверка идёт по
+    # достижимым вызовам после prune, чтобы импорт core/file ради sync-I/O
+    # оставался разрешён. Этап 3 вынесет openFileAsync в core/asyncfile и
+    # закроет это на уровне режимов модулей; проверка останется защитой.
+    for hp in hirs:
+      for ins in hp.instrs:
+        if ins.op in {hiCall, hiFuncRef} and ins.symId >= 0 and
+           prog.syms[ins.symId].cname == "cvn_file_open_async":
+          fail("E-THREADS-CONFLICT", opts.entry, 0, 0,
+               "raw-программа использует асинхронный файл " &
+                 "(openFileAsync / cvn_file_open_async)",
+               "асинхронный файл паркует фиберу; в raw используйте " &
+                 "синхронные openFile/readIntoFile")
   var instrCount = 0
   for hp in hirs:
     instrCount += hp.instrs.len

@@ -1,0 +1,5 @@
+{.profile: system.}
+{.threads: fiber-sync.}
+
+proc helperValue*(): int =
+  return 1

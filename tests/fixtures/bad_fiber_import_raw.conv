@@ -1,0 +1,9 @@
+{.threads: raw.}
+
+# core/concurrency пока не размечен {.threads: fiber-sync.}; до этапа 3 его
+# блокирует временный список fiber-модулей драйвера.
+import core/concurrency
+import core/io
+
+proc main(): !void =
+  try println("never")

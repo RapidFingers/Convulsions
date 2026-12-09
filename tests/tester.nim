@@ -1953,7 +1953,11 @@ block:
                ("threads_explicit.conv", "threads_explicit",
                 "threads-explicit-ok\n", @["--debug"]),
                ("threads_when.conv", "threads_when", "threads-when-ok\n",
-                @["--debug", "--define=cvn_test"])]
+                @["--debug", "--define=cvn_test"]),
+               ("threads_raw.conv", "threads_raw", "threads-raw-ok\n",
+                @["--debug"]),
+               ("raw_common.conv", "raw_common", "raw-common\n",
+                @["--debug"])]
   for item in items:
     let b = buildFixture(item[0], item[1], item[3])
     checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
@@ -2008,8 +2012,15 @@ block:
 block:
   let items = [("threads_unknown.conv", "E-THREADS-MODE"),
                ("threads_tasks.conv", "E-THREADS-UNSUPPORTED"),
-               ("threads_raw.conv", "E-THREADS-UNSUPPORTED"),
                ("threads_off.conv", "E-THREADS-UNSUPPORTED"),
+               ("bad_spawn_raw.conv", "E-SPAWN-RAW"),
+               ("bad_await_raw.conv", "E-AWAIT-RAW"),
+               ("bad_pool_raw.conv", "E-POOL-RAW"),
+               ("bad_pool_proc_raw.conv", "E-POOL-RAW"),
+               ("bad_threads_conflict_raw.conv", "E-THREADS-CONFLICT"),
+               ("bad_threads_conflict_common.conv", "E-THREADS-CONFLICT"),
+               ("bad_fiber_import_raw.conv", "E-THREADS-CONFLICT"),
+               ("bad_async_file_raw.conv", "E-THREADS-CONFLICT"),
                ("threads_dup.conv", "E-DUP-PRAGMA"),
                ("threads_after_import.conv", "E-PARSE"),
                ("pure_ptr.conv", "E-PURE"),
@@ -2096,6 +2107,45 @@ block:
   checkEq bad.code, 1, "fiber workers: нечисловое значение"
   check "E-CLI" in bad.output, "fiber workers: код ошибки"
 
+# ------------------------------------- codegen: raw без fiber-исполнителя
+block:
+  let emitRaw = tmp / "emit_raw_mode"
+  let b = run(cvn, @["build", fixtures / "threads_raw.conv",
+                     "-o", tmp / ("raw_mode" & ExeSuffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime,
+                     "--emit-c=" & emitRaw, "--debug", "--quiet"])
+  checkEq b.code, 0, "raw mode: сборка (" & b.output & ")"
+  if b.code == 0:
+    let mainC = readFile(emitRaw / "main.c")
+    check "cvn_exec_run_mode" notin mainC, "raw mode: без исполнителя"
+    check "cvn_exec_run_pools" notin mainC, "raw mode: без пулов"
+    check "cvn_rt_init()" in mainC, "raw mode: cvn_rt_init"
+    check "cvn_error e = cvn_m_" in mainC, "raw mode: прямой вызов main"
+    var rawText = ""
+    for f in walkFiles(emitRaw / "*.c"):
+      rawText.add readFile(f)
+    # В raw нет watchdog/планировщика: метки — символ fiber-рантайма.
+    check "cvn_task_mark" notin rawText, "raw mode: без watchdog-меток"
+
+  # Debug-сборка raw не должна подтягивать fiber-юнит.
+  let noFiber = run(cvn, @["build", fixtures / "threads_raw.conv",
+                           "-o", tmp / ("raw_nofiber" & ExeSuffix),
+                           "--path=" & fixtures, "--path=" & stdlib,
+                           "--runtime-path=" & runtime, "--debug",
+                           "--verbose"])
+  checkEq noFiber.code, 0, "raw runtime: сборка (" & noFiber.output & ")"
+  check "runtime: cvnrt_fiber.c" notin noFiber.output,
+        "raw runtime: fiber-юнит не линкуется"
+
+  # Флаги fiber-исполнителя в raw не используются: диагностика, не ошибка.
+  let warn = run(cvn, @["build", fixtures / "threads_raw.conv",
+                        "-o", tmp / ("raw_warn" & ExeSuffix),
+                        "--path=" & fixtures, "--path=" & stdlib,
+                        "--runtime-path=" & runtime, "--fiber-workers=2"])
+  checkEq warn.code, 0, "raw workers: сборка (" & warn.output & ")"
+  check "не используются" in warn.output, "raw workers: предупреждение"
+
 # ------------------------------------------------ unit: модель потоков
 block:
   checkEq parseThreadsMode("fiber-sync"), 0, "threads: parse fiber-sync"
@@ -2114,7 +2164,7 @@ block:
           "threads: C-имя off"
   check threadsImplemented(tmFiberSync), "threads: fiber-sync реализован"
   check not threadsImplemented(tmTasks), "threads: tasks не реализован"
-  check not threadsImplemented(tmRaw), "threads: raw не реализован"
+  check threadsImplemented(tmRaw), "threads: raw реализован"
   check not threadsImplemented(tmOff), "threads: off не реализован"
   checkEq threadsConflict(@[tmFiberSync, tmFiberSync]), -1,
           "threads: равенство режимов"

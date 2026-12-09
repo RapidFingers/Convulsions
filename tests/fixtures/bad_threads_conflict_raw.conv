@@ -1,0 +1,8 @@
+{.threads: raw.}
+
+# Программа raw импортирует явно fiber-sync модуль — конфликт режимов.
+import rawmod/fiber_helper
+import core/io
+
+proc main(): !void =
+  try println("never")

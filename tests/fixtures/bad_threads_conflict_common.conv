@@ -1,0 +1,9 @@
+{.profile: system.}
+
+# Входной модуль без {.threads.} — это fiber-sync по умолчанию, поэтому
+# импорт raw-модуля даёт E-THREADS-CONFLICT.
+import rawmod/raw_helper
+import core/io
+
+proc main(): !void =
+  try println("never")

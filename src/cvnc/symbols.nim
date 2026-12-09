@@ -72,6 +72,10 @@ type
     isEntry*: bool
     autodestroy*: bool
     threads*: ThreadsMode
+    ## Прагма {.threads.} объявлена явно. Модуль без неё — общий:
+    ## совместим с любым режимом программы.
+    threadsExplicit*: bool
+    threadsLine*: int
     ## {.pool: "name".} на модуле: объявление домена и домен по умолчанию
     ## для тел задач этого модуля (см. src/cvnc/pools.nim).
     poolName*: string

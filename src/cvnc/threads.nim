@@ -36,8 +36,8 @@ proc threadsModeCName*(m: ThreadsMode): string =
   of tmOff: "CVN_THREADS_OFF"
 
 proc threadsImplemented*(m: ThreadsMode): bool =
-  ## Пока реализован только режим по умолчанию.
-  m == tmFiberSync
+  ## Реализованы fiber-sync и raw; tasks/off — будущее.
+  m in {tmFiberSync, tmRaw}
 
 proc threadsConflict*(modes: seq[ThreadsMode]): int =
   ## Индекс первого режима, отличающегося от modes[0], или -1.
