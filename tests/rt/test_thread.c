@@ -1,7 +1,7 @@
-/* C-юнит raw-потоков: start/join/detach, ошибки тела, паника, sleep/self_id.
+/* C-юнит threads-потоков: start/join/detach, ошибки тела, паника, sleep/self_id.
  *
  * Потоки создаются самим рантаймом (cvn_thread_start), fiber-исполнитель не
- * участвует: нужны cvnrt_thread.c, cvnrt_rawsync.c (мьютекс/семафор) и
+ * участвует: нужны cvnrt_thread.c, cvnrt_thread_sync.c (мьютекс/семафор) и
  * cvnrt_panic.c. Проверяется контракт из THREAD_PLAN.md §4.2. */
 #define _WIN32_WINNT 0x0601
 #ifndef _WIN32

@@ -1,0 +1,8 @@
+{.threads: threads.}
+
+# Программа threads импортирует явно fiber модуль — конфликт режимов.
+import threadsmod/fiber_helper
+import core/io
+
+proc main(): !void =
+  try println("never")

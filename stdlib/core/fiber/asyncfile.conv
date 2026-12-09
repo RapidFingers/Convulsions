@@ -6,7 +6,7 @@ import core/file
 import core/mem
 
 # Асинхронный файл: операции паркуют фиберу в event loop, поэтому модуль
-# fiber-only — raw-программа не может его импортировать (E-THREADS-CONFLICT).
+# fiber-only — threads-программа не может его импортировать (E-THREADS-CONFLICT).
 # Синхронный handle-API и readFile/writeFileAll живут в общем core/file и
 # доступны любому режиму потоков.
 

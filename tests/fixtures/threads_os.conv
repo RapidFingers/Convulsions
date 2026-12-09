@@ -1,0 +1,6 @@
+{.threads: threads.}
+
+import core/io
+
+proc main(): !void =
+  try println("threads-os-ok")

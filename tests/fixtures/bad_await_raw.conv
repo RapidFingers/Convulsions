@@ -1,6 +1,0 @@
-{.threads: raw.}
-
-# Проверка raw стоит до разрешения имени: код ошибки обязан быть E-AWAIT-RAW,
-# а не E-UNDEF.
-proc main(): !void =
-  discard await missing

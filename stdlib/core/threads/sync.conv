@@ -1,0 +1,171 @@
+{.profile: system.}
+{.threads: threads.}
+{.header: "<cvnrt.h>".}
+
+import core/mem
+
+# Переносимая синхронизация для threads-потоков: Mutex, CondVar, Once, Semaphore.
+#
+# Только ОС-примитивы (POSIX pthread / Windows SRWLOCK + CONDITION_VARIABLE),
+# без fiber-исполнителя: режим {.threads: threads.}. Операции с таймаутом
+# возвращают error.Timeout и требуют обработки (try/catch).
+#
+# Память: конструктор аллоцирует состояние сохранённым аллокатором, деструктор
+# освобождает им же. Деструктор обнуляет state, поэтому повторный destroy()
+# безопасен; освобождать объект раньше потоков, которые им пользуются, нельзя.
+#
+# Mutex поверх SRWLOCK не рекурсивен: повторный lock из того же потока на
+# Windows зависнет, POSIX-ветка вернёт ошибку. CondVar ждёт только под
+# удерживаемым Mutex — иначе поведение не определено.
+
+type
+  Mutex* = object
+    state: pointer
+
+  CondVar* = object
+    state: pointer
+
+  Once* = object
+    state: pointer
+
+  Semaphore* = object
+    state: pointer
+
+  OnceBody* = proc (ctx: pointer): !void
+
+# --- Mutex ---------------------------------------------------------------
+
+proc cvnMutexNew(a: Allocator): !pointer {.importc: "cvn_mutex_new", cdecl.}
+
+proc mutexNew*(a: Allocator): !Mutex =
+  let st = try cvnMutexNew(a)
+  return Mutex(state: st)
+
+proc cvnMutexFree(m: pointer): void {.importc: "cvn_mutex_free", cdecl.}
+
+proc mutexDestroy(m: var Mutex): void {.destructor.} =
+  cvnMutexFree(m.state)
+  m = Mutex()
+
+proc cvnMutexLock(m: pointer): !void {.importc: "cvn_mutex_lock", cdecl.}
+
+proc mutexLock*(m: Mutex): !void {.propagate.} =
+  cvnMutexLock(m.state)
+
+proc cvnMutexUnlock(m: pointer): !void {.importc: "cvn_mutex_unlock", cdecl.}
+
+proc mutexUnlock*(m: Mutex): !void {.propagate.} =
+  cvnMutexUnlock(m.state)
+
+proc cvnMutexTryLock(m: pointer): bool
+  {.importc: "cvn_mutex_trylock", cdecl.}
+
+# true — замок взят (и его нужно отпустить), false — занят другим владельцем.
+proc mutexTryLock*(m: Mutex): bool =
+  return cvnMutexTryLock(m.state)
+
+# --- CondVar -------------------------------------------------------------
+
+proc cvnCondNew(a: Allocator): !pointer {.importc: "cvn_cond_new", cdecl.}
+
+proc condNew*(a: Allocator): !CondVar =
+  let st = try cvnCondNew(a)
+  return CondVar(state: st)
+
+proc cvnCondFree(c: pointer): void {.importc: "cvn_cond_free", cdecl.}
+
+proc condDestroy(c: var CondVar): void {.destructor.} =
+  cvnCondFree(c.state)
+  c = CondVar()
+
+proc cvnCondWait(c: pointer, m: pointer): !void
+  {.importc: "cvn_cond_wait", cdecl.}
+
+proc condWait*(c: CondVar, m: Mutex): !void {.propagate.} =
+  cvnCondWait(c.state, m.state)
+
+proc cvnCondTimedWait(c: pointer, m: pointer, ms: int64): !void
+  {.importc: "cvn_cond_timedwait", cdecl.}
+
+# ms < 0 — ждать бесконечно. Истечение дедлайна — error.Timeout.
+proc condTimedWait*(c: CondVar, m: Mutex, ms: int): !void {.propagate.} =
+  cvnCondTimedWait(c.state, m.state, int64(ms))
+
+proc cvnCondSignal(c: pointer): void {.importc: "cvn_cond_signal", cdecl.}
+
+proc condSignal*(c: CondVar): void =
+  cvnCondSignal(c.state)
+
+proc cvnCondBroadcast(c: pointer): void
+  {.importc: "cvn_cond_broadcast", cdecl.}
+
+proc condBroadcast*(c: CondVar): void =
+  cvnCondBroadcast(c.state)
+
+# --- Once ----------------------------------------------------------------
+
+proc cvnOnceNew(a: Allocator): !pointer {.importc: "cvn_once_new", cdecl.}
+
+proc onceNew*(a: Allocator): !Once =
+  let st = try cvnOnceNew(a)
+  return Once(state: st)
+
+proc cvnOnceFree(o: pointer): void {.importc: "cvn_once_free", cdecl.}
+
+proc onceDestroy(o: var Once): void {.destructor.} =
+  cvnOnceFree(o.state)
+  o = Once()
+
+proc cvnOnceCall(o: pointer, body: OnceBody, ctx: pointer): !void
+  {.importc: "cvn_once_call", cdecl.}
+
+# Тело исполнится ровно один раз на все вызовы; остальные дождутся результата
+# и получат тот же код ошибки. Паника внутри тела возвращается всем как
+# error.Panic, а panicMessage() даёт её текст в каждом вызывающем потоке.
+proc onceCall*(o: Once, body: OnceBody, ctx: pointer): !void {.propagate.} =
+  cvnOnceCall(o.state, body, ctx)
+
+# --- Semaphore -----------------------------------------------------------
+
+proc cvnSemNew(a: Allocator, initial: int64): !pointer
+  {.importc: "cvn_sem_new", cdecl.}
+
+proc semNew*(a: Allocator, initial: int): !Semaphore =
+  let st = try cvnSemNew(a, int64(initial))
+  return Semaphore(state: st)
+
+proc cvnSemFree(s: pointer): void {.importc: "cvn_sem_free", cdecl.}
+
+proc semDestroy(s: var Semaphore): void {.destructor.} =
+  cvnSemFree(s.state)
+  s = Semaphore()
+
+proc cvnSemWait(s: pointer): !void {.importc: "cvn_sem_wait", cdecl.}
+
+proc semWait*(s: Semaphore): !void {.propagate.} =
+  cvnSemWait(s.state)
+
+proc cvnSemTimedWait(s: pointer, ms: int64): !void
+  {.importc: "cvn_sem_timedwait", cdecl.}
+
+# ms < 0 — ждать бесконечно. Истечение дедлайна — error.Timeout.
+proc semTimedWait*(s: Semaphore, ms: int): !void {.propagate.} =
+  cvnSemTimedWait(s.state, int64(ms))
+
+proc cvnSemTryWait(s: pointer): bool
+  {.importc: "cvn_sem_trywait", cdecl.}
+
+# true — счётчик уменьшен, false — семафор пуст (ожидания нет).
+proc semTryWait*(s: Semaphore): bool =
+  return cvnSemTryWait(s.state)
+
+proc cvnSemPost(s: pointer): void {.importc: "cvn_sem_post", cdecl.}
+
+proc semPost*(s: Semaphore): void =
+  cvnSemPost(s.state)
+
+proc cvnSemCount(s: pointer): int64
+  {.importc: "cvn_sem_count", cdecl.}
+
+proc semCount*(s: Semaphore): int =
+  return int(cvnSemCount(s.state))

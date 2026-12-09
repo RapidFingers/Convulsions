@@ -1,0 +1,10 @@
+{.profile: system.}
+
+# Обычная (fiber) программа импортирует threads-модуль — конфликт режимов.
+# Режим задаёт входной модуль: без {.threads.} это fiber.
+
+import core/threads/thread
+import core/io
+
+proc main(): !void =
+  try println("never")

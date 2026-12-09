@@ -1087,7 +1087,7 @@ block:
     checkEq r.code, 0, "c-fiber: запуск (" & r.output & ")"
     check "c-fiber-ok" in r.output, "c-fiber: маркер"
 
-# ------------------------------------------------------ C-юниты raw-потоков
+# ------------------------------------------------------ C-юниты threads-потоков
 block:
   let ctest = tmp / ("test_thread" & ExeSuffix)
   var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
@@ -1104,22 +1104,22 @@ block:
     checkEq r.code, 0, "c-thread: запуск (" & r.output & ")"
     check "c-thread-ok" in r.output, "c-thread: маркер"
 
-# ---------------------------------------------------------- C-юниты raw-sync
+# ---------------------------------------------------------- C-юниты thread-sync
 block:
-  let ctest = tmp / ("test_rawsync" & ExeSuffix)
+  let ctest = tmp / ("test_thread_sync" & ExeSuffix)
   var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
                "-I", runtime, "-o", ctest,
-               root / "tests" / "rt" / "test_rawsync.c"] & runtimeCs
+               root / "tests" / "rt" / "test_thread_sync.c"] & runtimeCs
   when defined(windows):
     args.add "-lws2_32"
   else:
     args.add "-pthread"
   let b = run("gcc", args)
-  checkEq b.code, 0, "c-rawsync: сборка (" & b.output & ")"
+  checkEq b.code, 0, "c-thread-sync: сборка (" & b.output & ")"
   if b.code == 0:
     let r = run(ctest, @[])
-    checkEq r.code, 0, "c-rawsync: запуск (" & r.output & ")"
-    check "c-rawsync-ok" in r.output, "c-rawsync: маркер"
+    checkEq r.code, 0, "c-thread-sync: запуск (" & r.output & ")"
+    check "c-thread-sync-ok" in r.output, "c-thread-sync: маркер"
 
 # ---------------------------------------------------------- C-юниты sockets
 block:
@@ -2014,24 +2014,24 @@ block:
                 "threads-explicit-ok\n", @["--debug"]),
                ("threads_when.conv", "threads_when", "threads-when-ok\n",
                 @["--debug", "--define=cvn_test"]),
-               ("threads_raw.conv", "threads_raw", "threads-raw-ok\n",
+               ("threads_os.conv", "threads_os", "threads-os-ok\n",
                 @["--debug"]),
-               ("raw_common.conv", "raw_common", "raw-common\n",
+               ("os_common.conv", "os_common", "os-common\n",
                 @["--debug"]),
-               ("raw_threads.conv", "raw_threads", "raw-threads-ok\n",
+               ("os_threads.conv", "os_threads", "os-threads-ok\n",
                 @["--debug"]),
-               ("raw_panic.conv", "raw_panic", "raw-panic-ok\n",
+               ("os_panic.conv", "os_panic", "os-panic-ok\n",
                 @["--debug"]),
-               ("raw_detach.conv", "raw_detach", "raw-detach-ok\n",
+               ("os_detach.conv", "os_detach", "os-detach-ok\n",
                 @["--debug"]),
-               ("raw_cond.conv", "raw_cond", "raw-cond-ok\n",
+               ("os_cond.conv", "os_cond", "os-cond-ok\n",
                 @["--debug"]),
-               ("raw_sem.conv", "raw_sem", "raw-sem-ok\n",
+               ("os_sem.conv", "os_sem", "os-sem-ok\n",
                 @["--debug"]),
-               ("raw_once.conv", "raw_once", "raw-once-ok\n",
+               ("os_once.conv", "os_once", "os-once-ok\n",
                 @["--debug"]),
-               ("raw_common_imports.conv", "raw_common_imports",
-                "raw-common-ok\n", @["--debug"])]
+               ("os_common_imports.conv", "os_common_imports",
+                "os-common-ok\n", @["--debug"])]
   for item in items:
     let b = buildFixture(item[0], item[1], item[3])
     checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
@@ -2086,17 +2086,18 @@ block:
 block:
   let items = [("threads_unknown.conv", "E-THREADS-MODE"),
                ("threads_old_name.conv", "E-THREADS-MODE"),
+               ("threads_old_raw.conv", "E-THREADS-MODE"),
                ("threads_tasks.conv", "E-THREADS-UNSUPPORTED"),
                ("threads_off.conv", "E-THREADS-UNSUPPORTED"),
-               ("bad_spawn_raw.conv", "E-SPAWN-RAW"),
-               ("bad_await_raw.conv", "E-AWAIT-RAW"),
-               ("bad_pool_raw.conv", "E-POOL-RAW"),
-               ("bad_pool_proc_raw.conv", "E-POOL-RAW"),
-               ("bad_threads_conflict_raw.conv", "E-THREADS-CONFLICT"),
+               ("bad_spawn_threads.conv", "E-SPAWN-THREADS"),
+               ("bad_await_threads.conv", "E-AWAIT-THREADS"),
+               ("bad_pool_threads.conv", "E-POOL-THREADS"),
+               ("bad_pool_proc_threads.conv", "E-POOL-THREADS"),
+               ("bad_threads_conflict_threads.conv", "E-THREADS-CONFLICT"),
                ("bad_threads_conflict_common.conv", "E-THREADS-CONFLICT"),
-               ("bad_fiber_import_raw.conv", "E-THREADS-CONFLICT"),
-               ("bad_raw_import_fiber.conv", "E-THREADS-CONFLICT"),
-               ("bad_async_file_raw.conv", "E-THREADS-CONFLICT"),
+               ("bad_fiber_import_threads.conv", "E-THREADS-CONFLICT"),
+               ("bad_threads_import_fiber.conv", "E-THREADS-CONFLICT"),
+               ("bad_async_file_threads.conv", "E-THREADS-CONFLICT"),
                ("threads_dup.conv", "E-DUP-PRAGMA"),
                ("threads_after_import.conv", "E-PARSE"),
                ("pure_ptr.conv", "E-PURE"),
@@ -2183,76 +2184,76 @@ block:
   checkEq bad.code, 1, "fiber workers: нечисловое значение"
   check "E-CLI" in bad.output, "fiber workers: код ошибки"
 
-# ------------------------------------- codegen: raw без fiber-исполнителя
+# ------------------------------------- codegen: threads без fiber-исполнителя
 block:
-  let emitRaw = tmp / "emit_raw_mode"
-  let b = run(cvn, @["build", fixtures / "threads_raw.conv",
-                     "-o", tmp / ("raw_mode" & ExeSuffix),
+  let emitOs = tmp / "emit_os_mode"
+  let b = run(cvn, @["build", fixtures / "threads_os.conv",
+                     "-o", tmp / ("os_mode" & ExeSuffix),
                      "--path=" & fixtures, "--path=" & stdlib,
                      "--runtime-path=" & runtime,
-                     "--emit-c=" & emitRaw, "--debug", "--quiet"])
-  checkEq b.code, 0, "raw mode: сборка (" & b.output & ")"
+                     "--emit-c=" & emitOs, "--debug", "--quiet"])
+  checkEq b.code, 0, "threads mode: сборка (" & b.output & ")"
   if b.code == 0:
-    let mainC = readFile(emitRaw / "main.c")
-    check "cvn_exec_run_mode" notin mainC, "raw mode: без исполнителя"
-    check "cvn_exec_run_pools" notin mainC, "raw mode: без пулов"
-    check "cvn_rt_init()" in mainC, "raw mode: cvn_rt_init"
-    check "cvn_error e = cvn_m_" in mainC, "raw mode: прямой вызов main"
-    var rawText = ""
-    for f in walkFiles(emitRaw / "*.c"):
-      rawText.add readFile(f)
-    # В raw нет watchdog/планировщика: метки — символ fiber-рантайма.
-    check "cvn_task_mark" notin rawText, "raw mode: без watchdog-меток"
+    let mainC = readFile(emitOs / "main.c")
+    check "cvn_exec_run_mode" notin mainC, "threads mode: без исполнителя"
+    check "cvn_exec_run_pools" notin mainC, "threads mode: без пулов"
+    check "cvn_rt_init()" in mainC, "threads mode: cvn_rt_init"
+    check "cvn_error e = cvn_m_" in mainC, "threads mode: прямой вызов main"
+    var allC = ""
+    for f in walkFiles(emitOs / "*.c"):
+      allC.add readFile(f)
+    # В режиме threads нет watchdog/планировщика: метки — символ fiber-рантайма.
+    check "cvn_task_mark" notin allC, "threads mode: без watchdog-меток"
 
-  # Debug-сборка raw не должна подтягивать fiber-юнит.
-  let noFiber = run(cvn, @["build", fixtures / "threads_raw.conv",
-                           "-o", tmp / ("raw_nofiber" & ExeSuffix),
+  # Debug-сборка threads не должна подтягивать fiber-юнит.
+  let noFiber = run(cvn, @["build", fixtures / "threads_os.conv",
+                           "-o", tmp / ("os_nofiber" & ExeSuffix),
                            "--path=" & fixtures, "--path=" & stdlib,
                            "--runtime-path=" & runtime, "--debug",
                            "--verbose"])
-  checkEq noFiber.code, 0, "raw runtime: сборка (" & noFiber.output & ")"
+  checkEq noFiber.code, 0, "threads runtime: сборка (" & noFiber.output & ")"
   check "runtime: cvnrt_fiber.c" notin noFiber.output,
-        "raw runtime: fiber-юнит не линкуется"
+        "threads runtime: fiber-юнит не линкуется"
 
-  # Флаги fiber-исполнителя в raw не используются: диагностика, не ошибка.
-  let warn = run(cvn, @["build", fixtures / "threads_raw.conv",
-                        "-o", tmp / ("raw_warn" & ExeSuffix),
+  # Флаги fiber-исполнителя в threads не используются: диагностика, не ошибка.
+  let warn = run(cvn, @["build", fixtures / "threads_os.conv",
+                        "-o", tmp / ("os_warn" & ExeSuffix),
                         "--path=" & fixtures, "--path=" & stdlib,
                         "--runtime-path=" & runtime, "--fiber-workers=2"])
-  checkEq warn.code, 0, "raw workers: сборка (" & warn.output & ")"
-  check "не используются" in warn.output, "raw workers: предупреждение"
+  checkEq warn.code, 0, "threads workers: сборка (" & warn.output & ")"
+  check "не используются" in warn.output, "threads workers: предупреждение"
 
-  # raw_threads дёргает core/raw/thread и core/raw/sync: юниты рантайма
+  # os_threads дёргает core/threads/thread и core/threads/sync: юниты рантайма
   # обязаны попасть в сборку, а fiber-исполнитель — нет.
-  let thrUnits = run(cvn, @["build", fixtures / "raw_threads.conv",
-                            "-o", tmp / ("raw_threads_units" & ExeSuffix),
+  let thrUnits = run(cvn, @["build", fixtures / "os_threads.conv",
+                            "-o", tmp / ("os_threads_units" & ExeSuffix),
                             "--path=" & fixtures, "--path=" & stdlib,
                             "--runtime-path=" & runtime, "--debug",
                             "--verbose"])
-  checkEq thrUnits.code, 0, "raw threads units: сборка (" &
+  checkEq thrUnits.code, 0, "threads units: сборка (" &
           thrUnits.output & ")"
   check "runtime: cvnrt_thread.c" in thrUnits.output,
-        "raw threads units: cvnrt_thread.c выбран"
-  check "runtime: cvnrt_rawsync.c" in thrUnits.output,
-        "raw threads units: cvnrt_rawsync.c выбран"
+        "threads units: cvnrt_thread.c выбран"
+  check "runtime: cvnrt_thread_sync.c" in thrUnits.output,
+        "threads units: cvnrt_thread_sync.c выбран"
   check "runtime: cvnrt_fiber.c" notin thrUnits.output,
-        "raw threads units: fiber не выбран"
+        "threads units: fiber не выбран"
 
-  # arena/fixed в debug raw: проверки домена-пула скомпилированы out
-  # (CVN_RAW_RUNTIME), иначе линковщик подтянул бы cvnrt_fiber.c.
-  let arenaRaw = run(cvn, @["build", fixtures / "raw_arena_debug.conv",
-                            "-o", tmp / ("raw_arena_debug" & ExeSuffix),
+  # arena/fixed в debug threads: проверки домена-пула скомпилированы out
+  # (CVN_THREADS_RUNTIME), иначе линковщик подтянул бы cvnrt_fiber.c.
+  let arenaOs = run(cvn, @["build", fixtures / "os_arena_debug.conv",
+                            "-o", tmp / ("os_arena_debug" & ExeSuffix),
                             "--path=" & fixtures, "--path=" & stdlib,
                             "--runtime-path=" & runtime, "--debug",
                             "--verbose"])
-  checkEq arenaRaw.code, 0, "raw arena debug: сборка (" &
-          arenaRaw.output & ")"
-  check "runtime: cvnrt_fiber.c" notin arenaRaw.output,
-        "raw arena debug: fiber-юнит не линкуется"
-  if arenaRaw.code == 0:
-    let r = run(tmp / ("raw_arena_debug" & ExeSuffix), @[])
-    checkEq r.code, 0, "raw arena debug: exit code (" & r.output & ")"
-    checkEq r.output, "raw-arena-debug-ok\n", "raw arena debug: stdout"
+  checkEq arenaOs.code, 0, "threads arena debug: сборка (" &
+          arenaOs.output & ")"
+  check "runtime: cvnrt_fiber.c" notin arenaOs.output,
+        "threads arena debug: fiber-юнит не линкуется"
+  if arenaOs.code == 0:
+    let r = run(tmp / ("os_arena_debug" & ExeSuffix), @[])
+    checkEq r.code, 0, "threads arena debug: exit code (" & r.output & ")"
+    checkEq r.output, "os-arena-debug-ok\n", "threads arena debug: stdout"
 
 # ------------------------------------- e2e: --lib (разделяемая библиотека)
 block:
@@ -2316,7 +2317,9 @@ block:
   checkEq parseThreadsMode("fiber-sync"), -1,
           "threads: старое имя fiber-sync отклонено"
   checkEq parseThreadsMode("tasks"), 1, "threads: parse tasks"
-  checkEq parseThreadsMode("raw"), 2, "threads: parse raw"
+  checkEq parseThreadsMode("threads"), 2, "threads: parse threads"
+  checkEq parseThreadsMode("raw"), -1,
+          "threads: старое имя raw отклонено"
   checkEq parseThreadsMode("off"), 3, "threads: parse off"
   checkEq parseThreadsMode("other"), -1, "threads: неизвестный режим"
   checkEq threadsModeName(tmFiber), "fiber", "threads: имя"
@@ -2324,22 +2327,22 @@ block:
           "threads: C-имя"
   checkEq threadsModeCName(tmTasks), "CVN_THREADS_TASKS",
           "threads: C-имя tasks"
-  checkEq threadsModeCName(tmRaw), "CVN_THREADS_RAW",
-          "threads: C-имя raw"
+  checkEq threadsModeCName(tmThreads), "CVN_THREADS_OS",
+          "threads: C-имя threads"
   checkEq threadsModeCName(tmOff), "CVN_THREADS_OFF",
           "threads: C-имя off"
   check threadsImplemented(tmFiber), "threads: fiber реализован"
   check not threadsImplemented(tmTasks), "threads: tasks не реализован"
-  check threadsImplemented(tmRaw), "threads: raw реализован"
+  check threadsImplemented(tmThreads), "threads: threads реализован"
   check not threadsImplemented(tmOff), "threads: off не реализован"
   checkEq threadsConflict(@[tmFiber, tmFiber]), -1,
           "threads: равенство режимов"
-  checkEq threadsConflict(@[tmFiber, tmRaw]), 1,
+  checkEq threadsConflict(@[tmFiber, tmThreads]), 1,
           "threads: конфликт режимов"
   let h = readFile(runtime / "cvnrt.h")
   check "CVN_THREADS_FIBER = 0" in h, "runtime: режим 0"
   check "CVN_THREADS_TASKS = 1" in h, "runtime: режим 1"
-  check "CVN_THREADS_RAW = 2" in h, "runtime: режим 2"
+  check "CVN_THREADS_OS = 2" in h, "runtime: режим 2"
   check "CVN_THREADS_OFF = 3" in h, "runtime: режим 3"
 
 # ---------------------------------------------------- e2e: owned response

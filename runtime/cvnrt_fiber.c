@@ -2730,8 +2730,8 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   cvn_error result;
   int i;
 
-  if (mode == CVN_THREADS_RAW)
-    fatal("threads mode raw not implemented");
+  if (mode == CVN_THREADS_OS)
+    fatal("threads mode must not use the fiber executor");
   if (mode == CVN_THREADS_OFF)
     return fn();
   g_serial_lane = (mode == CVN_THREADS_FIBER) ? 1 : 0;

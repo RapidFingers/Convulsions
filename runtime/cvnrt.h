@@ -166,7 +166,7 @@ enum { CVN_IO_READ = 1, CVN_IO_WRITE = 2, CVN_IO_ERR = 4 };
 typedef enum {
   CVN_THREADS_FIBER = 0,
   CVN_THREADS_TASKS = 1,
-  CVN_THREADS_RAW = 2,
+  CVN_THREADS_OS = 2,
   CVN_THREADS_OFF = 3
 } cvn_threads_mode;
 
@@ -271,9 +271,9 @@ const char *cvn_pool_name(int id);        /* NULL, если пула нет */
    В release кодогенератор метки не emit-ит, вызов становится no-op. */
 void        cvn_task_mark(const char *where);
 
-/* --- Raw threads: без исполнителя, только ОС-примитивы -----------------
- * Режим {.threads: raw.}: поток создаётся ОС, планировщика и парковки нет.
- * Контракты (подробно — docs/THREADS-RAW.md):
+/* --- OS threads: без исполнителя, только ОС-примитивы -----------------
+ * Режим {.threads: threads.}: поток создаётся ОС, планировщика и парковки нет.
+ * Контракты (подробно — docs/THREADS.md):
  *   - тело потока — proc(ctx: pointer): !void; результаты — через разделяемую
  *     память, ошибка тела (включая Panic) возвращается из join;
  *   - хендл линеен: ровно один join, либо detach; повторный/перекрёстный
@@ -282,7 +282,7 @@ void        cvn_task_mark(const char *where);
  *     потока, который отпустил последнюю ссылку);
  *   - join после Panic оставляет текст паники в TLS джойнера (panicMessage());
  *   - паника в отсоединённом потоке печатается в stderr и не убивает процесс.
- * В raw-сборке (-DCVN_RAW_RUNTIME=1) fiber-единицы не линкуются. */
+ * В threads-сборке (-DCVN_THREADS_RUNTIME=1) fiber-единицы не линкуются. */
 
 typedef cvn_error (*cvn_thread_fn)(void *ctx);
 

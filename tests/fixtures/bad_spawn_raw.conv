@@ -1,9 +1,0 @@
-{.threads: raw.}
-
-import core/io
-
-proc work(): !void =
-  try println("work")
-
-proc main(): !void =
-  discard spawn work()

@@ -1,0 +1,6 @@
+{.threads: threads.}
+
+# Проверка threads стоит до разрешения имени: код ошибки обязан быть E-AWAIT-THREADS,
+# а не E-UNDEF.
+proc main(): !void =
+  discard await missing

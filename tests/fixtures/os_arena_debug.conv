@@ -1,0 +1,28 @@
+{.threads: threads.}
+
+# Аллокаторы с проверкой домена-пула в debug-сборке: arena/fixed/stack.
+# До этапа 2 такая сборка ссылалась на cvn_pool_id() из cvnrt_fiber.c, и
+# линковщик подтягивал fiber-исполнитель. Теперь проверка скомпилирована out
+# (CVN_THREADS_RUNTIME), поэтому тест дополнительно смотрит на --verbose.
+
+import core/mem
+import core/io
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+
+  let ar = arenaAllocator(d, 64)
+  let p = try allocBytes(ar, 100)
+  discard p
+  ar.destroy()
+
+  let backing = try allocBytes(d, 4096)
+  let fx = fixedAllocator(backing, 4096)
+  let q = try allocBytes(fx, 64)
+  discard q
+  fx.destroy()
+  freeBytes(d, backing, 4096)
+
+  assert(debugReport(d) == 0)
+  try println("os-arena-debug-ok")

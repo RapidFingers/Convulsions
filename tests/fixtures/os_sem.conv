@@ -1,0 +1,30 @@
+{.threads: threads.}
+
+import core/mem
+import core/io
+import core/threads/thread
+import core/threads/sync
+
+# Семафор в режиме threads: worker сигналит, main ждёт (блокирующее ожидание, не опрос).
+
+type
+  Shared = object
+    s: Semaphore
+
+proc worker(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  semPost(env.s)
+
+proc main(): !void =
+  let a = cAllocator()
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.s = try semNew(a, 0)
+
+  let t = try start(a, worker, env, 0)
+  try semWait(env.s)
+  try join(t)
+  assert(semCount(env.s) == 0)
+
+  env.s.destroy()
+  try println("os-sem-ok")

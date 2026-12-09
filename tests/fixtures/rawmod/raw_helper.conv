@@ -1,5 +1,0 @@
-{.profile: system.}
-{.threads: raw.}
-
-proc rawHelperValue*(): int =
-  return 2

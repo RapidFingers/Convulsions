@@ -62,7 +62,7 @@ cvn version
 - Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
   `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`, `{.derive: json.}`,
   `{.link: "...".}`, `{.autodestroy.}`, `{.threads: fiber.}` /
-  `{.threads: raw.}` (модуль), `{.pure.}` и `{.lockfree.}` (процедуры).
+  `{.threads: threads.}` (модуль), `{.pure.}` и `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
 - `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
@@ -76,8 +76,8 @@ cvn version
   `core/query`; fiber — `core/fiber/concurrency`, `core/fiber/net`,
   `core/fiber/http`, `core/fiber/router`, `core/fiber/sync`,
   `core/fiber/signals`, `core/fiber/tls`, `core/fiber/asyncfile`;
-  raw — `core/raw/thread`, `core/raw/sync`. Fiber-модули лежат в
-  `stdlib/core/fiber/`, raw-модули — в `stdlib/core/raw/`.
+  threads — `core/threads/thread`, `core/threads/sync`. Fiber-модули лежат в
+  `stdlib/core/fiber/`, threads-модули — в `stdlib/core/threads/`.
 
 ## 3. Типы
 
@@ -748,9 +748,9 @@ try writeFileAll(a, "data/out.bin", data.asSlice())
   родительские каталоги не создаёт (`createDirs` — отдельно), атомарности нет.
 - Обе операции синхронные, блокируют текущую фиберу/воркер; существующий
   handle-API `openFile`/`readIntoFile`/`writeFile` не меняется.
-- Синхронный `core/file` — общий модуль: им пользуются и fiber-, и raw-программы
-  (`{.threads: raw.}`). Асинхронное открытие вынесено в отдельный fiber-модуль
-  `core/fiber/asyncfile`: `openFileAsync` паркует фиберу, поэтому raw-программа
+- Синхронный `core/file` — общий модуль: им пользуются и fiber-, и threads-программы
+  (`{.threads: threads.}`). Асинхронное открытие вынесено в отдельный fiber-модуль
+  `core/fiber/asyncfile`: `openFileAsync` паркует фиберу, поэтому threads-программа
   импортировать его не может (`E-THREADS-CONFLICT`).
 
 `core/mime` — MIME по расширению, без аллокаций:
@@ -932,9 +932,10 @@ sleep(20)
 если её нет — это `fiber`. Модули без `{.threads.}` считаются общими и
 совместимы с любым режимом, а модуль с явной прагмой обязан совпадать с
 режимом программы, иначе `E-THREADS-CONFLICT`. Реализованы `fiber` и
-`raw` (§9.4); `tasks` и `off` отклоняются с `E-THREADS-UNSUPPORTED`.
-Прежнее имя `fiber-sync` переименовано в `fiber` без alias:
-`{.threads: fiber-sync.}` — `E-THREADS-MODE` с подсказкой.
+`threads` (§9.4); `tasks` и `off` отклоняются с `E-THREADS-UNSUPPORTED`.
+Прежние имена переименованы без alias: `fiber-sync` → `fiber`, `raw` →
+`threads`; `{.threads: fiber-sync.}` и `{.threads: raw.}` — `E-THREADS-MODE`
+с подсказкой.
 
 - **Serial lane.** Impure-задачи (и `main`) привязаны к лейну своего домена
   (у домена `main` это воркер 0) и исполняются только там. Общий изменяемый
@@ -1133,19 +1134,19 @@ proc main(): !void =
 - `addRoute` без контекста остаётся совместимым.
 - Глобальных переменных и closures не требуется.
 
-### 9.4. Raw-режим (`{.threads: raw.}`)
+### 9.4. Режим threads (`{.threads: threads.}`)
 
 Полный отказ от fiber-исполнителя: потоки создаёт ОС, парковки, каналов,
 пулов и async I/O нет, синхронизация — только примитивами ОС. Нужен для
 плагинов/DLL и утилит, где планировщик нежелателен; подробности, ограничения
-и рецепт сборки библиотеки — [THREADS-RAW.md](THREADS-RAW.md).
+и рецепт сборки библиотеки — [THREADS.md](THREADS.md).
 
 ```conv
 {.profile: system.}
-{.threads: raw.}
+{.threads: threads.}
 import core/mem
-import core/raw/thread
-import core/raw/sync
+import core/threads/thread
+import core/threads/sync
 
 type Shared = object
   m: Mutex
@@ -1172,15 +1173,15 @@ proc main(): !void =
 - Режим задаёт входной модуль; модули без `{.threads.}` — общие. Fiber-модули
   (`core/fiber/concurrency`, `core/fiber/sync`, `core/fiber/net`,
   `core/fiber/http`, `core/fiber/router`, `core/fiber/signals`,
-  `core/fiber/tls`, `core/fiber/asyncfile`) в raw недоступны —
-  `E-THREADS-CONFLICT`; импорт `core/raw/*` из fiber-программы — тоже.
+  `core/fiber/tls`, `core/fiber/asyncfile`) в threads недоступны —
+  `E-THREADS-CONFLICT`; импорт `core/threads/*` из fiber-программы — тоже.
   Синхронный `core/file` и остальные общие модули доступны.
-- `spawn`/`await` — `E-SPAWN-RAW`/`E-AWAIT-RAW`; `{.pool.}`/`{.poolsize.}` —
-  `E-POOL-RAW`; `tasks`/`off` — `E-THREADS-UNSUPPORTED`.
-- `core/raw/thread`: `start`/`join`/`detach`/`sleepMs`/`selfId`; тело —
+- `spawn`/`await` — `E-SPAWN-THREADS`/`E-AWAIT-THREADS`; `{.pool.}`/`{.poolsize.}` —
+  `E-POOL-THREADS`; `tasks`/`off` — `E-THREADS-UNSUPPORTED`.
+- `core/threads/thread`: `start`/`join`/`detach`/`sleepMs`/`selfId`; тело —
   `proc (ctx: pointer): !void`; хендл линеен (ровно один `join` либо
   `detach`), деструктора у `Thread` нет.
-- `core/raw/sync`: `Mutex`, `CondVar`, `Once`, `Semaphore`; операции с
+- `core/threads/sync`: `Mutex`, `CondVar`, `Once`, `Semaphore`; операции с
   таймаутом возвращают `error.Timeout`; деструкторы освобождают состояние и
   обнуляют его.
 - Паника тела: `join` → `error.Panic`, текст доступен в `panicMessage()`;
@@ -1188,8 +1189,8 @@ proc main(): !void =
   панике не выполняется.
 - Аллокаторы: `cAllocator` потокобезопасен; `arena`/`fixed`/`stack` — только
   в потоке-создателе.
-- Пример: `examples/raw_threads.conv`; плагин-DLL и C-хост —
-  `examples/raw_dll/`.
+- Пример: `examples/threads.conv`; плагин-DLL и C-хост —
+  `examples/threads_dll/`.
 
 ## 10. FFI и SQLite
 
@@ -1377,13 +1378,13 @@ defer: copy.destroy()
   точки входа — экспортируемые (`*`) процедуры входного модуля (C-имена
   `cvn_m_<module>_<proc>`); `--extra-c=FILE` добавляет C-файлы (мост ABI,
   обёртка `cvn_recover_call`) в ту же линковку. Библиотеки собираются только
-  в `{.threads: raw.}`.
+  в `{.threads: threads.}`.
 - Runtime разбит на `cvnrt_core.c`, `cvnrt_string.c`, `cvnrt_utf8.c`,
   `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
   `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
   `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_hash.c`,
   `cvnrt_json.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`, `cvnrt_ws.c`,
-  `cvnrt_thread.c` (raw-потоки), `cvnrt_rawsync.c` (raw-примитивы синхронизации),
+  `cvnrt_thread.c` (threads-потоки), `cvnrt_thread_sync.c` (threads-примитивы синхронизации),
   `cvnrt_panic.c` (recover/panic);
   выбираются по вызванным `cvn_*`-символам с учётом препроцессора.
 - `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
@@ -1441,9 +1442,9 @@ defer: copy.destroy()
   без GIL; параллелизм — только у задач, признанных lock-free. Lock-free
   v1: только scalar/atomic-параметры и scalar-возврат, без alloc/IO/буферов.
   Синхронные file/sqlite/FFI держат serial lane. `Mutex`/условные переменные
-  есть только в raw-режиме (`core/raw/sync`); в fiber общие счётчики —
+  есть только в режиме threads (`core/threads/sync`); в fiber общие счётчики —
   `core/atomic`, а общий state безопасен благодаря serial lane. Ручные
-  ОС-потоки — `{.threads: raw.}` (§9.4, `docs/THREADS-RAW.md`); режимы
+  ОС-потоки — `{.threads: threads.}` (§9.4, `docs/THREADS.md`); режимы
   `tasks`/`off` не реализованы.
 - Access-log по умолчанию блокирует продюсера при полном кольце
   (backpressure); медленный/зависший приёмник останавливает impure-фибры.
@@ -1501,7 +1502,7 @@ defer: copy.destroy()
 - `core/fiber/http`: `Response` body/headers владеет per-request arena; `Response`
   без `newResponse` не поддерживает `addHeader`/`setBody`/`setBodyOwned`;
   lifetime — до `writeResponse`/`arenaReset`.
-- Библиотеки (`--lib`): только raw-режим; экспортируется весь `*`-набор
+- Библиотеки (`--lib`): только режим threads; экспортируется весь `*`-набор
   процедур входного модуля (выборочного списка/`.def` нет); `main` в
   библиотеке не нужен; кросс-сборка не поддерживается.
 - `core/fiber/router`: контекст — `pointer` без проверки типа/lifetime; `ptr T ->

@@ -350,11 +350,11 @@ proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
                  "-DCVN_DEBUG_ALLOC=1"]
     if opts.leakCheck == lcFail:
       result.add "-DCVN_DEBUG_LEAK_FAIL=1"
-  if opts.threads == tmRaw:
-    # Raw-сборка не должна тянуть fiber-исполнитель даже через debug-проверки
-    # аллокаторов (см. runtime/cvnrt_alloc_internal.h). Имя не CVN_THREADS_RAW:
+  if opts.threads == tmThreads:
+    # Сборка threads не должна тянуть fiber-исполнитель даже через debug-проверки
+    # аллокаторов (см. runtime/cvnrt_alloc_internal.h). Имя не CVN_THREADS_OS:
     # так называется enum-константа в cvnrt.h.
-    result.add "-DCVN_RAW_RUNTIME=1"
+    result.add "-DCVN_THREADS_RUNTIME=1"
   if opts.lib:
     when not defined(windows):
       # Разделяемая библиотека: PIC обязателен, а наружу должны торчать только
@@ -511,7 +511,7 @@ proc build*(opts0: BuildOptions): string =
         fail("E-THREADS-UNSUPPORTED", m.file, m.threadsLine, 0,
              "режим потоков '" & threadsModeName(m.threads) &
                "' ещё не реализован",
-             "сейчас поддержаны fiber и raw")
+             "сейчас поддержаны fiber и threads")
 
     for m in mods:
       if not m.threadsExplicit:
@@ -528,23 +528,23 @@ proc build*(opts0: BuildOptions): string =
     # Отдельного списка fiber-модулей нет: core/fiber/concurrency,
     # core/fiber/sync, core/fiber/net, core/fiber/http, core/fiber/router,
     # core/fiber/signals, core/fiber/tls и core/fiber/asyncfile несут
-    # {.threads: fiber.} в самих модулях, поэтому их импорт из raw-программы
+    # {.threads: fiber.} в самих модулях, поэтому их импорт из threads-программы
     # отклоняет общий цикл выше.
   opts.threads = programThreads
-  if opts.lib and programThreads != tmRaw:
+  if opts.lib and programThreads != tmThreads:
     # Библиотека не запускает исполнитель: cvn_exec_run вызывает только
     # сгенерированный main, которого в библиотеке нет.
     fail("E-LIB-THREADS", opts.entry, 0, 0,
-         "библиотека без исполнителя собирается только в raw-режиме",
-         "добавьте {.threads: raw.} во входной модуль: планировщику в " &
+         "библиотека без исполнителя собирается только в режиме threads",
+         "добавьте {.threads: threads.} во входной модуль: планировщику в " &
            "библиотеке неоткуда взять cvn_exec_run")
-  if programThreads == tmRaw and (opts.fiberWorkers > 0 or opts.stackKb > 0):
-    progress.info("в raw-режиме --fiber-workers/--stack-size не используются")
+  if programThreads == tmThreads and (opts.fiberWorkers > 0 or opts.stackKb > 0):
+    progress.info("в режиме threads --fiber-workers/--stack-size не используются")
   if opts.workersAlias:
     progress.verbose("флаг --workers устарел, используйте --fiber-workers")
   progress.verbose("модель потоков: " & threadsModeName(programThreads) &
                    ", fiber workers: " &
-                   (if programThreads == tmRaw: "n/a"
+                   (if programThreads == tmThreads: "n/a"
                     elif opts.fiberWorkers > 0: $opts.fiberWorkers
                     else: "auto"))
 
@@ -615,20 +615,20 @@ proc build*(opts0: BuildOptions): string =
   if opts.dumpPools:
     echo dumpPools(prog, poolInfo)
   let hirs = pruneProgram(prog, allHirs)
-  if programThreads == tmRaw:
-    # Асинхронный файл паркует фиберу: в raw он недоступен. Проверка идёт по
+  if programThreads == tmThreads:
+    # Асинхронный файл паркует фиберу: в threads он недоступен. Проверка идёт по
     # достижимым вызовам после prune, чтобы импорт core/file ради sync-I/O
     # оставался разрешён. Сам fiber-модуль core/fiber/asyncfile уже закрыт для
-    # raw на уровне режимов; эта проверка — защита от прямого
+    # threads на уровне режимов; эта проверка — защита от прямого
     # cvn_file_open_async.
     for hp in hirs:
       for ins in hp.instrs:
         if ins.op in {hiCall, hiFuncRef} and ins.symId >= 0 and
            prog.syms[ins.symId].cname == "cvn_file_open_async":
           fail("E-THREADS-CONFLICT", opts.entry, 0, 0,
-               "raw-программа использует асинхронный файл " &
+               "threads-программа использует асинхронный файл " &
                  "(openFileAsync / cvn_file_open_async)",
-               "асинхронный файл паркует фиберу; в raw используйте " &
+               "асинхронный файл паркует фиберу; в threads используйте " &
                  "синхронные openFile/readIntoFile")
   var instrCount = 0
   for hp in hirs:

@@ -1,0 +1,12 @@
+{.threads: threads.}
+
+# Асинхронный файл паркует фиберу и живёт в fiber-модуле core/fiber/asyncfile:
+# threads-программа не может его импортировать (E-THREADS-CONFLICT). Синхронный
+# core/file — общий модуль и в threads разрешён.
+import core/fiber/asyncfile
+import core/mem
+
+proc main(): !void =
+  let a = cAllocator()
+  var f = try openFileAsync(a, "threads_async.tmp", "r")
+  f.destroy()

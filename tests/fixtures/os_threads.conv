@@ -1,0 +1,41 @@
+{.threads: threads.}
+
+import core/mem
+import core/io
+import core/threads/thread
+import core/threads/sync
+
+# v0.30 режим threads: два ОС-потока без fiber-исполнителя, счётчик в разделяемой
+# памяти под мьютексом. Итог обязан быть точным: join дожидается обоих.
+
+type
+  Shared = object
+    m: Mutex
+    n: int64
+    iters: int
+
+proc worker(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  var i = 0
+  while i < env.iters:
+    try mutexLock(env.m)
+    env.n = env.n + 1
+    try mutexUnlock(env.m)
+    i = i + 1
+
+proc main(): !void =
+  let a = cAllocator()
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.m = try mutexNew(a)
+  env.n = 0
+  env.iters = 1000
+
+  let t1 = try start(a, worker, env, 0)
+  let t2 = try start(a, worker, env, 0)
+  try join(t1)
+  try join(t2)
+  assert(env.n == 2000)
+
+  env.m.destroy()
+  try println("os-threads-ok")

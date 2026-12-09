@@ -1,8 +1,8 @@
 {.profile: system.}
 
 # Входной модуль без {.threads.} — это fiber по умолчанию, поэтому
-# импорт raw-модуля даёт E-THREADS-CONFLICT.
-import rawmod/raw_helper
+# импорт threads-модуля даёт E-THREADS-CONFLICT.
+import threadsmod/threads_helper
 import core/io
 
 proc main(): !void =

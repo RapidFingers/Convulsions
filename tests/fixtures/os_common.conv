@@ -1,0 +1,21 @@
+{.threads: threads.}
+
+# threads-программа может импортировать общие модули (без {.threads.}).
+# Проверка страхует от того, что общий модуль незаметно станет fiber-only.
+import core/mem
+import core/string
+import core/seq
+import core/slice
+import core/option
+import core/iter
+import core/atomic
+import core/time
+import core/file
+import core/io
+
+proc main(): !void =
+  let a = cAllocator()
+  let s = try concat(a, "os-", "common")
+  defer: s.destroy()
+  assert(equal(s, "os-common"))
+  try println(s)

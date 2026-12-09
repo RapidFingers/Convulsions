@@ -164,7 +164,7 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     # Метка «точка в коде» для watchdog: дешёвый store статической строки,
     # только в debug-сборке (в release не генерируется вовсе).
     if ins.where.len > 0 and not prog.opts.release and
-       prog.opts.threads != tmRaw:
+       prog.opts.threads != tmThreads:
       acc.add "  cvn_task_mark(" & cStringLit(ins.where) & ");\n"
     let callee = prog.syms[ins.symId]
     var call = callee.cname & "("
@@ -503,7 +503,7 @@ proc emitProc(acc: var string; prog: Program; hp: HirProc) =
       if ins.op == hiLabel:
         labelPos[ins.label] = i
   for i, ins in hp.instrs:
-    if not prog.opts.release and prog.opts.threads != tmRaw and
+    if not prog.opts.release and prog.opts.threads != tmThreads and
        ins.op == hiJmp and ins.where.len > 0 and
        labelPos.getOrDefault(ins.label, i) < i:
       acc.add "  cvn_task_mark(" & cStringLit(ins.where) & ");\n"
@@ -797,8 +797,8 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
     if m.path == "core/args":
       usesArgs = true
 
-  if prog.opts.threads == tmRaw:
-    # Защита: драйвер уже отклонил fiber-модули и асинхронный файл; raw-режим
+  if prog.opts.threads == tmThreads:
+    # Защита: драйвер уже отклонил fiber-модули и асинхронный файл; режим threads
     # не запускает исполнитель даже если эвристика выше что-то нашла.
     usesFiber = false
 
@@ -923,7 +923,7 @@ proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
             acc.add "  " & cType(at) & " a" & $i & ";\n"
         acc.add "} " & envName & ";\n"
         acc.add "static void cvn_spawn_entry_" & $site.id & "(void *p) {\n"
-        if not prog.opts.release and prog.opts.threads != tmRaw:
+        if not prog.opts.release and prog.opts.threads != tmThreads:
           # Сайт spawn — стартовая «точка в коде» задачи для watchdog: если
           # фибра застряла, видно, откуда она запущена.
           acc.add "  cvn_task_mark(" &

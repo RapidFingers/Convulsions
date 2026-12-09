@@ -1,0 +1,9 @@
+{.threads: threads.}
+
+# core/fiber/concurrency помечен {.threads: fiber.} — threads-программа не может его
+# импортировать.
+import core/fiber/concurrency
+import core/io
+
+proc main(): !void =
+  try println("never")

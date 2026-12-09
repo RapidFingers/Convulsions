@@ -1,7 +1,0 @@
-{.threads: raw.}
-{.pool: "db".}
-
-import core/io
-
-proc main(): !void =
-  try println("never")

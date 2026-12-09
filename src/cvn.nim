@@ -31,7 +31,7 @@ Only the system profile and the native (C11) backend are implemented.
 становятся экспортируемые (`*`) процедуры входного модуля, C-имена —
 cvn_m_<module>_<proc>. --extra-c добавляет C-файлы в ту же линковку (мост
 ABI, обёртка с cvn_recover_call). Библиотеки собираются только в режиме
-{.threads: raw.}.
+{.threads: threads.}.
 """
 
 proc needValue(argv: seq[string]; i: var int; flag: string): string =

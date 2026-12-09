@@ -1,0 +1,34 @@
+{.threads: threads.}
+
+import core/mem
+import core/io
+import core/atomic
+import core/threads/thread
+
+# Отсоединённый поток: результат никому не возвращается, main ждёт побочный
+# эффект (атомарный флаг) и не делает join.
+
+type
+  Shared = object
+    flag: AtomicInt
+
+proc worker(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  atomicIntStore(env.flag, 1)
+
+proc main(): !void =
+  let a = cAllocator()
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.flag = try atomicIntNew(a, 0)
+
+  let t = try start(a, worker, env, 0)
+  detach(t)
+
+  while atomicIntLoad(env.flag) == 0:
+    sleepMs(1)
+
+  assert(atomicIntLoad(env.flag) == 1)
+  env.flag.destroy()
+
+  try println("os-detach-ok")

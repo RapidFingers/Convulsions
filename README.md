@@ -171,15 +171,15 @@ let total = await c
 сокетами). Он живёт в fiber-модуле `core/fiber/asyncfile`; синхронный
 `openFile` и `core/file` работают везде и не тянут fiber-рантайм.
 
-Ручные ОС-потоки — режим `{.threads: raw.}`: планировщика нет, поток создаёт
-ОС, синхронизация — `Mutex`, `CondVar`, `Once`, `Semaphore` из `core/raw/sync`:
+Ручные ОС-потоки — режим `{.threads: threads.}`: планировщика нет, поток создаёт
+ОС, синхронизация — `Mutex`, `CondVar`, `Once`, `Semaphore` из `core/threads/sync`:
 
 ```conv
 {.profile: system.}
-{.threads: raw.}
+{.threads: threads.}
 import core/mem
-import core/raw/thread
-import core/raw/sync
+import core/threads/thread
+import core/threads/sync
 
 type Counter = object
   m: Mutex
@@ -204,26 +204,27 @@ proc main(): !void =
 ```
 
 `join` возвращает ошибку тела (и `error.Panic` с текстом в `panicMessage()`),
-`detach` отпускает хендл сразу. Fiber-модули в raw недоступны
+`detach` отпускает хендл сразу. Fiber-модули в threads недоступны
 (`E-THREADS-CONFLICT`), асинхронный файл — только через `core/fiber/asyncfile`.
-Подробности и ограничения — [THREADS-RAW.md](docs/THREADS-RAW.md), запускаемый
-пример — [examples/raw_threads.conv](examples/raw_threads.conv), плагин в
-DLL/so с C-хостом — `examples/raw_dll/`.
+Подробности и ограничения — [THREADS.md](docs/THREADS.md), запускаемый
+пример — [examples/threads.conv](examples/threads.conv), плагин в
+DLL/so с C-хостом — `examples/threads_dll/`.
 
 ### Структура стандартной библиотеки
 
 Модули стдлиба разложены по режимам исполнения:
 
 - `stdlib/core/*.conv` — общие модули (`core/mem`, `core/string`, `core/io`,
-  `core/file`, …): работают и в `fiber`, и в `raw`;
+  `core/file`, …): работают и в `fiber`, и в `threads`;
 - `stdlib/core/fiber/*.conv` — fiber-модули, импортируются как `core/fiber/*`
-  (`core/fiber/net`, `core/fiber/http`, `core/fiber/sync`, …); в raw
+  (`core/fiber/net`, `core/fiber/http`, `core/fiber/sync`, …); в threads
   недоступны;
-- `stdlib/core/raw/*.conv` — raw-модули (`core/raw/thread`, `core/raw/sync`);
+- `stdlib/core/threads/*.conv` — threads-модули (`core/threads/thread`, `core/threads/sync`);
   в fiber недоступны.
 
-Режим по умолчанию называется `fiber` (прежнее имя `fiber-sync`). Переименование
-жёсткое, без alias: `{.threads: fiber-sync.}` — `E-THREADS-MODE` с подсказкой.
+Режим по умолчанию называется `fiber` (прежнее имя `fiber-sync`), режим
+ОС-потоков — `threads` (прежнее имя `raw`). Переименования жёсткие, без alias:
+`{.threads: fiber-sync.}` и `{.threads: raw.}` — `E-THREADS-MODE` с подсказкой.
 
 ### Итераторы и коллекции в `for`
 
@@ -263,7 +264,7 @@ $ nimble build
 $ bin/cvn run examples/hello.conv
 $ bin/cvn run examples/fibers.conv
 $ bin/cvn run examples/producer_consumer.conv
-$ bin/cvn run examples/raw_threads.conv
+$ bin/cvn run examples/threads.conv
 $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/file_io.conv
 $ bin/cvn run examples/fs_walk.conv
@@ -353,9 +354,9 @@ proc main(): !void =
 | `user`-профиль, VM, GC | нет |
 | `for` по диапазонам, generic constraints | нет |
 | `class`, `union` | нет |
-| Raw-режим: `{.threads: raw.}`, ОС-потоки без исполнителя | да (`core/raw/thread`) |
-| Raw-синхронизация: Mutex, CondVar, Once, Semaphore | да (`core/raw/sync`) |
-| Raw-плагин в DLL/so (`cvn build --lib`) + C-хост | да (`examples/raw_dll`) |
+| Режим threads: `{.threads: threads.}`, ОС-потоки без исполнителя | да (`core/threads/thread`) |
+| threads-синхронизация: Mutex, CondVar, Once, Semaphore | да (`core/threads/sync`) |
+| threads-плагин в DLL/so (`cvn build --lib`) + C-хост | да (`examples/threads_dll`) |
 | Режимы `{.threads: tasks/off.}` | нет |
 
 ## Логирование
@@ -610,10 +611,10 @@ cvn version
 становятся экспортируемые (`*`) процедуры входного модуля (C-имена
 `cvn_m_<module>_<proc>`), а `--extra-c=FILE` добавляет C-файлы в ту же
 линковку — например, мост с `cvn_recover_call`. Библиотеки собираются только
-в режиме `{.threads: raw.}`.
+в режиме `{.threads: threads.}`.
 
 ```console
-$ cd examples/raw_dll
+$ cd examples/threads_dll
 $ ../../bin/cvn build plugin.conv --lib --extra-c=bridge.c -o build/plugin.dll --release
 ```
 
@@ -669,8 +670,8 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **sqlite** — системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`), без
   `sqlite3.h` и `-lsqlite3`.
 - **fibers / producer_consumer** — `spawn`/`await`, канал.
-- **raw_threads** — ручные ОС-потоки: `start`/`join`, счётчик под `Mutex`.
-- **raw_dll** — плагин в DLL/so без планировщика + C-хост, вызывающий экспорт
+- **os_threads** — ручные ОС-потоки: `start`/`join`, счётчик под `Mutex`.
+- **threads_dll** — плагин в DLL/so без планировщика + C-хост, вызывающий экспорт
   из двух своих потоков (`build.ps1` / `build.sh`).
 - **echo_client** — нужен запущенный `echo_server`.
 - **file_io** — синхронный и асинхронный файловый ввод-вывод в одной программе.

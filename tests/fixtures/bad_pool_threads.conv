@@ -1,0 +1,7 @@
+{.threads: threads.}
+{.pool: "db".}
+
+import core/io
+
+proc main(): !void =
+  try println("never")

@@ -88,6 +88,10 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
             fail("E-THREADS-MODE", file, stmt.line, stmt.col,
                  "режим fiber-sync переименован в fiber",
                  "замените {.threads: fiber-sync.} на {.threads: fiber.}")
+          if stmt.pragmaValue == "raw":
+            fail("E-THREADS-MODE", file, stmt.line, stmt.col,
+                 "режим raw переименован в threads",
+                 "замените {.threads: raw.} на {.threads: threads.}")
           fail("E-THREADS-MODE", file, stmt.line, stmt.col,
                "неизвестный режим потоков: '" & stmt.pragmaValue & "'",
                "допустимы: " & ThreadsModeNames.join(", "))

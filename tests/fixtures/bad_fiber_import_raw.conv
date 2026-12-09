@@ -1,9 +1,0 @@
-{.threads: raw.}
-
-# core/fiber/concurrency помечен {.threads: fiber.} — raw-программа не может его
-# импортировать.
-import core/fiber/concurrency
-import core/io
-
-proc main(): !void =
-  try println("never")

@@ -9,10 +9,10 @@ type
   ThreadsMode* = enum
     tmFiber,     ## serial lane + parallel lock-free задачи (по умолчанию)
     tmTasks,     ## параллельные Task'и с ручной синхронизацией (будущее)
-    tmRaw,       ## ручные ОС-потоки без фибер-планировщика (этап 2)
+    tmThreads,   ## ручные ОС-потоки без фибер-планировщика (этап 2)
     tmOff        ## без потоков, прямой вызов main (будущее)
 
-const ThreadsModeNames* = ["fiber", "tasks", "raw", "off"]
+const ThreadsModeNames* = ["fiber", "tasks", "threads", "off"]
 
 proc parseThreadsMode*(s: string): int =
   ## Индекс режима по имени или -1.
@@ -32,12 +32,12 @@ proc threadsModeCName*(m: ThreadsMode): string =
   case m
   of tmFiber: "CVN_THREADS_FIBER"
   of tmTasks: "CVN_THREADS_TASKS"
-  of tmRaw: "CVN_THREADS_RAW"
+  of tmThreads: "CVN_THREADS_OS"
   of tmOff: "CVN_THREADS_OFF"
 
 proc threadsImplemented*(m: ThreadsMode): bool =
-  ## Реализованы fiber и raw; tasks/off — будущее.
-  m in {tmFiber, tmRaw}
+  ## Реализованы fiber и threads; tasks/off — будущее.
+  m in {tmFiber, tmThreads}
 
 proc threadsConflict*(modes: seq[ThreadsMode]): int =
   ## Индекс первого режима, отличающегося от modes[0], или -1.

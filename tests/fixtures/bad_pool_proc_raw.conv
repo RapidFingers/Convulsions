@@ -1,9 +1,0 @@
-{.threads: raw.}
-
-import core/io
-
-proc dbWork(): !void {.pool: "db".} =
-  try println("db")
-
-proc main(): !void =
-  try dbWork()

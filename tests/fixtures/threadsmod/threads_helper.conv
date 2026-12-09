@@ -1,0 +1,5 @@
+{.profile: system.}
+{.threads: threads.}
+
+proc threadsHelperValue*(): int =
+  return 2

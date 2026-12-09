@@ -16,7 +16,7 @@ extern "C" {
 typedef cvn_error (*cvn_panic_handler)(void *ctx);
 
 /* Ёмкость буфера текста паники (включая завершающий NUL). Сюда же кладут
- * копию текста записи raw-потока/once, чтобы отдать её джойнеру. */
+ * копию текста записи threads-потока/once, чтобы отдать её джойнеру. */
 #define CVN_PANIC_MSG_MAX 256
 
 cvn_error   cvn_recover_call(cvn_panic_handler fn, void *ctx);
