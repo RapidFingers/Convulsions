@@ -1,6 +1,6 @@
 # Convulsions — описание языка
 
-Статус: **v0.30.0, профиль `kernel`, MVP**. Это сводный документ по всем
+Статус: **v0.30.0, профиль `system`, MVP**. Это сводный документ по всем
 разделам `docs/`; подробности и примеры — в исходных файлах, ссылки в конце.
 
 Convulsions — статически типизированный язык со значениями, явным владением
@@ -21,7 +21,7 @@ $ bin/cvn build app.conv --cflags="-IC:/lib" --ldflags="-LC:/lib -lmylib"
 ```
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc add(a: int, b: int): int =
@@ -59,11 +59,11 @@ cvn version
   `errdefer`, `try`, `catch`, `spawn`, `await`, `if`, `elif`, `else`, `while`,
   `for`, `break`, `continue`, `import`, `from`, `object`, `ptr`, `concept`,
   `true`, `false`, `not`, `and`, `or`.
-- Прагмы: `{.profile: kernel.}`, `{.header: "...".}`, `{.importc: "...".}`,
+- Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
   `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`, `{.derive: json.}`,
   `{.link: "...".}`, `{.autodestroy.}`, `{.threads: fiber-sync.}` (модуль),
   `{.pure.}` и `{.lockfree.}` (процедуры).
-- Модуль — файл с `{.profile: kernel.}`; циклические импорты запрещены.
+- Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
 - `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
   `E-DUP-SYMBOL`.
@@ -207,7 +207,7 @@ proc localPick(): int =
 - Условие: `defined(NAME)`, `not`, `and`, `or`, `true`/`false`, скобки.
   Другие выражения — `E-WHEN-COND`.
 - Встроенные define: `windows`, `linux`, `macosx`, `other`, `posix`, `debug`,
-  `release`, `kernel`. `posix` истинно для `linux`/`macosx`, ложно для
+  `release`, `system`. `posix` истинно для `linux`/`macosx`, ложно для
   `windows`/`other`.
 - `--define=NAME`/`-d:NAME` добавляет пользовательский define;
   `--target-os=auto|windows|linux|macosx|other` задаёт набор (по умолчанию —
@@ -1056,7 +1056,7 @@ try router.addRouteCtx("GET", "/", hIndex, app)  # ptr App -> pointer
 существует всегда, поэтому программы без прагм работают ровно как раньше.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 {.pool: "db", poolsize: 1.}   # объявление домена и его размера
 
 proc dbQuery(n: int): !int =          # тело задачи этого модуля → домен db
@@ -1326,7 +1326,7 @@ defer: copy.destroy()
 
 ## 13. Ограничения v0.30
 
-- Только `kernel`; `user`, VM, GC, `thread`-исполнитель — нет.
+- Только `system`; `user`, VM, GC, `thread`-исполнитель — нет.
 - Нет `for` по диапазонам, `union`, `class`/`interface`, массивов,
   `nil`, срезов строк, `addr`, `p[i]`, `cast`. `distinct` есть для scalar-баз.
 - `const`: только compile-time скаляры/enum/distinct; арифметика в `int64`

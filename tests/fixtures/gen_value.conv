@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 proc identity[T](x: T): T =
   return x

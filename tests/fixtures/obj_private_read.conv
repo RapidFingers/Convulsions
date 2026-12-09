@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from objmod/lib import Widget, makeWidget
 
 proc main(): !void =

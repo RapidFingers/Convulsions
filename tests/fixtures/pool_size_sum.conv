@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # Ожидается E-POOL: сумма размеров доменов больше бюджета (63).
 import core/io
 from poolmod/big1 import work1

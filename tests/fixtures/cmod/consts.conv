@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 const Greeting* = "hello"
 const MaxPort*: uint16 = 8080

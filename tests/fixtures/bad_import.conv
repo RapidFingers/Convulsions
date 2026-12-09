@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/nope import x
 proc main(): !void =
   discard 1

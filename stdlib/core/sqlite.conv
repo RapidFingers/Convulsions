@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_sqlite.h>".}
 
 import core/mem

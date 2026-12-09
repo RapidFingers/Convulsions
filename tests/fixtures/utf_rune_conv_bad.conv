@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 proc main(): !void =
   let r = Rune(65)
   discard int(r)

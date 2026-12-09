@@ -21,7 +21,7 @@ hello, convulsions
 которое вы передаёте в функцию. Выделение и освобождение — явные вызовы.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/mem
 import core/io
 
@@ -229,7 +229,7 @@ redzone/double-free/leak tracking; утечки печатаются на вых
 ## Hello
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc main(): !void =
@@ -240,7 +240,7 @@ proc main(): !void =
 
 | Возможность | Статус |
 |---|---|
-| `kernel`-профиль, C11, gcc, плоский набор C-единиц | да |
+| `system`-профиль, C11, gcc, плоский набор C-единиц | да |
 | Инкрементальная сборка: кэш объектов, выборочный runtime | да |
 | Объекты, `ptr T`, `create`/`free`, `defer`/`errdefer` | да |
 | Аллокаторы и debug-проверка утечек | да |

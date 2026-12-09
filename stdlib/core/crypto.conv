@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_crypto.h>".}
 
 # Криптографические хэши. Сейчас SHA-1; SHA-256/HMAC появятся здесь же,

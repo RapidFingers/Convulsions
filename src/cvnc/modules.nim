@@ -44,7 +44,7 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
     return l.cache[file]
 
   l.state[file] = 1
-  var m = ModuleInfo(path: moduleName, file: file, profile: "kernel",
+  var m = ModuleInfo(path: moduleName, file: file, profile: "system",
                      headers: @[], links: @[], exports: initTable[string, Symbol](),
                      importNodes: @[], imported: initTable[string, ModuleInfo](),
                      threads: tmFiberSync)
@@ -63,11 +63,16 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
       of "profile":
         if stmt.pragmaValue == "user":
           fail("E-PROFILE-CONFLICT", file, stmt.line, stmt.col,
-               "профиль user не поддерживается в v0.1 (будет в v0.8)",
-               "соберите модуль с {.profile: kernel.}")
-        elif stmt.pragmaValue != "kernel":
+               "профиль user не поддерживается в v0.30 (будет в v0.8)",
+               "соберите модуль с {.profile: system.}")
+        elif stmt.pragmaValue == "kernel":
           fail("E-PROFILE-CONFLICT", file, stmt.line, stmt.col,
-               "неизвестный профиль: " & stmt.pragmaValue)
+               "профиль kernel переименован в system",
+               "замените {.profile: kernel.} на {.profile: system.}")
+        elif stmt.pragmaValue != "system":
+          fail("E-PROFILE-CONFLICT", file, stmt.line, stmt.col,
+               "неизвестный профиль: " & stmt.pragmaValue,
+               "допустим только профиль system")
         m.profile = stmt.pragmaValue
       of "header":
         m.headers.add stmt.pragmaValue

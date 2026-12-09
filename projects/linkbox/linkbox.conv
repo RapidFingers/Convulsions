@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/args
 import core/concurrency
 import core/fmt

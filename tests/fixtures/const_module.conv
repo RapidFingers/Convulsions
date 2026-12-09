@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 from cmod/consts import Greeting, MaxPort, Answer
 

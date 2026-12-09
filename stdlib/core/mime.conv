@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 # MIME-таблица по расширению для статики.
 #

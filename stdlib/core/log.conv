@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_log.h>".}
 
 # Логирование: кольцо записей + поток-вывод.

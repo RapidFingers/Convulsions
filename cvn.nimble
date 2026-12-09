@@ -1,6 +1,6 @@
 version       = "0.30.0"
 author        = "Convulsions contributors"
-description   = "Convulsions compiler (kernel MVP: hello world via C11)"
+description   = "Convulsions compiler (system profile, MVP: hello world via C11)"
 license       = "MIT"
 srcDir        = "src"
 bin           = @["cvn"]

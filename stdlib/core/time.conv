@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_time.h>".}
 
 # Дата, время и интервалы (Span): value-объекты без heap.

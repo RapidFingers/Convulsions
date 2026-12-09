@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_args.h>".}
 import core/mem
 import core/option

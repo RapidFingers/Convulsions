@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/option
 type
   Counter = object

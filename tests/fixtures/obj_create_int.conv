@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/mem import pageAllocator
 
 proc main(): !void =

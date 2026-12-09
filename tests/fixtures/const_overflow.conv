@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 const Big = 9223372036854775807

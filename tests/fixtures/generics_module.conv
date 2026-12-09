@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import gmod/lib
 import core/io
 

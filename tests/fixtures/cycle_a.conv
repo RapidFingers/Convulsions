@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from cycle_b import bee
 proc main(): !void =
   discard bee()

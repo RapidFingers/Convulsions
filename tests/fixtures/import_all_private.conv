@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import objmod/lib
 
 proc main(): !void =

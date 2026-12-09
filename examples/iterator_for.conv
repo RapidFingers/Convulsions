@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/option
 import core/iter
 import core/io

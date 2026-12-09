@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # Объявление домена с размером: суммарно с big2.conv даёт 80 > 63.
 {.pool: "big1", poolsize: 40.}
 

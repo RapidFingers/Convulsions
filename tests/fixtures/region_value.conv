@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 # Ожидается E-TYPE: регион — оператор, значения не даёт.

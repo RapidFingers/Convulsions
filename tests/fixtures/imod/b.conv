@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 proc foo*(): int =
   return 2

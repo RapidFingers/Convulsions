@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/string
 
 proc ok(): !void =

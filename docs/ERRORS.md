@@ -51,7 +51,7 @@ proc broken(): int =
 Самый частый случай. Ошибка означает «я не смог», и пусть вызывающий решает.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/slice
 import core/io
 
@@ -98,7 +98,7 @@ catch». Поэтому `try` в функции без `!T` в результа�
 «попробуй ещё» — третий сценарий.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc readChunk(): !int =
@@ -134,7 +134,7 @@ proc main(): !void {.propagate.} =
   (`panic(...)`), иначе `E-CATCH-COVERAGE`.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc openDb(): !void =
@@ -157,7 +157,7 @@ proc main(): !void =
 разворачивает **всё `!T` внутри** сам.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc parseValue(raw: string): !int =
@@ -200,7 +200,7 @@ proc main(): !void {.propagate.} =
 «наверх», — регион на всё тело:
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc connectDb(): !void =
@@ -273,7 +273,7 @@ proc fixed(): !void {.propagate.} =
   `defer` — пишите очистку как последовательность вызовов.
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc boom(): !void =
@@ -306,7 +306,7 @@ proc main(): !void {.propagate.} =
 наружу:
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc boom(code: int): !void =
@@ -375,7 +375,7 @@ proc main(): !void {.propagate.} =
 Сбой задачи не роняет процесс:
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc handler(): !void =
@@ -393,7 +393,7 @@ proc main(): !void =
 ### 10.1 Обработчик запроса: разные коды — разные ответы
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc recvReq(): !int =
@@ -421,7 +421,7 @@ proc main(): !void {.propagate.} =
 ### 10.2 Цикл: `continue`/`break` прямо из ветвей
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc nextItem(): !int =
@@ -446,7 +446,7 @@ proc main(): !void {.propagate.} =
 ### 10.3 Обёртка над чужим API: перевести код в свой
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc foreignCall(code: int): !int =
@@ -477,7 +477,7 @@ proc main(): !void {.propagate.} =
 ### 10.4 Очистка при ошибке инициализации
 
 ```conv
-{.profile: kernel.}
+{.profile: system.}
 import core/mem
 import core/seq
 import core/io

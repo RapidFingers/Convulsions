@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 proc f[N: static int](x: int): int =
   return x

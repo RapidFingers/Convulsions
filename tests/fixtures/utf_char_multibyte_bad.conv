@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 proc main(): !void =
   let c = 'ä'
   discard int(c)

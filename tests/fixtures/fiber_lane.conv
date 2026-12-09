@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # Детектор параллельной линии: скалярные чистые задачи обязаны исполняться
 # на воркерах 1..N-1, а корень — на воркере 0. Проверяется в tester по строке
 # `cvn-stats` (CVN_STATS=1): tasks_run_parallel > 0 и tasks_run_serial > 0.

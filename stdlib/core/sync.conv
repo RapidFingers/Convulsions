@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_sync.h>".}
 
 # WaitGroup/Cancel для graceful shutdown. Никаких глобальных переменных:

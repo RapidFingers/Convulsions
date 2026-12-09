@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt.h>".}
 {.header: "<cvnrt_ws.h>".}
 import core/net

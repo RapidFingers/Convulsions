@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # panic внутри задачи возвращается через await как error.Panic и не завершает
 # процесс; panic в main по-прежнему даёт exit 2 (проверяется отдельно в tester).
 # Подробности — FIBER-PLAN.md, этап 0 и docs/ERRORS.md.

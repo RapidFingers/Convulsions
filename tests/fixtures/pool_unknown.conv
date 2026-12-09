@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 # Ожидается E-POOL: пул 'db' не объявлен ни одним модулем. Опечатка в имени не

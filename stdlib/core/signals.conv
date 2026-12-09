@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.header: "<cvnrt_signal.h>".}
 
 # Сигналы и graceful shutdown.

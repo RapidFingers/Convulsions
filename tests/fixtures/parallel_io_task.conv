@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # Негатив: тело задачи делает внешний вызов (println) — не bodySafe.
 # Буферные аргументы тут не при чём: запрещает именно I/O внутри задачи.
 import core/mem

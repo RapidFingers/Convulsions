@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 proc main(): !void =
   discard 1
 proc main(): !void =

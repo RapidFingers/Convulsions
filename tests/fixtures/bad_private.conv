@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from priv_mod import hidden
 proc main(): !void =
   discard 1

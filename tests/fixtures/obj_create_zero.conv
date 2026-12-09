@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/mem import pageAllocator
 from core/string import validate
 from core/io import println

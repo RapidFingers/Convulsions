@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/mem import cAllocator, initDebug, allocBytes, freeBytes, memSetByte, debugCheck, debugReport
 from core/io import println
 

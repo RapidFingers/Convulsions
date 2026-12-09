@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 # HTML-экранирование и минимальный builder/шаблонизатор.
 #

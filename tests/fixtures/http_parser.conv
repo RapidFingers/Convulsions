@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/http
 import core/seq
 import core/slice

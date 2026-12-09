@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/io
 
 proc setTo[T](x: var T, v: T): void =

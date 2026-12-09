@@ -123,7 +123,7 @@ let runtimeCsAll = runtimeCs
 runtimeCs = runtimeCs.filterIt(not it.endsWith("cvnrt_tls.c") and
                                not it.endsWith("cvnrt_sqlite.c"))
 
-# ---------------------------------------------------------- e2e: --profile=user
+# --------------------------------------- e2e: --profile=user/kernel/system
 block:
   let r = run(cvn, @["build", root / "examples" / "hello.conv",
                      "-o", tmp / "u",
@@ -131,6 +131,27 @@ block:
                      "--path=" & stdlib, "--runtime-path=" & runtime])
   checkEq r.code, 1, "profile: user запрещён"
   check "E-PROFILE-CONFLICT" in r.output, "profile: код ошибки"
+
+  # Профиль kernel переименован в system: старое имя отклоняется с подсказкой.
+  let k = run(cvn, @["build", root / "examples" / "hello.conv",
+                     "-o", tmp / ("profile_kernel" & ExeSuffix),
+                     "--profile=kernel",
+                     "--path=" & stdlib, "--runtime-path=" & runtime])
+  checkEq k.code, 1, "profile: kernel отклонён"
+  check "E-PROFILE-CONFLICT" in k.output, "profile: kernel код ошибки"
+  check "переименован в system" in k.output,
+        "profile: kernel подсказка о переименовании"
+
+  let systemExe = tmp / ("profile_system" & ExeSuffix)
+  let s = run(cvn, @["build", root / "examples" / "hello.conv",
+                     "-o", systemExe,
+                     "--profile=system",
+                     "--path=" & stdlib, "--runtime-path=" & runtime])
+  checkEq s.code, 0, "profile: system собирается (" & s.output & ")"
+  if s.code == 0:
+    let rr = run(systemExe, @[])
+    checkEq rr.code, 0, "profile: system exit code (" & rr.output & ")"
+    checkEq rr.output, "hello, convulsions\n", "profile: system stdout"
 
 proc buildFixture(file, exeName: string;
                   extra: seq[string] = @[]): tuple[code: int, output: string,
@@ -247,7 +268,7 @@ block:
 
 # --------------------------------------------------------------- unit: parser
 block:
-  let src = "{.profile: kernel.}\nfrom core/mem import cAllocator\n\n" &
+  let src = "{.profile: system.}\nfrom core/mem import cAllocator\n\n" &
             "proc main(): !void =\n  let a = cAllocator()\n  defer: a.destroy()\n"
   let m = parseModule(lex(src, "t.conv"), "t.conv")
   check m.kind == nkModule, "parser: модуль"
@@ -287,7 +308,7 @@ block:
 
 block:
   let entry = fixtures / "generics_basic.conv"
-  let opts = BuildOptions(entry: entry, profile: "kernel",
+  let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
                           runtimePath: runtime)
   let prog = analyze(loadProgram(entry, opts), opts)
@@ -335,7 +356,7 @@ block:
 
 block:
   let entry = fixtures / "enum_basic.conv"
-  let opts = BuildOptions(entry: entry, profile: "kernel",
+  let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
                           runtimePath: runtime)
   let prog = analyze(loadProgram(entry, opts), opts)
@@ -349,7 +370,7 @@ block:
 
 block:
   let entry = fixtures / "case_basic.conv"
-  let opts = BuildOptions(entry: entry, profile: "kernel",
+  let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
                           runtimePath: runtime)
   let prog = analyze(loadProgram(entry, opts), opts)
@@ -371,7 +392,7 @@ block:
 
 # ------------------------------------------------------ integration: sema/lower
 proc helloOpts(): BuildOptions =
-  BuildOptions(entry: root / "examples" / "hello.conv", profile: "kernel",
+  BuildOptions(entry: root / "examples" / "hello.conv", profile: "system",
                searchPaths: @[stdlib], runtimePath: runtime)
 
 block:
@@ -435,7 +456,7 @@ block:
 
 block:
   let entry = root / "examples" / "fibers.conv"
-  let opts = BuildOptions(entry: entry, profile: "kernel",
+  let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[stdlib], runtimePath: runtime)
   let mods = loadProgram(entry, opts)
   let prog = analyze(mods, opts)
@@ -898,6 +919,7 @@ let negatives = [
   ("bad_unhandled.conv", "E-UNHANDLED-RESULT"),
   ("bad_discard.conv", "E-DISCARD-REQUIRED"),
   ("bad_user.conv", "E-PROFILE-CONFLICT"),
+  ("bad_profile_kernel.conv", "E-PROFILE-CONFLICT"),
   ("bad_no_main.conv", "E-MAIN-MISSING"),
   ("bad_importc_body.conv", "E-UNSUPPORTED"),
   ("bad_defer_return.conv", "E-DEFER-CTRL"),
@@ -1770,6 +1792,15 @@ block:
     checkEq r.code, 0, "when basic on: exit code (" & r.output & ")"
     checkEq r.output, "when-test-ok\n", "when basic on: stdout"
 
+  # Профиль system обязан выставлять одноимённый define.
+  let prof = buildFixture("when_profile_system.conv", "when_profile_system",
+                          @["--debug"])
+  checkEq prof.code, 0, "when profile system: собирается (" & prof.output & ")"
+  if prof.code == 0:
+    let r = run(prof.exe, @[])
+    checkEq r.code, 0, "when profile system: exit code (" & r.output & ")"
+    checkEq r.output, "system-define-ok\n", "when profile system: stdout"
+
 block:
   for item in [("off", "when-top-default-ok\n", @["--debug"]),
                ("on", "when-top-test-ok\n",
@@ -2378,7 +2409,7 @@ block:
 
 block:
   let badPath = tmp / "bad_source.conv"
-  writeFile(badPath, "{.profile: kernel.}\n\xFF\n")
+  writeFile(badPath, "{.profile: system.}\n\xFF\n")
   let r = run(cvn, @["build", badPath, "-o", tmp / "bs",
                      "--path=" & stdlib, "--runtime-path=" & runtime])
   checkEq r.code, 1, "utf-source: exit code"
@@ -2408,7 +2439,7 @@ block:
 
 block:
   let entry = fixtures / "string_equal.conv"
-  let opts = BuildOptions(entry: entry, profile: "kernel",
+  let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
                           runtimePath: runtime)
   let prog = analyze(loadProgram(entry, opts), opts)
@@ -2424,7 +2455,7 @@ block:
 
 block:
   let entry = fixtures / "hash_basic.conv"
-  let opts = BuildOptions(entry: entry, profile: "kernel",
+  let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
                           runtimePath: runtime)
   let prog = analyze(loadProgram(entry, opts), opts)

@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/mem import pageAllocator, fixedAllocator, allocBytes, freeBytes, fixedReset
 from core/io import println
 

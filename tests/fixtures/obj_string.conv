@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/mem import cAllocator, Allocator
 from core/string import concat, validate, runeLen
 from core/io import println

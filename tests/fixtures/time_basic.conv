@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/time
 import core/mem
 import core/io

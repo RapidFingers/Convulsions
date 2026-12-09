@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 
 # Query-строки: разбор `a=1&b=two`, percent-decoding и типизированные getters.
 #

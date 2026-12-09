@@ -11,7 +11,7 @@
 # Вывод — строки key=value: lang, n, depth, gen_us, sort_us, verify_us, sum,
 # sorted=ok. Замеряется только фаза сортировки.
 
-{.profile: kernel.}
+{.profile: system.}
 import core/mem
 import core/seq
 import core/slice

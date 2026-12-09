@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 type
   Bad*[T] = concept it
     it.next(x: int): Option[T]

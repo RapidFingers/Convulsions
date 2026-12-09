@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/router
 import core/http
 import core/net

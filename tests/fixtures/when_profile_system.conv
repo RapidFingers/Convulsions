@@ -1,0 +1,10 @@
+{.profile: system.}
+import core/io
+
+# Переименование профиля kernel -> system: встроенный define тоже обязан
+# смениться, иначе when-ветки молча выберут else.
+proc main(): !void =
+  when defined(system):
+    try println("system-define-ok")
+  else:
+    try println("wrong-define")

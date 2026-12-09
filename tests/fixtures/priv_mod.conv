@@ -1,2 +1,2 @@
-{.profile: kernel.}
+{.profile: system.}
 proc hidden(): int = return 1

@@ -97,7 +97,7 @@ proc targetDefines*(opts: BuildOptions): seq[string] =
     result.add "release"
   else:
     result.add "debug"
-  result.add "kernel"
+  result.add "system"
   for d in opts.defines:
     if d.len > 0 and d notin result:
       result.add d

@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/string import runeOffset
 
 proc main(): !void =

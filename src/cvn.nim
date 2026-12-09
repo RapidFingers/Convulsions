@@ -1,4 +1,4 @@
-## cvn — компилятор Convulsions (kernel MVP).
+## cvn — компилятор Convulsions (system profile, MVP).
 
 import std/[os, strutils]
 import cvnc/[diag, options, driver, progress, cacheclean, style]
@@ -7,7 +7,7 @@ const Version = CvnVersion
 
 proc usage() =
   emit(stdout, kHeader,
-       "cvn " & Version & " — Convulsions compiler (kernel MVP)")
+       "cvn " & Version & " — Convulsions compiler (system profile, MVP)")
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
@@ -15,7 +15,7 @@ proc usage() =
     [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
     [--fiber-workers=N] [--stack-size=KB]
-                         [--runtime-path=DIR] [--profile=kernel]
+                         [--runtime-path=DIR] [--profile=system]
                          [--dump-ast] [--dump-hir] [--dump-isolation] [--dump-pools]
                          [--keep-temp]
                          [-q|--quiet] [--verbose]
@@ -24,7 +24,7 @@ proc usage() =
             [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
   cvn version
 
-Only the kernel profile and the native (C11) backend are implemented.
+Only the system profile and the native (C11) backend are implemented.
 """
 
 proc needValue(argv: seq[string]; i: var int; flag: string): string =
@@ -82,7 +82,7 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
   if argv.len == 0:
     fail("E-CLI", "", 0, 0, "не указана команда (build, run, version)")
   result.cmd = argv[0]
-  result.opts.profile = "kernel"
+  result.opts.profile = "system"
   result.opts.verbosity = vNormal
   result.opts.searchPaths = defaultSearchPaths()
   result.opts.runtimePath = defaultRuntimePath()
@@ -281,10 +281,14 @@ proc realMain(argv: seq[string]): int =
   var opts = parsed.opts
   if opts.entry.len == 0:
     fail("E-CLI", "", 0, 0, "не указан входной файл")
-  if opts.profile != "kernel":
+  if opts.profile != "system":
+    var hint = "в v0.30 реализован только system"
+    if opts.profile == "kernel":
+      hint = "профиль kernel переименован в system — используйте --profile=system"
+    elif opts.profile == "user":
+      hint = "в v0.30 реализован только system (user — v0.8)"
     fail("E-PROFILE-CONFLICT", "", 0, 0,
-         "профиль " & opts.profile & " не поддерживается в v0.1",
-         "в 0.1 реализован только kernel (user — v0.8)")
+         "профиль " & opts.profile & " не поддерживается", hint)
 
   initProgress(opts.verbosity, 6)
   if parsed.cmd == "build":

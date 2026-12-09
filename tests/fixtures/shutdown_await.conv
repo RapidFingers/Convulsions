@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/concurrency
 import core/signals
 import core/io

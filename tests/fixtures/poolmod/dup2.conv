@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 {.pool: "dup", poolsize: 3.}
 
 proc work2*(n: int): !int =

@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 from core/mem import cAllocator, allocBytes
 
 proc main(): !void =

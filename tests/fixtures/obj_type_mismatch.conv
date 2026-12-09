@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 type P = object
   x: int
 

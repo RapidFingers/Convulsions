@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # Эхо-сервер для замера event loop: qps и p99 round-trip на 1/64/512 соединениях.
 #
 # Сервер — предмет замера (одна serial lane + поток event loop); нагрузчик

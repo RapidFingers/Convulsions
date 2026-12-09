@@ -1,5 +1,5 @@
 /*
- * cvnrt.h — минимальный рантайм Convulsions (kernel MVP).
+ * cvnrt.h — минимальный рантайм Convulsions (system profile, MVP).
  *
  * ABI зафиксирован docs/DESIGN.md §3.4/§5.1/§8.2:
  *   cvn_allocator : 16 байт  {vtable, state}

@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 # Второй домен: сумма размеров больше бюджета воркеров (63).
 {.pool: "big2", poolsize: 40.}
 

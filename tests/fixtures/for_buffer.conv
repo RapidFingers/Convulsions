@@ -1,4 +1,4 @@
-{.profile: kernel.}
+{.profile: system.}
 import core/slice
 import core/mem
 import core/io
