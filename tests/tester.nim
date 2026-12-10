@@ -335,6 +335,62 @@ block:
   check hasIndex, "parser: индексация a[i]"
 
 block:
+  let src = "type Fn = proc(x: int32): int32\n\n" &
+            "proc main(): !void =\n" &
+            "  let f: Fn = cast[Fn](nullPointer())\n"
+  let m = parseModule(lex(src, "t.conv"), "t.conv")
+  var hasProcAlias = false
+  var castNode: AstNode = nil
+  for s in m.stmts:
+    if s.kind == nkTypeDecl and s.declAlias and
+       s.aliasTypeNode != nil and s.aliasTypeNode.kind == nkProcType:
+      hasProcAlias = true
+    if s.kind == nkProcDecl and s.procName == "main":
+      for st in s.body.stmts:
+        if st.kind == nkLet and st.init != nil and st.init.kind == nkCast:
+          castNode = st.init
+  check hasProcAlias, "parser: type Fn = proc(...)"
+  check castNode != nil, "parser: cast[T](x) — nkCast"
+  if castNode != nil:
+    check castNode.castTypeNode != nil and
+          castNode.castTypeNode.kind == nkTypeName, "parser: cast type node"
+    check castNode.castOperand != nil, "parser: cast operand"
+
+block:
+  let entry = fixtures / "proc_values.conv"
+  let opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  var hasPlainRet = false
+  var hasResultRet = false
+  for t in prog.procTypes:
+    if t.ret != nil and t.ret.kind == tyResult:
+      hasResultRet = true
+    elif t.ret != nil and t.ret.kind == tyIntN:
+      hasPlainRet = true
+  check hasPlainRet, "sema: proc-тип с plain-возвратом"
+  check hasResultRet, "sema: proc-тип с !T-возвратом"
+  let hirs = lowerProgram(prog)
+  let c = emitC(prog, hirs)
+  check "typedef int32_t (*" in c, "cgen: proc-typedef с реальным ret"
+  let ri = c.find("u; } cvn_result_i32;")
+  let pi = c.find("typedef cvn_result_i32 (*")
+  check ri >= 0 and pi >= 0 and ri < pi,
+        "cgen: result-typedef объявлен до proc-typedef"
+
+block:
+  let entry = fixtures / "cast_basic.conv"
+  let opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  let hirs = lowerProgram(prog)
+  let c = emitC(prog, hirs)
+  check "_Static_assert(sizeof(" in c, "cgen: cast — static_assert"
+  check "memcpy(&" in c, "cgen: cast — побитовая реинтерпретация (memcpy)"
+
+block:
   let entry = fixtures / "array_basic.conv"
   let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
@@ -1842,6 +1898,27 @@ for item in [("array_basic.conv", "array_basic", "array-basic-ok\n"),
     checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
     checkEq r.output, item[2], item[0] & ": stdout"
 
+# ------------------------------------------------ e2e: proc-values и cast
+for item in [("proc_values.conv", "proc_values", "proc-values-ok\n"),
+             ("cast_basic.conv", "cast_basic", "cast-basic-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let b = buildFixture("ffi_procptr.conv", "ffi_procptr",
+                       @["--debug",
+                         "--extra-c=" & (fixtures / "ffi_procptr.c"),
+                         "--cflags=-I" & fixtures])
+  checkEq b.code, 0, "ffi_procptr: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "ffi_procptr: exit code (" & r.output & ")"
+    checkEq r.output, "ffi-procptr-ok\n", "ffi_procptr: stdout"
+
 
 for item in [("types_range.conv", "E-LITERAL-RANGE"),
              ("types_wide_overflow.conv", "E-LITERAL-RANGE"),
@@ -1874,7 +1951,13 @@ for item in [("types_range.conv", "E-LITERAL-RANGE"),
              ("array_elem_void.conv", "E-ARRAY-ELEM"),
              ("array_cmp.conv", "E-UNSUPPORTED"),
              ("array_ptr_index.conv", "E-UNSUPPORTED"),
-             ("array_arith.conv", "E-TYPE")]:
+             ("array_arith.conv", "E-TYPE"),
+             ("cast_bad_size.conv", "E-CAST-SIZE"),
+             ("cast_void.conv", "E-TYPE"),
+             ("cast_result.conv", "E-TYPE"),
+             ("proc_value_bad_sig.conv", "E-TYPE"),
+             ("proc_value_cmp.conv", "E-UNSUPPORTED"),
+             ("proc_type_bad_param.conv", "E-TYPE")]:
   let b = buildFixture(item[0], item[0].splitFile.name)
   checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"

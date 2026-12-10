@@ -97,7 +97,7 @@ cvn version
 | `ptr T` | `T *`; `p.x`, `p.x = v`, `p[]` |
 | `array[N, T]` | массив фиксированной длины; C-раскладка как `T[N]` |
 | `object` | значение; копия поверхностная |
-| `proc` | функция/импорт; возможны function values |
+| `proc` | C function pointer: значения-процедуры любых non-generic сигнатур |
 | `!T` | `T` или `cvn_error` |
 | `Task[T]` | задача `fiber` |
 | `Slice[T]` | `{ data: ptr T, len: int }`, невладеющий, 16 байт |
@@ -132,6 +132,14 @@ cvn version
   (`let x: uint8 = 5`, `let f: float32 = 1.5`, аргумент/поле/return/элемент
   массива), с проверкой диапазона для целых. Вещественный литерал по
   умолчанию — `float64`; суффикса `1.0f` нет.
+- `cast[T](x)` — **побитовая реинтерпретация** значения при совпадении
+  размеров (семантика Nim, не C-преобразование): скаляры/указатели/`proc`/
+  enum/distinct, а также объекты и массивы равного размера (union-стиль).
+  `cast[float32](uint32)` сохраняет биты (`0x3F800000` → `1.0`); числовое
+  преобразование значения — это `T(x)`. Несовпадение известных размеров —
+  `E-CAST-SIZE`; для объектов/`importc`-типов равенство проверяет C
+  (`_Static_assert`). `cast[void]`/`cast[!T]` запрещены; `cast[T](addr x)` —
+  вместе с `addr` (пока нет).
 - `int128`/`uint128` требуют `__int128` (GCC/Clang x86_64); MSVC/32-bit — нет.
 - `distinct` — `type UserId = distinct uint64`; конструктор `UserId(x)`,
   разворачивание `uint64(id)`. База — целые, `char`/`uint8`, `Rune`, `bool`,
@@ -159,7 +167,8 @@ cvn version
   `'a'`/`'\xFF'`, `true/false`, массивы `[a, b, c]` (тип — из аннотации или
   по первому элементу; пустой литерал запрещён).
 - Вызовы, UFCS (`x.f(y)`), `try`, `not`, арифметика, сравнения,
-  `and`/`or`, `s.len`, `a[i]`, `a.len`, `sizeof/alignof/offsetof`, `T(x)`.
+  `and`/`or`, `s.len`, `a[i]`, `a.len`, `cast[T](x)`,
+  `sizeof/alignof/offsetof`, `T(x)`.
 - Арифметика `+ - * / %` требует одинаковый числовой тип; mixed — ошибка.
   `%` для вещественных запрещён. Числовой литерал в бинарной операции
   приводится к типу второго операнда (в т.ч. `float32 * 2.0`).
@@ -264,10 +273,19 @@ proc handle(req: Request, res: var Response): !void =
   (`E-MONO-DEPTH`). Работают `Box[Pair[int]]`, `ptr Node[T]`, `a.create(Node[int])`.
 - Нет constraints, `static`-параметров, частичного вывода и generic-процедур
   как значений.
-- Function values — только top-level non-generic `!void`-процедуры
-  (C function pointers); closures/захвата нет.
+- Function values — C function pointer (`proc(...)`) на top-level non-generic
+  процедуру **любой сигнатуры**: `void`, примитивы, `pointer`, `ptr T`,
+  объекты/массивы по значению, `!T`/`!void`; в т.ч. `importc`-процедуры.
+  Значение получают из имени процедуры (`let f: Fn = inc2`), из поля/массива
+  (`vt.op`, `fns[i]`) и из `pointer` через `cast[Fn](p)` (адрес из
+  `GetProcAddress`, слот vtable). Вызов — `f(args)`, `obj.op(args)`,
+  `p.op(args)` (поле `ptr`-объекта), `fns[i](args)`, результат `cast[Fn](...)`
+  можно звать сразу. Проверки: `isNull(f)`, `f == nullPointer()`, `f == g`.
+  Нет замыканий/захвата, generic-процедур как значений и перегрузки по
+  соглашению вызова (на x64 оно одно).
 - `type Handler = proc(req: Request, res: var Response): !void` — алиас
-  non-generic proc-типа.
+  non-generic proc-типа; типовое значение можно хранить в поле, параметре и
+  возврате, а `!T`-возврат даёт `typedef cvn_result_* (*...)(...)`.
 
 Концепт — compile-time набор требований, runtime-представления нет:
 
@@ -1237,15 +1255,22 @@ type
   `float64`, `bool`, `char`, `ptr T`, `pointer` передаются как
   соответствующие C-типы.
 - `ptr T` можно передать в `pointer`-параметр вызова (безопасный upcast);
-  обратно — только `ptrCast[T](p)`.
+  обратно — только `ptrCast[T](p)` (или `cast[ptr T](p)`).
 - `var ptr T` — C `T**` для out-параметров; `var pointer` — `void**`.
 - `nullPointer()`, `isNull(p)`, `ptrCast[T](nullPointer())`.
+- `cast[Fn](p)` — получить вызываемое значение из `pointer` (адрес функции из
+  `GetProcAddress`, слот vtable); `cast[pointer](f)` — обратно. `isNull(f)` и
+  `f == nullPointer()` проверяют null-proc. На x64 соглашение вызова одно;
+  `{.stdcall.}`/`{.dynlib.}` пока нет.
+- C-callback: proc-значение можно передать в C-параметр proc-типа
+  (`proc probe_call_cb(cb: Fn, ...) {.importc.}`) — адрес берётся у top-level
+  процедуры; контекст — явный `pointer`-параметр (замыканий нет).
 - `fail[T](code)` создаёт `!T`; для `!void` — `try fail[void](code)`.
 - `toCString(s)` — zero-copy, строка должна жить до конца C-вызова;
   `fromCString(a,p)`, `fromCStringLen(a,p,n)` копируют.
 - `{.link: "name".}` добавляет `-lname`; `--cflags`/`--ldflags` — include/lib.
-- Нет C-callback-ов, variadic, `const`-типов, C-структур с layout; opaque-типы
-  и указатели поддерживаются.
+- Нет variadic, `const`-типов, C-структур с автоматическим layout; opaque-типы,
+  указатели и function values (callbacks без замыканий) поддерживаются.
 
 `core/sqlite`:
 
@@ -1427,8 +1452,16 @@ defer: copy.destroy()
 
 - Только `system`; `user`, VM, GC, `thread`-исполнитель — нет.
 - Нет `for` по диапазонам, `union`, `class`/`interface`, `nil`,
-  срезов строк, `addr`, `p[i]` (для `ptr T`), `cast`. `distinct` есть для
+  срезов строк, `addr` (P0-5), `p[i]` (для `ptr T`). `distinct` есть для
   scalar-баз.
+- `cast[T](x)` — побитовая реинтерпретация равных размеров: несовпадение
+  известных размеров — `E-CAST-SIZE`, для объектов/`importc`-типов —
+  `_Static_assert` в C; `cast[void]`/`cast[!T]` запрещены; числовое
+  преобразование значения — `T(x)`, а не `cast`; `cast[T](addr …)` появится
+  вместе с `addr`.
+- Function values: только non-generic top-level процедуры (без замыканий),
+  адрес из `pointer` — `cast[Fn](p)`; `{.stdcall.}`/`{.dynlib.}` не
+  поддержаны (x64 — одно соглашение вызова).
 - `array[N, T]`: длина — compile-time int-константа; нет срезов, динамики,
   bounds-check в рантайме (проверяется только литеральный индекс),
   `destroy(arrayValue)` и автоуничтожения массивов-локальных; элемент —
@@ -1555,7 +1588,9 @@ defer: copy.destroy()
   owning-баз (`string`/`object`/`Seq`); `hash` — только база ≤64 бит.
 - JSON: нет float/map/enum/union, custom names/skip/default/rename,
   JSON tree/streaming/pretty.
-- FFI: нет C-callback-ов, variadic, const-типов, C-структур; `int` — int64.
+- FFI: нет variadic, const-типов, автоматического layout C-структур; callbacks
+  поддержаны как function values без замыканий (контекст — явный `pointer`);
+  `int` — int64; `{.stdcall.}`/`{.dynlib.}` нет.
 - SQLite: нужен системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`); нет
   callbacks/custom functions/blob API; `exec` — один statement.
 - Debug-аллокатор использует lock для live/freed, но общая конкурентная

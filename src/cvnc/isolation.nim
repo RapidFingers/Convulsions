@@ -204,7 +204,7 @@ proc buildAffs(prog: Program; hp: HirProc): seq[Aff] =
       var ok = true
       let v = safeAdd(0, cast[int64](ins.uimm), ok)
       result[d] = if ok: Aff(konst: v) else: atomOf(d)
-    of hiMov:
+    of hiMov, hiReinterpret:
       if ins.a >= 0 and ins.a < n:
         result[d] = result[ins.a]
       else:
@@ -247,7 +247,7 @@ proc buildProvs(prog: Program; hp: HirProc; affs: seq[Aff]): seq[Prov] =
       result[d] = Prov(kind: pvUnknown)
       continue
     case ins.op
-    of hiMov:
+    of hiMov, hiReinterpret:
       if ins.a >= 0 and ins.a < n:
         result[d] = result[ins.a]
       else:

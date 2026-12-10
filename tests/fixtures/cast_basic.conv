@@ -1,0 +1,57 @@
+{.profile: system.}
+import core/mem
+import core/io
+
+# cast[T](x) — побитовая реинтерпретация равного размера (P0-4).
+# Не C-преобразование значения: float-биты и указатели сохраняются как есть.
+
+type
+  Unary = proc(x: int32): int32
+  A = object
+    x: int64
+  B = object
+    y: uint64
+  Color = object
+    r: float32
+    g: float32
+    b: float32
+    a: float32
+
+proc main(): !void =
+  # Числовая реинтерпретация знак/беззнак.
+  assert(cast[uint32](int32(0 - 1)) == uint32(4294967295))
+  assert(cast[int32](uint32(4294967295)) == int32(0 - 1))
+
+  # Битовая семантика float (не value-преобразование).
+  assert(cast[float32](uint32(0x3F800000)) == 1.0)
+  assert(cast[uint32](float32(1.5)) == uint32(0x3FC00000))
+  assert(cast[float64](uint64(0x3FF0000000000000)) == 1.0)
+
+  # Указатели и целые в обе стороны.
+  let p = cast[pointer](uint64(0x1234))
+  assert(cast[uint64](p) == uint64(0x1234))
+  assert(not isNull(cast[ptr int](p)))
+  let q = cast[ptr uint8](p)
+  assert(cast[uint64](q) == uint64(0x1234))
+  assert(isNull(cast[Unary](nullPointer())))
+
+  # Агрегаты равного размера: object ↔ object.
+  let a = A(x: int64(0x1122334455667788))
+  let b = cast[B](a)
+  assert(b.y == uint64(0x1122334455667788))
+
+  # union-стиль: object ↔ array[4, float32].
+  let col = Color(r: 1.0, g: 2.0, b: 3.0, a: 4.0)
+  let arr = cast[array[4, float32]](col)
+  assert(arr[0] == 1.0)
+  assert(arr[3] == 4.0)
+  let col2 = cast[Color](arr)
+  assert(col2.g == 2.0)
+
+  # Байтовое представление скаляра и обратно.
+  let bytes = cast[array[4, uint8]](uint32(0x04030201))
+  assert(bytes[0] == uint8(1))
+  assert(bytes[3] == uint8(4))
+  assert(cast[uint32](bytes) == uint32(0x04030201))
+
+  try println("cast-basic-ok")

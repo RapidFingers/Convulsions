@@ -524,6 +524,9 @@ proc main(): !void =
 | `E-ARRAY-ENUM: array[Enum, T] требует ординалов 0..N-1` | enum с пропусками/стартом не с нуля | сделайте ординалы непрерывными от нуля или `array[N, T]` |
 | `E-ARRAY-BOUNDS: индекс N вне диапазона 0..M` | литеральный индекс за границей массива | используйте индекс в пределах длины |
 | `E-ARRAY-ELEM: элементами массива не может быть void/!T/Task` | `array[2, void]` | элемент — value-тип |
+| `E-CAST-SIZE: cast: размеры не совпадают (N и M байт)` | `cast[T](x)` при разных известных размерах | `cast` — побитовая реинтерпретация; для преобразования значения используйте `T(x)` |
+| `E-TYPE: cast в void/!T/... не поддерживается` | `cast[void](x)`, `cast[!int](x)` | разверните `!T` через `try`; для указателей — `cast[pointer](x)` |
+| `E-UNSUPPORTED: для proc-значений поддержаны только == и !=` | `<`/`>` по function values | сравнивайте на null: `isNull(f)` / `f == nullPointer()` |
 | `E-PURE: процедура с {.pure.} не чистая` | alloc/I/O/ptr/string/Slice/atomic/spawn или вызов impure-процедуры в теле | убрать эффект или объявить `{.lockfree.}` (с внешней синхронизацией) |
 | `E-THREADS-MODE: неизвестный режим потоков` | опечатка в `{.threads: ...}` или старые имена `fiber-sync`/`raw` | `fiber`, `tasks`, `threads`, `off`; `fiber-sync` → `fiber`, `raw` → `threads` |
 | `E-THREADS-UNSUPPORTED: режим потоков не реализован` | `tasks`/`off` (threads реализован) | `{.threads: fiber.}` или `{.threads: threads.}` |

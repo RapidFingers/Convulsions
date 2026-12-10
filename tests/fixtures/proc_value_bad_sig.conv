@@ -1,0 +1,10 @@
+{.profile: system.}
+
+type
+  Unary = proc(x: int32): int32
+
+proc wide(x: int64): int32 = return int32(x)
+
+proc main(): !void =
+  let g: Unary = wide
+  discard g(1)

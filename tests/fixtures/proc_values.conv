@@ -1,0 +1,101 @@
+{.profile: system.}
+import core/mem
+import core/io
+
+# Function values произвольной сигнатуры (P0-3): значения-процедуры,
+# вызов из переменной/поля/массива, параметры и возврат, null-проверки.
+
+type
+  Unary = proc(x: int32): int32
+  Binary = proc(a: int32, b: int32): int32
+  VoidFn = proc(x: int32): void
+  Fallible = proc(x: int32): !int32
+  Getter = proc(): uint32
+  Mutator = proc(x: var int32): void
+  Vt = object
+    op: Binary
+
+proc inc2(x: int32): int32 = return x + 1
+proc dec1(x: int32): int32 = return x - 1
+proc sub2(a: int32, b: int32): int32 = return a - b
+proc add2(a: int32, b: int32): int32 = return a + b
+proc noop(x: int32): void = discard x
+proc maybe(x: int32): !int32 =
+  if x < 0:
+    return fail[int32](3)
+  return x * 2
+proc tick(): uint32 = return 7
+proc setSeven(x: var int32): void = x = 7
+
+proc apply(f: Unary, x: int32): int32 = return f(x)
+proc pick(): !Unary = return inc2
+
+proc main(): !void =
+  # Присваивание значения, копия, равенство.
+  let f: Unary = inc2
+  assert(f(41) == 42)
+  let g = f
+  assert(g(1) == 2)
+  assert(f == inc2)
+  assert(f != dec1)
+
+  # Значение как параметр и возврат.
+  assert(apply(inc2, 4) == 5)
+  let chosen = try pick()
+  assert(chosen(9) == 10)
+
+  # Поле объекта (vtables): вызов, zero-инициализация, переприсваивание.
+  var vt = Vt(op: add2)
+  assert(vt.op(2, 3) == 5)
+  let zero = Vt()
+  assert(isNull(zero.op))
+  vt.op = sub2
+  assert(vt.op(5, 2) == 3)
+
+  # Массив значений: индекс + вызов (в т.ч. fns[i](x)).
+  var fns: array[2, Unary] = [inc2, dec1]
+  assert(fns[0](0) == 1)
+  assert(fns[1](5) == 4)
+  let i = 1
+  assert(fns[i](5) == 4)
+
+  # void-возврат: вызов как оператор, без слота результата.
+  let vf: VoidFn = noop
+  vf(3)
+
+  # var-параметр через значение-процедуру.
+  let mut: Mutator = setSeven
+  var x: int32 = 1
+  mut(x)
+  assert(x == 7)
+
+  # Без параметров и с plain-возвратом.
+  let get: Getter = tick
+  assert(get() == 7)
+
+  # !T-возврат: try и catch на косвенном вызове.
+  let doubled = try maybe(4)
+  assert(doubled == 8)
+  let fb: Fallible = maybe
+  assert(try fb(3) == 6)
+  let neg = maybe(int32(0 - 1)) catch:
+    error.Invalid => int32(0 - 1)
+    else => int32(0 - 2)
+  assert(neg == int32(0 - 1))
+
+  # Поле-proc у ptr-объекта.
+  let alloc = cAllocator()
+  let pv = try alloc.create(Vt)
+  defer: alloc.free(pv)
+  pv.op = add2
+  assert(pv.op(1, 2) == 3)
+  assert(not isNull(pv.op))
+
+  # Null: isNull и сравнение с nullPointer().
+  let nf = cast[Unary](nullPointer())
+  assert(isNull(nf))
+  assert(nf == nullPointer())
+  assert(not (f == nullPointer()))
+  assert(sizeof(Unary) == sizeof(pointer))
+
+  try println("proc-values-ok")

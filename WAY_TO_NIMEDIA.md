@@ -18,9 +18,9 @@
 
 **Портировать можно, но не на языке в его нынешнем виде.** Публичный API и команды
 (§1.1) переносятся почти один-в-один, если заменить `ref`/исключения на аллокатор и
-`!T`. Все три графических бэкенда упираются в отсутствующие возможности FFI.
+`!T`. Все три графических бэкенда упирались в отсутствующие возможности FFI.
 
-Главный блокер один: **в Convulsions нельзя вызвать функцию по указателю**, если её
+Главный блокер был один: **в Convulsions нельзя вызвать функцию по указателю**, если её
 сигнатура не `proc(...): !void` (`E-UNSUPPORTED: function values пока поддерживают
 только !void`). Из него растут все три бэкенда:
 
@@ -29,13 +29,16 @@
 * OpenGL — загрузчик `wglGetProcAddress`/`GetProcAddress` + 69 функций;
 * Vulkan — `vkGetInstanceProcAddr` + 84 указателя в `VkApi`.
 
+**Реализовано: P0-3 (proc-значения любых сигнатур, `cast[Fn](p)`) и P0-4
+(`cast[T]`, побитовая реинтерпретация).**
+
 Второй по важности: **нет `float32`** (только `float64`), а весь GPU-ABI — вершины,
 униформы, `D3D11_*`, `Vk*`, GL — на 32-битных float. Без него нельзя ни описать
 структуры драйвера, ни передать вершины. **Реализовано (P0-1).**
 
 Дальше по списку (все — проверены, приложение A): нет `array[N, T]` (структуры C с
-массивами) — **реализовано (P0-2)**; нет `addr`/`cast` (out-параметры, `union`,
-побайтовый доступ к полям), нет прототипа для `importc` без `header` (а сборка идёт
+массивами) — **реализовано (P0-2)**; нет `cast` — **реализовано (P0-4)**; нет `addr`
+(out-параметры, поля структур), нет прототипа для `importc` без `header` (а сборка идёт
 с `-Werror`), нет `set[Enum]`, нет `ref object`/`method`/наследования, нет исключений,
 нет модульных `let`/`var`, нет `p[i]`, нет перегрузки операторов, нет `result`,
 нет `{.dynlib.}`/`{.stdcall.}`.
@@ -45,11 +48,14 @@ Convulsions + весь FFI-слой в C» — это ~30 % кода библи�
 (~1,5–2 тыс. строк C вместо ~2,5 тыс. строк .conv). С доработкой языка (6 пунктов P0,
 оценка 12–19 человеко-дней) порт становится обычной миграцией.
 
-**Статус доработок языка (обновление):** **P0-1 (`float32`) и P0-2
-(`array[N, T]`) реализованы** и покрыты тестами (`tests/fixtures/types_float32.conv`,
-`array_basic.conv`, `array_enum.conv`, негативы `array_*`). Остальные пункты
-(P0-3…P0-6, P1, P2) по-прежнему открыты; текст §1–§3 описывает исходный аудит,
-актуальные ограничения новых возможностей — в §4 и `docs/LANGUAGE.md` §13.
+**Статус доработок языка (обновление):** **P0-1 (`float32`), P0-2
+(`array[N, T]`), P0-3 (function values + вызов по указателю) и P0-4
+(`cast[T]`) реализованы** и покрыты тестами (`tests/fixtures/types_float32.conv`,
+`array_basic.conv`, `array_enum.conv`, `array_edge.conv`, `proc_values.conv`,
+`cast_basic.conv`, `ffi_procptr.*`, негативы `array_*`/`cast_*`/`proc_*`).
+Остальные пункты (P0-5, P0-6, P1, P2) по-прежнему открыты; текст §1–§3
+описывает исходный аудит, актуальные ограничения новых возможностей — в §4 и
+`docs/LANGUAGE.md` §13.
 
 **Рекомендация.** Две дорожки параллельно: (1) P0-1…P0-6 в Convulsions — без них
 бессмысленно начинать бэкенды; (2) в это время M0/M2/M3 на том, что уже есть (типы,
@@ -138,6 +144,9 @@ D3D11. Если править язык нельзя — делается вар
 * `float32` (C `float`) и `array[N, T]` — value-тип с раскладкой C-массива
   (`sizeof`/`offsetof` совпадают), литералы `[..]`, `a[i]`, `a.len`, `for x in a`,
   вложенность, `const`-массивы, `array[Enum, T]`; детали и ограничения — §4 P0-1/P0-2;
+* function values (`proc(...)`) любых сигнатур, включая `!T`/`void`, поля-`vtable`,
+  вызов по указателю `cast[Fn](p)`, callbacks; `cast[T]` — побитовая
+  реинтерпретация равных размеров (в т.ч. object↔array для union-ов) — §4 P0-3/P0-4;
 * `Seq[T]`, `Slice[T]`, `Buffer`, `Table[K,V]` (в т.ч. `Table[pointer, T]`), `Option[T]`;
 * дженерики (мономорфные), `when defined(...)`, `--define`, `--target-os`;
 * аллокаторы (`cAllocator` потокобезопасен; `arena`/`fixed`/`stack` — нет),
@@ -169,8 +178,8 @@ D3D11. Если править язык нельзя — делается вар
 |---|---|---|
 | `float32` (вершины, униформы, структуры API) | **да** (`float`, литералы в ожидаемом типе) | P0-1 реализован |
 | `array[N, T]`, `array[Enum, T]` | **да** (value-тип, C-раскладка `T[N]`; enum-индекс — ординалы 0..N-1) | P0-2 реализован |
-| Вызов функции по указателю (`cast[Fn](p)`) | **нет** (function values только `!void`) | **P0-3** |
-| `cast[T](x)` — reinterpret | **нет** (`E-UNSUPPORTED`) | **P0-4** |
+| Вызов функции по указателю (`cast[Fn](p)`) | **да** (proc-значения любых сигнатур; вызов из переменной/поля/массива/`cast`) | P0-3 реализован |
+| `cast[T](x)` — reinterpret | **да** (побитовая реинтерпретация равных размеров; объекты — `_Static_assert`) | P0-4 реализован |
 | `addr x` / `&lvalue` | **нет** (`E-UNSUPPORTED`) | **P0-5** |
 | `importc` без `header` | **нет** (codegen не печатает прототип → `-Werror`) | **P0-6** |
 | `{.dynlib: "...".}` | **нет** | **P1-1** (или LoadLibrary + P0-3) |
@@ -271,6 +280,18 @@ float-формата в `core/fmt` нет (P1-5).
 
 ### P0-3. Function values произвольной сигнатуры + вызов по указателю — 4–6 дней
 
+**Статус: реализовано.** `proc(...)` — C function pointer на top-level
+non-generic процедуру любой сигнатуры (`void`, примитивы, `pointer`, `ptr T`,
+объекты/массивы по значению, `!T`/`!void`), включая `importc`-процедуры.
+Значение получают из имени процедуры, поля/массива и из `pointer` через
+`cast[Fn](p)`; вызов — `f(args)`, `vt.op(args)`, `p.op(args)` (поле
+`ptr`-объекта), `fns[i](args)`, результат `cast[Fn](...)`. Есть `isNull(f)`,
+`f == nullPointer()`, `f == g`; `!T`-возврат работает с `try`/`catch:`.
+Callbacks из C в Convulsions — передачей proc-значения в C-параметр proc-типа
+(без замыканий, контекст — явный `pointer`). Тесты: `tests/fixtures/proc_values.conv`,
+`ffi_procptr.conv` (+ C-шим). Ограничения: нет замыканий/generic proc values,
+`{.stdcall.}`/`{.dynlib.}` (x64 — одно соглашение).
+
 **Зачем:** это единственный способ позвать COM-метод Direct3D 11 (vtable), функцию
 OpenGL из `wglGetProcAddress` и функцию Vulkan из `vkGetInstanceProcAddr`.
 Сейчас разрешено ровно `proc(...): !void`, поэтому через указатель нельзя вызвать
@@ -292,13 +313,24 @@ OpenGL из `wglGetProcAddress` и функцию Vulkan из `vkGetInstanceProc
 
 ### P0-4. `cast[T](x)` — 1–2 дня
 
+**Статус: реализовано.** `cast[T](x)` — **побитовая реинтерпретация** при
+совпадении размеров: скаляры/указатели/`proc`/enum/distinct, объекты и
+массивы равного размера (union-стиль). Где размер известен статически —
+`E-CAST-SIZE`; для объектов/`importc`-типов равенство проверяет
+`_Static_assert` в сгенерированном C. Числовое преобразование значения
+остаётся `T(x)` (важно: `cast[float32](uint32)` сохраняет биты, а не значение).
+Тесты: `tests/fixtures/cast_basic.conv`, негативы `cast_*`. Ограничения:
+`cast[T](addr …)` — вместе с P0-5; `cast[void]`/`cast[!T]` запрещены.
+
 **Зачем:** 173 места в Nimedia: `cast[pointer](x)`, `cast[ptr D3D11_MESSAGE](addr buffer[0])`,
 `cast[int](p)` (проверка «мусорных» адресов GL), `cast[uint32](hr)`, union-ы
 (`VkClearValue`: цвет `float32[4]` и `depthStencil`).
 
-**Что менять:** `token.nim:31` уже знает ключевое слово `kwCast`, но AST-узла нет:
-парсер отдаёт `E-UNSUPPORTED`. Нужен узел `cast[T](x)`, проверка «размеры совпадают»
-(где `sizeof` известен) и `cgen` → `(T)(x)`.
+**Что менять (как сделано):** узел `cast[T](x)` (`ast.nim`/`parser.nim`),
+`sema.nim` — проверка размеров (известные — `E-CAST-SIZE`), `lower.nim` —
+`hiReinterpret`, `cgen` — `_Static_assert(sizeof(src) == sizeof(dst))` +
+`memset`/`memcpy` (побитовая реинтерпретация; C-каст `(T)(x)` не используется,
+т.к. для float↔int он даёт преобразование значения, а не биты).
 Отдельно: `cast[T](addr lvalue)` требует P0-5.
 
 **Готово, когда:** `cast[pointer]`, `cast[uint32](int32)`, `cast[float32](uint32)`,
@@ -408,8 +440,8 @@ Nimedia печатает `$color.r`, `$b.api`, `apiVersion` в логи и от�
 |---|---|---|---|---|
 | P0-1 | `float32` — **реализовано** | P0 | 1–2 д | все бэкенды, вершины, униформы |
 | P0-2 | `array[N,T]` — **реализовано** | P0 | 3–5 д | FFI-структуры, `Mat4`, `array[enum,int]` |
-| P0-3 | Function values + вызов по указателю | P0 | 4–6 д | D3D11, OpenGL, Vulkan |
-| P0-4 | `cast[T]` | P0 | 1–2 д | COM, union, байты |
+| P0-3 | Function values + вызов по указателю — **реализовано** | P0 | 4–6 д | D3D11, OpenGL, Vulkan |
+| P0-4 | `cast[T]` — **реализовано** | P0 | 1–2 д | COM, union, байты |
 | P0-5 | `addr` + `ptr`↔`pointer` | P0 | 2–3 д | out-параметры, структуры |
 | P0-6 | Прототипы `importc` | P0 | 0,5–1 д | весь FFI без `windows.h` |
 | P1-1 | `{.dynlib.}` | P1 | 1–2 д | загрузка GL/VK/D3DCompile |
@@ -848,7 +880,7 @@ examples/host_nim/         # Nim-обёртка для паритетных те
 | 15 | `div`, `mod`, `0 .. 3` | **нет**: `E-PARSE` (только `/` `%`, без диапазонов) |
 | 16 | `{.importc.}`-структура: `create`/`offsetof` | `create`/`offsetof` — **нет**; `sizeof` — **да** |
 | 17 | `let x = try atomicIntNew(...)` на уровне модуля | **нет**: `E-PARSE: ожидалось объявление` |
-| 18 | `proc(...): int32` как значение/поле | **нет**: `function values пока поддерживают только !void` |
+| 18 | `proc(...): int32` как значение/поле | **да** (P0-3: `proc_values.conv`, `ffi_procptr.conv`) |
 | 19 | `s[0]`, `s[^1]` для string | **нет** (обход: `s.bytes().at(i)`) |
 | 20 | `O(a: 1, b: 2)`, `O()` | **да** |
 | 21 | `const Supported = [1,2,4,8,16]` (массив) | **да** (P0-2: `array_basic.conv`) |
@@ -971,10 +1003,10 @@ type
 - [x] `float32`: `sema.nim` (builtins + литералы), `cgen.nim` (`cType`), `LANGUAGE.md` §3, тест.
 - [x] `array[N,T]`: `parser.nim`, `ast.nim`, `types.nim`, `sema.nim`, `lower.nim`, `cgen.nim`,
       литералы/индексация/`for`/`sizeof`/`offsetof`, `LANGUAGE.md` §3, тесты.
-- [ ] Function values произвольной сигнатуры: `sema.nim` (ограничение `!void`),
+- [x] Function values произвольной сигнатуры: `sema.nim` (ограничение `!void`),
       `lower.nim`/`cgen.nim` (косвенный вызов, `isNull`, сравнение), тест.
-- [ ] `cast[T]`: `token.nim` (ключевое слово есть), новый AST-узел (`ast.nim`),
-      `parser.nim`, `sema.nim:296`, `lower.nim`, `cgen` (→ `(T)(x)`), тест.
+- [x] `cast[T]`: `token.nim` (ключевое слово есть), новый AST-узел (`ast.nim`),
+      `parser.nim`, `sema.nim:296`, `lower.nim`, `cgen` (`_Static_assert` + `memcpy`), тест.
 - [ ] `addr`/`unsafeAddr` + `ptr↔pointer` в init/return/assign: `sema.nim:296`, `lower.nim`, тест.
 - [ ] Прототипы `importc` без `header`: `cgen.nim` (эмиссия в `cvn_types.h`/`cvn_ffi.h`),
       `driver.nim` (диагностика `E-FFI-NO-PROTO`), тест.

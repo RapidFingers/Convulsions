@@ -1,0 +1,7 @@
+{.profile: system.}
+
+type
+  Bad = proc(x: !int): void
+
+proc main(): !void =
+  discard 1

@@ -1,0 +1,11 @@
+{.profile: system.}
+
+type
+  Unary = proc(x: int32): int32
+
+proc inc2(x: int32): int32 = return x + 1
+
+proc main(): !void =
+  let f: Unary = inc2
+  let g: Unary = inc2
+  assert(f < g)

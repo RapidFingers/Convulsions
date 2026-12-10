@@ -770,6 +770,17 @@ proc parseAtom(p: var Parser): AstNode =
     of kwArray:
       # `array[N, T]` в позиции выражения нужен для sizeof/alignof.
       result = p.parseTypeExpr()
+    of kwCast:
+      discard p.advance()
+      discard p.expect(tkLBracket, "[")
+      let tn = p.parseTypeExpr()
+      discard p.expect(tkRBracket, "]")
+      discard p.expect(tkLParen, "(")
+      let operand = p.parseExpr()
+      discard p.expect(tkRParen, ")")
+      result = newNode(nkCast, t.line, t.col)
+      result.castTypeNode = tn
+      result.castOperand = operand
     of kwCase:
       p.failTok("E-UNSUPPORTED",
                 "case — оператор ветвления, а не выражение")
@@ -858,24 +869,30 @@ proc bracketScan(p: Parser): tuple[closeIdx: int, typeShape: bool] =
         if sawParen and not sawProc:
           typeShape = false
         return (i, typeShape)
-    of tkIdent, tkComma, tkColon:
-      discard
-    of tkLParen, tkRParen:
-      sawParen = true
-    of tkDot, tkIntLit, tkFloatLit, tkStringLit, tkCharLit, tkStar:
-      typeShape = false
-    of tkOperator:
-      if t.text != "!":
-        typeShape = false
-    of tkKeyword:
-      if t.kw in {kwPtr, kwArray, kwVoid}:
-        discard
-      elif t.kw == kwProc:
-        sawProc = true
-      else:
-        typeShape = false
     else:
-      discard
+      # Классифицируются только токены верхнего уровня: вложенные `[...]` —
+      # часть типа (`array[2, int]`), их литералы не делают содержимое
+      # выражением.
+      if depth == 1:
+        case t.kind
+        of tkIdent, tkComma, tkColon:
+          discard
+        of tkLParen, tkRParen:
+          sawParen = true
+        of tkDot, tkIntLit, tkFloatLit, tkStringLit, tkCharLit, tkStar:
+          typeShape = false
+        of tkOperator:
+          if t.text != "!":
+            typeShape = false
+        of tkKeyword:
+          if t.kw in {kwPtr, kwArray, kwVoid}:
+            discard
+          elif t.kw == kwProc:
+            sawProc = true
+          else:
+            typeShape = false
+        else:
+          discard
     inc i
   (-1, false)
 
@@ -939,7 +956,7 @@ proc parsePostfix(p: var Parser): AstNode =
         let afterParen = scan.closeIdx >= 0 and
                          scan.closeIdx + 1 < p.toks.len and
                          p.toks[scan.closeIdx + 1].kind == tkLParen
-        if afterParen and result.kind == nkIdent:
+        if afterParen and result.kind == nkIdent and scan.typeShape:
           # generic-вызов: аргументы типа перед '('.
           discard p.advance()
           var args: seq[AstNode]
@@ -1197,6 +1214,8 @@ proc parseStmt(p: var Parser): AstNode =
         result.stmts = items
     of kwCase:
       result = p.parseCase()
+    of kwCast:
+      result = p.parseExprOrAssign()
     of kwOf:
       p.failTok("E-PARSE", "'of' допустим только внутри case")
     of kwProc, kwType, kwFrom, kwImport:

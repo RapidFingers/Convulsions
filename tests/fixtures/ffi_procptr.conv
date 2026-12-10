@@ -1,0 +1,51 @@
+{.profile: system.}
+import core/mem
+import core/io
+
+# P0-3 на границе C: функция по указателю (GetProcAddress-сценарий),
+# vtable по указателю и по слоту, importc-процедура как значение,
+# callback из C в процедуру Convulsions.
+
+type
+  Unary = proc(x: int32): int32
+  Vt = object
+    op: Unary
+
+proc probeAdd(x: int32): int32
+  {.importc: "probe_add", header: "<ffi_procptr.h>", cdecl.}
+proc probeFnAddr(): pointer
+  {.importc: "probe_fn_addr", header: "<ffi_procptr.h>", cdecl.}
+proc probeVtAddr(): pointer
+  {.importc: "probe_vt_addr", header: "<ffi_procptr.h>", cdecl.}
+proc probeCallCb(cb: Unary, x: int32): int32
+  {.importc: "probe_call_cb", header: "<ffi_procptr.h>", cdecl.}
+
+proc inc2(x: int32): int32 = return x + 1
+
+proc main(): !void =
+  # Адрес функции из C → значение-процедура → вызов.
+  let f = cast[Unary](probeFnAddr())
+  assert(f(39) == 40)
+
+  # Vtable по указателю (как COM-объект: pointer → ptr Vt → поле-метод).
+  let vtp = cast[ptr Vt](probeVtAddr())
+  assert(vtp.op(2) == 3)
+
+  # Vtable по слоту: ptrAt[pointer](self, i) → cast[Fn] → вызов.
+  let slot = ptrAt[pointer](probeVtAddr(), 0)
+  let g = cast[Unary](slot)
+  assert(g(1) == 2)
+
+  assert(vtp.op(3) == 4)
+  vtp.op = probeAdd
+  assert(vtp.op(0) == 3)
+
+  # importc-процедура как значение.
+  let h: Unary = probeAdd
+  assert(h(0) == 3)
+
+  # Callback: C вызывает процедуру Convulsions.
+  assert(probeCallCb(inc2, 41) == 42)
+
+  assert(isNull(cast[Unary](nullPointer())))
+  try println("ffi-procptr-ok")

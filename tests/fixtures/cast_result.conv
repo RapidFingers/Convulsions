@@ -1,0 +1,4 @@
+{.profile: system.}
+
+proc main(): !void =
+  discard cast[!int](1)

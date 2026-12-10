@@ -21,6 +21,7 @@ proc resultSuffix(t: Type): string =
   of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
   of tyFloat: "f" & $t.floatBits
   of tyArray: "arr_" & cSanitize(typeKey(t))
+  of tyProc: "fn_" & cSanitize(typeKey(t))
   of tyDistinct: "d_" & cSanitize(t.cname)
   of tyEnum: "e_" & cSanitize(t.cname)
   else: "x"
@@ -334,6 +335,17 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "  " & localName(ins.dst) & " = (" & cType(ins.typeRef) &
             " *)((char *)" & localName(ins.a) & " + " & localName(ins.b) &
             " * (int64_t)sizeof(" & cType(ins.typeRef) & "));\n"
+  of hiReinterpret:
+    let srcT = hp.slotTypes[ins.a]
+    let dstT = hp.slotTypes[ins.dst]
+    acc.add "  {\n"
+    acc.add "    _Static_assert(sizeof(" & cType(srcT) & ") == sizeof(" &
+            cType(dstT) & "), \"cvn cast: size mismatch\");\n"
+    acc.add "    memset(&" & localName(ins.dst) & ", 0, sizeof " &
+            localName(ins.dst) & ");\n"
+    acc.add "    memcpy(&" & localName(ins.dst) & ", &" & localName(ins.a) &
+            ", sizeof " & localName(ins.dst) & ");\n"
+    acc.add "  }\n"
   of hiAssert:
     acc.add "  if (!" & localName(ins.a) & ") cvn_rt_assert_fail(" &
             cStringLit(ins.where) & ", " & cStringLit(ins.text) & ");\n"
@@ -549,29 +561,45 @@ proc collectIncludes(prog: Program): seq[string] =
   if prog.jsonTypes.len > 0 and "<cvnrt_json.h>" notin result:
     result.add "<cvnrt_json.h>"
 
-proc collectResultTypes(prog: Program; hirs: seq[HirProc]):
-    tuple[names: seq[string], elems: seq[Type]] =
+proc needsResultTypedef(t: Type): bool =
+  ## Нужен ли отдельный C-typedef для `!T`: канонические `cvn_result_*`
+  ## (void/string/Rune/int/ptr/pointer/uint32) и opaque-объекты уже есть в
+  ## cvnrt.h/заголовках.
+  if t == nil or t.kind != tyResult or t.elem == nil:
+    return false
+  let e = t.elem
+  e.kind notin {tyVoid, tyString, tyRune, tyInt, tyPtr, tyPointer} and
+    not (e.kind == tyIntN and e.intBits == 32 and not e.intSigned) and
+    not (e.kind == tyObject and e.opaque)
+
+proc resultTypedefText(t: Type): string =
+  "typedef struct { uint32_t tag; uint32_t _pad; union { " & cType(t.elem) &
+    " ok; cvn_error err; } u; } " & resultName(t) & ";\n"
+
+proc collectResultTypes(prog: Program; hirs: seq[HirProc]): seq[Type] =
   for hp in hirs:
     for t in hp.slotTypes:
-      if t.kind == tyResult and
-         t.elem.kind notin {tyVoid, tyString, tyRune, tyInt, tyPtr,
-                            tyPointer} and
-         not (t.elem.kind == tyIntN and t.elem.intBits == 32 and
-              not t.elem.intSigned) and
-         not (t.elem.kind == tyObject and t.elem.opaque):
+      if needsResultTypedef(t):
         let nm = resultName(t)
-        if nm notin result.names:
-          result.names.add nm
-          result.elems.add t.elem
+        var seen = false
+        for x in result:
+          if resultName(x) == nm:
+            seen = true
+        if not seen:
+          result.add t
   # Прототипы процедур тоже используют result-типы, даже если в теле
   # такой слот не создавался (например, proc newChannel(): !Channel).
   for hp in hirs:
     let rt = prog.syms[hp.symId].typ.ret
-    if rt.kind == tyResult and rt.elem.kind == tyObject and not rt.elem.opaque:
+    if rt.kind == tyResult and rt.elem != nil and rt.elem.kind == tyObject and
+       not rt.elem.opaque:
       let nm = resultName(rt)
-      if nm notin result.names:
-        result.names.add nm
-        result.elems.add rt.elem
+      var seen = false
+      for x in result:
+        if resultName(x) == nm:
+          seen = true
+      if not seen:
+        result.add rt
 
 proc destroyTypesOf(prog: Program): seq[Type] =
   for t in prog.objectTypes:
@@ -641,8 +669,8 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
       visiting.incl t.cname
       for p in t.params:
         emitDef(p)
-      if t.ret != nil and t.ret.kind == tyResult:
-        emitDef(t.ret.elem)
+      if t.ret != nil:
+        emitDef(t.ret)
       visiting.excl t.cname
       emitted.incl t.cname
       var parts: seq[string]
@@ -653,10 +681,14 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
         parts.add ps
       if parts.len == 0:
         parts.add "void"
-      acc.add "typedef cvn_error (*" & t.cname & ")(" &
+      let retC = if t.ret != nil: cType(t.ret) else: "void"
+      acc.add "typedef " & retC & " (*" & t.cname & ")(" &
               parts.join(", ") & ");\n"
     of tyResult:
       emitDef(t.elem)
+      if needsResultTypedef(t) and resultName(t) notin emitted:
+        emitted.incl resultName(t)
+        acc.add resultTypedefText(t)
     of tyPtr:
       # Указатель на массив/функцию требует уже объявленного typedef
       # (вперёд такие имена в C не объявляются); на объект — хватает
@@ -692,11 +724,13 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
     acc.add "\n"
 
   let results = collectResultTypes(prog, hirs)
-  for i in 0 ..< results.names.len:
-    acc.add "typedef struct { uint32_t tag; uint32_t _pad; union { " &
-            cType(results.elems[i]) & " ok; cvn_error err; } u; } " &
-            results.names[i] & ";\n"
-  if results.names.len > 0:
+  for t in results:
+    let nm = resultName(t)
+    if nm in emitted:
+      continue
+    emitted.incl nm
+    acc.add resultTypedefText(t)
+  if results.len > 0:
     acc.add "\n"
 
   # Кастомные деструкторы вызываются по cname из types.c/модульных C,

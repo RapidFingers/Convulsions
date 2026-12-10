@@ -370,13 +370,17 @@ proc typeFromNode(s: Sema; n: AstNode): Type =
     var params: seq[Type]
     var pvars: seq[bool]
     for p in n.procTypeParams:
-      params.add s.typeFromNode(p.paramTypeNode)
+      let pt = s.typeFromNode(p.paramTypeNode)
+      if pt.kind in {tyVoid, tyResult}:
+        fail("E-TYPE", s.curMod.file, p.line, p.col,
+             "параметр proc-типа не может быть " & typeName(pt),
+             "значение и ошибку передавайте через отдельные параметры")
+      params.add pt
       pvars.add p.paramVar
     let ret = s.typeFromNode(n.procTypeRet)
-    if ret.kind != tyResult or ret.elem.kind != tyVoid:
-      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-           "function values пока поддерживают только !void",
-           "handler должен возвращать !void")
+    if ret.kind in {tyTask, tyError, tyErrorCode, tyConcept, tyUnknown}:
+      fail("E-TYPE", s.curMod.file, n.line, n.col,
+           "proc-тип не может возвращать " & typeName(ret))
     let t = newType(tyProc)
     t.params = params
     t.paramVars = pvars
@@ -470,6 +474,8 @@ proc typeFromName(s: Sema; n: AstNode; what: string): Type =
   if n.kind == nkTypeApply:
     return s.typeFromNode(n)
   if n.kind == nkArrayType:
+    return s.typeFromNode(n)
+  if n.kind == nkProcType:
     return s.typeFromNode(n)
   if n.kind == nkIndex:
     # `Box[int]` / `Pair[int]` в позиции типа (sizeof/alignof/offsetof):
@@ -1856,9 +1862,35 @@ proc checkIndirectCall(s: Sema; ft: Type; args: seq[AstNode];
   n.symId = -1
   n.typ = ft.ret
 
+proc typeNodeAsExpr(s: Sema; n: AstNode): AstNode =
+  ## Типовой узел в позиции выражения: `f[i](...)` парсер принял за
+  ## generic-вызов, но `f` — значение, значит `[i]` это индекс.
+  case n.kind
+  of nkTypeName:
+    result = newNode(nkIdent, n.line, n.col)
+    result.name = n.typeName
+  else:
+    fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+         "сложное выражение в индексе не поддерживается",
+         "сохраните индекс в переменной: f[idx](...)")
+
 proc analCall(s: Sema; n: AstNode): Type =
   if n.callee.kind == nkIdent:
     let maybe = s.lookup(n.callee.name)
+    if maybe != nil and maybe.kind in {skVar, skLet, skParam, skConst} and
+       n.genericArgs.len == 1:
+      # `f[i](...)`: callee — значение, а не generic-процедура.
+      let ix = newNode(nkIndex, n.callee.line, n.callee.col)
+      ix.indexObj = n.callee
+      ix.indexExpr = s.typeNodeAsExpr(n.genericArgs[0])
+      n.callee = ix
+      n.genericArgs = @[]
+      let ft = s.analExpr(n.callee)
+      if ft.kind != tyProc:
+        fail("E-TYPE", s.curMod.file, n.callee.line, n.callee.col,
+             "вызов f[i](...) требует proc-значение, получен " & typeName(ft))
+      s.checkIndirectCall(ft, n.args, n)
+      return n.typ
     if maybe != nil and maybe.kind in {skVar, skLet, skParam} and
        maybe.typ.kind == tyProc:
       n.callee.symId = maybe.id
@@ -1872,6 +1904,18 @@ proc analCall(s: Sema; n: AstNode): Type =
       if fi >= 0 and ot.fields[fi].typ.kind == tyProc:
         n.callee.typ = ot.fields[fi].typ
         s.checkIndirectCall(ot.fields[fi].typ, n.args, n)
+        return n.typ
+    elif ot.kind == tyPtr and ot.elem != nil and ot.elem.kind == tyObject and
+         not ot.elem.opaque:
+      # Поле-proc у ptr-объекта: vt.op(args) — косвенный вызов (vtable).
+      let fi = fieldIndex(ot.elem, n.callee.fieldName)
+      if fi >= 0 and ot.elem.fields[fi].typ.kind == tyProc:
+        let fld = ot.elem.fields[fi]
+        if not s.fieldVisible(ot.elem, fld):
+          fail("E-PRIVATE", s.curMod.file, n.callee.line, n.callee.col,
+               "поле " & n.callee.fieldName & " не экспортируется")
+        n.callee.typ = fld.typ
+        s.checkIndirectCall(fld.typ, n.args, n)
         return n.typ
   elif n.callee.kind != nkIdent:
     let ft = s.analExpr(n.callee)
@@ -2283,9 +2327,9 @@ proc analCall(s: Sema; n: AstNode): Type =
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
              "isNull ожидает один указатель")
       let pt = s.analExpr(n.args[0])
-      if pt.kind notin {tyPtr, tyPointer}:
+      if pt.kind notin {tyPtr, tyPointer, tyProc}:
         fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
-             "isNull требует указатель")
+             "isNull требует указатель или proc-значение")
       n.typ = s.builtins["bool"]
       n.symId = s.builtinIsNull.id
       return n.typ
@@ -2420,6 +2464,37 @@ proc coerceLiteralTo(s: Sema; node: AstNode; target: Type): bool =
   node.typ = target
   true
 
+proc staticSizeOf(t: Type; depth = 0): int =
+  ## Размер значения в байтах, если он известен компилятору (x86_64).
+  ## Для object/importc-типов — -1: равенство размеров проверит C
+  ## (_Static_assert в сгенерированном коде).
+  if t == nil or depth > 32:
+    return -1
+  case t.kind
+  of tyBool, tyChar:
+    1
+  of tyRune:
+    4
+  of tyInt:
+    8
+  of tyIntN:
+    if t.intBits in {8, 16, 32, 64, 128}: t.intBits div 8 else: -1
+  of tyFloat:
+    if t.floatBits in {32, 64}: t.floatBits div 8 else: -1
+  of tyPointer, tyPtr, tyProc:
+    8
+  of tyEnum:
+    8
+  of tyDistinct:
+    staticSizeOf(t.elem, depth + 1)
+  of tyString:
+    40
+  of tyArray:
+    let es = staticSizeOf(t.elem, depth + 1)
+    if es < 0: -1 else: es * t.arrayLen
+  else:
+    -1
+
 proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type =
   if node.kind == nkIntLit:
     if coerceLiteralTo(s, node, expected):
@@ -2504,10 +2579,6 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
            "generic-процедура '" & n.name & "' не существует без конкретизации",
            "вызовите её с аргументами или укажите [T]")
     if sym.kind == skProc:
-      if sym.typ.ret.kind != tyResult or sym.typ.ret.elem.kind != tyVoid:
-        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-             "значение процедуры поддерживается только для !void",
-             "handler должен возвращать !void")
       n.symId = sym.id
       n.typ = sym.typ
       return n.typ
@@ -2630,10 +2701,19 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       n.typ = ta
     of "==", "!=", "<", "<=", ">", ">=":
       if not sameType(ta, tb):
-        fail("E-TYPE", s.curMod.file, n.line, n.col,
-             "сравнение разных типов: " & typeName(ta) & " и " & typeName(tb))
+        if not ((ta.kind == tyProc and tb.kind in {tyPtr, tyPointer}) or
+                (tb.kind == tyProc and ta.kind in {tyPtr, tyPointer})):
+          fail("E-TYPE", s.curMod.file, n.line, n.col,
+               "сравнение разных типов: " & typeName(ta) & " и " & typeName(tb))
+        # Сравнение proc-значения с указателем — проверка на null.
       var comparable = false
-      if ta.kind == tyDistinct:
+      if ta.kind == tyProc or tb.kind == tyProc:
+        if n.op notin ["==", "!="]:
+          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+               "для proc-значений поддержаны только == и !=",
+               "сравнивайте с nullPointer()/isNull")
+        comparable = true
+      elif ta.kind == tyDistinct:
         comparable = ta.elem.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool,
                                       tyFloat, tyPtr, tyPointer}
       elif ta.kind in {tyInt, tyIntN, tyChar, tyRune, tyBool, tyFloat,
@@ -2816,6 +2896,28 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
   of nkArrayType:
     fail("E-TYPE", s.curMod.file, n.line, n.col,
          "тип " & typeName(s.typeFromNode(n)) & " использован как значение")
+  of nkCast:
+    let target = s.typeFromNode(n.castTypeNode)
+    n.typeRef = target
+    if target.kind in {tyVoid, tyResult, tyTask, tyError, tyErrorCode,
+                       tyConcept, tyUnknown}:
+      fail("E-TYPE", s.curMod.file, n.line, n.col,
+           "cast в " & typeName(target) & " не поддерживается",
+           "cast — побитовая реинтерпретация значения известного размера")
+    let src = s.analExpr(n.castOperand)
+    if src.kind in {tyVoid, tyResult, tyTask, tyError, tyErrorCode,
+                    tyConcept, tyUnknown}:
+      fail("E-TYPE", s.curMod.file, n.line, n.col,
+           "cast из " & typeName(src) & " не поддерживается",
+           "разверните !T через try, затем cast")
+    let ss = staticSizeOf(src)
+    let ts = staticSizeOf(target)
+    if ss >= 0 and ts >= 0 and ss != ts:
+      fail("E-CAST-SIZE", s.curMod.file, n.line, n.col,
+           "cast: размеры не совпадают (" & $ss & " и " & $ts & " байт)",
+           "для преобразования значения используйте " & typeName(target) &
+           "(x); cast — побитовая реинтерпретация")
+    n.typ = target
   else:
     fail("E-PARSE", s.curMod.file, n.line, n.col, "неожиданный узел выражения")
   n.typ
@@ -3039,9 +3141,9 @@ proc analStmt(s: Sema; n: AstNode) =
            "значение типа " & typeName(t) & " не использовано; нужен discard")
 
 proc isValueExprKind(k: NodeKind): bool =
-  k in {nkIdent, nkIntLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
-        nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
-        nkDeref, nkArrayLit, nkIndex}
+  k in {nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit, nkCall,
+        nkField, nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait,
+        nkSpawn, nkDeref, nkArrayLit, nkIndex, nkCast}
 
 proc analTryBlock(s: Sema; n: AstNode): Type =
   if s.procSym.isNil or s.procSym.typ.ret.kind != tyResult:

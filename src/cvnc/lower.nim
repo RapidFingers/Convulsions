@@ -236,7 +236,7 @@ proc lowerElemAddr(l: Lower; n: AstNode): int =
 proc isValueExprKind(k: NodeKind): bool =
   k in {nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
         nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
-        nkDeref, nkArrayLit, nkIndex}
+        nkDeref, nkArrayLit, nkIndex, nkCast}
 
 proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
   if l.regions.len > 0:
@@ -279,6 +279,15 @@ proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
   l.emit(re)
   l.emit(newInstr(hiLabel).withLabel(contL))
   result = dst
+
+proc lowerReinterpretTo(l: Lower; src: int; target: Type): int =
+  ## Побитовая реинтерпретация значения в слот целевого типа (cast и
+  ## сравнение proc-значения с указателем).
+  result = l.newSlot(target)
+  var ins = newInstr(hiReinterpret)
+  ins.dst = result
+  ins.a = src
+  l.emit(ins)
 
 proc lowerExprRaw(l: Lower; n: AstNode): int =
   case n.kind
@@ -441,6 +450,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
   of nkArrayType:
     fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
          "тип массива в позиции значения")
+  of nkCast:
+    let a = l.lowerExpr(n.castOperand)
+    result = l.lowerReinterpretTo(a, n.typ)
   of nkSpawn:
     let call = n.spawnCall
     var argSlots: seq[int]
@@ -482,8 +494,8 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     else: ins.imm = 0
     l.emit(ins)
   of nkBinary:
-    let a = l.lowerExpr(n.a)
-    let b = l.lowerExpr(n.b)
+    var a = l.lowerExpr(n.a)
+    var b = l.lowerExpr(n.b)
     result = l.newSlot(n.typ)
     if n.a.typ.kind == tyString and n.op in ["==", "!="]:
       var eq = newInstr(hiStrEqual)
@@ -498,6 +510,13 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         neg.imm = 1
         l.emit(neg)
       return
+    let ta = l.slots[a]
+    let tb = l.slots[b]
+    if ta.kind == tyProc and tb.kind in {tyPtr, tyPointer}:
+      # Сравнение proc-значения с указателем: биты указателя → proc-слот.
+      b = l.lowerReinterpretTo(b, ta)
+    elif tb.kind == tyProc and ta.kind in {tyPtr, tyPointer}:
+      a = l.lowerReinterpretTo(a, tb)
     var ins = newInstr(hiBinary)
     ins.dst = result
     ins.a = a
@@ -559,7 +578,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
             argSlots.add s
           else:
             argSlots.add l.lowerExpr(a)
-      let dst = l.newSlot(n.typ)
+      var dst = -1
+      if n.typ.kind != tyVoid:
+        dst = l.newSlot(n.typ)
       var ins = newInstr(hiCallPtr)
       ins.dst = dst
       ins.a = fslot

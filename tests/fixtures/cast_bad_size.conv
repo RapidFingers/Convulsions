@@ -1,0 +1,5 @@
+{.profile: system.}
+
+proc main(): !void =
+  let x: int64 = 1
+  discard cast[uint32](x)
