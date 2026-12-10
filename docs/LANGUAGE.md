@@ -48,7 +48,14 @@ cvn version
 `--target-os=OS`, `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
 `--fiber-workers` (alias `--workers`), `--stack-size`, `--cache-dir`,
 `--no-cache`, `--cache-max-age`, `--cache-max-size`, `--dump-ast`,
-`--dump-hir`, `--keep-temp`, `-q`/`--verbose`.
+`--dump-hir`, `--keep-temp`, `--report-propagate[=text|json]`,
+`--strict-propagate`, `--no-warnings`, `-q`/`--verbose`.
+
+Диагностика неявной пропагации (Н8): `catch` без `else` в `!T`-функции даёт
+предупреждение `W-CATCH-NO-ELSE` (отключается `--no-warnings`);
+`--report-propagate` перечисляет все неявные точки выхода ошибки (text или
+JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGATE-IMPLICIT` —
+гейт для CI. Подробно — `docs/ERRORS.md` §5.1.
 
 ## 2. Лексика и структура программы
 

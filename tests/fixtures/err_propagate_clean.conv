@@ -1,0 +1,19 @@
+{.profile: system.}
+
+# Н8: все !T-вызовы развёрнуты явно (`try` и `try:`-блок) — неявных точек
+# выхода нет. Отчёт пуст, --strict-propagate проходит.
+
+proc f(): !int =
+  return fail[int](error.Invalid)
+
+proc direct(): !int =
+  let a = try f()
+  let b = try:
+    f()
+  return a + b
+
+proc main(): !void =
+  let x = direct() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  discard x

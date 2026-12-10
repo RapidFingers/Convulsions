@@ -604,7 +604,13 @@ cvn version
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
 `--workers`), `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
 `--dump-hir`, `--dump-isolation`, `--dump-pools`, `--keep-temp`, `--quiet`,
-`--verbose`.
+`--verbose`, `--report-propagate[=text|json]`, `--strict-propagate`,
+`--no-warnings`.
+
+Неявные точки выхода ошибки (`catch` без `else`, auto-try в
+`{.propagate.}`-функции) видны: предупреждение `W-CATCH-NO-ELSE` по умолчанию,
+отчёт `--report-propagate` (text/JSON) и строгий режим `--strict-propagate`
+для CI — см. [docs/ERRORS.md](docs/ERRORS.md) §5.1.
 
 `--lib` собирает разделяемую библиотеку (`DLL`/`so`) вместо исполняемого
 файла: `main` не нужен и `main.c` не генерируется, точками входа ABI

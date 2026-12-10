@@ -6,7 +6,7 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 import std/sha1
 {.pop.}
 import diag, options, modules, symbols, sema, lower, cgen, hir, ast, progress,
-       usage, cacheclean, threads, effects, isolation, pools
+       usage, cacheclean, threads, effects, isolation, pools, propreport
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 const libSuffix = when defined(windows): ".dll"
@@ -630,6 +630,39 @@ proc build*(opts0: BuildOptions): string =
                  "(openFileAsync / cvn_file_open_async)",
                "асинхронный файл паркует фиберу; в threads используйте " &
                  "синхронные openFile/readIntoFile")
+
+  # Неявные точки выхода ошибки (Н8): отчёт/строгий режим и предупреждение.
+  # Только достижимые процедуры — мёртвый код не должен шуметь.
+  var propSites: seq[PropSite]
+  block:
+    let reachable = toHashSet(hirs.mapIt(it.symId))
+    for site in prog.propSites:
+      if site.procSymId in reachable:
+        propSites.add site
+  if opts.strictPropagate and propSites.len > 0:
+    var hint = "сайты:"
+    for i, site in propSites:
+      if i >= 20:
+        hint.add "\n  … и ещё " & $(propSites.len - 20)
+        break
+      hint.add "\n  " & site.file & ":" & $site.line & ":" & $site.col &
+               " — " & (if site.kind == pkAutoTry: "auto-try"
+                        else: "catch without else")
+    fail("E-PROPAGATE-IMPLICIT", propSites[0].file, propSites[0].line,
+         propSites[0].col,
+         "неявный выход ошибки: " & $propSites.len & " сайт(ов)", hint)
+  if opts.reportPropagate == rpJson:
+    stdout.writeLine renderPropReportJson(propSites)
+  elif opts.reportPropagate == rpText and propSites.len > 0:
+    stdout.writeLine renderPropReport(propSites)
+  if not opts.noWarnings:
+    for site in propSites:
+      if site.kind == pkCatchNoElse:
+        stderr.writeLine renderWarning(
+          "W-CATCH-NO-ELSE", site.file, site.line, site.col,
+          "catch без else: непокрытые коды уйдут вызывающему",
+          "добавьте `else => propagate` или обработайте все коды явно")
+
   var instrCount = 0
   for hp in hirs:
     instrCount += hp.instrs.len

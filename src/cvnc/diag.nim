@@ -37,3 +37,16 @@ proc render*(e: ref CvnError): string =
     result.add "\n"
     result.add paint("  help: ", brightYellow)
     result.add paint(e.hint, gray)
+
+proc renderWarning*(code, file: string; line, col: int; msg: string;
+                    hint = ""): string =
+  ## Предупреждение компилятора (не ошибка): `warning[W-...]` + `-->` + help.
+  result = paint("warning[" & code & "]", bold & yellow) & ": " & msg
+  if file.len > 0:
+    result.add "\n  "
+    result.add paint("--> ", bold & brightCyan)
+    result.add paint(file & ":" & $line & ":" & $col, brightCyan)
+  if hint.len > 0:
+    result.add "\n  "
+    result.add paint("help: ", brightYellow)
+    result.add paint(hint, gray)

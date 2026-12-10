@@ -13,6 +13,11 @@ type
     lcReport, ## утечки только печатаются, код возврата не меняется
     lcFail    ## утечка -> exit 3 на atexit (debug-only)
 
+  ReportPropagate* = enum
+    rpNone, ## отчёт не запрошен
+    rpText, ## --report-propagate: текст
+    rpJson  ## --report-propagate=json: JSON для редактора/CI
+
   BuildOptions* = object
     entry*: string
     outFile*: string
@@ -47,6 +52,10 @@ type
     stackKb*: int
     threads*: ThreadsMode
     verbosity*: Verbosity
+    ## Отчёт о неявных точках выхода ошибки (Н8) и строгий режим для CI.
+    reportPropagate*: ReportPropagate
+    strictPropagate*: bool
+    noWarnings*: bool
 
 proc defaultSearchPaths*(): seq[string] =
   let app = getAppDir()

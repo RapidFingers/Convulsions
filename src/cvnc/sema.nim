@@ -15,6 +15,23 @@ type
     origin*: string
     message*: string
 
+  PropKind* = enum
+    pkAutoTry      ## неявное разворачивание !T в {.propagate.}-функции
+    pkCatchNoElse  ## catch без else: непокрытые коды уходят вызывающему
+
+  PropSite* = object
+    ## Неявная точка выхода ошибки (Н8): auto-try или catch без else.
+    file*: string
+    line*, col*: int
+    procName*: string
+    procFile*: string
+    procLine*: int
+    procSymId*: int
+    kind*: PropKind
+    callee*: string        ## имя вызова; "" — не вызов (`await`/выражение)
+    isCall*: bool
+    resultType*: string    ## "!int", "!void" — для отчёта
+
   Program* = ref object
     modules*: seq[ModuleInfo]
     entry*: ModuleInfo
@@ -30,6 +47,8 @@ type
     ## Таблица происхождения ошибок: индекс 0 — «нет происхождения»
     ## (sentinel), индексы 1..N — сайты fail.
     errDiags*: seq[ErrDiag]
+    ## Неявные точки выхода ошибки (Н8); отчёт/строгий режим и предупреждение.
+    propSites*: seq[PropSite]
     opts*: BuildOptions
     lockfree*: HashSet[int]
     pureProcs*: HashSet[int]
@@ -83,6 +102,9 @@ type
     ## Глубина ветвей catch: errorDetail()/errorMessage()/errorOrigin()
     ## доступны только внутри обработчика.
     catchDepth: int
+    ## Глубина явных `try:`-регионов/блоков: их шаги не считаются неявными
+    ## точками выхода ошибки (Н8).
+    tryRegionDepth: int
     # Линейность Task: сколько раз ожидали каждый хендл и какие хендлы
     # объявлены в текущей процедуре (сбрасывается на входе в процедуру).
     taskAwait: Table[int, int]
@@ -236,6 +258,23 @@ proc registerErrDiag(s: Sema; where: AstNode; message: string): int =
          "таблица происхождения переполнена: больше 65535 сайтов fail")
   s.prog.errDiags.add ErrDiag(origin: origin, message: message)
   s.prog.errDiags.len - 1
+
+proc recordPropSite(s: Sema; n: AstNode; kind: PropKind; callee: string;
+                    isCall: bool; resultType: string) =
+  ## Неявная точка выхода ошибки (Н8). Дедупликация по позиции и виду:
+  ## повторный анализ generic-тела и одинаковые сайты не дублируются.
+  if s.procSym.isNil or s.curMod.isNil:
+    return
+  for st in s.prog.propSites:
+    if st.file == s.curMod.file and st.line == n.line and st.col == n.col and
+       st.kind == kind:
+      return
+  s.prog.propSites.add PropSite(
+    file: s.curMod.file, line: n.line, col: n.col,
+    procName: s.procSym.name, procFile: s.curMod.file,
+    procLine: (if s.procSym.node != nil: s.procSym.node.line else: 0),
+    procSymId: s.procSym.id, kind: kind, callee: callee, isCall: isCall,
+    resultType: resultType)
 
 proc push(s: Sema) =
   s.scopes.add newScope(s.scopes[^1])
@@ -2999,6 +3038,20 @@ proc analExpr(s: Sema; n: AstNode): Type =
     n.autoTry = true
     n.autoResultType = t
     n.typ = t.elem
+    # Неявная точка выхода (Н8): только тело {.propagate.}-функции вне явных
+    # `try:`-регионов. Операнды `try`/`catch` сюда не попадают (preserveResult).
+    if s.procSym != nil and s.procSym.propagate and s.tryRegionDepth == 0:
+      var callee = ""
+      var isCall = false
+      case n.kind
+      of nkCall:
+        isCall = true
+        callee = if n.callee.kind == nkIdent: n.callee.name else: "call"
+      of nkAwait:
+        callee = "await"
+      else:
+        callee = "expression"
+      s.recordPropSite(n, pkAutoTry, callee, isCall, typeName(t))
     return t.elem
   t
 
@@ -3222,6 +3275,7 @@ proc analTryBlock(s: Sema; n: AstNode): Type =
   let body = n.tryBody
   s.push()
   inc s.autoTryDepth
+  inc s.tryRegionDepth
   var lastType = s.builtins["void"]
   if body.kind == nkBlock:
     for i, st in body.stmts:
@@ -3233,6 +3287,7 @@ proc analTryBlock(s: Sema; n: AstNode): Type =
         if last:
           lastType = s.builtins["void"]
   dec s.autoTryDepth
+  dec s.tryRegionDepth
   s.pop()
   n.typ = lastType
   result = lastType
@@ -3299,12 +3354,17 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
     fail("E-CATCH-COVERAGE", s.curMod.file, n.line, n.col,
          "catch без else в функции без !T не покрывает все ошибки",
          "добавьте else => panic(...) или верните !T")
+  elif not hasElse:
+    # Неявный выход (Н8): непокрытые коды уходят вызывающему.
+    s.recordPropSite(n, pkCatchNoElse, "", false,
+                     typeName(n.catchOperand.typ))
 
 proc analCatchRegion(s: Sema; n: AstNode): Type =
   ## `try: ... catch:` — регион: проверки внутри блока ведут в обработчик.
   let body = n.catchOperand.tryBody
   s.push()
   inc s.autoTryDepth
+  inc s.tryRegionDepth
   if body != nil:
     if body.kind == nkBlock:
       for st in body.stmts:
@@ -3312,6 +3372,7 @@ proc analCatchRegion(s: Sema; n: AstNode): Type =
     else:
       s.analStmt(body)
   dec s.autoTryDepth
+  dec s.tryRegionDepth
   s.pop()
   n.catchOperand.typ = s.builtins["void"]
   s.analyzeCatchArms(n, s.builtins["void"])
@@ -3528,6 +3589,7 @@ proc analyzeProcBody(s: Sema; sym: Symbol) =
   s.controlDepth = 0
   s.autoTryDepth = 0
   s.preserveResult = 0
+  s.tryRegionDepth = 0
   s.taskAwait = initTable[int, int]()
   s.taskLets = @[]
   let oldDepth = s.monoDepth

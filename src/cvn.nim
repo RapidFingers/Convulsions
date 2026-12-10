@@ -18,6 +18,8 @@ proc usage() =
     [--fiber-workers=N] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=system]
                          [--dump-ast] [--dump-hir] [--dump-isolation] [--dump-pools]
+                         [--report-propagate[=text|json]] [--strict-propagate]
+                         [--no-warnings]
                          [--keep-temp]
                          [-q|--quiet] [--verbose]
   cvn run <entry.conv> [-- <args>]
@@ -207,6 +209,23 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.dumpIsolation = true
     elif a == "--dump-pools":
       result.opts.dumpPools = true
+    elif a == "--report-propagate":
+      result.opts.reportPropagate = rpText
+    elif a.startsWith("--report-propagate="):
+      let mode = a["--report-propagate=".len .. ^1]
+      case mode
+      of "text":
+        result.opts.reportPropagate = rpText
+      of "json":
+        result.opts.reportPropagate = rpJson
+      else:
+        fail("E-CLI", "", 0, 0,
+             "неизвестный режим --report-propagate: '" & mode & "'",
+             "допустимы text и json: --report-propagate=json")
+    elif a == "--strict-propagate":
+      result.opts.strictPropagate = true
+    elif a == "--no-warnings":
+      result.opts.noWarnings = true
     elif a == "--keep-temp":
       result.opts.keepTemp = true
     elif a == "-q" or a == "--quiet":

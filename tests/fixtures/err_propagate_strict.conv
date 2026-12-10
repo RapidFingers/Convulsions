@@ -1,0 +1,22 @@
+{.profile: system.}
+
+# Н8: строгий режим. В load() две неявные точки выхода (auto-try на f() и
+# catch без else на g()); --strict-propagate превращает их в E-PROPAGATE-IMPLICIT.
+
+proc f(): !int =
+  return fail[int](error.Invalid)
+
+proc g(): !int =
+  return fail[int](error.Invalid)
+
+proc load(): !int {.propagate.} =
+  let a = f()
+  let b = g() catch:
+    error.Invalid => 0
+  return a + b
+
+proc main(): !void =
+  let x = load() catch:
+    error.Invalid => 0
+    else => propagate
+  discard x

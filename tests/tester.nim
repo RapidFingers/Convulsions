@@ -1,6 +1,6 @@
 ## Тестовый раннер MVP: unit-проверки + e2e (сборка/запуск hello + негативы).
 
-import std/[os, osproc, streams, strutils, sequtils, algorithm]
+import std/[os, osproc, streams, strutils, sequtils, algorithm, json]
 import cvnc/[diag, token, lexer, parser, ast, options, modules, sema, lower,
              cgen, hir, types, usage, threads]
 
@@ -3787,27 +3787,103 @@ block:
     check "c-error-abi-ok" in r.output, "c-error-abi: маркер"
 
 # ============================================================================
-# Этап 0 (ERROR_HANDLE_PLAN.md §4.1.4): красные тесты.
+# Этап 4 (Н8): видимость неявной пропагации.
 #
-# Остался один тест — Н8 (видимость неявной пропагации, этап 4). Этап,
-# закрывающий замечание, переносит тест в обычный набор и удаляет
-# xfail-обёртку: прошедший xfail — устаревший маркер, XPASS валит прогон.
-# Наблюдаемое «сейчас» и обоснование — build/baseline-red.md.
+# auto-try в {.propagate.}-функции и `catch` без else — неявные точки выхода
+# ошибки. По умолчанию о них предупреждает W-CATCH-NO-ELSE; отчёт
+# (--report-propagate[=text|json]) перечисляет все сайты, --strict-propagate
+# превращает их в ошибку для CI. Красных тестов этапа 0 больше не осталось.
 # ============================================================================
 
-# --- Н8: видимость неявной пропагации ---------------------------------------
-xfail("Н8", "err_propagate_report") do ():
-  let r = run(cvn, @["build", fixtures / "err_propagate_report.conv",
-                     "-o", tmp / "err_propagate_report",
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--report-propagate"])
-  checkEq r.code, 0, "err_propagate_report: сборка с --report-propagate"
-  check "propagation report" in r.output,
-        "err_propagate_report: отчёт напечатан"
-  check "auto-try" in r.output,
-        "err_propagate_report: сайт auto-try на f()"
+proc propagateBuild(fixture: string; extra: seq[string]):
+    tuple[code: int, output: string] =
+  run(cvn, @["build", fixtures / fixture, "-o", tmp / "propagate",
+             "--path=" & fixtures, "--path=" & stdlib,
+             "--runtime-path=" & runtime] & extra)
+
+block:
+  # Текстовый отчёт: 2 сайта в одной процедуре load.
+  let r = propagateBuild("err_propagate_report.conv",
+                         @["--report-propagate", "--quiet", "--no-warnings"])
+  checkEq r.code, 0, "propagate report: сборка (" & r.output & ")"
+  check "propagation report:" in r.output, "propagate report: заголовок"
+  check "2 implicit exits in 1 procedure" in r.output,
+        "propagate report: число сайтов и процедур"
+  check "proc load" in r.output, "propagate report: имя процедуры"
+  check "call f() -> !int" in r.output, "propagate report: вызов f()"
+  check "auto-try" in r.output, "propagate report: вид auto-try"
   check "catch without else" in r.output,
-        "err_propagate_report: сайт catch без else на g()"
+        "propagate report: вид catch без else"
+  check "unhandled codes" in r.output, "propagate report: пометка catch"
+  check "err_propagate_report.conv:" in r.output,
+        "propagate report: file:line сайта"
+
+block:
+  # Предупреждение по умолчанию: catch без else в !T-функции.
+  let r = propagateBuild("err_propagate_report.conv", @[])
+  checkEq r.code, 0, "propagate warning: сборка (" & r.output & ")"
+  check "warning[W-CATCH-NO-ELSE]" in r.output,
+        "propagate warning: код предупреждения"
+  check "catch без else" in r.output, "propagate warning: текст"
+  check "err_propagate_report.conv:" in r.output, "propagate warning: место"
+
+block:
+  let r = propagateBuild("err_propagate_report.conv", @["--no-warnings"])
+  checkEq r.code, 0, "propagate warning off: сборка (" & r.output & ")"
+  check "warning[W-CATCH-NO-ELSE]" notin r.output,
+        "propagate warning off: предупреждения нет"
+
+block:
+  # JSON для CI: ровно два сайта, оба вида, валидное экранирование путей.
+  let r = propagateBuild("err_propagate_report.conv",
+                         @["--report-propagate=json", "--quiet",
+                           "--no-warnings"])
+  checkEq r.code, 0, "propagate json: сборка (" & r.output & ")"
+  let doc = parseJson(r.output.strip)
+  let sites = doc["sites"]
+  checkEq sites.len, 2, "propagate json: два сайта"
+  var kinds: seq[string]
+  var callees: seq[string]
+  for s in sites:
+    kinds.add s["kind"].getStr
+    callees.add s["callee"].getStr
+    checkEq s["proc"].getStr, "load", "propagate json: процедура load"
+    check "err_propagate_report.conv" in s["file"].getStr,
+          "propagate json: путь сайта экранирован"
+  check "auto-try" in kinds, "propagate json: вид auto-try"
+  check "catch-no-else" in kinds, "propagate json: вид catch-no-else"
+  check "f" in callees, "propagate json: имя вызова"
+
+block:
+  # Строгий режим: каждый сайт — ошибка, сборка падает.
+  let r = propagateBuild("err_propagate_strict.conv",
+                         @["--strict-propagate", "--quiet"])
+  checkEq r.code, 1, "propagate strict: exit code"
+  check "E-PROPAGATE-IMPLICIT" in r.output, "propagate strict: код ошибки"
+  check "2 сайт" in r.output, "propagate strict: число сайтов"
+  check "auto-try" in r.output, "propagate strict: сайт auto-try"
+  check "catch without else" in r.output, "propagate strict: сайт catch"
+
+block:
+  # Чистая фикстура: все !T-вызовы развёрнуты явно — отчёт пуст,
+  # строгий режим проходит.
+  let r = propagateBuild("err_propagate_clean.conv",
+                         @["--report-propagate", "--quiet", "--no-warnings"])
+  checkEq r.code, 0, "propagate clean: сборка (" & r.output & ")"
+  checkEq r.output.strip, "", "propagate clean: отчёт пуст"
+  let nw = propagateBuild("err_propagate_clean.conv", @["--quiet"])
+  check "warning[W-CATCH-NO-ELSE]" notin nw.output,
+        "propagate clean: предупреждения нет"
+  let j = propagateBuild("err_propagate_clean.conv",
+                         @["--report-propagate=json", "--quiet",
+                           "--no-warnings"])
+  checkEq j.output.strip, "{\"sites\":[]}",
+          "propagate clean: пустой JSON"
+  let s = propagateBuild("err_propagate_clean.conv",
+                         @["--strict-propagate", "--quiet", "--no-warnings"])
+  checkEq s.code, 0, "propagate clean strict: exit code (" & s.output & ")"
+  check "E-PROPAGATE-IMPLICIT" notin s.output,
+        "propagate clean strict: ошибки нет"
 
 block:
   let b = run(cvn, @["run", root / "examples" / "error_levels.conv",

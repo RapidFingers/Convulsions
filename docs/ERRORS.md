@@ -233,6 +233,47 @@ proc main(): !void =
 ни у `let`/`var`, ни у `discard`, ни в телах `defer`/`errdefer`. Единственное
 исключение — `await`, для которого нужен `try await`.
 
+### 5.1 Как читать `{.propagate.}`-функцию
+
+Главный риск «прозрачной» функции — **неявные точки выхода ошибки**: вызов
+`!T` без `try` и `catch` без `else` уводят ошибку из функции, и по тексту
+этого не видно. Компилятор показывает их явно:
+
+- **Предупреждение по умолчанию.** `catch` без `else` в `!T`-функции даёт
+  `W-CATCH-NO-ELSE` (сборка не падает):
+  ```
+  warning[W-CATCH-NO-ELSE]: catch без else: непокрытые коды уйдут вызывающему
+    --> src/main.conv:12:3
+    help: добавьте `else => propagate` или обработайте все коды явно
+  ```
+  Отключается флагом `--no-warnings`.
+- **Отчёт.** `--report-propagate` после успешной сборки печатает все неявные
+  сайты, сгруппированные по процедурам:
+  ```
+  propagation report: 2 implicit exits in 1 procedure
+    proc load (src/main.conv:10)
+      src/main.conv:12:3  call f() -> !int  (auto-try)
+      src/main.conv:15:5  catch without else  (unhandled codes)
+  ```
+  `--report-propagate=json` печатает то же машинночитаемо
+  (`{"sites":[{"file","line","col","proc","kind","callee","result"}]}`) — для
+  редактора и CI. Пустой text-отчёт ничего не печатает; пустой JSON —
+  `{"sites":[]}`. Отчёт перечисляет только достижимые процедуры; сайты внутри
+  `defer`/`errdefer` входят в него (пропагация из очистки — тоже неявный выход).
+- **Строгий режим для CI.** `--strict-propagate` превращает каждый сайт отчёта
+  в ошибку `E-PROPAGATE-IMPLICIT` (exit 1; в сообщении — до 20 сайтов и
+  «ещё N»):
+  ```console
+  cvn build src/main.conv --strict-propagate           # гейт
+  cvn build src/main.conv --report-propagate=json \
+      > build/propagation.json                          # машиночитаемый отчёт
+  ```
+  Соглашение: **граница ошибок — явный `try`/`catch`**; в `{.propagate.}`
+  оставляйте только то, что действительно должно уходить вызывающему.
+
+Явные `try expr`, `try:`-блоки и `catch` с `else` сайтами не считаются —
+отчёт не шумит на уже обработанных местах.
+
 ## 6. Чего авторазворачивание не делает
 
 Авторазворачивание (в регионе и в `{.propagate.}`) не трогает:
@@ -569,6 +610,7 @@ proc main(): !void =
 | `E-UNSUPPORTED: errorMessage() доступна только внутри catch:` | builtin ошибки вне ветви `catch:` | обработайте ошибку: `expr catch: error.X => errorMessage()` |
 | `E-ORIGIN-OVERFLOW: таблица происхождения переполнена` | больше 65535 сайтов `fail` в программе | разнесите обёртки по модулям/сократите число уникальных сайтов (запас в ~200× от текущего репозитория) |
 | `E-DEFER-CONTROL: defer внутри if/while/for` | `defer` внутри управляющей конструкции | вынести на уровень процедуры |
+| `E-PROPAGATE-IMPLICIT: неявный выход ошибки: N сайт(ов)` | `--strict-propagate`, а в функции есть auto-try или `catch` без `else` | добавьте `try`/`catch: … else =>`, либо уберите `--strict-propagate`; список сайтов — в подсказке и в `--report-propagate` |
 | `E-CONST-EXPR: значение const должно быть compile-time выражением` | вызов процедуры/неподдержанная операция в `const`, деление на ноль, переполнение `int64` | оставить литералы, арифметику, другие `const`/enum |
 | `E-CONST-TYPE: тип const должен быть скаляром или enum` | `const` с типом object/seq/ptr/`!T` | объявлять скаляр или `enum` |
 | `E-ENUM-VALUE: значение N не объявлено в enum X` | int-литерал в позиции enum не совпал ни с одним членом; дубль ординала | использовать имя члена/уникальные ординалы |
