@@ -92,10 +92,26 @@ proc isUnsignedConstType(t: Type): bool =
   of tyIntN: not b.intSigned
   else: false
 
+proc lowerExpr(l: Lower; n: AstNode): int
+
 proc lowerConstValue(l: Lower; n: AstNode; t: Type): int =
   ## Compile-time константа инлайнится литералом в слоте типа использования.
   let sym = l.prog.syms[n.symId]
   result = l.newSlot(t)
+  if sym.constKind == ckArray:
+    # const-массив: элементы проанализированы в sema; собираем литерал массивом
+    # (значения — те же выражения, что в объявлении).
+    var argSlots: seq[int]
+    let initNode = sym.node.init
+    if initNode != nil and initNode.kind == nkArrayLit:
+      for e in initNode.elems:
+        argSlots.add l.lowerExpr(e)
+    var ins = newInstr(hiArrayLit)
+    ins.dst = result
+    ins.typeRef = sym.typ
+    ins.args = argSlots
+    l.emit(ins)
+    return
   var ins = newInstr(hiConstInt)
   case sym.constKind
   of ckInt:
@@ -114,16 +130,19 @@ proc lowerConstValue(l: Lower; n: AstNode; t: Type): int =
   of ckBool:
     ins = newInstr(hiConstInt)
     ins.imm = (if sym.constBool: 1 else: 0)
+  of ckArray:
+    discard # обработано выше; ветка нужна для полноты case
   ins.dst = result
   l.emit(ins)
 
-proc lowerExpr(l: Lower; n: AstNode): int
 proc lowerStmt(l: Lower; n: AstNode)
 proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
                       endL: int)
 proc lowerRegion(l: Lower; n: AstNode): int
 proc lowerPath(l: Lower; n: AstNode): tuple[slot: int, rootPtr: bool,
                                             path: seq[string]]
+proc lowerAddr(l: Lower; n: AstNode): int
+proc lowerElemAddr(l: Lower; n: AstNode): int
 
 proc lowerPath(l: Lower; n: AstNode): tuple[slot: int, rootPtr: bool,
                                             path: seq[string]] =
@@ -140,6 +159,9 @@ proc lowerPath(l: Lower; n: AstNode): tuple[slot: int, rootPtr: bool,
   of nkField:
     if n.obj.typ != nil and n.obj.typ.kind == tyPtr:
       (l.lowerExpr(n.obj), true, @[n.fieldName])
+    elif n.obj.kind == nkIndex:
+      # Поле элемента массива: указатель на элемент + путь по полю.
+      (l.lowerElemAddr(n.obj), true, @[n.fieldName])
     else:
       var r = l.lowerPath(n.obj)
       r.path.add n.fieldName
@@ -148,10 +170,73 @@ proc lowerPath(l: Lower; n: AstNode): tuple[slot: int, rootPtr: bool,
     fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
          "выражение не является lvalue: " & $n.kind)
 
+proc lowerAddr(l: Lower; n: AstNode): int =
+  ## Типизированный указатель на lvalue (база индексации массива).
+  case n.kind
+  of nkIdent:
+    let sym = l.prog.syms[n.symId]
+    if sym.kind == skConst:
+      let v = l.lowerExpr(n)
+      result = l.newSlot(ptrTo(n.typ))
+      var ad = newInstr(hiAddrSlot)
+      ad.dst = result
+      ad.a = v
+      ad.typeRef = ptrTo(n.typ)
+      l.emit(ad)
+      return
+    if sym.byRef:
+      return l.symSlots[n.symId]
+    if not l.symSlots.hasKey(n.symId):
+      fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
+           "нет слота для символа")
+    result = l.newSlot(ptrTo(n.typ))
+    var ad = newInstr(hiAddrSlot)
+    ad.dst = result
+    ad.a = l.symSlots[n.symId]
+    ad.typeRef = ptrTo(n.typ)
+    l.emit(ad)
+  of nkField:
+    let r = l.lowerPath(n)
+    result = l.newSlot(ptrTo(n.typ))
+    var ad = newInstr(hiPathAddr)
+    ad.dst = result
+    ad.a = r.slot
+    ad.rootPtr = r.rootPtr
+    ad.path = r.path
+    l.emit(ad)
+  of nkDeref:
+    result = l.lowerExpr(n.derefObj)
+  of nkIndex:
+    result = l.lowerElemAddr(n)
+  else:
+    let v = l.lowerExpr(n)
+    result = l.newSlot(ptrTo(n.typ))
+    var ad = newInstr(hiAddrSlot)
+    ad.dst = result
+    ad.a = v
+    ad.typeRef = ptrTo(n.typ)
+    l.emit(ad)
+
+proc lowerElemAddr(l: Lower; n: AstNode): int =
+  ## Указатель на `n.indexObj[n.indexExpr]` (элемент массива).
+  let arrType = n.indexObj.typ
+  let elemType =
+    if arrType != nil and arrType.kind == tyArray: arrType.elem
+    else: n.typ
+  let base = l.lowerAddr(n.indexObj)
+  let idx = l.lowerExpr(n.indexExpr)
+  result = l.newSlot(ptrTo(elemType))
+  var ins = newInstr(hiElemAddr)
+  ins.dst = result
+  ins.a = base
+  ins.b = idx
+  ins.typeRef = elemType
+  l.emit(ins)
+
 proc isValueExprKind(k: NodeKind): bool =
   k in {nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
         nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
-        nkDeref}
+        nkDeref, nkArrayLit, nkIndex}
 
 proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
   if l.regions.len > 0:
@@ -287,6 +372,31 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     if n.symId >= 0 and n.symId < l.prog.syms.len and
        l.prog.syms[n.symId].kind == skConst:
       return l.lowerConstValue(n, n.typ)
+    if n.obj.typ != nil and n.obj.typ.kind == tyArray and
+       n.fieldName == "len":
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiConstInt)
+      ins.dst = result
+      ins.imm = int64(n.obj.typ.arrayLen)
+      l.emit(ins)
+      return
+    if n.typ != nil and n.typ.kind == tyArray:
+      # Значение массива-поля: присваивать массивы в C нельзя, поэтому копия
+      # делается по адресу (struct-обёртка копируется целиком).
+      let r = l.lowerPath(n)
+      let p = l.newSlot(ptrTo(n.typ))
+      var ad = newInstr(hiPathAddr)
+      ad.dst = p
+      ad.a = r.slot
+      ad.rootPtr = r.rootPtr
+      ad.path = r.path
+      l.emit(ad)
+      result = l.newSlot(n.typ)
+      var ld = newInstr(hiLoadPtr)
+      ld.dst = result
+      ld.a = p
+      l.emit(ld)
+      return
     if n.obj.typ != nil and n.obj.typ.kind == tyString and
        n.fieldName == "len":
       let a = l.lowerExpr(n.obj)
@@ -311,6 +421,26 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     ins.dst = result
     ins.a = p
     l.emit(ins)
+  of nkIndex:
+    let p = l.lowerElemAddr(n)
+    result = l.newSlot(n.typ)
+    var ins = newInstr(hiLoadPtr)
+    ins.dst = result
+    ins.a = p
+    l.emit(ins)
+  of nkArrayLit:
+    result = l.newSlot(n.typ)
+    var argSlots: seq[int]
+    for e in n.elems:
+      argSlots.add l.lowerExpr(e)
+    var ins = newInstr(hiArrayLit)
+    ins.dst = result
+    ins.typeRef = n.typ
+    ins.args = argSlots
+    l.emit(ins)
+  of nkArrayType:
+    fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
+         "тип массива в позиции значения")
   of nkSpawn:
     let call = n.spawnCall
     var argSlots: seq[int]
@@ -406,6 +536,8 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
               argSlots.add ps
           elif a.kind == nkDeref:
             argSlots.add l.lowerExpr(a.derefObj)
+          elif a.kind == nkIndex:
+            argSlots.add l.lowerElemAddr(a)
           else:
             let r = l.lowerPath(a)
             let ps = l.newSlot(ptrTo(a.typ))
@@ -605,6 +737,16 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       l.emit(ins)
       return -1
     if callee.builtin == "destroy":
+      if n.args[0].kind == nkIndex:
+        # `a[i].destroy()`: адрес элемента уже типизированный указатель.
+        let p = l.lowerElemAddr(n.args[0])
+        var ins = newInstr(hiPathDestroy)
+        ins.a = p
+        ins.rootPtr = true
+        ins.path = @[]
+        ins.typeRef = n.typeRef
+        l.emit(ins)
+        return -1
       let r = l.lowerPath(n.args[0])
       var ins = newInstr(hiPathDestroy)
       ins.a = r.slot
@@ -640,6 +782,8 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
             argSlots.add ps
         elif a.kind == nkDeref:
           argSlots.add l.lowerExpr(a.derefObj)
+        elif a.kind == nkIndex:
+          argSlots.add l.lowerElemAddr(a)
         else:
           let r = l.lowerPath(a)
           let ps = l.newSlot(ptrTo(a.typ))
@@ -910,6 +1054,11 @@ proc lowerStmt(l: Lower; n: AstNode) =
         sl.dst = lenSlot
         sl.a = collSlot
         l.emit(sl)
+      elif n.forKind == fkArray:
+        var al = newInstr(hiConstInt)
+        al.dst = lenSlot
+        al.imm = int64(collType.arrayLen)
+        l.emit(al)
       else:
         var gl = newInstr(hiPathGet)
         gl.dst = lenSlot
@@ -970,6 +1119,13 @@ proc lowerStmt(l: Lower; n: AstNode) =
         gp.a = collSlot
         gp.path = @["data"]
         l.emit(gp)
+      elif n.forKind == fkArray:
+        ptrSlot = l.newSlot(ptrTo(collType))
+        var ap = newInstr(hiAddrSlot)
+        ap.dst = ptrSlot
+        ap.a = collSlot
+        ap.typeRef = ptrTo(collType)
+        l.emit(ap)
       else:
         ptrSlot = l.newSlot(ptrTo(elemType))
         var sp = newInstr(hiStrPtr)
@@ -1125,6 +1281,13 @@ proc lowerStmt(l: Lower; n: AstNode) =
       l.emit(ins)
     elif n.lhs.kind == nkDeref:
       let p = l.lowerExpr(n.lhs.derefObj)
+      let v = l.lowerExpr(n.rhs)
+      var ins = newInstr(hiStorePtr)
+      ins.a = p
+      ins.b = v
+      l.emit(ins)
+    elif n.lhs.kind == nkIndex:
+      let p = l.lowerElemAddr(n.lhs)
       let v = l.lowerExpr(n.rhs)
       var ins = newInstr(hiStorePtr)
       ins.a = p

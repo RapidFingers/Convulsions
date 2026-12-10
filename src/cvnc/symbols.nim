@@ -10,7 +10,7 @@ type
     skConst
 
   ConstKind* = enum
-    ckInt, ckFloat, ckString, ckBool
+    ckInt, ckFloat, ckString, ckBool, ckArray
 
   Symbol* = ref object
     id*: int

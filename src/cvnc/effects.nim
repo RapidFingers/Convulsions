@@ -88,6 +88,7 @@ proc typeLabel(t: Type): string =
   of tyConcept: "concept"
   of tyIntN: "intN"
   of tyFloat: "float"
+  of tyArray: "array"
   of tyDistinct: "distinct"
   of tyEnum: "enum"
   of tyUnknown: "unknown"

@@ -6,7 +6,7 @@ type
   TypeKind* = enum
     tyVoid, tyInt, tyBool, tyChar, tyString, tyRune, tyPointer, tyPtr,
     tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode, tyConcept,
-    tyIntN, tyFloat, tyDistinct, tyEnum, tyUnknown
+    tyIntN, tyFloat, tyDistinct, tyEnum, tyArray, tyUnknown
 
   Field* = object
     name*: string
@@ -36,6 +36,10 @@ type
     intBits*: int
     intSigned*: bool
     floatBits*: int
+    ## `array[N, T]`: число элементов и тип индекса (nil — индекс `int`,
+    ## иначе enum; ординалы enum обязаны быть 0..N-1).
+    arrayLen*: int
+    arrayIndex*: Type
     enumItems*: seq[tuple[name: string, value: int64]]
 
 proc newType*(kind: TypeKind; name = ""): Type =
@@ -65,6 +69,9 @@ proc isFloat*(t: Type): bool =
 
 proc isNumeric*(t: Type): bool =
   isInteger(t) or isFloat(t)
+
+proc isArray*(t: Type): bool =
+  t != nil and t.kind == tyArray
 
 proc unwrapDistinct*(t: Type): Type =
   if t != nil and t.kind == tyDistinct:
@@ -110,6 +117,9 @@ proc typeKey*(t: Type): string =
   of tyObject: t.cname
   of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
   of tyFloat: "f" & $t.floatBits
+  of tyArray:
+    "arr" & (if t.arrayIndex != nil: "e" & cSanitize(typeKey(t.arrayIndex))
+             else: "i") & "_" & $t.arrayLen & "_" & typeKey(t.elem)
   of tyDistinct: "d_" & cSanitize(if t.cname.len > 0: t.cname else: t.name)
   of tyEnum:
     "e_" & cSanitize(if t.cname.len > 0: t.cname else: t.name)
@@ -133,6 +143,24 @@ proc typeArgsKey*(args: seq[Type]): string =
     parts.add typeKey(a)
   parts.join("_")
 
+proc arrayKey*(elem, index: Type; len: int): string =
+  ## Ключ раскладки `array[len, elem]` с учётом enum-индекса.
+  result = "a"
+  if index != nil:
+    result.add "x" & cSanitize(typeKey(index))
+  else:
+    result.add "i"
+  result.add "_" & $len & "_" & typeKey(elem)
+
+proc arrayType*(elem: Type; len: int; index: Type = nil): Type =
+  ## `array[len, elem]`: значение фиксированной длины; в C — struct-обёртка
+  ## с одним полем `data[len]`, поэтому раскладка совпадает с C-массивом.
+  result = newType(tyArray)
+  result.elem = elem
+  result.arrayLen = len
+  result.arrayIndex = index
+  result.cname = "cvn_arr_" & cSanitize(arrayKey(elem, index, len))
+
 proc isResult*(t: Type): bool =
   t != nil and t.kind == tyResult
 
@@ -155,6 +183,13 @@ proc sameType*(a, b: Type): bool =
     result = a.intBits == b.intBits and a.intSigned == b.intSigned
   of tyFloat:
     result = a.floatBits == b.floatBits
+  of tyArray:
+    result = a.arrayLen == b.arrayLen and sameType(a.elem, b.elem)
+    if result:
+      if a.arrayIndex.isNil or b.arrayIndex.isNil:
+        result = a.arrayIndex.isNil and b.arrayIndex.isNil
+      else:
+        result = sameType(a.arrayIndex, b.arrayIndex)
   of tyDistinct:
     result = a.cname == b.cname and a.cname.len > 0
   of tyEnum:
@@ -196,6 +231,10 @@ proc typeName*(t: Type): string =
       (if t.intSigned: "int" else: "uint") & $t.intBits
   of tyFloat:
     if t.name.len > 0: t.name else: "float" & $t.floatBits
+  of tyArray:
+    let idx = if t.arrayIndex != nil: typeName(t.arrayIndex)
+              else: $t.arrayLen
+    "array[" & idx & ", " & typeName(t.elem) & "]"
   of tyDistinct:
     if t.name.len > 0: t.name else: "<distinct>"
   of tyEnum:

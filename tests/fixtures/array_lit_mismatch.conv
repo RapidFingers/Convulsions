@@ -1,0 +1,5 @@
+{.profile: system.}
+
+proc main(): !void =
+  let a: array[3, int] = [1, 2]
+  discard a[0]

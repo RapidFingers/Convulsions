@@ -1,0 +1,32 @@
+{.profile: system.}
+import core/io
+
+# array[Enum, T]: индекс — член enum (ординалы 0..N-1), for по массиву,
+# раскладка и sizeof.
+
+type
+  Kind = enum kA, kB, kC
+
+proc main(): !void =
+  assert(sizeof(array[Kind, int]) == 24)
+  var counts: array[Kind, int] = [0, 0, 0]
+  counts[kB] = 7
+  assert(counts[kA] == 0)
+  assert(counts[kB] == 7)
+  counts[kB] = counts[kB] + 1
+  assert(counts[kB] == 8)
+  assert(counts.len == 3)
+
+  var total = 0
+  for c in counts:
+    total = total + c
+  assert(total == 8)
+
+  let literal: array[Kind, int] = [10, 20, 30]
+  assert(literal[kC] == 30)
+
+  # Литеральный ординал в enum-массиве проверяется по объявленным членам.
+  let zero: array[Kind, int] = [1, 2, 3]
+  assert(zero[0] == 1)
+
+  try println("array-enum-ok")

@@ -3,7 +3,8 @@
 type
   Keyword* = enum
     kwNone,
-    kwAddr, kwAnd, kwAs, kwAsm, kwAwait, kwBlock, kwBreak, kwCase, kwCast,
+    kwAddr, kwAnd, kwArray, kwAs, kwAsm, kwAwait, kwBlock, kwBreak, kwCase,
+    kwCast,
     kwCatch, kwClass, kwConcept, kwConst, kwContinue, kwDefer, kwDiscard,
     kwDistinct, kwDo, kwElif, kwElse, kwEnum, kwErrdefer, kwExport, kwFalse,
     kwFor, kwFrom, kwFunc, kwIf, kwImport, kwIn, kwInclude, kwInterface, kwIs,
@@ -26,7 +27,8 @@ type
     col*: int
 
 const keywordPairs* = [
-  ("addr", kwAddr), ("and", kwAnd), ("as", kwAs), ("asm", kwAsm),
+  ("addr", kwAddr), ("and", kwAnd), ("array", kwArray), ("as", kwAs),
+  ("asm", kwAsm),
   ("await", kwAwait), ("block", kwBlock), ("break", kwBreak), ("case", kwCase),
   ("cast", kwCast), ("catch", kwCatch), ("class", kwClass),
   ("concept", kwConcept), ("const", kwConst), ("continue", kwContinue),

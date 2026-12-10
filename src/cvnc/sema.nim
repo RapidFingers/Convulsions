@@ -17,6 +17,7 @@ type
     procs*: seq[Symbol]
     objectTypes*: seq[Type]
     procTypes*: seq[Type]
+    arrayTypes*: seq[Type]
     jsonTypes*: seq[Type]
     enumTypes*: seq[Type]
     entryMain*: Symbol
@@ -73,8 +74,20 @@ type
     taskAwait: Table[int, int]
     taskLets: seq[int]
 
+  ConstValue = object
+    kind: ConstKind
+    intVal: int64
+    uintVal: uint64
+    floatVal: float64
+    strVal: string
+    boolVal: bool
+    typ: Type
+
 proc coerceLiteralTo(s: Sema; node: AstNode; target: Type): bool
 proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type
+proc analExpr(s: Sema; n: AstNode): Type
+proc isConstPattern(s: Sema; n: AstNode): bool
+proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue)
 
 proc addSym(s: Sema; sym: Symbol): int =
   sym.id = s.prog.syms.len
@@ -88,6 +101,26 @@ proc registerProcType(s: Sema; t: Type): Type =
     if p.cname == t.cname:
       return p
   s.prog.procTypes.add t
+  t
+
+proc makeArrayType(s: Sema; elem: Type; len: int; index: Type;
+                   where: AstNode): Type =
+  ## Создаёт (и регистрирует для кодогенерации) тип `array[len, elem]`.
+  if len <= 0:
+    fail("E-ARRAY-LEN", s.curMod.file, where.line, where.col,
+         "длина массива должна быть положительной, получено " & $len,
+         "длина — compile-time int-константа: array[4, T]")
+  if elem == nil or elem.kind in {tyVoid, tyResult, tyTask}:
+    fail("E-ARRAY-ELEM", s.curMod.file, where.line, where.col,
+         "элементом массива не может быть " &
+         (if elem == nil: "<nil>" else: typeName(elem)),
+         "элемент массива — value-тип: скаляр, enum, object, ptr, другой массив")
+  let key = arrayKey(elem, index, len)
+  for x in s.prog.arrayTypes:
+    if x.cname == "cvn_arr_" & cSanitize(key):
+      return x
+  let t = arrayType(elem, len, index)
+  s.prog.arrayTypes.add t
   t
 
 proc addJsonType(s: Sema; t: Type) =
@@ -147,6 +180,7 @@ proc makeBuiltins(): Table[string, Type] =
   result["int128"] = intNType(128, true)
   result["uint128"] = intNType(128, false)
   result["float64"] = floatType(64)
+  result["float32"] = floatType(32)
   result["string"] = newType(tyString, "string")
   result["Rune"] = newType(tyRune, "Rune")
   result["ErrorCode"] = newType(tyErrorCode, "ErrorCode")
@@ -275,6 +309,53 @@ proc typeFromNode(s: Sema; n: AstNode): Type =
     for a in n.appliedArgs:
       args.add s.typeFromNode(a)
     s.instantiateType(sym, args, n)
+  of nkArrayType:
+    var indexType: Type = nil
+    var length = 0
+    let lenNode = n.arrayLenNode
+    if lenNode != nil and lenNode.kind == nkIdent:
+      let tsym = s.lookup(lenNode.name)
+      if tsym != nil and tsym.kind == skType:
+        if tsym.typ.kind != tyEnum:
+          fail("E-ARRAY-INDEX", s.curMod.file, lenNode.line, lenNode.col,
+               "индексом массива может быть enum или int-выражение, получен " &
+               "тип " & typeName(tsym.typ),
+               "например: array[4, int] или array[Color, int]")
+        let et = tsym.typ
+        if et.enumItems.len == 0:
+          fail("E-ARRAY-ENUM", s.curMod.file, lenNode.line, lenNode.col,
+               "enum " & typeName(et) & " не имеет членов")
+        for it in et.enumItems:
+          if it.value < 0 or it.value >= int64(et.enumItems.len):
+            fail("E-ARRAY-ENUM", s.curMod.file, lenNode.line, lenNode.col,
+                 "array[" & typeName(et) &
+                 ", T] требует ординалов 0..N-1, а член '" & it.name &
+                 "' имеет ординал " & $it.value,
+                 "сделайте ординалы непрерывными от нуля или используйте " &
+                 "array[N, T] с int-индексом")
+        indexType = et
+        length = et.enumItems.len
+    if indexType == nil:
+      if lenNode == nil:
+        fail("E-ARRAY-LEN", s.curMod.file, n.line, n.col,
+             "у array нет длины", "например: array[4, int]")
+      if lenNode.kind == nkIdent and s.builtins.hasKey(lenNode.name):
+        fail("E-ARRAY-INDEX", s.curMod.file, lenNode.line, lenNode.col,
+             "первый аргумент array — длина или enum-тип, а не " &
+             lenNode.typeName,
+             "например: array[4, int]")
+      var cv = ConstValue()
+      s.evalConstExpr(lenNode, cv)
+      if cv.kind != ckInt:
+        fail("E-ARRAY-LEN", s.curMod.file, lenNode.line, lenNode.col,
+             "длина массива должна быть целым compile-time значением")
+      if cv.intVal <= 0 or cv.intVal > int64(high(int32)):
+        fail("E-ARRAY-LEN", s.curMod.file, lenNode.line, lenNode.col,
+             "длина массива должна быть положительной и разумной, получено " &
+             $cv.intVal)
+      length = int(cv.intVal)
+    let elem = s.typeFromNode(n.elemType)
+    s.makeArrayType(elem, length, indexType, n)
   of nkPtrType:
     let inner = s.typeFromNode(n.elemType)
     let t = newType(tyPtr)
@@ -388,6 +469,27 @@ proc resultOfTask(t: Type): Type =
 proc typeFromName(s: Sema; n: AstNode; what: string): Type =
   if n.kind == nkTypeApply:
     return s.typeFromNode(n)
+  if n.kind == nkArrayType:
+    return s.typeFromNode(n)
+  if n.kind == nkIndex:
+    # `Box[int]` / `Pair[int]` в позиции типа (sizeof/alignof/offsetof):
+    # парсер отдаёт индексацию с типовым аргументом, различает семантика.
+    let obj = n.indexObj
+    if obj != nil and obj.kind == nkIdent:
+      let sym = s.lookup(obj.name)
+      if sym != nil and sym.kind == skType:
+        if not sym.typ.isGeneric:
+          fail("E-GENERIC-NOT-GENERIC", s.curMod.file, n.line, n.col,
+               "'" & obj.name & "' не является generic-типом",
+               what & " ожидает имя типа")
+        if n.indexExpr == nil or n.indexExpr.kind notin
+           {nkTypeName, nkTypeApply, nkPtrType, nkArrayType, nkResultType,
+            nkProcType}:
+          fail("E-TYPE", s.curMod.file, n.line, n.col,
+               what & ": ожидался тип")
+        return s.instantiateType(sym, @[s.typeFromNode(n.indexExpr)], n)
+    fail("E-TYPE", s.curMod.file, n.line, n.col,
+         what & ": ожидалось имя типа")
   if n.kind != nkIdent:
     fail("E-TYPE", s.curMod.file, n.line, n.col,
          what & ": ожидалось имя типа")
@@ -583,16 +685,6 @@ proc resolveTypeFields(s: Sema; n: AstNode) =
 
 # ------------------------------------------------- const и enum (compile-time) ---
 
-type
-  ConstValue = object
-    kind: ConstKind
-    intVal: int64
-    uintVal: uint64
-    floatVal: float64
-    strVal: string
-    boolVal: bool
-    typ: Type
-
 proc constIntResult(cv: var ConstValue; v: int64; typ: Type) =
   cv.kind = ckInt
   cv.intVal = v
@@ -728,6 +820,10 @@ proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue) =
       fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
            "'" & n.name & "' не является compile-time константой",
            "в const допустимы литералы, арифметика, другие const и enum")
+    if sym.constKind == ckArray:
+      fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+           "const-массив нельзя использовать в скалярном const-выражении",
+           "массив допустим только как значение целиком: for x in A / A[i]")
     n.symId = sym.id
     n.typ = sym.typ
     constCopy(cv, sym)
@@ -997,18 +1093,22 @@ proc coerceConstValue(s: Sema; cv: var ConstValue; target: Type;
   of tyFloat:
     if cv.kind != ckFloat:
       fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
-           "тип const должен быть float64")
+           "тип const должен быть " & typeName(target))
     cv.typ = target
   of tyString:
     if cv.kind != ckString:
       fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
            "тип const должен быть string")
     cv.typ = target
+  of tyArray:
+    fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
+         "const-массив объявляется литералом: const A: array[N, T] = [..]",
+         "скалярное const-выражение не присваивается массиву")
   else:
     fail("E-CONST-TYPE", s.curMod.file, where.line, where.col,
          "тип const должен быть скаляром или enum, получен " &
          typeName(target),
-         "поддержаны int/intN/char/Rune/bool/float64/string/enum/distinct")
+         "поддержаны int/intN/char/Rune/bool/float/string/enum/distinct")
 
 proc inferConstType(s: Sema; cv: ConstValue): Type =
   if cv.typ != nil:
@@ -1018,6 +1118,10 @@ proc inferConstType(s: Sema; cv: ConstValue): Type =
   of ckFloat: s.builtins["float64"]
   of ckString: s.builtins["string"]
   of ckBool: s.builtins["bool"]
+  of ckArray:
+    fail("E-CONST-EXPR", s.curMod.file, 0, 0,
+         "const-массив не имеет скалярного типа",
+         "объявите его как const A: array[N, T] = [..] или const A = [..]")
 
 proc declareConstDecl(s: Sema; n: AstNode; moduleLevel: bool) =
   if not moduleLevel and n.constExported:
@@ -1030,6 +1134,54 @@ proc declareConstDecl(s: Sema; n: AstNode; moduleLevel: bool) =
   var expected: Type = nil
   if n.varTypeNode != nil:
     expected = s.typeFromNode(n.varTypeNode)
+  if n.init.kind == nkArrayLit:
+    # const-массив: элементный анализ литерала; lowering соберёт hiArrayLit
+    # из sym.node.init, поэтому ConstValue-значения не нужны.
+    var arrType: Type
+    if expected != nil:
+      if expected.kind != tyArray:
+        fail("E-CONST-TYPE", s.curMod.file, n.line, n.col,
+             "тип const-массива должен быть array[N, T], получен " &
+             typeName(expected))
+      if n.init.elems.len != expected.arrayLen:
+        fail("E-ARRAY-LEN", s.curMod.file, n.init.line, n.init.col,
+             "литерал из " & $n.init.elems.len & " элемент(ов) не совпадает " &
+             "с " & typeName(expected))
+      for el in n.init.elems:
+        let et = s.analExprExpected(el, expected.elem)
+        if not sameType(et, expected.elem):
+          fail("E-ARRAY-LIT", s.curMod.file, el.line, el.col,
+               "элемент типа " & typeName(et) & " не совпадает с " &
+               typeName(expected.elem))
+      arrType = expected
+    else:
+      if n.init.elems.len == 0:
+        fail("E-ARRAY-LIT", s.curMod.file, n.init.line, n.init.col,
+             "пустой литерал массива не поддерживается")
+      let elemType = s.analExpr(n.init.elems[0])
+      for i in 1 ..< n.init.elems.len:
+        let et = s.analExprExpected(n.init.elems[i], elemType)
+        if not sameType(et, elemType):
+          fail("E-ARRAY-LIT", s.curMod.file, n.init.elems[i].line,
+               n.init.elems[i].col,
+               "элементы литерала должны быть одного типа: " &
+               typeName(elemType) & " и " & typeName(et))
+      arrType = s.makeArrayType(elemType, n.init.elems.len, nil, n.init)
+    if not s.isConstPattern(n.init):
+      fail("E-CONST-EXPR", s.curMod.file, n.init.line, n.init.col,
+           "элементы const-массива должны быть compile-time константами",
+           "допустимы литералы, другие const и члены enum")
+    let asym = Symbol(kind: skConst, name: n.varName, typ: arrType, node: n,
+                      constKind: ckArray,
+                      exported: moduleLevel and n.constExported,
+                      modulePath: s.curMod.path)
+    discard s.addSym(asym)
+    scope.define(asym)
+    if moduleLevel and n.constExported:
+      s.curMod.addExport(asym)
+    n.symId = asym.id
+    n.typ = s.builtins["void"]
+    return
   var cv = ConstValue()
   s.evalConstExpr(n.init, cv)
   if expected != nil:
@@ -1065,6 +1217,13 @@ proc isConstPattern(s: Sema; n: AstNode): bool =
       s.prog.syms[n.symId].kind == skConst
   of nkCall:
     n.convTo != nil and n.args.len == 1 and s.isConstPattern(n.args[0])
+  of nkArrayLit:
+    if n.elems.len == 0:
+      return false
+    for e in n.elems:
+      if not s.isConstPattern(e):
+        return false
+    true
   else:
     false
 
@@ -1355,14 +1514,18 @@ proc addressable(n: AstNode): bool =
   case n.kind
   of nkIdent: true
   of nkField: addressable(n.obj)
+  of nkIndex: addressable(n.indexObj)
   of nkDeref: true
   else: false
 
 proc lvalueRoot(n: AstNode): AstNode =
   var cur = n
-  while cur != nil and (cur.kind == nkField or cur.kind == nkDeref):
+  while cur != nil and
+        (cur.kind == nkField or cur.kind == nkDeref or cur.kind == nkIndex):
     if cur.kind == nkField:
       cur = cur.obj
+    elif cur.kind == nkIndex:
+      cur = cur.indexObj
     else:
       cur = cur.derefObj
   if cur != nil and cur.kind == nkIdent:
@@ -1383,6 +1546,8 @@ proc isMutableLvalue(s: Sema; n: AstNode): bool =
       true
     else:
       s.isMutableLvalue(n.obj)
+  of nkIndex:
+    s.isMutableLvalue(n.indexObj)
   of nkDeref:
     true
   else:
@@ -1414,6 +1579,8 @@ proc collectionInfo(s: Sema; t: Type):
     return
   if t.kind == tyString:
     return (fkString, s.builtins["char"])
+  if t.kind == tyArray:
+    return (fkArray, t.elem)
   if t.kind != tyObject:
     return
   let own = t.ownerModule
@@ -1473,7 +1640,6 @@ proc iteratorNext(s: Sema; itType: Type; n: AstNode):
          typeName(sym.typ.ret))
   (sym, elem)
 
-proc analExpr(s: Sema; n: AstNode): Type
 proc analExprRaw(s: Sema; n: AstNode): Type
 proc analStmt(s: Sema; n: AstNode)
 proc analTryBlock(s: Sema; n: AstNode): Type
@@ -1494,6 +1660,8 @@ proc astHasParam(n: AstNode; params: seq[string]): bool =
           return true
       false
   of nkPtrType, nkResultType:
+    astHasParam(n.elemType, params)
+  of nkArrayType:
     astHasParam(n.elemType, params)
   else:
     false
@@ -1517,6 +1685,9 @@ proc matchTypeNode(s: Sema; ast: AstNode; arg: Type; params: seq[string];
   of nkResultType:
     arg.kind == tyResult and
       s.matchTypeNode(ast.elemType, arg.elem, params, bindings)
+  of nkArrayType:
+    arg.kind == tyArray and
+      s.matchTypeNode(ast.elemType, arg.elem, params, bindings)
   of nkTypeApply:
     if astHasParam(ast, params):
       let sym = s.curMod.scope.lookup(ast.appliedName)
@@ -1534,6 +1705,35 @@ proc matchTypeNode(s: Sema; ast: AstNode; arg: Type; params: seq[string];
       sameType(s.typeFromNode(ast), arg)
   else:
     false
+
+proc typeNodeWithBindings(s: Sema; n: AstNode;
+                          bindings: Table[string, Type]): Type =
+  ## Ожидаемый тип аргумента по AST-типу параметра, если он уже выводим:
+  ## `T` после привязки, `ptr T`; generic-применения — nil (вывод продолжится
+  ## по фактическому типу аргумента).
+  if n == nil:
+    return nil
+  case n.kind
+  of nkTypeName:
+    if bindings.hasKey(n.typeName):
+      return bindings[n.typeName]
+    if s.typeEnv.hasKey(n.typeName):
+      return s.typeEnv[n.typeName]
+    if s.builtins.hasKey(n.typeName):
+      return s.builtins[n.typeName]
+    let sym = s.lookup(n.typeName)
+    if sym != nil and sym.kind == skType and not sym.typ.isGeneric:
+      return sym.typ
+    nil
+  of nkPtrType:
+    let inner = s.typeNodeWithBindings(n.elemType, bindings)
+    if inner == nil:
+      return nil
+    let p = newType(tyPtr)
+    p.elem = inner
+    p
+  else:
+    nil
 
 proc inferBindings(s: Sema; tmpl: Symbol; args: seq[AstNode];
                    explicit: seq[AstNode];
@@ -1553,9 +1753,12 @@ proc inferBindings(s: Sema; tmpl: Symbol; args: seq[AstNode];
          "процедура '" & tmpl.name & "' ожидает " &
          $tmpl.node.params.len & " аргументов, а получила " & $args.len)
   for i, a in args:
-    let at = s.analExpr(a)
-    if not s.matchTypeNode(tmpl.node.params[i].paramTypeNode, at,
-                           tmpl.genericParams, result):
+    let pNode = tmpl.node.params[i].paramTypeNode
+    let expected = s.typeNodeWithBindings(pNode, result)
+    let at =
+      if expected != nil: s.analExprExpected(a, expected)
+      else: s.analExpr(a)
+    if not s.matchTypeNode(pNode, at, tmpl.genericParams, result):
       fail("E-TYPE", s.curMod.file, a.line, a.col,
            "аргумент " & $(i + 1) & " для '" & tmpl.name &
            "': не удалось сопоставить " & typeName(at) & " с параметром")
@@ -1683,7 +1886,8 @@ proc analCall(s: Sema; n: AstNode): Type =
         if n.args.len notin {1, 2}:
           fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
                "create ожидает 'create(T)' или 'create(T, value)'")
-        if n.args[0].kind notin {nkIdent, nkTypeApply}:
+        if n.args[0].kind notin
+           {nkIdent, nkTypeApply, nkIndex, nkArrayType}:
           fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
                "create: первым аргументом должно быть имя типа")
         let t = s.typeFromName(n.args[0], "create")
@@ -2220,6 +2424,24 @@ proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type =
   if node.kind == nkIntLit:
     if coerceLiteralTo(s, node, expected):
       return node.typ
+  if node.kind == nkFloatLit and expected != nil and expected.kind == tyFloat:
+    # Вещественный литерал по умолчанию float64; в ожидаемом float32 (и в
+    # float64) он принимает тип контекста.
+    node.typ = expected
+    return expected
+  if node.kind == nkArrayLit and expected != nil and expected.kind == tyArray:
+    if node.elems.len != expected.arrayLen:
+      fail("E-ARRAY-LEN", s.curMod.file, node.line, node.col,
+           "литерал из " & $node.elems.len & " элемент(ов) не совпадает с " &
+           typeName(expected))
+    for el in node.elems:
+      let et = s.analExprExpected(el, expected.elem)
+      if not sameType(et, expected.elem):
+        fail("E-ARRAY-LIT", s.curMod.file, el.line, el.col,
+             "элемент типа " & typeName(et) & " не совпадает с " &
+             typeName(expected.elem))
+    node.typ = expected
+    return expected
   return s.analExpr(node)
 
 proc conversionAllowed(src, target: Type): bool =
@@ -2382,6 +2604,14 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     elif n.b.kind == nkIntLit and isNumeric(ta):
       if coerceLiteralTo(s, n.b, ta):
         tb = n.b.typ
+    if ta.kind == tyFloat and tb.kind == tyFloat:
+      # Вещественный литерал принимает тип второй стороны: a32 * 2.0 → float32.
+      if n.a.kind == nkFloatLit:
+        n.a.typ = tb
+        ta = tb
+      elif n.b.kind == nkFloatLit:
+        n.b.typ = ta
+        tb = ta
     case n.op
     of "+", "-", "*", "/", "%":
       if not sameType(ta, tb):
@@ -2468,7 +2698,9 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
              "error." & n.fieldName & " допустим только в паттернах catch:",
              "например: catch: error." & n.fieldName & " => ...")
     let ot = s.analExpr(n.obj)
-    if ot.kind == tyString and n.fieldName == "len":
+    if ot.kind == tyArray and n.fieldName == "len":
+      n.typ = s.builtins["int"]
+    elif ot.kind == tyString and n.fieldName == "len":
       n.typ = s.builtins["int"]
     elif ot.kind == tyPtr and ot.elem.kind == tyObject:
       if ot.elem.opaque:
@@ -2505,6 +2737,85 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "p[] применимо только к ptr T, получен " & typeName(ot))
     n.typ = ot.elem
+  of nkIndex:
+    let objNode = n.indexObj
+    if objNode != nil and objNode.kind == nkIdent:
+      let vsym = s.lookup(objNode.name)
+      if (vsym != nil and vsym.kind == skType) or
+         (vsym != nil and vsym.kind == skConcept) or
+         (vsym == nil and s.builtins.hasKey(objNode.name)):
+        fail("E-GENERIC-VALUE", s.curMod.file, n.line, n.col,
+             "тип '" & objNode.name & "' использован как значение",
+             "typeof: для sizeof/alignof используйте имя типа")
+    let ot = s.analExpr(objNode)
+    if ot.kind != tyArray:
+      case ot.kind
+      of tyPtr:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "индексация 'ptr T' не поддерживается",
+             "используйте ptrAt[T](p, i) и ptrSet[T](p, i, v)")
+      of tyString:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "индексация строки не поддерживается",
+             "используйте s.bytes().at(i)")
+      of tyObject:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "индексация типа " & typeName(ot) & " не поддерживается",
+             "Seq: get(i)/set(i, v); Slice/Buffer: at(i); массивы: array[N, T]")
+      else:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "индексация типа " & typeName(ot) & " не поддерживается",
+             "индексируются только array[N, T]")
+    if n.indexExpr == nil:
+      fail("E-PARSE", s.curMod.file, n.line, n.col,
+           "у индексации нет выражения индекса")
+    var idxNode = n.indexExpr
+    if idxNode.kind == nkTypeName:
+      # `a[i]` с «типовидным» идентификатором: это выражение-индекс.
+      let idn = newNode(nkIdent, idxNode.line, idxNode.col)
+      idn.name = idxNode.typeName
+      n.indexExpr = idn
+      idxNode = idn
+    elif idxNode.kind in {nkArrayType, nkPtrType, nkResultType, nkProcType,
+                          nkTypeApply}:
+      fail("E-UNSUPPORTED", s.curMod.file, idxNode.line, idxNode.col,
+           "сложное выражение в индексе массива не поддерживается",
+           "сохраните индекс в переменной")
+    if ot.arrayIndex != nil:
+      let it = s.analExprExpected(idxNode, ot.arrayIndex)
+      if not sameType(it, ot.arrayIndex):
+        fail("E-ARRAY-INDEX", s.curMod.file, idxNode.line, idxNode.col,
+             "индекс " & typeName(ot) & " должен быть " &
+             typeName(ot.arrayIndex) & ", получен " & typeName(it))
+    else:
+      let it = s.analExpr(idxNode)
+      let ib = unwrapDistinct(it)
+      if ib == nil or not isInteger(ib):
+        fail("E-ARRAY-INDEX", s.curMod.file, idxNode.line, idxNode.col,
+             "индекс массива должен быть целым, получен " & typeName(it))
+      if idxNode.kind == nkIntLit and
+         (idxNode.intVal < 0 or idxNode.intVal >= int64(ot.arrayLen)):
+        fail("E-ARRAY-BOUNDS", s.curMod.file, idxNode.line, idxNode.col,
+             "индекс " & $idxNode.intVal & " вне диапазона 0.." &
+             $(ot.arrayLen - 1))
+    n.typ = ot.elem
+  of nkArrayLit:
+    if n.elems.len == 0:
+      fail("E-ARRAY-LIT", s.curMod.file, n.line, n.col,
+           "пустой литерал массива не поддерживается",
+           "объявите тип и перечислите значения: let a: array[N, T] = [..]")
+    let elemType = s.analExpr(n.elems[0])
+    for i in 1 ..< n.elems.len:
+      let et = s.analExprExpected(n.elems[i], elemType)
+      if not sameType(et, elemType):
+        fail("E-ARRAY-LIT", s.curMod.file, n.elems[i].line, n.elems[i].col,
+             "элементы литерала должны быть одного типа: " &
+             typeName(elemType) & " и " & typeName(et),
+             "укажите тип: let a: array[N, " & typeName(elemType) & "] = [..]")
+    n.typ = s.makeArrayType(elemType, n.elems.len, nil, n)
+  of nkArrayType:
+    fail("E-TYPE", s.curMod.file, n.line, n.col,
+         "тип " & typeName(s.typeFromNode(n)) & " использован как значение")
   else:
     fail("E-PARSE", s.curMod.file, n.line, n.col, "неожиданный узел выражения")
   n.typ
@@ -2730,7 +3041,7 @@ proc analStmt(s: Sema; n: AstNode) =
 proc isValueExprKind(k: NodeKind): bool =
   k in {nkIdent, nkIntLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
         nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
-        nkDeref}
+        nkDeref, nkArrayLit, nkIndex}
 
 proc analTryBlock(s: Sema; n: AstNode): Type =
   if s.procSym.isNil or s.procSym.typ.ret.kind != tyResult:
@@ -2855,6 +3166,8 @@ proc ownsResources(t: Type; depth = 0): bool =
     return false
   if t.kind == tyString:
     return true
+  if t.kind == tyArray:
+    return ownsResources(t.elem, depth + 1)
   if t.kind != tyObject:
     return false
   if t.destructorCName.len > 0:
@@ -2888,6 +3201,8 @@ proc rootIdentOf(n: AstNode): AstNode =
     case cur.kind
     of nkField:
       cur = cur.obj
+    of nkIndex:
+      cur = cur.indexObj
     of nkDeref:
       cur = cur.derefObj
     of nkTry:
@@ -3109,9 +3424,18 @@ proc computeTypeOrder(s: Sema) =
       return
     state[key] = 1
     for fld in t.fields:
-      if fld.typ.kind == tyObject and not fld.typ.opaque and
-         not fld.typ.isGeneric:
-        visit(fld.typ)
+      # По значению вкладываются объекты и массивы (в т.ч. массивы объектов):
+      # C требует полный тип для поля-значения, поэтому порядок определения
+      # должен быть топологическим.
+      var stack = @[fld.typ]
+      while stack.len > 0:
+        let ft = stack.pop()
+        if ft == nil:
+          continue
+        if ft.kind == tyArray:
+          stack.add ft.elem
+        elif ft.kind == tyObject and not ft.opaque and not ft.isGeneric:
+          visit(ft)
     state[key] = 2
     order.add t
 
@@ -3121,8 +3445,8 @@ proc computeTypeOrder(s: Sema) =
 
 proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
-                     objectTypes: @[], procTypes: @[], jsonTypes: @[],
-                     strings: @[])
+                     objectTypes: @[], procTypes: @[], arrayTypes: @[],
+                     jsonTypes: @[], strings: @[])
   if opts.threads == tmThreads:
     # Домены-пулы — часть fiber-исполнителя. Проверяем до разбора тел, чтобы
     # threads-модуль с {.pool.} не дошёл до анализа пулов.

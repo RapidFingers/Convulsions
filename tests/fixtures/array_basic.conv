@@ -1,0 +1,148 @@
+{.profile: system.}
+import core/mem
+import core/io
+
+# array[N, T]: литералы, индексация, len, for, раскладка как у C-массива,
+# значение-семантика (копия), поля объектов, параметры/возврат, ptr-основание.
+
+type
+  Matrix = object
+    m: array[4, array[4, uint8]]
+
+  Guid = object
+    Data1: uint32
+    Data2: uint16
+    Data3: uint16
+    Data4: array[8, uint8]
+
+  Point = object
+    x: int
+    y: int
+
+  Holder = object
+    pts: array[2, Point]
+    weights: array[3, int32]
+
+  Box*[T] = object
+    value*: T
+
+const Samples = [1, 2, 4, 8, 16]
+
+proc sumArr(a: array[4, int]): !int =
+  var s = 0
+  for v in a:
+    s = s + v
+  return s
+
+proc bump(a: var array[2, int]): !void =
+  a[0] = a[0] + 10
+
+proc makePair(): !array[2, int] =
+  return [7, 9]
+
+proc main(): !void =
+  # Раскладка: struct { uint8_t data[4][4]; } — как C-массив.
+  assert(sizeof(Matrix) == 16)
+  assert(alignof(Matrix) == 1)
+  assert(offsetof(Matrix, m) == 0)
+  assert(sizeof(array[4, int]) == 32)
+  assert(alignof(array[4, int]) == 8)
+  assert(sizeof(array[4, array[4, uint8]]) == 16)
+
+  var mat = Matrix(m: [[1, 2, 3, 4], [5, 6, 7, 8],
+                       [9, 10, 11, 12], [13, 14, 15, 16]])
+  assert(mat.m[0][0] == 1)
+  assert(mat.m[1][2] == 7)
+  assert(mat.m[3][3] == 16)
+  mat.m[1][2] = 42
+  assert(mat.m[1][2] == 42)
+
+  # GUID-подобная структура: array[8, uint8] внутри объекта.
+  assert(sizeof(Guid) == 16)
+  assert(offsetof(Guid, Data4) == 8)
+  var g = Guid(Data1: 1, Data2: 2, Data3: 3)
+  g.Data4[0] = 0xAB
+  g.Data4[7] = 0xCD
+  assert(g.Data4[0] == 0xAB)
+  assert(g.Data4[7] == 0xCD)
+  assert(g.Data4[1] == 0)
+
+  # Значение-семантика: копии независимы.
+  let a: array[4, int] = [1, 2, 4, 8]
+  assert(a[2] == 4)
+  assert(a.len == 4)
+  var b = a
+  b[0] = 99
+  assert(a[0] == 1)
+  assert(b[0] == 99)
+  var obj = Holder(pts: [Point(x: 1, y: 2), Point(x: 3, y: 4)],
+                   weights: [10, 20, 30])
+  var objCopy = obj
+  objCopy.pts[0].x = 100
+  objCopy.weights[2] = 300
+  assert(obj.pts[0].x == 1)
+  assert(obj.weights[2] == 30)
+  obj.pts[1].y = 44
+  assert(obj.pts[1].y == 44)
+  assert(objCopy.pts[1].y == 4)
+
+  # Чтение массива-поля как значения и присваивание массива целиком.
+  let ptsCopy = obj.pts
+  assert(ptsCopy[0].x == 1)
+  let weights = obj.weights
+  assert(weights[1] == 20)
+  var aa: array[2, int] = [1, 2]
+  var bb: array[2, int] = [3, 4]
+  aa = bb
+  assert(aa[0] == 3)
+  assert(bb[1] == 4)
+
+  # for по массиву: элемент копируется, break/continue работают.
+  var sum = 0
+  for v in a:
+    if v == 4:
+      continue
+    sum = sum + v
+  assert(sum == 11)
+  for v in a:
+    if v == 8:
+      break
+    sum = sum + 1
+  assert(sum == 14)
+
+  # const-массив и его использование.
+  assert(Samples[2] == 4)
+  assert(Samples.len == 5)
+  var cs = 0
+  for s in Samples:
+    cs = cs + s
+  assert(cs == 31)
+
+  # Параметры (по значению и var), возврат массива.
+  assert(try sumArr(a) == 15)
+  var pair: array[2, int] = [1, 2]
+  try bump(pair)
+  assert(pair[0] == 11)
+  let made = try makePair()
+  assert(made[0] == 7)
+  assert(made[1] == 9)
+
+  # ptr-основание: p.field[i].
+  let alloc = cAllocator()
+  let ph = try alloc.create(Holder)
+  defer: alloc.free(ph)
+  ph.pts[0].x = 5
+  ph.weights[1] = 7
+  assert(ph.pts[0].x == 5)
+  assert(ph.weights[1] == 7)
+
+  # Массив как generic-аргумент.
+  let boxed = Box[array[2, int]](value: [6, 8])
+  assert(boxed.value[1] == 8)
+
+  # Литерал массива без аннотации выводит тип по первому элементу.
+  let inferred = [3, 4, 5]
+  assert(inferred.len == 3)
+  assert(inferred[2] == 5)
+
+  try println("array-basic-ok")

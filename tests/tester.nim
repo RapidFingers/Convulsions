@@ -307,6 +307,60 @@ block:
   check hasTypeApply, "parser: Box[int] в позиции типа"
 
 block:
+  let src = "type M = object\n  m: array[4, array[4, uint8]]\n\n" &
+            "proc main(): !void =\n" &
+            "  let a: array[4, int] = [1, 2, 3, 4]\n" &
+            "  let b = a[2]\n" &
+            "  let c = [a[0], 1]\n" &
+            "  let d: array[2, uint8] = [1, 2]\n"
+  let m = parseModule(lex(src, "t.conv"), "t.conv")
+  var hasArrayType = false
+  var hasArrayLit = false
+  var hasIndex = false
+  for s in m.stmts:
+    if s.kind == nkTypeDecl:
+      for f in s.typeFields:
+        if f.declFieldType.kind == nkArrayType and
+           f.declFieldType.elemType.kind == nkArrayType:
+          hasArrayType = true
+    if s.kind == nkProcDecl and s.procName == "main":
+      for st in s.body.stmts:
+        if st.kind == nkLet and st.init != nil:
+          if st.init.kind == nkArrayLit:
+            hasArrayLit = true
+          if st.init.kind == nkIndex:
+            hasIndex = true
+  check hasArrayType, "parser: array[N, array[...]]"
+  check hasArrayLit, "parser: литерал массива"
+  check hasIndex, "parser: индексация a[i]"
+
+block:
+  let entry = fixtures / "array_basic.conv"
+  let opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  check prog.arrayTypes.len >= 3, "sema: array-типы зарегистрированы"
+  var hasNested = false
+  for t in prog.arrayTypes:
+    if t.elem != nil and t.elem.kind == tyArray:
+      hasNested = true
+  check hasNested, "sema: вложенный array-тип зарегистрирован"
+  let hirs = lowerProgram(prog)
+  let c = emitC(prog, hirs)
+  check "data[" in c, "cgen: array — struct-обёртка с data[N]"
+
+block:
+  let entry = fixtures / "types_float32.conv"
+  let opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  let hirs = lowerProgram(prog)
+  let c = emitC(prog, hirs)
+  check "float " in c or "float;" in c, "cgen: float32 -> C float"
+
+block:
   let entry = fixtures / "generics_basic.conv"
   let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
@@ -1767,6 +1821,7 @@ block:
 # ------------------------------------------------------- e2e: типы и distinct
 for item in [("types_int.conv", "types_int", "types-int-ok\n"),
              ("types_float.conv", "types_float", "types-float-ok\n"),
+             ("types_float32.conv", "types_float32", "types-float32-ok\n"),
              ("types_wide.conv", "types_wide", "types-wide-ok\n"),
              ("distinct_basic.conv", "distinct_basic", "distinct-basic-ok\n")]:
   let b = buildFixture(item[0], item[1], @["--debug"])
@@ -1775,6 +1830,18 @@ for item in [("types_int.conv", "types_int", "types-int-ok\n"),
     let r = run(b.exe, @[])
     checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
     checkEq r.output, item[2], item[0] & ": stdout"
+
+# ------------------------------------------------------------- e2e: массивы
+for item in [("array_basic.conv", "array_basic", "array-basic-ok\n"),
+             ("array_enum.conv", "array_enum", "array-enum-ok\n"),
+             ("array_edge.conv", "array_edge", "array-edge-ok\n")]:
+  let b = buildFixture(item[0], item[1], @["--debug"])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
 
 for item in [("types_range.conv", "E-LITERAL-RANGE"),
              ("types_wide_overflow.conv", "E-LITERAL-RANGE"),
@@ -1797,7 +1864,17 @@ for item in [("types_range.conv", "E-LITERAL-RANGE"),
              ("case_type.conv", "E-CASE-TYPE"),
              ("case_pattern.conv", "E-CASE-PATTERN"),
              ("case_mismatch.conv", "E-CASE-TYPE"),
-             ("case_syntax.conv", "E-PARSE")]:
+             ("case_syntax.conv", "E-PARSE"),
+             ("array_bad_len.conv", "E-ARRAY-LEN"),
+             ("array_lit_mismatch.conv", "E-ARRAY-LEN"),
+             ("array_mixed.conv", "E-ARRAY-LIT"),
+             ("array_enum_gap.conv", "E-ARRAY-ENUM"),
+             ("array_index_type.conv", "E-ARRAY-INDEX"),
+             ("array_bounds.conv", "E-ARRAY-BOUNDS"),
+             ("array_elem_void.conv", "E-ARRAY-ELEM"),
+             ("array_cmp.conv", "E-UNSUPPORTED"),
+             ("array_ptr_index.conv", "E-UNSUPPORTED"),
+             ("array_arith.conv", "E-TYPE")]:
   let b = buildFixture(item[0], item[0].splitFile.name)
   checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"

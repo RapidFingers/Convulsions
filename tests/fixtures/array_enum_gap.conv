@@ -1,0 +1,8 @@
+{.profile: system.}
+
+type
+  Gap = enum first = 1, second = 2
+  Bad = array[Gap, int]
+
+proc main(): !void =
+  discard 1

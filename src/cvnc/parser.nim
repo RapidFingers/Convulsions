@@ -288,6 +288,16 @@ proc parseTypeBody(p: var Parser): AstNode =
     result.declAlias = true
     result.aliasTypeNode = at
     return
+  if p.atKw(kwArray):
+    let at = p.parseTypeExpr()
+    result = newNode(nkTypeDecl, nt.line, nt.col)
+    result.declName = name
+    result.exportedDecl = exported
+    result.declPragmas = pragmas
+    result.genericParams = gparams
+    result.declAlias = true
+    result.aliasTypeNode = at
+    return
   if p.atKw(kwConcept):
     discard p.advance()
     if not p.at(tkIdent):
@@ -432,6 +442,17 @@ proc parseTypeExpr(p: var Parser): AstNode =
     let inner = p.parseTypeExpr()
     result = newNode(nkPtrType, t.line, t.col)
     result.elemType = inner
+  elif p.atKw(kwArray):
+    let t = p.cur
+    discard p.advance()
+    discard p.expect(tkLBracket, "[")
+    let lenNode = p.parseExpr()
+    discard p.expect(tkComma, ",")
+    let elem = p.parseTypeExpr()
+    discard p.expect(tkRBracket, "]")
+    result = newNode(nkArrayType, t.line, t.col)
+    result.arrayLenNode = lenNode
+    result.elemType = elem
   elif p.atKw(kwVoid):
     let t = p.cur
     discard p.advance()
@@ -693,6 +714,21 @@ proc parseAtom(p: var Parser): AstNode =
     discard p.advance()
     result = p.parseExpr()
     discard p.expect(tkRParen, ")")
+  of tkLBracket:
+    discard p.advance()
+    if p.at(tkRBracket):
+      p.failTok("E-PARSE", "пустой литерал массива не поддерживается",
+                "объявите тип: let a: array[N, T] = [v1, v2, ...]")
+    var elems: seq[AstNode]
+    while true:
+      elems.add p.parseExpr()
+      if p.at(tkComma):
+        discard p.advance()
+        continue
+      break
+    discard p.expect(tkRBracket, "]")
+    result = newNode(nkArrayLit, t.line, t.col)
+    result.elems = elems
   of tkKeyword:
     case t.kw
     of kwTry:
@@ -731,6 +767,9 @@ proc parseAtom(p: var Parser): AstNode =
       discard p.advance()
       result = newNode(nkBoolLit, t.line, t.col)
       result.boolVal = false
+    of kwArray:
+      # `array[N, T]` в позиции выражения нужен для sizeof/alignof.
+      result = p.parseTypeExpr()
     of kwCase:
       p.failTok("E-UNSUPPORTED",
                 "case — оператор ветвления, а не выражение")
@@ -799,6 +838,47 @@ proc parseCatchArms(p: var Parser): seq[AstNode] =
   discard p.expect(tkDedent, "конец catch")
   p.consumedBlock = true
 
+proc bracketScan(p: Parser): tuple[closeIdx: int, typeShape: bool] =
+  ## p.cur — '['. Ищет парную ']' и решает, похоже ли содержимое на список
+  ## типов (`Box[int]`, `Table[K, V]`, `ptr T`, `array[N, T]`) или на
+  ## выражение-индекс (`a[i]`, `a[i+1]`, `a[self.x]`, `a[0]`).
+  var depth = 0
+  var i = p.pos
+  var typeShape = true
+  var sawProc = false
+  var sawParen = false
+  while i < p.toks.len:
+    let t = p.toks[i]
+    case t.kind
+    of tkLBracket:
+      inc depth
+    of tkRBracket:
+      dec depth
+      if depth == 0:
+        if sawParen and not sawProc:
+          typeShape = false
+        return (i, typeShape)
+    of tkIdent, tkComma, tkColon:
+      discard
+    of tkLParen, tkRParen:
+      sawParen = true
+    of tkDot, tkIntLit, tkFloatLit, tkStringLit, tkCharLit, tkStar:
+      typeShape = false
+    of tkOperator:
+      if t.text != "!":
+        typeShape = false
+    of tkKeyword:
+      if t.kw in {kwPtr, kwArray, kwVoid}:
+        discard
+      elif t.kw == kwProc:
+        sawProc = true
+      else:
+        typeShape = false
+    else:
+      discard
+    inc i
+  (-1, false)
+
 proc parsePostfix(p: var Parser): AstNode =
   result = p.parseAtom()
   var pendingTypeArgs: seq[AstNode]
@@ -848,33 +928,63 @@ proc parsePostfix(p: var Parser): AstNode =
       result = f
     elif p.at(tkLBracket):
       let t = p.cur
-      discard p.advance()
-      if p.at(tkRBracket):
+      if p.peek(1).kind == tkRBracket:
+        discard p.advance()
         discard p.advance()
         var d = newNode(nkDeref, t.line, t.col)
         d.derefObj = result
         result = d
       else:
-        if result.kind != nkIdent:
-          p.unsupported("generic-выражение", "v0.9")
-        if not (p.at(tkIdent) or p.atOp("!") or p.atKw(kwPtr) or
-                p.atKw(kwVoid)):
-          p.unsupported("индексация p[i]", "v0.6")
-        var args: seq[AstNode]
-        while true:
-          args.add p.parseTypeExpr()
-          if p.at(tkComma):
-            discard p.advance()
-            continue
-          break
-        discard p.expect(tkRBracket, "]")
-        if p.at(tkLParen):
+        let scan = p.bracketScan()
+        let afterParen = scan.closeIdx >= 0 and
+                         scan.closeIdx + 1 < p.toks.len and
+                         p.toks[scan.closeIdx + 1].kind == tkLParen
+        if afterParen and result.kind == nkIdent:
+          # generic-вызов: аргументы типа перед '('.
+          discard p.advance()
+          var args: seq[AstNode]
+          while true:
+            args.add p.parseTypeExpr()
+            if p.at(tkComma):
+              discard p.advance()
+              continue
+            break
+          discard p.expect(tkRBracket, "]")
           pendingTypeArgs = args
+        elif result.kind == nkIdent and scan.closeIdx >= 0 and scan.typeShape:
+          discard p.advance()
+          var args: seq[AstNode]
+          while true:
+            args.add p.parseTypeExpr()
+            if p.at(tkComma):
+              discard p.advance()
+              continue
+            break
+          discard p.expect(tkRBracket, "]")
+          if args.len == 1:
+            # Может быть и индексом (`a[i]`), и типом с аргументом
+            # (`Box[int]` в sizeof): решает семантика по имени основания.
+            var ix = newNode(nkIndex, t.line, t.col)
+            ix.indexObj = result
+            ix.indexExpr = args[0]
+            result = ix
+          else:
+            var ta = newNode(nkTypeApply, t.line, t.col)
+            ta.appliedName = result.name
+            ta.appliedArgs = args
+            result = ta
         else:
-          var ta = newNode(nkTypeApply, t.line, t.col)
-          ta.appliedName = result.name
-          ta.appliedArgs = args
-          result = ta
+          if result.kind != nkIdent and afterParen:
+            p.unsupported("generic-выражение", "v0.9")
+          discard p.advance()
+          let idx = p.parseExpr()
+          if p.at(tkComma):
+            p.unsupported("многомерная индексация", "v0.6")
+          discard p.expect(tkRBracket, "]")
+          var ix = newNode(nkIndex, t.line, t.col)
+          ix.indexObj = result
+          ix.indexExpr = idx
+          result = ix
     elif p.atKw(kwCatch):
       let t = p.cur
       discard p.advance()
@@ -1094,7 +1204,7 @@ proc parseStmt(p: var Parser): AstNode =
                 "объявления внутри процедуры не поддерживаются в v0.1 (v0.2)")
     else:
       p.unsupported("оператор '" & t.text & "'", versionFor(t.kw))
-  of tkIdent, tkIntLit, tkStringLit, tkCharLit, tkLParen:
+  of tkIdent, tkIntLit, tkStringLit, tkCharLit, tkLParen, tkLBracket:
     result = p.parseExprOrAssign()
   of tkOperator:
     if t.text == "-" or t.text == "+":

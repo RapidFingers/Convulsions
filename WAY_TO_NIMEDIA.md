@@ -31,18 +31,25 @@
 
 Второй по важности: **нет `float32`** (только `float64`), а весь GPU-ABI — вершины,
 униформы, `D3D11_*`, `Vk*`, GL — на 32-битных float. Без него нельзя ни описать
-структуры драйвера, ни передать вершины.
+структуры драйвера, ни передать вершины. **Реализовано (P0-1).**
 
 Дальше по списку (все — проверены, приложение A): нет `array[N, T]` (структуры C с
-массивами), нет `addr`/`cast` (out-параметры, `union`, побайтовый доступ к полям),
-нет прототипа для `importc` без `header` (а сборка идёт с `-Werror`), нет `set[Enum]`,
-нет `ref object`/`method`/наследования, нет исключений, нет модульных `let`/`var`,
-нет `p[i]`, нет перегрузки операторов, нет `result`, нет `{.dynlib.}`/`{.stdcall.}`.
+массивами) — **реализовано (P0-2)**; нет `addr`/`cast` (out-параметры, `union`,
+побайтовый доступ к полям), нет прототипа для `importc` без `header` (а сборка идёт
+с `-Werror`), нет `set[Enum]`, нет `ref object`/`method`/наследования, нет исключений,
+нет модульных `let`/`var`, нет `p[i]`, нет перегрузки операторов, нет `result`,
+нет `{.dynlib.}`/`{.stdcall.}`.
 
 **Итоговая оценка:** без доработки языка порт возможен только как «логика на
 Convulsions + весь FFI-слой в C» — это ~30 % кода библиотеки уезжает в C-шим
 (~1,5–2 тыс. строк C вместо ~2,5 тыс. строк .conv). С доработкой языка (6 пунктов P0,
 оценка 12–19 человеко-дней) порт становится обычной миграцией.
+
+**Статус доработок языка (обновление):** **P0-1 (`float32`) и P0-2
+(`array[N, T]`) реализованы** и покрыты тестами (`tests/fixtures/types_float32.conv`,
+`array_basic.conv`, `array_enum.conv`, негативы `array_*`). Остальные пункты
+(P0-3…P0-6, P1, P2) по-прежнему открыты; текст §1–§3 описывает исходный аудит,
+актуальные ограничения новых возможностей — в §4 и `docs/LANGUAGE.md` §13.
 
 **Рекомендация.** Две дорожки параллельно: (1) P0-1…P0-6 в Convulsions — без них
 бессмысленно начинать бэкенды; (2) в это время M0/M2/M3 на том, что уже есть (типы,
@@ -128,6 +135,9 @@ D3D11. Если править язык нельзя — делается вар
   `ptrCast[T](p)`, `ptrOffset(p, i)`, `ptrAt[T](p, i)`, `ptrSet[T](p, i, v)`,
   `memByte`/`memSetByte`/`memCopy`/`memFill`, `sizeof`/`alignof`/`offsetof`;
 * `!T`, `try`, `catch:`, регион `try:`/`catch:`, `{.propagate.}`, `defer`/`errdefer`;
+* `float32` (C `float`) и `array[N, T]` — value-тип с раскладкой C-массива
+  (`sizeof`/`offsetof` совпадают), литералы `[..]`, `a[i]`, `a.len`, `for x in a`,
+  вложенность, `const`-массивы, `array[Enum, T]`; детали и ограничения — §4 P0-1/P0-2;
 * `Seq[T]`, `Slice[T]`, `Buffer`, `Table[K,V]` (в т.ч. `Table[pointer, T]`), `Option[T]`;
 * дженерики (мономорфные), `when defined(...)`, `--define`, `--target-os`;
 * аллокаторы (`cAllocator` потокобезопасен; `arena`/`fixed`/`stack` — нет),
@@ -157,8 +167,8 @@ D3D11. Если править язык нельзя — делается вар
 
 | Потребность Nimedia | Convulsions 0.30 | Решение |
 |---|---|---|
-| `float32` (вершины, униформы, структуры API) | **нет**, только `float64` | **P0-1** |
-| `array[N, T]`, `array[Enum, T]` | **нет** | **P0-2** |
+| `float32` (вершины, униформы, структуры API) | **да** (`float`, литералы в ожидаемом типе) | P0-1 реализован |
+| `array[N, T]`, `array[Enum, T]` | **да** (value-тип, C-раскладка `T[N]`; enum-индекс — ординалы 0..N-1) | P0-2 реализован |
 | Вызов функции по указателю (`cast[Fn](p)`) | **нет** (function values только `!void`) | **P0-3** |
 | `cast[T](x)` — reinterpret | **нет** (`E-UNSUPPORTED`) | **P0-4** |
 | `addr x` / `&lvalue` | **нет** (`E-UNSUPPORTED`) | **P0-5** |
@@ -203,6 +213,13 @@ D3D11. Если править язык нельзя — делается вар
 
 ### P0-1. `float32` — 1–2 дня
 
+**Статус: реализовано.** `float32` — builtin-тип (`tyFloat` с `floatBits = 32`),
+C-тип `float`; вещественный литерал принимает ожидаемый `float32` (поле,
+аргумент, `let`/`return`, элемент массива, операнд арифметики); явные
+`float32(x)`/`float64(x)`; `distinct`/`Seq[float32]` работают. Тесты:
+`tests/fixtures/types_float32.conv`. Ограничение: суффикса `1.0f` и
+float-формата в `core/fmt` нет (P1-5).
+
 **Зачем:** вершины (stride/offset), униформы std140/HLSL cbuffer, `D3D11_*`,
 `Vk*`, GL-структуры. `float64` в структуре драйвера сдвигает все поля и даёт мусор
 без единой ошибки — самый дорогой класс багов.
@@ -224,6 +241,18 @@ D3D11. Если править язык нельзя — делается вар
 (`static_assert` в C-шиме).
 
 ### P0-2. `array[N, T]` — 3–5 дней
+
+**Статус: реализовано.** `array[N, T]` — value-тип; C-представление —
+`struct { T data[N]; }` (sizeof/alignof/offsetof совпадают с C-массивом).
+Есть: литерал `[a, b, c]` (точная длина), `a[i]` (чтение/запись),
+`a.len`, `for x in a`, `sizeof/alignof/offsetof`, вложенность, алиас
+`type M = array[...]`, массив как поле/параметр/возврат, `var`-параметр,
+`array[Enum, T]` (ординалы 0..N-1), `const A = [...]`. Тесты:
+`tests/fixtures/array_basic.conv`, `array_enum.conv`, `array_edge.conv` +
+негативы `array_*`. Ограничения: нет срезов и runtime-bounds-check,
+`destroy(arrayValue)`,
+автоуничтожения массивов-локальных; `var x: T` без инициализации и передача
+массива в C как `T*` (нужен `addr`, P0-5) — отдельные открытые пункты.
 
 **Зачем:** `GUID.Data4: array[8,uint8]`, `D3D11_RASTERIZER_DESC`, `VkPhysicalDeviceProperties`
 (`array[256,char]`, `array[504,uint8]`), `array[LiveObjKind,int]`, `array[2, Desc]`,
@@ -377,8 +406,8 @@ Nimedia печатает `$color.r`, `$b.api`, `apiVersion` в логи и от�
 
 | № | Пункт | Приоритет | Оценка | Блокирует |
 |---|---|---|---|---|
-| P0-1 | `float32` | P0 | 1–2 д | все бэкенды, вершины, униформы |
-| P0-2 | `array[N,T]` | P0 | 3–5 д | FFI-структуры, `Mat4`, `array[enum,int]` |
+| P0-1 | `float32` — **реализовано** | P0 | 1–2 д | все бэкенды, вершины, униформы |
+| P0-2 | `array[N,T]` — **реализовано** | P0 | 3–5 д | FFI-структуры, `Mat4`, `array[enum,int]` |
 | P0-3 | Function values + вызов по указателю | P0 | 4–6 д | D3D11, OpenGL, Vulkan |
 | P0-4 | `cast[T]` | P0 | 1–2 д | COM, union, байты |
 | P0-5 | `addr` + `ptr`↔`pointer` | P0 | 2–3 д | out-параметры, структуры |
@@ -802,8 +831,8 @@ examples/host_nim/         # Nim-обёртка для паритетных те
 
 | # | Проверка | Результат |
 |---|---|---|
-| 1 | `float32` как тип поля | **нет**: `E-UNDEF: неизвестный тип: float32` |
-| 2 | `array[N, T]` | **нет**: `E-PARSE: ожидался тип` |
+| 1 | `float32` как тип поля | **да** (P0-1; `types_float32.conv`) |
+| 2 | `array[N, T]` | **да** (P0-2; `array_basic.conv`, `array_enum.conv`) |
 | 3 | `set[Enum]`, литерал `{s1}` | **нет**: `E-PARSE` |
 | 4 | `tuple[a, b: int]` | **нет**: `E-PARSE` |
 | 5 | `addr x` и `cast[T](x)` | **нет**: `E-UNSUPPORTED: выражение с 'addr'/'cast' не поддерживается в v0.30` |
@@ -822,7 +851,7 @@ examples/host_nim/         # Nim-обёртка для паритетных те
 | 18 | `proc(...): int32` как значение/поле | **нет**: `function values пока поддерживают только !void` |
 | 19 | `s[0]`, `s[^1]` для string | **нет** (обход: `s.bytes().at(i)`) |
 | 20 | `O(a: 1, b: 2)`, `O()` | **да** |
-| 21 | `const Supported = [1,2,4,8,16]` (массив) | **нет** (литерал массива) |
+| 21 | `const Supported = [1,2,4,8,16]` (массив) | **да** (P0-2: `array_basic.conv`) |
 | 22 | `proc f(ctx: pointer): !void` как значение | **да** (top-level, `start`/`join` работают) |
 | 23 | `p[]`, `p.x`, `p.x = v` | **да** |
 | 24 | `a.create(СвойObject)`, `a.free` | **да** |
@@ -939,8 +968,8 @@ type
 
 ## Приложение D. Что менять в Convulsions: чек-лист для PR
 
-- [ ] `float32`: `sema.nim` (builtins + литералы), `cgen.nim` (`cType`), `LANGUAGE.md` §3, тест.
-- [ ] `array[N,T]`: `parser.nim`, `ast.nim`, `types.nim`, `sema.nim`, `lower.nim`, `cgen.nim`,
+- [x] `float32`: `sema.nim` (builtins + литералы), `cgen.nim` (`cType`), `LANGUAGE.md` §3, тест.
+- [x] `array[N,T]`: `parser.nim`, `ast.nim`, `types.nim`, `sema.nim`, `lower.nim`, `cgen.nim`,
       литералы/индексация/`for`/`sizeof`/`offsetof`, `LANGUAGE.md` §3, тесты.
 - [ ] Function values произвольной сигнатуры: `sema.nim` (ограничение `!void`),
       `lower.nim`/`cgen.nim` (косвенный вызов, `isNull`, сравнение), тест.

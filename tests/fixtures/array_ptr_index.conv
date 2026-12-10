@@ -1,0 +1,12 @@
+{.profile: system.}
+from core/mem import cAllocator
+
+type
+  Node = object
+    id: int
+
+proc main(): !void =
+  let a = cAllocator()
+  let p = try a.create(Node)
+  defer: a.free(p)
+  discard p[0]

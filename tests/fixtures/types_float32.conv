@@ -1,0 +1,76 @@
+{.profile: system.}
+import core/mem
+import core/seq
+import core/io
+
+# float32: builtin-тип, литералы в ожидаемом типе, арифметика, конверсии,
+# поля/структуры и ABI-раскладка (sizeof/alignof/offsetof считает C).
+
+type
+  Packed = object
+    a: float32
+    b: int32
+    c: float32
+
+  F32 = distinct float32
+
+proc takeF32(x: float32): !float32 =
+  return x
+
+proc retLit(): !float32 =
+  return 1.5
+
+const Half: float32 = 0.5
+
+proc main(): !void =
+  assert(sizeof(float32) == 4)
+  assert(alignof(float32) == 4)
+  assert(sizeof(Packed) == 12)
+  assert(alignof(Packed) == 4)
+  assert(offsetof(Packed, b) == 4)
+  assert(offsetof(Packed, c) == 8)
+
+  let x: float32 = 1.5
+  assert(x == 1.5)
+  let y = x * 2.0
+  assert(y == 3.0)
+  assert(y + 0.25 == 3.25)
+  assert(x < 2.0)
+  assert(Half * 4.0 == 2.0)
+
+  assert(float64(x) == 1.5)
+  assert(float32(2) == 2.0)
+  assert(int32(2.9) == 2)
+  assert(float32(int32(7)) == 7.0)
+  assert(float32(float64(0.25)) == 0.25)
+
+  var p = Packed(a: 1.5, b: 2, c: 0.5)
+  assert(p.a == 1.5)
+  p.c = 2.5
+  assert(p.c == 2.5)
+  let q = Packed(a: x, b: 1, c: Half)
+  assert(q.c == 0.5)
+
+  let r = try takeF32(2.5)
+  assert(r == 2.5)
+  let l = try retLit()
+  assert(l == 1.5)
+
+  let d = F32(1.25)
+  assert(float32(d) == 1.25)
+
+  var xs = try newSeq[float32](cAllocator(), 0)
+  defer: xs.destroy()
+  try xs.add(1.25)
+  try xs.add(2.5)
+  assert(xs.get(0) + xs.get(1) == 3.75)
+
+  # GPU-стиль: массив float32 (вершины/униформы) и его раскладка.
+  let fa: array[2, float32] = [0.5, 1.5]
+  assert(fa[0] == 0.5)
+  assert(fa[1] == 1.5)
+  assert(sizeof(array[4, float32]) == 16)
+  let v = Packed(a: fa[0], b: 0, c: fa[1])
+  assert(v.c == 1.5)
+
+  try println("types-float32-ok")

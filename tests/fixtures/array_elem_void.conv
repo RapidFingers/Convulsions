@@ -1,0 +1,7 @@
+{.profile: system.}
+
+type
+  Bad = array[2, void]
+
+proc main(): !void =
+  discard 1

@@ -5,7 +5,7 @@ import types
 
 type
   ForKind* = enum
-    fkIterator, fkSeq, fkSlice, fkString, fkBuffer
+    fkIterator, fkSeq, fkSlice, fkString, fkBuffer, fkArray
 
   NodeKind* = enum
     nkModule, nkPragma, nkFromImport, nkTypeDecl, nkProcDecl, nkParam,
@@ -15,7 +15,7 @@ type
     nkDeref, nkTypeApply, nkSpawn, nkAwait, nkBoolLit, nkIf, nkWhile,
     nkBreak, nkContinue, nkTryBlock, nkCatch, nkCatchArm, nkErrdefer,
     nkPropagate, nkConceptReq, nkFor, nkProcType, nkConst, nkEnumItem,
-    nkCase, nkCaseArm
+    nkCase, nkCaseArm, nkArrayType, nkArrayLit, nkIndex
 
   AstNode* = ref object
     line*: int
@@ -110,8 +110,15 @@ type
       deferBody*: AstNode
     of nkReturn, nkDiscard:
       value*: AstNode
-    of nkPtrType, nkResultType:
+    of nkPtrType, nkResultType, nkArrayType:
       elemType*: AstNode
+      ## `array[<len>, T]`: длина — константное int-выражение или enum-тип.
+      arrayLenNode*: AstNode
+    of nkArrayLit:
+      elems*: seq[AstNode]
+    of nkIndex:
+      indexObj*: AstNode
+      indexExpr*: AstNode
     of nkFieldDecl:
       declFieldName*: string
       declFieldExported*: bool
@@ -191,6 +198,8 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkIdent: result.add " " & n.name
   of nkTypeName: result.add " " & n.typeName
   of nkTypeApply: result.add " " & n.appliedName & "[" & $n.appliedArgs.len & "]"
+  of nkArrayLit: result.add " [" & $n.elems.len & "]"
+  of nkIndex: result.add " []"
   of nkIntLit: result.add " " & $n.intVal
   of nkFloatLit: result.add " " & $n.floatVal
   of nkCharLit: result.add " '" & $n.charVal & "'"
@@ -261,8 +270,15 @@ proc dumpAst*(n: AstNode; indent = 0): string =
     result.add dumpAst(n.init, indent + 1)
   of nkParam:
     result.add dumpAst(n.paramTypeNode, indent + 1)
-  of nkPtrType, nkResultType:
+  of nkPtrType, nkResultType, nkArrayType:
     result.add dumpAst(n.elemType, indent + 1)
+    result.add dumpAst(n.arrayLenNode, indent + 1)
+  of nkArrayLit:
+    for e in n.elems:
+      result.add dumpAst(e, indent + 1)
+  of nkIndex:
+    result.add dumpAst(n.indexObj, indent + 1)
+    result.add dumpAst(n.indexExpr, indent + 1)
   of nkFieldDecl:
     result.add dumpAst(n.declFieldType, indent + 1)
   of nkNamedField:
@@ -397,6 +413,15 @@ proc children*(n: AstNode): seq[AstNode] =
       result.add a
   of nkPtrType, nkResultType:
     addIf n.elemType
+  of nkArrayType:
+    addIf n.elemType
+    addIf n.arrayLenNode
+  of nkArrayLit:
+    for e in n.elems:
+      result.add e
+  of nkIndex:
+    addIf n.indexObj
+    addIf n.indexExpr
   of nkProcType:
     for p in n.procTypeParams:
       result.add p
@@ -514,6 +539,15 @@ proc cloneAst*(n: AstNode): AstNode =
     result.value = cloneAst(n.value)
   of nkPtrType, nkResultType:
     result.elemType = cloneAst(n.elemType)
+  of nkArrayType:
+    result.elemType = cloneAst(n.elemType)
+    result.arrayLenNode = cloneAst(n.arrayLenNode)
+  of nkArrayLit:
+    for e in n.elems:
+      result.elems.add cloneAst(e)
+  of nkIndex:
+    result.indexObj = cloneAst(n.indexObj)
+    result.indexExpr = cloneAst(n.indexExpr)
   of nkFieldDecl:
     result.declFieldName = n.declFieldName
     result.declFieldExported = n.declFieldExported

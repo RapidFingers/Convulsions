@@ -14,6 +14,10 @@ proc addType(t: Type; seen: var HashSet[string]; typesOut: var seq[Type]) =
   case t.kind
   of tyPtr, tyResult, tyTask:
     addType(t.elem, seen, typesOut)
+  of tyArray:
+    addType(t.elem, seen, typesOut)
+    if t.arrayIndex != nil:
+      addType(t.arrayIndex, seen, typesOut)
   of tyObject:
     for a in t.typeArgs:
       addType(a, seen, typesOut)
@@ -110,6 +114,12 @@ proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
     if typeKey(t) in seenTypes:
       procTypes.add t
   prog.procTypes = procTypes
+
+  var arrayTypes: seq[Type]
+  for t in prog.arrayTypes:
+    if typeKey(t) in seenTypes:
+      arrayTypes.add t
+  prog.arrayTypes = arrayTypes
 
   var jsonTypes: seq[Type]
   for t in prog.jsonTypes:

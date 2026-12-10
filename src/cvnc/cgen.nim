@@ -20,6 +20,7 @@ proc resultSuffix(t: Type): string =
   of tyObject: "obj_" & cSanitize(t.cname)
   of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
   of tyFloat: "f" & $t.floatBits
+  of tyArray: "arr_" & cSanitize(typeKey(t))
   of tyDistinct: "d_" & cSanitize(t.cname)
   of tyEnum: "e_" & cSanitize(t.cname)
   else: "x"
@@ -65,7 +66,8 @@ proc cType(t: Type): string =
       (if t.intSigned: "__int128" else: "unsigned __int128")
     else:
       "int64_t"
-  of tyFloat: "double"
+  of tyFloat: (if t.floatBits == 32: "float" else: "double")
+  of tyArray: t.cname
   of tyDistinct: cType(t.elem)
   of tyEnum: t.cname
   else: "void"
@@ -322,6 +324,16 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
             localName(ins.a) & " + " & localName(ins.b) &
             " * (int64_t)sizeof(" & cType(ins.typeRef) & "))) = " &
             localName(ins.c) & ";\n"
+  of hiArrayLit:
+    acc.add "  memset(&" & localName(ins.dst) & ", 0, sizeof " &
+            localName(ins.dst) & ");\n"
+    for i, a in ins.args:
+      acc.add "  " & localName(ins.dst) & ".data[" & $i & "] = " &
+              localName(a) & ";\n"
+  of hiElemAddr:
+    acc.add "  " & localName(ins.dst) & " = (" & cType(ins.typeRef) &
+            " *)((char *)" & localName(ins.a) & " + " & localName(ins.b) &
+            " * (int64_t)sizeof(" & cType(ins.typeRef) & "));\n"
   of hiAssert:
     acc.add "  if (!" & localName(ins.a) & ") cvn_rt_assert_fail(" &
             cStringLit(ins.where) & ", " & cStringLit(ins.text) & ");\n"
@@ -584,31 +596,84 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
   if prog.enumTypes.len > 0:
     acc.add "\n"
 
-  # Объекты: forward-декларации, proc-типы, определения.
+  # Объекты: forward-декларации (нужны полям-указателям) + typedef struct.
   for t in prog.objectTypes:
     acc.add "struct " & t.cname & ";\n"
     acc.add "typedef struct " & t.cname & " " & t.cname & ";\n"
   if prog.objectTypes.len > 0:
     acc.add "\n"
-  for t in prog.procTypes:
-    var parts: seq[string]
-    for i, p in t.params:
-      var ps = cType(p)
-      if i < t.paramVars.len and t.paramVars[i]:
-        ps = ps & " *"
-      parts.add ps
-    if parts.len == 0:
-      parts.add "void"
-    acc.add "typedef cvn_error (*" & t.cname & ")(" &
-            parts.join(", ") & ");\n"
-  if prog.procTypes.len > 0:
-    acc.add "\n"
+
+  # Определения в порядке зависимостей по значению: поле-объект или
+  # поле-массив требует полного типа, поэтому typedef'ы массивов и структур
+  # эмитятся лениво, а не в порядке объявления.
+  var emitted = initHashSet[string]()
+  var visiting = initHashSet[string]()
+  proc emitDef(t: Type) =
+    if t.isNil:
+      return
+    case t.kind
+    of tyObject:
+      if t.opaque or t.isGeneric or t.cname.len == 0:
+        return
+      if t.cname in emitted or t.cname in visiting:
+        return
+      visiting.incl t.cname
+      for f in t.fields:
+        emitDef(f.typ)
+      visiting.excl t.cname
+      emitted.incl t.cname
+      acc.add "struct " & t.cname & " {\n"
+      for f in t.fields:
+        acc.add "  " & cType(f.typ) & " " & fieldC(f.name) & ";\n"
+      acc.add "};\n"
+    of tyArray:
+      if t.cname.len == 0 or t.cname in emitted or t.cname in visiting:
+        return
+      visiting.incl t.cname
+      emitDef(t.elem)
+      visiting.excl t.cname
+      emitted.incl t.cname
+      acc.add "typedef struct { " & cType(t.elem) & " data[" &
+              $t.arrayLen & "]; } " & t.cname & ";\n"
+    of tyProc:
+      if t.cname.len == 0 or t.cname in emitted or t.cname in visiting:
+        return
+      visiting.incl t.cname
+      for p in t.params:
+        emitDef(p)
+      if t.ret != nil and t.ret.kind == tyResult:
+        emitDef(t.ret.elem)
+      visiting.excl t.cname
+      emitted.incl t.cname
+      var parts: seq[string]
+      for i, p in t.params:
+        var ps = cType(p)
+        if i < t.paramVars.len and t.paramVars[i]:
+          ps = ps & " *"
+        parts.add ps
+      if parts.len == 0:
+        parts.add "void"
+      acc.add "typedef cvn_error (*" & t.cname & ")(" &
+              parts.join(", ") & ");\n"
+    of tyResult:
+      emitDef(t.elem)
+    of tyPtr:
+      # Указатель на массив/функцию требует уже объявленного typedef
+      # (вперёд такие имена в C не объявляются); на объект — хватает
+      # forward-декларации.
+      if t.elem != nil and t.elem.kind in {tyArray, tyProc}:
+        emitDef(t.elem)
+    else:
+      discard
+
   for t in prog.objectTypes:
-    acc.add "struct " & t.cname & " {\n"
-    for f in t.fields:
-      acc.add "  " & cType(f.typ) & " " & fieldC(f.name) & ";\n"
-    acc.add "};\n"
-  if prog.objectTypes.len > 0:
+    emitDef(t)
+  for t in prog.arrayTypes:
+    emitDef(t)
+  for t in prog.procTypes:
+    emitDef(t)
+  if prog.objectTypes.len > 0 or prog.arrayTypes.len > 0 or
+     prog.procTypes.len > 0:
     acc.add "\n"
 
   for t in prog.jsonTypes:
@@ -686,21 +751,72 @@ proc emitTypes(prog: Program): string =
     acc.add "static void cvn_zero_" & t.cname & "(" & t.cname &
             " *p) __attribute__((unused));\n"
   acc.add "\n"
+  proc needsZero(t: Type; depth = 0): bool =
+    ## Есть ли внутри значения строка/объект, которым нужна инициализация
+    ## кроме memset (cvn_str_empty / cvn_zero_).
+    if t == nil or depth > 16:
+      return false
+    case t.kind
+    of tyString:
+      true
+    of tyObject:
+      not t.opaque and not t.isGeneric
+    of tyArray:
+      needsZero(t.elem, depth + 1)
+    else:
+      false
+
+  proc zeroField(access: string; t: Type; depth: int) =
+    ## Рекурсивная инициализация значения: строка — cvn_str_empty, объект —
+    ## его cvn_zero_, массив — поэлементно (поля-массивы в cvn_zero_).
+    if t == nil or depth > 16:
+      return
+    if t.kind == tyString:
+      acc.add "  " & access & " = cvn_str_empty;\n"
+    elif t.kind == tyObject and not t.opaque and not t.isGeneric:
+      acc.add "  cvn_zero_" & t.cname & "(&" & access & ");\n"
+    elif t.kind == tyArray and needsZero(t.elem, depth + 1):
+      let iv = "__i" & $depth
+      acc.add "  for (int64_t " & iv & " = 0; " & iv & " < " &
+              $t.arrayLen & "; " & iv & "++) {\n"
+      zeroField(access & ".data[" & iv & "]", t.elem, depth + 1)
+      acc.add "  }\n"
   for t in prog.objectTypes:
     acc.add "static void cvn_zero_" & t.cname & "(" & t.cname & " *p) {\n"
     acc.add "  memset(p, 0, sizeof *p);\n"
     for f in t.fields:
-      if f.typ.kind == tyString:
-        acc.add "  p->" & fieldC(f.name) & " = cvn_str_empty;\n"
-      elif f.typ.kind == tyObject and not f.typ.opaque:
-        acc.add "  cvn_zero_" & f.typ.cname & "(&p->" & fieldC(f.name) &
-                ");\n"
+      zeroField("p->" & fieldC(f.name), f.typ, 0)
     acc.add "}\n"
     acc.add cType(t) & " cvn_new_" & t.cname & "(void) {\n"
     acc.add "  " & t.cname & " t;\n"
     acc.add "  cvn_zero_" & t.cname & "(&t);\n"
     acc.add "  return t;\n"
     acc.add "}\n\n"
+
+  proc needsDestroy(t: Type; depth = 0): bool =
+    ## Есть ли внутри значения владеющий тип (строка/объект/массив из них).
+    if t == nil or depth > 16:
+      return false
+    if destroyTarget(t).len > 0:
+      return true
+    if t.kind == tyArray:
+      return needsDestroy(t.elem, depth + 1)
+    false
+
+  proc destroyField(access: string; t: Type; depth: int) =
+    ## Рекурсивное уничтожение поля: владеющий тип — своим деструктором,
+    ## массив — поэлементно.
+    if t == nil or depth > 16:
+      return
+    let tgt = destroyTarget(t)
+    if tgt.len > 0:
+      acc.add "  " & tgt & "(&" & access & ");\n"
+    elif t.kind == tyArray and needsDestroy(t.elem, depth + 1):
+      let iv = "__d" & $depth
+      acc.add "  for (int64_t " & iv & " = 0; " & iv & " < " &
+              $t.arrayLen & "; " & iv & "++) {\n"
+      destroyField(access & ".data[" & iv & "]", t.elem, depth + 1)
+      acc.add "  }\n"
 
   for t in destroyTypesOf(prog):
     let dn = "cvn_destroy_" & cSanitize(t.cname)
@@ -734,9 +850,7 @@ proc emitTypes(prog: Program): string =
         acc.add "  if (p->has) " & etgt & "(&p->value);\n"
     else:
       for f in t.fields:
-        let ft = destroyTarget(f.typ)
-        if ft.len > 0:
-          acc.add "  " & ft & "(&p->" & fieldC(f.name) & ");\n"
+        destroyField("p->" & fieldC(f.name), f.typ, 0)
     acc.add "  memset(p, 0, sizeof *p);\n"
     acc.add "}\n\n"
   result = acc
