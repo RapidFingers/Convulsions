@@ -8,7 +8,7 @@ import core/io
 proc nested(d: Allocator): !void {.propagate.} =
   try:
     try:
-      discard try fail[int](3)
+      discard try fail[int](error.Invalid)
     catch:
       error.Invalid => try println("inner")
       else => propagate
@@ -22,7 +22,7 @@ proc deferInRegion(d: Allocator): !void {.propagate.} =
     let s = try concat(d, "d", "r")
     defer: s.destroy()
     assert(s.len == 2)
-    discard try fail[int](3)
+    discard try fail[int](error.Invalid)
   catch:
     error.Invalid => try println("defer-caught")
     else => propagate

@@ -16,9 +16,9 @@ proc loopRegion(d: Allocator): !int {.propagate.} =
     i = i + 1
     try:
       if i == 1:
-        discard try fail[int](11)
+        discard try fail[int](error.WouldBlock)
       if i == 2:
-        discard try fail[int](10)
+        discard try fail[int](error.Closed)
       boom(d)
     catch:
       error.WouldBlock =>
@@ -36,7 +36,7 @@ proc retArm(d: Allocator): !int {.autodestroy.} =
   let guard = try concat(d, "g", "d")
   try:
     boom(d)
-    discard try fail[int](3)
+    discard try fail[int](error.Invalid)
   catch:
     error.Invalid => return 7
     else => panic("unexpected")

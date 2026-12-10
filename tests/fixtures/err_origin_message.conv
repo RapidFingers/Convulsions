@@ -1,0 +1,22 @@
+{.profile: system.}
+import core/io
+
+# Н10 (ERROR_HANDLE_PLAN.md §7.3): ошибка несёт происхождение (file:line) и
+# пользовательское сообщение сайта fail. Внутри catch-ветви доступны
+# errorMessage(), errorOrigin(), errorDetail(); сообщение — строковый
+# литерал второго аргумента fail, detail у fail-сайта равен 0.
+#
+# Ожидаемый stdout (в любом окружении): "open failed" и путь с номером
+# строки fail-сайта; ветка else не срабатывает.
+
+proc load(): !void =
+  try fail[void](error.Io, "open failed")
+
+proc main(): !void =
+  load() catch:
+    error.Io =>
+      assert(errorDetail() == 0)
+      try println(errorMessage())
+      try println(errorOrigin())
+    else =>
+      try println("other")

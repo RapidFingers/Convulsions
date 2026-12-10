@@ -5,18 +5,74 @@ import cvnc/[diag, token, lexer, parser, ast, options, modules, sema, lower,
              cgen, hir, types, usage, threads]
 
 var failures = 0
+var checksRun = 0        ## сколько проверок выполнено (нужно для лога «до»)
+var xfails = 0           ## красные тесты, провалившиеся как ожидалось
+var xpasses = 0          ## маркер устарел: тест прошёл, этап реализован
+var quietChecks = false  ## внутри xfail: не печатать FAIL построчно
+var failNotes: seq[string]
 
 const ExeSuffix = when defined(windows): ".exe" else: ""
 
 template check(cond: bool; msg: string) =
+  inc checksRun
   if not cond:
     inc failures
-    echo "FAIL: ", msg
+    if quietChecks:
+      failNotes.add msg
+    else:
+      echo "FAIL: ", msg
 
 template checkEq(a, b: untyped; msg: string) =
+  inc checksRun
   if a != b:
     inc failures
-    echo "FAIL: ", msg, " (got ", a, ", want ", b, ")"
+    if quietChecks:
+      failNotes.add msg
+    else:
+      echo "FAIL: ", msg, " (got ", a, ", want ", b, ")"
+
+proc ellipse(s: string; n = 160): string =
+  ## Обрезка длинного вывода компилятора в сводке xfail.
+  if s.len <= n: return s
+  s[0 ..< n] & "…"
+
+proc checkInOrder(output, msg: string; parts: openArray[string]) =
+  ## Маркеры должны встретиться в заданном порядке: stdout и stderr слиты
+  ## (runRaw), поэтому точное сравнение вывода непригодно, когда ожидается
+  ## диагностика рантайма.
+  var pos = 0
+  for p in parts:
+    let i = output.find(p, pos)
+    check i >= 0, msg & ": нет «" & p & "» в нужном порядке"
+    if i < 0:
+      return
+    pos = i + p.len
+
+proc xfail(id, name: string; body: proc () {.closure.}) =
+  ## Ожидаемое падение: тест описывает целевое поведение этапа, но до его
+  ## реализации обязан падать. Маркер снимается тем этапом, который закрывает
+  ## замечание (тест переезжает в negatives / C-юниты). Прошедший xfail —
+  ## устаревший маркер, поэтому XPASS валит прогон.
+  let failBefore = failures
+  let noteBefore = failNotes.len
+  let quietBefore = quietChecks
+  quietChecks = true
+  try:
+    body()
+  finally:
+    quietChecks = quietBefore
+  let delta = failures - failBefore
+  if delta > 0:
+    failures = failBefore  # ожидаемое падение не валит прогон
+    inc xfails
+    echo "xfail[", id, "] ", name, " — провален, как ожидалось (",
+         delta, " проверок)"
+    for i in noteBefore ..< failNotes.len:
+      echo "      причина: ", ellipse(failNotes[i])
+  else:
+    inc xpasses
+    echo "XPASS[", id, "] ", name,
+         " — тест прошёл: этап реализован, снимите маркер"
 
 proc runRaw(cmd: string; args: seq[string]): tuple[code: int, output: string] =
   var p: Process
@@ -82,6 +138,7 @@ proc run(cmd: string; args: seq[string]): tuple[code: int, output: string] =
 proc expectCvnError(code: string; body: proc () {.closure.}) =
   try:
     body()
+    inc checksRun
     inc failures
     echo "FAIL: ожидалась ошибка ", code, ", но её нет"
   except CvnError as e:
@@ -122,6 +179,123 @@ runtimeCs.sort()
 let runtimeCsAll = runtimeCs
 runtimeCs = runtimeCs.filterIt(not it.endsWith("cvnrt_tls.c") and
                                not it.endsWith("cvnrt_sqlite.c"))
+
+# ------------------------------------ числовые коды fail запрещены (Н1/Н2)
+# fail принимает только ErrorCode, поэтому литеральный числовой код — регресс.
+# Единственное исключение — негативная фикстура, проверяющая сам E-FAIL-CODE.
+
+proc stripCodeCommentsAndStrings(text: string): string =
+  ## `#`-комментарии и содержимое строк/символов заменяются пробелами:
+  ## позиции и переводы строк сохраняются, поиск идёт по «голому» коду.
+  result = newString(text.len)
+  var inStr = false
+  var inChar = false
+  var inComment = false
+  var i = 0
+  while i < text.len:
+    let c = text[i]
+    if c == '\n':
+      inComment = false
+      result[i] = c
+      inc i
+      continue
+    if inComment:
+      result[i] = ' '
+      inc i
+      continue
+    if inStr or inChar:
+      result[i] = ' '
+      if c == '\\' and i + 1 < text.len:
+        result[i + 1] = ' '
+        i += 2
+        continue
+      if inStr and c == '"':
+        inStr = false
+      elif inChar and c == '\'':
+        inChar = false
+      inc i
+      continue
+    if c == '#':
+      inComment = true
+      result[i] = ' '
+    elif c == '"':
+      inStr = true
+      result[i] = ' '
+    elif c == '\'':
+      inChar = true
+      result[i] = ' '
+    else:
+      result[i] = c
+    inc i
+
+proc numericFailLines(text: string): seq[int] =
+  ## Номера строк с `fail[<тип>](<число>)`: код обязан быть `error.X`.
+  ## Скобки типа разбираются с учётом вложенности (fail[Seq[byte]](3)).
+  let clean = stripCodeCommentsAndStrings(text)
+  var i = 0
+  while i < clean.len:
+    let identBefore = i > 0 and
+                      (clean[i - 1].isAlphaNumeric or clean[i - 1] == '_')
+    let identAfter = i + 4 < clean.len and
+                     (clean[i + 4].isAlphaNumeric or clean[i + 4] == '_')
+    if clean[i] == 'f' and clean.continuesWith("fail", i) and
+       not identBefore and not identAfter:
+      var j = i + 4
+      while j < clean.len and clean[j] in {' ', '\t'}:
+        inc j
+      if j < clean.len and clean[j] == '[':
+        var depth = 0
+        while j < clean.len:
+          if clean[j] == '[':
+            inc depth
+          elif clean[j] == ']':
+            dec depth
+            if depth == 0:
+              inc j
+              break
+          inc j
+        while j < clean.len and clean[j] in {' ', '\t'}:
+          inc j
+        if j < clean.len and clean[j] == '(':
+          inc j
+          while j < clean.len and clean[j] in {' ', '\t', '\r', '\n'}:
+            inc j
+          if j < clean.len and clean[j].isDigit:
+            var line = 1
+            for k in 0 ..< i:
+              if clean[k] == '\n':
+                inc line
+            result.add line
+      i = max(i + 1, j)
+    else:
+      inc i
+
+const
+  numericFailRoots = ["stdlib", "examples", "projects", "bench",
+                      "tests/fixtures"]
+  # Осознанный негатив: проверяет сам диагностический код E-FAIL-CODE.
+  numericFailAllowed = ["tests/fixtures/err_fail_numeric.conv"]
+
+block:
+  # Самопроверка сканера: иначе он может «молча» ничего не находить.
+  checkEq numericFailLines("try fail[void](3)").len, 1,
+          "сканер fail: числовой код найден"
+  checkEq numericFailLines("# fail[void](3)").len, 0,
+          "сканер fail: комментарий не считается"
+  checkEq numericFailLines("return fail[Seq[byte]](error.Invalid)").len, 0,
+          "сканер fail: вложенные скобки и имя вместо числа"
+  var found: seq[string]
+  for relRoot in numericFailRoots:
+    for path in walkDirRec(root / relRoot):
+      if not path.endsWith(".conv"):
+        continue
+      let rel = relativePath(path, root).replace('\\', '/')
+      if rel in numericFailAllowed:
+        continue
+      for line in numericFailLines(readFile(path)):
+        found.add rel & ":" & $line
+  check found.len == 0,
+        "числовые fail (fail[T](N), нужен error.X): " & found.join(", ")
 
 # --------------------------------------- e2e: --profile=user/kernel/system
 block:
@@ -1119,6 +1293,11 @@ let negatives = [
   ("err_catch_duplicate.conv", "E-DUP-CATCH"),
   ("err_catch_unknown.conv", "E-ERROR-CODE"),
   ("err_catch_else.conv", "E-CATCH-ELSE"),
+  # этап 1 (Н1/Н2/Н3): fail принимает только ErrorCode; имена канонические.
+  ("err_fail_numeric.conv", "E-FAIL-CODE"),
+  ("err_fail_unknown.conv", "E-ERROR-CODE"),
+  ("err_error_alias.conv", "E-ERROR-CODE"),
+  ("err_code_arith.conv", "E-TYPE"),
 ]
 
 for item in negatives:
@@ -3444,6 +3623,103 @@ for item in errorRuntimeNegatives:
     checkEq r.code, 1, item[0] & ": exit code"
     check item[2] in r.output, item[0] & ": ожидался " & item[2]
 
+# --- именованные коды (этап 1, Н1/Н2/Н3) ------------------------------------
+# error.X — значение ErrorCode; ErrorCode передаётся, возвращается и
+# сравнивается; fail принимает только его; алиасы удалены. Регресс на
+# числовые fail ловится сканером выше, остальное — negatives.
+let errorCodePositives = [
+  ("err_named_codes.conv", "err_named_codes", "eq-ok\ninvalid\nok\n"),
+  ("err_code_param.conv", "err_code_param", "code-param-ok\n"),
+  ("err_code_var.conv", "err_code_var", "code-var-ok\n"),
+]
+
+for item in errorCodePositives:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    checkEq r.output, item[2], item[0] & ": stdout"
+
+# ============================================================================
+# Этап 0 (ERROR_HANDLE_PLAN.md §4.1.4): красные тесты.
+#
+# Каждый тест привязан к ID замечания ревью и обязан падать до реализации
+# своего этапа (Н15, Н10, Н11, Н8). Этап, закрывающий замечание, переносит
+# тест в обычный набор (negatives / положительные блоки / C-юниты) и удаляет
+# xfail-обёртку: прошедший xfail — устаревший маркер, XPASS валит прогон.
+# Наблюдаемое «сейчас» и обоснование — build/baseline-red.md.
+# ============================================================================
+
+# --- Н15: ошибка очистки не затирает исходную и не обрывает очистки --------
+xfail("Н15", "err_cleanup_overwrite") do ():
+  let b = buildFixture("err_cleanup_overwrite.conv", "err_cleanup_overwrite")
+  checkEq b.code, 0, "err_cleanup_overwrite: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "err_cleanup_overwrite: exit code"
+    checkInOrder(r.output, "err_cleanup_overwrite",
+                 ["cleanup-3", "cleanup-1", "orig-bounds"])
+    check "wrong-cleanup-wins" notin r.output,
+          "err_cleanup_overwrite: ошибка очистки не должна побеждать"
+    check "cleanup failed" in r.output,
+          "err_cleanup_overwrite: ошибка очистки репортится в stderr"
+    check "Io" in r.output, "err_cleanup_overwrite: в отчёте код Io"
+
+xfail("Н15", "err_cleanup_all_run") do ():
+  let b = buildFixture("err_cleanup_all_run.conv", "err_cleanup_all_run")
+  checkEq b.code, 0, "err_cleanup_all_run: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "err_cleanup_all_run: exit code"
+    checkInOrder(r.output, "err_cleanup_all_run",
+                 ["cleanup-last", "cleanup-first", "orig-bounds"])
+
+# --- Н10: происхождение (file:line) и сообщение доступны в catch -----------
+xfail("Н10", "err_origin_message") do ():
+  let b = buildFixture("err_origin_message.conv", "err_origin_message")
+  checkEq b.code, 0, "err_origin_message: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "err_origin_message: exit code"
+    check "open failed" in r.output,
+          "err_origin_message: errorMessage() — литерал сайта fail"
+    check "err_origin_message.conv:" in r.output,
+          "err_origin_message: errorOrigin() — file:line"
+    check "other" notin r.output,
+          "err_origin_message: ошибка поймана ветвью error.Io"
+
+# --- Н8: видимость неявной пропагации ---------------------------------------
+xfail("Н8", "err_propagate_report") do ():
+  let r = run(cvn, @["build", fixtures / "err_propagate_report.conv",
+                     "-o", tmp / "err_propagate_report",
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--report-propagate"])
+  checkEq r.code, 0, "err_propagate_report: сборка с --report-propagate"
+  check "propagation report" in r.output,
+        "err_propagate_report: отчёт напечатан"
+  check "auto-try" in r.output,
+        "err_propagate_report: сайт auto-try на f()"
+  check "catch without else" in r.output,
+        "err_propagate_report: сайт catch без else на g()"
+
+# --- Н11: ABI ошибки (8 байт / 16 байт) -------------------------------------
+xfail("Н11", "c-unit test_error_abi") do ():
+  let ctest = tmp / ("test_error_abi" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_error_abi.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-error-abi: сборка"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-error-abi: запуск"
+    check "c-error-abi-ok" in r.output, "c-error-abi: маркер"
+
 block:
   let b = run(cvn, @["run", root / "examples" / "error_levels.conv",
                      "--path=" & stdlib, "--runtime-path=" & runtime,
@@ -4059,9 +4335,13 @@ block:
           check e.code in [0, 2],
                 "docs: пример " & $idx & " запускается (" & e.output & ")"
 
-if failures > 0:
-  echo "\n", failures, " проверок провалено"
+if xpasses > 0:
+  echo "\nустаревших xfail-маркеров: ", xpasses,
+       " (тест прошёл — этап реализован, снимите маркер)"
+if failures > 0 or xpasses > 0:
+  echo "\n", failures, " проверок провалено (всего ", checksRun,
+       "), xfail ", xfails, ", xpass ", xpasses
   quit 1
 else:
-  echo "все проверки пройдены"
+  echo "все проверки пройдены (проверок ", checksRun, ", xfail ", xfails, ")"
 

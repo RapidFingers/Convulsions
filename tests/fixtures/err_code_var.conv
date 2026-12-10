@@ -1,0 +1,13 @@
+{.profile: system.}
+import core/io
+
+# ErrorCode хранится в var и переприсваивается; fail принимает переменную.
+proc runWith(c: ErrorCode): !void =
+  try fail[void](c)
+
+proc main(): !void =
+  var c = error.Timeout
+  c = error.Eof
+  runWith(c) catch:
+    error.Eof => try println("code-var-ok")
+    else => try println("other")

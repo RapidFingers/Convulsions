@@ -79,19 +79,19 @@ proc tlsConnect*(cli: TlsClient, host: string, port: int): !Socket {.propagate.}
   let tcp = connect(host, port)
   var copy = tcp
   var ok = 0
-  var code = 0
+  var code: ErrorCode = error.Io
   try:
     cvnTlsUpgradeClient(copy, host)
     ok = 1
   catch:
     error.Invalid =>
-      code = 3
+      code = error.Invalid
     error.Io =>
-      code = 6
+      code = error.Io
     error.Cancelled =>
-      code = 8
+      code = error.Cancelled
     else =>
-      code = 6
+      code = error.Io
   if ok == 0:
     copy.close()
     return fail[Socket](code)

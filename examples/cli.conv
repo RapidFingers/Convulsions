@@ -31,7 +31,7 @@ proc main(): !void {.propagate.} =
     error.Invalid =>
       try eprintln(spec.errorText())
       try spec.printUsageError()
-      try fail[void](3)
+      try fail[void](error.Invalid)
     else => propagate
   defer: args.destroy()
 
@@ -42,7 +42,7 @@ proc main(): !void {.propagate.} =
   if args.positionalCount() == 0:
     try eprintln("no input files")
     try spec.printUsageError()
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
   if args.hasFlag("verbose"):
     try println("verbose mode")

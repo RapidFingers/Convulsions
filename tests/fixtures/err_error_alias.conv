@@ -1,0 +1,6 @@
+{.profile: system.}
+
+# Негатив: алиас удалён, имя кода только каноническое. E-ERROR-CODE.
+
+proc main(): !void =
+  try fail[void](error.invalid)

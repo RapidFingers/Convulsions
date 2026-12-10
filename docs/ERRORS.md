@@ -16,7 +16,7 @@
 ```conv
 # Не компилируется намеренно: E-UNHANDLED-RESULT.
 proc load(): !int =
-  return fail[int](6)      # error.Io
+  return fail[int](error.Io)
 
 proc broken(): int =
   load()                   # результат !T не обработан
@@ -26,8 +26,10 @@ proc broken(): int =
 Отсюда главное правило: **выбор инструмента — это выбор, где ошибка покидает
 функцию и кто её обрабатывает**, а не «где её перехватить».
 
-Код ошибки — одно из 13 имён (`error.Invalid`, `error.Io`, …), полезной
-нагрузки у него нет. Значит осмысленность ошибки задаёт **место, где её
+Код ошибки — значение типа `ErrorCode`: одно из 13 канонических имён
+(`error.Invalid`, `error.Io`, …). Имя — такое же значение, как число: его можно
+хранить, передавать и сравнивать, но `fail` принимает только его. Полезной
+нагрузки у кода нет. Значит осмысленность ошибки задаёт **место, где её
 обработали**, а не сам код.
 
 ## 1. Четыре инструмента
@@ -58,18 +60,18 @@ import core/io
 # Порт из строки: "8080" -> 8080; кривой ввод — error.Invalid.
 proc parsePort(s: string): !int =
   if s.len == 0 or s.len > 5:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   let b = s.bytes()
   var v = 0
   var i = 0
   while i < s.len:
     let c = b.at(i)
     if c < '0' or c > '9':
-      return fail[int](3)
+      return fail[int](error.Invalid)
     v = v * 10 + (int(c) - int('0'))
     i = i + 1
   if v > 65535:
-    return fail[int](5)
+    return fail[int](error.Bounds)
   return v
 
 # Ошибка parsePort уходит из serve без разбора: контекст есть у вызывающего.
@@ -138,7 +140,7 @@ proc main(): !void {.propagate.} =
 import core/io
 
 proc openDb(): !void =
-  discard try fail[int](6)        # error.Io
+  discard try fail[int](error.Io)
 
 # Функция без !T обязана покрыть все коды, и else должен быть дивергентным.
 proc init(): void =
@@ -162,7 +164,7 @@ import core/io
 
 proc parseValue(raw: string): !int =
   if raw.len == 0:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   return 7
 
 proc boot(raw: string): !void {.propagate.} =
@@ -204,10 +206,10 @@ proc main(): !void {.propagate.} =
 import core/io
 
 proc connectDb(): !void =
-  discard try fail[int](6)
+  discard try fail[int](error.Io)
 
 proc ping(): !void =
-  discard try fail[int](8)
+  discard try fail[int](error.Cancelled)
 
 # Ни логирования, ни восстановления: обе ошибки идут вызывающему.
 proc ready(): !void {.propagate.} =
@@ -277,7 +279,7 @@ proc fixed(): !void {.propagate.} =
 import core/io
 
 proc boom(): !void =
-  discard try fail[int](5)
+  discard try fail[int](error.Bounds)
 
 proc work(): !void {.propagate.} =
   defer: println("defer-all")
@@ -309,12 +311,12 @@ proc main(): !void {.propagate.} =
 {.profile: system.}
 import core/io
 
-proc boom(code: int): !void =
+proc boom(code: ErrorCode): !void =
   discard try fail[int](code)
 
 proc inner(): !void {.propagate.} =
   try:
-    boom(6)
+    boom(error.Io)
   catch:
     error.Bounds => println("inner-bounds")
     else => propagate          # error.Io уйдёт наружу
@@ -333,6 +335,8 @@ proc main(): !void {.propagate.} =
 ## 9. Коды ошибок и `fail`
 
 `fail[T](code)` создаёт `!T` с кодом `code`; для `!void` — `fail[void](code)`.
+`code` — значение типа `ErrorCode`, то есть `error.X`; числовой код не
+принимается (`E-FAIL-CODE`).
 
 | Код | Имя | Типичное значение |
 |---|---|---|
@@ -354,11 +358,15 @@ proc main(): !void {.propagate.} =
 
 - Выбирайте код по **смыслу для вызывающего**, а не по буквальному имени:
   «порт больше 65535» — это `Bounds`, «не число» — `Invalid`.
-- Имена принимаются в любом регистре: `error.Invalid` и `error.invalid`.
-- **Не вводите свои числовые коды** (например `fail[int](123)`): поймать их
-  можно только через `else`, по имени — нельзя. Если нужен свой набор
-  состояний, верните их как обычное значение (режим, объект), а `!T`
-  оставьте для настоящих сбоев.
+- Имена только канонические: `error.Invalid`. Написание `error.invalid`
+  (и `invalidArgument`) — ошибка `E-ERROR-CODE`.
+- `error.X` — **значение**, а не только паттерн `catch`: его можно объявить
+  (`var code: ErrorCode = error.Io`), передать параметром, вернуть из
+  процедуры и сравнить `==`/`!=`. Арифметика над `ErrorCode` запрещена
+  (`E-TYPE`).
+- Числовые коды больше не принимаются: `fail[int](3)` — ошибка компиляции
+  `E-FAIL-CODE` с подсказкой. Свой набор состояний возвращайте обычным
+  значением (режим, объект), а `!T` оставьте для настоящих сбоев.
 - Программная ошибка (нарушен инвариант, «сюда попасть нельзя») — это
   `panic("…")`: выход с кодом 2, а не значение `!T`.
 - **Исключение — задача.** `panic` внутри фибры, порождённой `spawn`, не
@@ -386,6 +394,17 @@ proc main(): !void =
   (await t) catch:
     error.Panic => try println("request failed, server alive")
     else => propagate
+```
+
+`ErrorCode` — не число: числовой литерал компилятор отвергает с подсказкой,
+какое имя соответствует коду:
+
+```conv
+{.profile: system.}
+
+# Не компилируется намеренно: E-FAIL-CODE — число не является ErrorCode.
+proc main(): !void =
+  try fail[void](3)
 ```
 
 ## 10. Паттерны
@@ -449,7 +468,7 @@ proc main(): !void {.propagate.} =
 {.profile: system.}
 import core/io
 
-proc foreignCall(code: int): !int =
+proc foreignCall(code: ErrorCode): !int =
   return fail[int](code)
 
 # Наружу отдаём только те коды, которые вызывающий умеет обрабатывать.
@@ -458,9 +477,9 @@ proc foreignCall(code: int): !int =
 proc loadMapped(): !int {.propagate.} =
   var raw = 0
   try:
-    raw = foreignCall(6)              # сюда придёт error.Io
+    raw = foreignCall(error.Io)       # сюда придёт error.Io
   catch:
-    error.Io => return fail[int](3)   # для нас это "неверный конфиг"
+    error.Io => return fail[int](error.Invalid)   # для нас это "неверный конфиг"
     else => propagate
   return raw
 
@@ -483,7 +502,7 @@ import core/seq
 import core/io
 
 proc openThing(): !void =
-  discard try fail[int](6)
+  discard try fail[int](error.Io)
 
 # Ресурсы освобождаются в любом случае, откат частичной инициализации — errdefer.
 proc start(): !void {.propagate.} =
@@ -512,6 +531,8 @@ proc main(): !void =
 | `E-TYPE: try применяется только к !T, получен void` | `try` перед выражением, у которого уже есть `catch:` | убрать `try` |
 | `E-UNSUPPORTED: оператор 'await'` | `await` без `try` | `try await t` |
 | `E-GENERIC-NOT-GENERIC: 'fail' не является generic-процедурой` | своя процедура с именем `fail` перекрыла builtin | переименовать процедуру |
+| `E-FAIL-CODE: fail ожидает ErrorCode (error.X), получен int` | числовой код в `fail` (номер кода больше не принимается) | имя из таблицы §9: `fail[void](error.Invalid)` |
+| `E-ERROR-CODE: неизвестный код ошибки: error.X` | опечатка или удалённый алиас (`error.invalid`, `invalidArgument`) | каноническое имя из таблицы §9 (регистр и алиасы не принимаются) |
 | `E-DEFER-CONTROL: defer внутри if/while/for` | `defer` внутри управляющей конструкции | вынести на уровень процедуры |
 | `E-CONST-EXPR: значение const должно быть compile-time выражением` | вызов процедуры/неподдержанная операция в `const`, деление на ноль, переполнение `int64` | оставить литералы, арифметику, другие `const`/enum |
 | `E-CONST-TYPE: тип const должен быть скаляром или enum` | `const` с типом object/seq/ptr/`!T` | объявлять скаляр или `enum` |

@@ -1,0 +1,9 @@
+{.profile: system.}
+
+# Негатив: fail принимает только ErrorCode. Числовой код — ошибка компиляции
+# E-FAIL-CODE с подсказкой `fail[void](error.Invalid)`; сборка обязана упасть.
+# Единственный файл репозитория с числовым fail — осознанно: он проверяет
+# сам диагностический код (allowlist сканера в tests/tester.nim).
+
+proc main(): !void =
+  try fail[void](3)

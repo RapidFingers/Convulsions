@@ -37,7 +37,7 @@ proc cvnCancelRequested(state: pointer): bool
 proc newWaitGroup*(): !WaitGroup =
   let st = cvnWaitGroupNew()
   if isNull(st):
-    return fail[WaitGroup](1)
+    return fail[WaitGroup](error.OutOfMemory)
   return WaitGroup(state: st)
 
 proc waitGroupAdd*(wg: WaitGroup, n: int): void =
@@ -64,7 +64,7 @@ proc waitGroupDestroy(wg: var WaitGroup): void {.destructor.} =
 proc newCancel*(): !Cancel =
   let st = cvnCancelNew()
   if isNull(st):
-    return fail[Cancel](1)
+    return fail[Cancel](error.OutOfMemory)
   return Cancel(state: st)
 
 proc cancel*(c: Cancel): void =

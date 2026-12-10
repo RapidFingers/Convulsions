@@ -1,0 +1,7 @@
+{.profile: system.}
+
+# Негатив: ErrorCode — не число. Арифметика над кодом запрещена (E-TYPE).
+
+proc main(): !void =
+  let x = error.Io + 1
+  discard x

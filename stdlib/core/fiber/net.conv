@@ -95,7 +95,7 @@ proc cvnSocketSetCount(state: pointer): int32
 proc newSocketSet*(): !SocketSet =
   let st = cvnSocketSetNew()
   if isNull(st):
-    return fail[SocketSet](1)
+    return fail[SocketSet](error.OutOfMemory)
   return SocketSet(state: st)
 
 proc addSocket*(set: SocketSet, s: Socket): !void =

@@ -1,0 +1,22 @@
+{.profile: system.}
+import core/io
+
+# Н15 (ERROR_HANDLE_PLAN.md §6.1): падение одной очистки не обрывает
+# остальные. Ожидается: cleanup-last, cleanup-first, orig-bounds —
+# все очистки выполнены, исходная ошибка Bounds победила.
+
+proc failingCleanup(): !void =
+  try fail[void](error.Io)
+
+proc work(): !void {.propagate.} =
+  defer: try println("cleanup-first")
+  defer: failingCleanup()
+  defer: try println("cleanup-last")
+  try fail[void](error.Bounds)
+
+proc main(): !void =
+  work() catch:
+    error.Bounds =>
+      try println("orig-bounds")
+    else =>
+      try println("other")

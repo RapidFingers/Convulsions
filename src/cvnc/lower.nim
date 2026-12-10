@@ -378,6 +378,14 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     else:
       result = l.symSlots[n.symId]
   of nkField:
+    if n.typ != nil and n.typ.kind == tyErrorCode:
+      # `error.X` — константа ErrorCode: код уже вычислен sema.
+      result = l.newSlot(n.typ)
+      var ins = newInstr(hiConstInt)
+      ins.dst = result
+      ins.imm = int64(n.errorCode)
+      l.emit(ins)
+      return
     if n.symId >= 0 and n.symId < l.prog.syms.len and
        l.prog.syms[n.symId].kind == skConst:
       return l.lowerConstValue(n, n.typ)

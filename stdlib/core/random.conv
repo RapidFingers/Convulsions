@@ -26,7 +26,7 @@ proc randomBytes*(buf: Slice[byte]): !void {.propagate.} =
 # Владеющий Seq случайных байт.
 proc randomBytesSeq*(a: Allocator, n: int): !Seq[byte] =
   if n < 0:
-    return fail[Seq[byte]](3)
+    return fail[Seq[byte]](error.Invalid)
   var out = try newSeq[byte](a, n)
   errdefer: out.destroy()
   try randomBytes(out.asSlice())
@@ -43,7 +43,7 @@ proc randomU32*(): !uint32 =
 # Равномерное число [0, maxExclusive) без modulo bias.
 proc randomInt*(maxExclusive: int): !int =
   if maxExclusive <= 0:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   let bound = uint64(maxExclusive)
   let maxU64 = uint64(18446744073709551615)
   let limit = maxU64 - (maxU64 % bound)
@@ -55,7 +55,7 @@ proc randomInt*(maxExclusive: int): !int =
 # Равномерное число [minInclusive, maxExclusive).
 proc randomRange*(minInclusive: int, maxExclusive: int): !int =
   if maxExclusive <= minInclusive:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   let span = maxExclusive - minInclusive
   let r = try randomInt(span)
   return minInclusive + r
@@ -63,9 +63,9 @@ proc randomRange*(minInclusive: int, maxExclusive: int): !int =
 # Случайная строка из байтов алфавита (не рун).
 proc randomString*(a: Allocator, length: int, alphabet: string): !string =
   if length < 0:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   if alphabet.len == 0:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   var out = try newSeq[byte](a, length)
   errdefer: out.destroy()
   let sl = out.asSlice()

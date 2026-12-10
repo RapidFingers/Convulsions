@@ -109,7 +109,7 @@ cvn version
 | `distinct B` | nominal-обёртка над scalar-базой; zero-cost |
 | `enum` | ordinal-тип: члены — compile-time константы, ординалы `int64` |
 | `concept` | compile-time требования к методам |
-| `ErrorCode` | compile-time коды ошибок |
+| `ErrorCode` | код ошибки (значение): 13 канонических имён `error.X` |
 
 - Объекты: поля, `T(f: v, ...)`, `T()`, `p.x`, `p.a.b`, `p[]`.
 - Массивы: `array[N, T]` — значение фиксированной длины; `N` — положительная
@@ -363,7 +363,12 @@ let n = readInto(c, buf.slice()) catch:
 - `else => propagate` допустим только в `!T`-функции.
 - Коды: `OutOfMemory`, `NoAllocator`, `Invalid`, `BadAlignment`, `Bounds`,
   `Io`, `Eof`, `Cancelled`, `Task`, `Closed`, `WouldBlock`, `Timeout`, `Panic`.
-  Принимаются написания `error.Closed` и `error.closed`.
+  Имена только канонические: `error.closed` и `invalidArgument` — `E-ERROR-CODE`.
+- `error.X` — значение типа `ErrorCode`: его можно хранить в `let`/`var`,
+  передавать параметром, возвращать из процедуры и сравнивать `==`/`!=`;
+  арифметика над `ErrorCode` запрещена (`E-TYPE`).
+- `fail[T](code)` принимает только `ErrorCode`; числовой код — `E-FAIL-CODE`
+  с подсказкой `error.<Имя>`.
 - `errdefer:` выполняется при ошибочном выходе, LIFO вместе с `defer`.
 - `panic(msg)` завершает процесс с кодом 2.
 

@@ -186,22 +186,27 @@ proc makeBuiltins(): Table[string, Type] =
   result["ErrorCode"] = newType(tyErrorCode, "ErrorCode")
   result["pointer"] = newType(tyPointer, "pointer")
 
+const ErrorCodeNames = ["OutOfMemory", "NoAllocator", "Invalid", "BadAlignment",
+                        "Bounds", "Io", "Eof", "Cancelled", "Task", "Closed",
+                        "WouldBlock", "Timeout", "Panic"]
+
 proc errorCodeFor(name: string): int32 =
-  case name
-  of "OutOfMemory", "outOfMemory": 1'i32
-  of "NoAllocator", "noAllocator": 2'i32
-  of "Invalid", "invalid", "invalidArgument": 3'i32
-  of "BadAlignment", "badAlignment": 4'i32
-  of "Bounds", "bounds": 5'i32
-  of "Io", "io": 6'i32
-  of "Eof", "eof": 7'i32
-  of "Cancelled", "cancelled": 8'i32
-  of "Task", "task": 9'i32
-  of "Closed", "closed": 10'i32
-  of "WouldBlock", "wouldBlock": 11'i32
-  of "Timeout", "timeout": 12'i32
-  of "Panic", "panic": 13'i32
-  else: -1'i32
+  ## Каноническое имя → код. Алиасы (регистр, `invalidArgument`) удалены:
+  ## одно написание на код.
+  for i, n in ErrorCodeNames:
+    if n == name:
+      return int32(i + 1)
+  -1'i32
+
+proc errorNameFor(code: int64): string =
+  ## Обратное отображение для подсказок; "" — вне диапазона 1..13.
+  if code >= 1 and code <= int64(ErrorCodeNames.len):
+    return ErrorCodeNames[int(code) - 1]
+  ""
+
+proc canonicalErrorNames(): string =
+  ## Список имён для подсказки к E-ERROR-CODE.
+  ErrorCodeNames.join(", ")
 
 proc push(s: Sema) =
   s.scopes.add newScope(s.scopes[^1])
@@ -2341,9 +2346,13 @@ proc analCall(s: Sema; n: AstNode): Type =
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
              "fail ожидает код ошибки")
       let ct = s.analExpr(n.args[0])
-      if ct.kind != tyInt:
-        fail("E-TYPE", s.curMod.file, n.args[0].line, n.args[0].col,
-             "fail ожидает int-код")
+      if ct.kind != tyErrorCode:
+        var hint = "допустимо: " & canonicalErrorNames()
+        if n.args[0].kind == nkIntLit and n.args[0].intVal in 1 .. 13:
+          hint = "например: fail[void](error." &
+                 errorNameFor(n.args[0].intVal) & ")"
+        fail("E-FAIL-CODE", s.curMod.file, n.args[0].line, n.args[0].col,
+             "fail ожидает ErrorCode (error.X), получен " & typeName(ct), hint)
       let dt = s.typeFromNode(n.genericArgs[0])
       n.typeRef = dt
       n.typ = newType(tyResult)
@@ -2721,6 +2730,12 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
         comparable = true
       elif ta.kind == tyEnum:
         comparable = true
+      elif ta.kind == tyErrorCode:
+        # ErrorCode — значение, но не число: только равенство.
+        if n.op notin ["==", "!="]:
+          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+               "для ErrorCode поддержаны только == и !=")
+        comparable = true
       elif ta.kind == tyString and n.op in ["==", "!="]:
         comparable = true
       if not comparable:
@@ -2773,10 +2788,13 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     if n.obj.kind == nkIdent and n.obj.name == "error" and
        s.lookup("error") == nil:
       let code = errorCodeFor(n.fieldName)
-      if code >= 0:
-        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-             "error." & n.fieldName & " допустим только в паттернах catch:",
-             "например: catch: error." & n.fieldName & " => ...")
+      if code < 0:
+        fail("E-ERROR-CODE", s.curMod.file, n.line, n.col,
+             "неизвестный код ошибки: error." & n.fieldName,
+             "допустимо: " & canonicalErrorNames())
+      n.errorCode = code
+      n.typ = s.builtins["ErrorCode"]
+      return n.typ
     let ot = s.analExpr(n.obj)
     if ot.kind == tyArray and n.fieldName == "len":
       n.typ = s.builtins["int"]
@@ -3185,7 +3203,8 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
       let code = errorCodeFor(arm.patternName)
       if code < 0:
         fail("E-ERROR-CODE", s.curMod.file, arm.line, arm.col,
-             "неизвестный код ошибки: error." & arm.patternName)
+             "неизвестный код ошибки: error." & arm.patternName,
+             "допустимо: " & canonicalErrorNames())
       if code in seen:
         fail("E-DUP-CATCH", s.curMod.file, arm.line, arm.col,
              "повторный паттерн error." & arm.patternName)

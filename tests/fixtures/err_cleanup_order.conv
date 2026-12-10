@@ -6,7 +6,7 @@ import core/io
 # defers выполняются LIFO, errdefer — только при ошибочном выходе.
 
 proc boom(): !void =
-  discard try fail[int](5)
+  discard try fail[int](error.Bounds)
 
 proc succeed(): !void {.propagate.} =
   defer: try println("defer-a")

@@ -101,13 +101,13 @@ proc sqliteBlob*(): int =
 
 proc openDb*(a: Allocator, path: string): !Db =
   if cvnSqliteInit() == 0:
-    return fail[Db](3)
+    return fail[Db](error.Invalid)
   var h: ptr Sqlite = ptrCast[Sqlite](nullPointer())
   let rc = sqlite3_open(toCString(path), h)
   if rc != sqliteOk():
     if not isNull(h):
       discard sqlite3_close(h)
-    return fail[Db](3)
+    return fail[Db](error.Invalid)
   return Db(h: h, a: a, rc: 0)
 
 proc dbDestroy(db: var Db): void {.destructor.} =
@@ -117,7 +117,7 @@ proc dbDestroy(db: var Db): void {.destructor.} =
 
 proc errmsg*(db: Db, a: Allocator): !string =
   if isNull(db.h):
-    return fail[string](3)
+    return fail[string](error.Invalid)
   let p = sqlite3_errmsg(db.h)
   if isNull(p):
     return ""
@@ -127,21 +127,21 @@ proc prepare*(db: Db, sql: string): !Statement =
   var h: ptr Stmt = ptrCast[Stmt](nullPointer())
   let rc = sqlite3_prepare_v2(db.h, toCString(sql), 0 - 1, h, nullPointer())
   if rc != sqliteOk():
-    return fail[Statement](3)
+    return fail[Statement](error.Invalid)
   if isNull(h):
-    return fail[Statement](3)
+    return fail[Statement](error.Invalid)
   let owned = try newSeq[string](db.a, 0)
   return Statement(h: h, a: db.a, owned: owned, rc: 0)
 
 proc bindInt*(s: var Statement, i: int, v: int): !void =
   let rc = sqlite3_bind_int64(s.h, i, v)
   if rc != sqliteOk():
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
 proc bindNull*(s: var Statement, i: int): !void =
   let rc = sqlite3_bind_null(s.h, i)
   if rc != sqliteOk():
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
 proc bindText*(s: var Statement, i: int, v: string): !void =
   let copy = try concat(s.a, v, "")
@@ -149,18 +149,18 @@ proc bindText*(s: var Statement, i: int, v: string): !void =
   let p = toCString(s.owned.get(s.owned.len - 1))
   let rc = sqlite3_bind_text(s.h, i, p, v.len, nullPointer())
   if rc != sqliteOk():
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
 proc step*(s: var Statement): !int =
   let rc = sqlite3_step(s.h)
   if rc == sqliteRow() or rc == sqliteDone():
     return rc
-  return fail[int](3)
+  return fail[int](error.Invalid)
 
 proc reset*(s: var Statement): !void =
   let rc = sqlite3_reset(s.h)
   if rc != sqliteOk():
-    try fail[void](3)
+    try fail[void](error.Invalid)
   for item in s.owned:
     item.destroy()
   s.owned.clear()
@@ -168,7 +168,7 @@ proc reset*(s: var Statement): !void =
 proc clearBindings*(s: var Statement): !void =
   let rc = sqlite3_clear_bindings(s.h)
   if rc != sqliteOk():
-    try fail[void](3)
+    try fail[void](error.Invalid)
   for item in s.owned:
     item.destroy()
   s.owned.clear()
@@ -182,7 +182,7 @@ proc columnText*(s: Statement, i: int): !string =
     return ""
   let n = sqlite3_column_bytes(s.h, i)
   if n < 0:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   return fromCStringLen(s.a, p, n)
 
 proc columnType*(s: Statement, i: int): int =
@@ -200,7 +200,7 @@ proc lastInsertRowid*(db: Db): int =
 proc busyTimeout*(db: Db, ms: int): !void =
   let rc = sqlite3_busy_timeout(db.h, ms)
   if rc != sqliteOk():
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
 proc exec*(db: Db, sql: string): !void =
   var s = try prepare(db, sql)
@@ -210,7 +210,7 @@ proc exec*(db: Db, sql: string): !void =
     if rc == sqliteDone():
       break
     if rc != sqliteRow():
-      try fail[void](3)
+      try fail[void](error.Invalid)
 
 proc statementDestroy(s: var Statement): void {.destructor.} =
   if not isNull(s.h):

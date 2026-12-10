@@ -2,7 +2,7 @@
 import core/io
 
 proc bad(): !int =
-  return fail[int](3)
+  return fail[int](error.Invalid)
 
 proc main(): !void =
   let x = bad() catch:

@@ -22,7 +22,7 @@ proc add2(a: int32, b: int32): int32 = return a + b
 proc noop(x: int32): void = discard x
 proc maybe(x: int32): !int32 =
   if x < 0:
-    return fail[int32](3)
+    return fail[int32](error.Invalid)
   return x * 2
 proc tick(): uint32 = return 7
 proc setSeven(x: var int32): void = x = 7

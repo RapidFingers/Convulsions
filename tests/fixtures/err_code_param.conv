@@ -1,0 +1,31 @@
+{.profile: system.}
+import core/io
+
+# ErrorCode — обычное значение: параметр процедуры, возврат и сравнение ==/!=.
+# map переводит Invalid в Bounds, всё кроме Io пропускает как есть,
+# а Io превращает в Closed.
+
+proc map(c: ErrorCode): ErrorCode =
+  if c == error.Invalid:
+    return error.Bounds
+  if c != error.Io:
+    return c
+  return error.Closed
+
+proc boom(code: ErrorCode): !int =
+  return fail[int](map(code))
+
+proc main(): !void =
+  let a = boom(error.Invalid) catch:
+    error.Bounds => 0
+    else => 1
+  assert(a == 0)
+  let b = boom(error.Eof) catch:
+    error.Eof => 7
+    else => 1
+  assert(b == 7)
+  let d = boom(error.Io) catch:
+    error.Closed => 3
+    else => 1
+  assert(d == 3)
+  try println("code-param-ok")

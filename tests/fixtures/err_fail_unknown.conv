@@ -1,0 +1,6 @@
+{.profile: system.}
+
+# Негатив: неизвестное имя кода. E-ERROR-CODE, подсказка — канонический список.
+
+proc main(): !void =
+  try fail[void](error.Nope)

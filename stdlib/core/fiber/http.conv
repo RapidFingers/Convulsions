@@ -128,7 +128,7 @@ proc responseAllocator*(res: Response): Allocator =
 
 proc addHeader*(res: var Response, name: string, value: string): !void =
   if not res.ready:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   let n = try copyString(res.alloc, name)
   let v = try copyString(res.alloc, value)
   try res.headerStrings.add(n)
@@ -139,7 +139,7 @@ proc addHeader*(res: var Response, name: string, value: string): !void =
 
 proc setBodyBytes*(res: var Response, body: Slice[byte]): !void =
   if not res.ready:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   res.bodyBuf.clear()
   try res.bodyBuf.reserve(body.len)
   var i = 0
@@ -159,14 +159,14 @@ proc setBody*(res: var Response, body: string): !void =
 # (Response не из newResponse) владение остаётся у вызывающего.
 proc setBodyOwned*(res: var Response, body: Seq[byte]): !void =
   if not res.ready:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   res.bodyBuf.destroy()
   res.bodyBuf = body
   res.body = res.bodyBuf.asSlice()
 
 proc setContentType*(res: var Response, contentType: string): !void =
   if not res.ready:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   let b = contentType.bytes()
   res.contentTypeBuf.clear()
   try res.contentTypeBuf.reserve(b.len)
@@ -1310,27 +1310,27 @@ proc wsIsUpgrade*(req: Request): bool =
 proc wsAccept*(a: Allocator, req: Request, res: var Response,
                maxPayload: int): !WsConn =
   if maxPayload <= 0:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   if not wsIsUpgrade(req):
-    try fail[void](3)
+    try fail[void](error.Invalid)
   let ver = header(req, "Sec-WebSocket-Version")
   if not ver.has:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   if not wsTokenEq(ver.value, 0, ver.value.len, "13"):
-    try fail[void](3)
+    try fail[void](error.Invalid)
   let keyOpt = header(req, "Sec-WebSocket-Key")
   if not keyOpt.has:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   let key = try wsSliceString(a, keyOpt.value)
   defer: key.destroy()
 
   # Ключ обязан быть base64 ровно из 16 байт.
   var raw = base64Decode(a, key) catch:
-    error.Invalid => return fail[WsConn](3)
+    error.Invalid => return fail[WsConn](error.Invalid)
     else => propagate
   if raw.len != 16:
     raw.destroy()
-    return fail[WsConn](3)
+    return fail[WsConn](error.Invalid)
   raw.destroy()
 
   let accept = try wsAcceptKey(a, key)
@@ -1384,7 +1384,7 @@ proc wsEncodeFrame*(a: Allocator, opcode: WsOpcode, payload: Slice[byte],
   let hl = cvnWsPutHead(hdrSlice.data, 14, int(opcode), payload.len,
                         finI, maskedI, maskSlice.data)
   if hl < 0:
-    return fail[Seq[byte]](3)
+    return fail[Seq[byte]](error.Invalid)
   var out = try newSeq[byte](a, hl + payload.len)
   var i = 0
   while i < hl:
@@ -1405,7 +1405,7 @@ proc wsEncodeFrame*(a: Allocator, opcode: WsOpcode, payload: Slice[byte],
 proc wsWriteFrame(ws: var WsConn, opcode: WsOpcode,
                   payload: Slice[byte]): !void =
   if ws.closed:
-    try fail[void](10)
+    try fail[void](error.Closed)
   let frame = try wsEncodeFrame(ws.alloc, opcode, payload, true, false,
                                 uint32(0))
   defer: frame.destroy()
@@ -1419,7 +1419,7 @@ proc wsSendBinary*(ws: var WsConn, data: Slice[byte]): !void =
 
 proc wsSendPing*(ws: var WsConn, data: Slice[byte]): !void =
   if data.len > 125:
-    try fail[void](5)
+    try fail[void](error.Bounds)
   try wsWriteFrame(ws, wsOpPing, data)
 
 proc wsSendPong(ws: var WsConn, data: Slice[byte]): void =
@@ -1524,7 +1524,7 @@ proc wsProtocolFail(ws: var WsConn, code: int): !Option[WsFrame] =
     else =>
       ws.closed = true
   ws.closed = true
-  return fail[Option[WsFrame]](3)
+  return fail[Option[WsFrame]](error.Invalid)
 
 proc wsMakeFrame(ws: var WsConn, opcode: int,
                  data: Slice[byte]): !Option[WsFrame] =

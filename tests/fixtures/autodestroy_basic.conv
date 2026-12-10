@@ -14,7 +14,7 @@ proc early(d: Allocator): !int {.autodestroy.} =
 proc failing(d: Allocator): !int {.autodestroy.} =
   let s = try concat(d, "e", "rr")
   if s.len == 3:
-    discard try fail[int](3)
+    discard try fail[int](error.Invalid)
   return s.len
 
 proc work(d: Allocator): !void {.autodestroy.} =

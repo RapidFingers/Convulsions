@@ -11,7 +11,7 @@ proc lenOf(d: Allocator, ok: bool): !int =
   s.destroy()
   if ok:
     return n
-  return fail[int](3)
+  return fail[int](error.Invalid)
 
 proc demo(d: Allocator, mode: int): !void {.propagate.} =
   try:
@@ -21,7 +21,7 @@ proc demo(d: Allocator, mode: int): !void {.propagate.} =
     let b = lenOf(d, mode != 1)
     assert(b == 2)
     if mode == 2:
-      discard try fail[int](5)
+      discard try fail[int](error.Bounds)
   catch:
     error.Invalid => try println("invalid")
     error.Bounds => try println("bounds")

@@ -25,7 +25,7 @@ proc main(): !void =
     if rc == sqliteDone():
       break
     if rc != sqliteRow():
-      try fail[void](3)
+      try fail[void](error.Invalid)
     let name = try q.columnText(1)
     try println(name)
     name.destroy()

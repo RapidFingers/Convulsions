@@ -336,7 +336,7 @@ proc unsafeTreePath(path: string): bool =
 # раскрываются: удаляется сама ссылка. Для файла работает как removePath.
 proc removeTree*(path: string): !void =
   if unsafeTreePath(path):
-    try fail[void](3)
+    try fail[void](error.Invalid)
   let st = try lstatPath(path)
   if st.kind != kindDir():
     try removePath(path)

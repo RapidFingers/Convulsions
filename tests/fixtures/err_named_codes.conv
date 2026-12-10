@@ -1,0 +1,19 @@
+{.profile: system.}
+import core/io
+
+# error.X — значение типа ErrorCode в любом выражении, а не только паттерн
+# catch. Переменная ErrorCode сравнивается; fail принимает только ErrorCode.
+
+proc parse(flag: bool): !void =
+  if flag:
+    discard try fail[void](error.Invalid)
+  try println("ok")
+
+proc main(): !void =
+  var code: ErrorCode = error.Io
+  if code == error.Io:
+    try println("eq-ok")
+  parse(true) catch:
+    error.Invalid => try println("invalid")
+    else => try println("other")
+  try parse(false)

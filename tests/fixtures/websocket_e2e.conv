@@ -44,7 +44,7 @@ proc cbEnsure(c: Socket, b: var ClientBuf, a: Allocator,
 proc cbTake(c: Socket, b: var ClientBuf, a: Allocator,
             n: int): !Seq[byte] {.propagate.} =
   if not (try cbEnsure(c, b, a, n)):
-    try fail[void](10)
+    try fail[void](error.Closed)
   var out = try newSeq[byte](a, n)
   var i = 0
   while i < n:
@@ -70,27 +70,27 @@ proc cbHead(c: Socket, b: var ClientBuf, a: Allocator): !string {.propagate.} =
           return fromBytePtr(a, rawSlice.data, rawSlice.len)
         i = i + 1
     if not (try cbFill(c, b, a)):
-      try fail[void](10)
+      try fail[void](error.Closed)
 
 proc readFrame(c: Socket, b: var ClientBuf, a: Allocator): !ClientFrame {.propagate.} =
   if not (try cbEnsure(c, b, a, 2)):
-    try fail[void](10)
+    try fail[void](error.Closed)
   let view = b.data.asSlice()
   let b0 = int(view.at(b.pos))
   let b1 = int(view.at(b.pos + 1))
   let opcode = b0 % 16
   let fin = b0 / 128
   if fin != 1:
-    try fail[void](3)
+    try fail[void](error.Invalid)
   if b1 >= 128:
-    try fail[void](3)   # сервер не маскирует
+    try fail[void](error.Invalid)   # сервер не маскирует
   let len7 = b1 % 128
   var headLen = 2
   var payloadLen = len7
   if len7 == 126:
     headLen = 4
     if not (try cbEnsure(c, b, a, 4)):
-      try fail[void](10)
+      try fail[void](error.Closed)
     let v = b.data.asSlice()
     let hi = v.at(b.pos + 2)
     let lo = v.at(b.pos + 3)

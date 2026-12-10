@@ -145,13 +145,13 @@ proc trim*(s: string): Slice[byte] =
 proc substring*(a: Allocator, s: string, start: int,
                 count: int): !string =
   if start < 0 or count < 0 or start + count > s.len:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   let b = s.bytes()
   return fromBytePtr(a, ptrOffset(b.data, start), count)
 
 proc split*(a: Allocator, s: string, sep: string): !Seq[string] =
   if sep.len == 0:
-    return fail[Seq[string]](3)
+    return fail[Seq[string]](error.Invalid)
   var out = try newSeq[string](a, 0)
   errdefer: out.destroy()
   var start = 0
@@ -187,17 +187,17 @@ proc decodeBytes(a: Allocator, s: Slice[byte],
   while i < s.len:
     let ch = s.at(i)
     if ch == 0:
-      return fail[string](3)
+      return fail[string](error.Invalid)
     if ch == '%':
       if i + 2 >= s.len:
-        return fail[string](3)
+        return fail[string](error.Invalid)
       let hi = hexValue(s.at(i + 1))
       let lo = hexValue(s.at(i + 2))
       if hi < 0 or lo < 0:
-        return fail[string](3)
+        return fail[string](error.Invalid)
       let value = hi * 16 + lo
       if value == 0:
-        return fail[string](3)
+        return fail[string](error.Invalid)
       try out.add(byte(value))
       i = i + 3
     elif plusAsSpace and ch == '+':

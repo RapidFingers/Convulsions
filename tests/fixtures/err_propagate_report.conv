@@ -1,0 +1,25 @@
+{.profile: system.}
+
+# Н8 (ERROR_HANDLE_PLAN.md §8.1): неявные точки выхода ошибки.
+# В load(): `let a = f()` — auto-try (неявная пропагация),
+#           `g() catch:` без else — непокрытые коды уходят вызывающему.
+# Отчёт `cvn build --report-propagate` обязан перечислить оба сайта;
+# `--strict-propagate` превращает их в E-PROPAGATE-IMPLICIT.
+
+proc f(): !int =
+  return fail[int](error.Invalid)
+
+proc g(): !int =
+  return fail[int](error.Invalid)
+
+proc load(): !int {.propagate.} =
+  let a = f()
+  let b = g() catch:
+    error.Invalid => 0
+  return a + b
+
+proc main(): !void =
+  let x = load() catch:
+    error.Invalid => 0
+    else => propagate
+  discard x

@@ -177,7 +177,7 @@ proc spanMul*(s: Span, k: int): Span =
 
 proc spanDiv*(s: Span, k: int): !Span =
   if k == 0:
-    return fail[Span](3)
+    return fail[Span](error.Invalid)
   if k < 0:
     return spanDiv(spanNeg(s), 0 - k)
   let q = floorDiv(s.secs, k)
@@ -300,14 +300,14 @@ proc isValidDateTime*(dt: DateTime): bool =
 proc date*(year: uint16, month: uint8, day: uint8): !Date =
   let d = Date(year: year, month: month, day: day)
   if not isValidDate(d):
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   return d
 
 proc timeOfDay*(hour: uint8, minute: uint8, second: uint8,
                 nanos: uint32): !TimeOfDay =
   let t = TimeOfDay(hour: hour, minute: minute, second: second, nanos: nanos)
   if not isValidTimeOfDay(t):
-    return fail[TimeOfDay](3)
+    return fail[TimeOfDay](error.Invalid)
   return t
 
 proc dateTime*(year: uint16, month: uint8, day: uint8, hour: uint8,
@@ -315,7 +315,7 @@ proc dateTime*(year: uint16, month: uint8, day: uint8, hour: uint8,
   let dt = DateTime(year: year, month: month, day: day, hour: hour,
                     minute: minute, second: second, nanos: nanos)
   if not isValidDateTime(dt):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   return dt
 
 proc dateOf*(dt: DateTime): Date =
@@ -327,27 +327,27 @@ proc timeOfDayOf*(dt: DateTime): TimeOfDay =
 
 proc combine*(d: Date, t: TimeOfDay): !DateTime =
   if not isValidDate(d):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   if not isValidTimeOfDay(t):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   return DateTime(year: d.year, month: d.month, day: d.day,
                   hour: t.hour, minute: t.minute, second: t.second,
                   nanos: t.nanos)
 
 proc withDate*(dt: DateTime, d: Date): !DateTime =
   if not isValidDateTime(dt):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   if not isValidDate(d):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   return DateTime(year: d.year, month: d.month, day: d.day,
                   hour: dt.hour, minute: dt.minute, second: dt.second,
                   nanos: dt.nanos)
 
 proc withTimeOfDay*(dt: DateTime, t: TimeOfDay): !DateTime =
   if not isValidDateTime(dt):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   if not isValidTimeOfDay(t):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   return DateTime(year: dt.year, month: dt.month, day: dt.day,
                   hour: t.hour, minute: t.minute, second: t.second,
                   nanos: t.nanos)
@@ -406,16 +406,16 @@ proc daysBetween*(a: Date, b: Date): int =
 
 proc addDays*(d: Date, n: int): !Date =
   if not isValidDate(d):
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   let r = civilFromDays(daysFromCivil(int(d.year), int(d.month),
                                       int(d.day)) + n)
   if not isValidDate(r):
-    return fail[Date](5)
+    return fail[Date](error.Bounds)
   return r
 
 proc addMonths*(d: Date, n: int): !Date =
   if not isValidDate(d):
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   let total = int(d.year) * 12 + (int(d.month) - 1) + n
   let year = floorDiv(total, 12)
   let month = floorMod(total, 12) + 1
@@ -425,12 +425,12 @@ proc addMonths*(d: Date, n: int): !Date =
     day = dim
   let r = Date(year: uint16(year), month: uint8(month), day: uint8(day))
   if not isValidDate(r):
-    return fail[Date](5)
+    return fail[Date](error.Bounds)
   return r
 
 proc addYears*(d: Date, n: int): !Date =
   if not isValidDate(d):
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   let year = int(d.year) + n
   var day = int(d.day)
   let dim = int(daysInMonth(uint16(year), d.month))
@@ -438,7 +438,7 @@ proc addYears*(d: Date, n: int): !Date =
     day = dim
   let r = Date(year: uint16(year), month: d.month, day: uint8(day))
   if not isValidDate(r):
-    return fail[Date](5)
+    return fail[Date](error.Bounds)
   return r
 
 # ---------------------------------------------------- Time <-> DateTime ----
@@ -449,9 +449,9 @@ proc toDateTime*(t: Time): !DateTime =
   let sod = floorMod(nt.secs, 86400)
   let d = civilFromDays(days)
   if d.year < 1:
-    return fail[DateTime](5)
+    return fail[DateTime](error.Bounds)
   if d.year > 9999:
-    return fail[DateTime](5)
+    return fail[DateTime](error.Bounds)
   let hour = sod / 3600
   let minute = (sod % 3600) / 60
   let second = sod % 60
@@ -461,7 +461,7 @@ proc toDateTime*(t: Time): !DateTime =
 
 proc fromDateTime*(dt: DateTime): !Time =
   if not isValidDateTime(dt):
-    return fail[Time](3)
+    return fail[Time](error.Invalid)
   let days = daysFromCivil(int(dt.year), int(dt.month), int(dt.day))
   let secs = days * 86400 + int(dt.hour) * 3600 + int(dt.minute) * 60 + int(dt.second)
   return time(secs, int64(dt.nanos))
@@ -559,7 +559,7 @@ proc finishString(a: Allocator, w: var Seq[byte]): !string =
 
 proc formatDate*(a: Allocator, d: Date): !string =
   if not isValidDate(d):
-    return fail[string](3)
+    return fail[string](error.Invalid)
   var w = try newSeq[byte](a, 0)
   errdefer: w.destroy()
   try appendPadded(w, int(d.year), 4)
@@ -571,7 +571,7 @@ proc formatDate*(a: Allocator, d: Date): !string =
 
 proc formatTimeOfDay*(a: Allocator, t: TimeOfDay): !string =
   if not isValidTimeOfDay(t):
-    return fail[string](3)
+    return fail[string](error.Invalid)
   var w = try newSeq[byte](a, 0)
   errdefer: w.destroy()
   try appendPadded(w, int(t.hour), 2)
@@ -584,7 +584,7 @@ proc formatTimeOfDay*(a: Allocator, t: TimeOfDay): !string =
 
 proc formatDateTime*(a: Allocator, dt: DateTime): !string =
   if not isValidDateTime(dt):
-    return fail[string](3)
+    return fail[string](error.Invalid)
   var w = try newSeq[byte](a, 0)
   errdefer: w.destroy()
   try appendPadded(w, int(dt.year), 4)
@@ -609,12 +609,12 @@ proc formatTime*(a: Allocator, t: Time): !string =
 
 proc formatOffset(a: Allocator, offsetSeconds: int): !string =
   if offsetSeconds % 60 != 0:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   var off = offsetSeconds
   if off < 0:
     off = 0 - off
   if off > 86340:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   var w = try newSeq[byte](a, 0)
   errdefer: w.destroy()
   if offsetSeconds < 0:
@@ -628,7 +628,7 @@ proc formatOffset(a: Allocator, offsetSeconds: int): !string =
 
 proc formatTimeAt*(a: Allocator, t: Time, offsetSeconds: int): !string =
   if offsetSeconds % 60 != 0:
-    return fail[string](3)
+    return fail[string](error.Invalid)
   let dt = try toDateTimeAt(t, offsetSeconds)
   let base = try formatDateTime(a, dt)
   defer: base.destroy()
@@ -739,7 +739,7 @@ proc parseFixed(s: string, start: int, count: int): !int =
   while i < count:
     let d = digitAt(s, start + i)
     if d < 0:
-      return fail[int](3)
+      return fail[int](error.Invalid)
     v = v * 10 + d
     i = i + 1
   return v
@@ -756,9 +756,9 @@ proc parseFractionAt(s: string, start: int, endOut: var int): !int =
     digits = digits + 1
     i = i + 1
   if digits < 1:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   if digits > 9:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   var scale = 1
   var k = digits
   while k < 9:
@@ -769,18 +769,18 @@ proc parseFractionAt(s: string, start: int, endOut: var int): !int =
 
 proc parseOffsetAt(s: string, start: int, end: int): !int =
   if end - start != 6:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   let c = byteAt(s, start)
   if c != int('+') and c != int('-'):
-    return fail[int](3)
+    return fail[int](error.Invalid)
   if byteAt(s, start + 3) != int(':'):
-    return fail[int](3)
+    return fail[int](error.Invalid)
   let h = try parseFixed(s, start + 1, 2)
   let m = try parseFixed(s, start + 4, 2)
   if h > 23:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   if m > 59:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   let off = h * 3600 + m * 60
   if c == int('-'):
     return 0 - off
@@ -788,9 +788,9 @@ proc parseOffsetAt(s: string, start: int, end: int): !int =
 
 proc parseDateAt(s: string, start: int): !Date =
   if byteAt(s, start + 4) != int('-'):
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   if byteAt(s, start + 7) != int('-'):
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   let y = try parseFixed(s, start, 4)
   let m = try parseFixed(s, start + 5, 2)
   let d = try parseFixed(s, start + 8, 2)
@@ -798,31 +798,31 @@ proc parseDateAt(s: string, start: int): !Date =
 
 proc parseDate*(s: string): !Date =
   if s.len != 10:
-    return fail[Date](3)
+    return fail[Date](error.Invalid)
   return parseDateAt(s, 0)
 
 proc parseTimeOfDayAt(s: string, start: int, end: int): !TimeOfDay =
   if end - start < 8:
-    return fail[TimeOfDay](3)
+    return fail[TimeOfDay](error.Invalid)
   if byteAt(s, start + 2) != int(':'):
-    return fail[TimeOfDay](3)
+    return fail[TimeOfDay](error.Invalid)
   if byteAt(s, start + 5) != int(':'):
-    return fail[TimeOfDay](3)
+    return fail[TimeOfDay](error.Invalid)
   let h = try parseFixed(s, start, 2)
   let mi = try parseFixed(s, start + 3, 2)
   let se = try parseFixed(s, start + 6, 2)
   var nanos = 0
   if end - start > 8:
     if byteAt(s, start + 8) != int('.'):
-      return fail[TimeOfDay](3)
+      return fail[TimeOfDay](error.Invalid)
     if end - start - 9 < 1:
-      return fail[TimeOfDay](3)
+      return fail[TimeOfDay](error.Invalid)
     if end - start - 9 > 9:
-      return fail[TimeOfDay](3)
+      return fail[TimeOfDay](error.Invalid)
     var next = start + 9
     nanos = try parseFractionAt(s, start + 9, next)
     if next != end:
-      return fail[TimeOfDay](3)
+      return fail[TimeOfDay](error.Invalid)
   return timeOfDay(uint8(h), uint8(mi), uint8(se), uint32(nanos))
 
 proc parseTimeOfDay*(s: string): !TimeOfDay =
@@ -830,11 +830,11 @@ proc parseTimeOfDay*(s: string): !TimeOfDay =
 
 proc parseDateTimeRange(s: string, end: int): !DateTime =
   if end < 19:
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   let d = try parseDateAt(s, 0)
   let sep = byteAt(s, 10)
   if sep != int('T') and sep != int(' '):
-    return fail[DateTime](3)
+    return fail[DateTime](error.Invalid)
   let t = try parseTimeOfDayAt(s, 11, end)
   return dateTime(d.year, d.month, d.day, t.hour, t.minute, t.second, t.nanos)
 
@@ -879,7 +879,7 @@ proc parseFixedDynamic(s: string, start: int, nextOut: var int): !int =
     digits = digits + 1
     i = i + 1
   if digits < 1:
-    return fail[int](3)
+    return fail[int](error.Invalid)
   nextOut = i
   return v
 
@@ -887,7 +887,7 @@ proc parseSpanIso*(s: string): !Span =
   var i = 0
   var sign = 1
   if s.len == 0:
-    return fail[Span](3)
+    return fail[Span](error.Invalid)
   let first = byteAt(s, 0)
   if first == int('-'):
     sign = 0 - 1
@@ -895,9 +895,9 @@ proc parseSpanIso*(s: string): !Span =
   elif first == int('+'):
     i = 1
   if i >= s.len:
-    return fail[Span](3)
+    return fail[Span](error.Invalid)
   if byteAt(s, i) != int('P'):
-    return fail[Span](3)
+    return fail[Span](error.Invalid)
   i = i + 1
 
   var days = 0
@@ -921,9 +921,9 @@ proc parseSpanIso*(s: string): !Span =
     i = next
     let unit = byteAt(s, i)
     if unit != int('D'):
-      return fail[Span](3)
+      return fail[Span](error.Invalid)
     if seenD:
-      return fail[Span](3)
+      return fail[Span](error.Invalid)
     days = num
     seenD = true
     any = true
@@ -931,7 +931,7 @@ proc parseSpanIso*(s: string): !Span =
 
   if i < s.len:
     if byteAt(s, i) != int('T'):
-      return fail[Span](3)
+      return fail[Span](error.Invalid)
     i = i + 1
     while i < s.len:
       var next = i
@@ -947,36 +947,36 @@ proc parseSpanIso*(s: string): !Span =
       i = i + 1
       if unit == int('H'):
         if seenH or seenM or seenS:
-          return fail[Span](3)
+          return fail[Span](error.Invalid)
         if frac != 0:
-          return fail[Span](3)
+          return fail[Span](error.Invalid)
         hours = num
         seenH = true
       elif unit == int('M'):
         if seenM or seenS:
-          return fail[Span](3)
+          return fail[Span](error.Invalid)
         if frac != 0:
-          return fail[Span](3)
+          return fail[Span](error.Invalid)
         minutes = num
         seenM = true
       elif unit == int('S'):
         if seenS:
-          return fail[Span](3)
+          return fail[Span](error.Invalid)
         seconds = num
         nanos = frac
         seenS = true
       else:
-        return fail[Span](3)
+        return fail[Span](error.Invalid)
       any = true
       anyTime = true
 
   if i != s.len:
-    return fail[Span](3)
+    return fail[Span](error.Invalid)
   if not any:
-    return fail[Span](3)
+    return fail[Span](error.Invalid)
   if not anyTime:
     if byteAt(s, s.len - 1) == int('T'):
-      return fail[Span](3)
+      return fail[Span](error.Invalid)
 
   var total = span(days * 86400 + hours * 3600 + minutes * 60 + seconds,
                    nanos)

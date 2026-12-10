@@ -919,16 +919,16 @@ proc main(): !void {.propagate.} =
   if not cmdOpt.has or not equal(cmdOpt.value, "serve"):
     try eprintln("linkbox: expected command 'serve'")
     try spec.printUsageError()
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
   var port = try parsePort(args)
   if port < 0:
     try eprintln("linkbox: bad --port")
-    try fail[void](3)
+    try fail[void](error.Invalid)
   var rateLimit = try parseRateLimit(args)
   if rateLimit < 0:
     try eprintln("linkbox: bad --rate-limit")
-    try fail[void](3)
+    try fail[void](error.Invalid)
 
   var dataDir = "./data"
   let dataOpt = args.optionValue("data")
