@@ -9,7 +9,7 @@ type
     hiCallPtr, hiFuncRef, hiDestroy,
     hiCheckResult, hiCheckResultRegion,
     hiExtractOk, hiMov, hiBinary, hiStrEqual, hiHash, hiUnary, hiRet,
-    hiRetVal, hiRetErrFrom,
+    hiRetVal, hiRetErrFrom, hiExtractErr, hiCleanupFail,
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,
     hiPathDestroy, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
     hiObjFree, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,

@@ -1,10 +1,10 @@
 {.profile: system.}
 import core/io
 
-# Н15 (ERROR_HANDLE_PLAN.md §6.1): ошибка очистки не затирает исходную.
-# Тело work падает с Bounds; очистка closeIt падает с Io. Ожидается:
-#   cleanup-3, cleanup-1 (LIFO, тело closeIt прервано), orig-bounds;
-#   ошибка очистки — отдельным сообщением в stderr, Io не побеждает.
+# Н15: ошибка очистки не затирает исходную. Тело work падает с Bounds;
+# очистка closeIt падает с Io. Ожидается: cleanup-3, cleanup-1 (LIFO, тело
+# closeIt прервано), orig-bounds; ошибка очистки — отдельным сообщением
+# `cleanup failed` в stderr, Io не побеждает.
 
 proc closeIt(): !void =
   try fail[void](error.Io)

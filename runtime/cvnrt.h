@@ -346,6 +346,9 @@ cvn_result_i64    cvn_error_i64(int32_t code);
 
 void              cvn_rt_init(void);
 void              cvn_rt_report_error(cvn_error e);
+/* Ошибка внутри defer/errdefer: репортится отдельным каналом (stderr) и не
+   подменяет исходную ошибку. original.code == 0 — успешный выход функции. */
+void              cvn_cleanup_failed(cvn_error original, cvn_error cleanup);
 void              cvn_rt_assert_fail(const char *where, const char *msg);
 void              cvn_panic(cvn_string msg);
 const char       *cvn_error_message(int32_t code);

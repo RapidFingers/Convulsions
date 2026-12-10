@@ -506,6 +506,26 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       acc.add "  ret.tag = 1;\n"
       acc.add "  ret.u.err = " & errExpr & ";\n"
     acc.add "  return ret;\n"
+  of hiExtractErr:
+    # Ошибка из результата: `!void`-слот сам является cvn_error.
+    let srcT = hp.slotTypes[ins.a]
+    let errExpr =
+      if srcT.kind == tyResult and srcT.elem.kind == tyVoid:
+        localName(ins.a)
+      else:
+        localName(ins.a) & ".u.err"
+    acc.add "  " & localName(ins.dst) & " = " & errExpr & ";\n"
+  of hiCleanupFail:
+    # Первая ошибка очистки запоминается; вторая и следующие только репортятся.
+    acc.add "  if (" & localName(ins.dst) & ".code == 0) " &
+            localName(ins.dst) & " = " & localName(ins.a) & ";\n"
+    if ins.b >= 0:
+      acc.add "  cvn_cleanup_failed(" & localName(ins.b) & ", " &
+              localName(ins.a) & ");\n"
+    else:
+      acc.add "  cvn_cleanup_failed(cvn_error_make(0), " &
+              localName(ins.a) & ");\n"
+    acc.add "  goto L" & $ins.label & ";\n"
   of hiNop:
     discard
 

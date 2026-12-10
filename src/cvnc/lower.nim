@@ -34,6 +34,13 @@ type
     spawnSeq: int
     breakLabels: seq[int]
     continueLabels: seq[int]
+    # Контекст очистки (Н15): тело defer/errdefer понижается внутри цепочки,
+    # и ошибочный выход из него не возвращает из функции, а завершает тело.
+    inCleanup: bool
+    cleanupFailLabel: int    ## метка конца текущего тела очистки
+    cleanupErrSlot: int      ## слот cvn_error первой ошибки очистки
+    cleanupOrigSlot: int     ## слот cvn_error исходной ошибки (-1 на успехе)
+    cleanupCanFail: bool     ## были ли в цепочке ошибочные вызовы
 
 proc newErrVoidType(): Type =
   ## Тип `!void`: используется как слот ошибки региона.
@@ -58,19 +65,105 @@ proc newLabel(l: Lower): int =
   result = l.labelSeq
   inc l.labelSeq
 
-proc lowerCleanupBody(l: Lower; body: AstNode)
+proc withLabel(ins: HirInstr; label: int): HirInstr =
+  result = ins
+  result.label = label
 
-proc emitCleanups(l: Lower; onError: bool) =
-  # Тело очистки понижается заново на каждом сайте выхода: внутри `try`
-  # заводятся метки, и вставка одних и тех же инструкций в несколько мест
-  # давала дубликаты меток в C.
+proc lowerCleanupBody(l: Lower; body: AstNode)
+proc emitCleanups(l: Lower; onError: bool; errSrc = -1)
+
+proc emitCleanups(l: Lower; onError: bool; errSrc = -1) =
+  ## Драйвер цепочки очисток (LIFO). Тело очистки понижается заново на
+  ## каждом сайте выхода: внутри `try` заводятся метки, и вставка одних и тех
+  ## же инструкций в несколько мест давала дубликаты меток в C.
+  ##
+  ## Ошибочный выход: исходная ошибка сохраняется до очисток и всегда
+  ## побеждает; ошибка очистки репортится через cvn_cleanup_failed.
+  ## Успешный выход: первая ошибка очистки становится результатом функции.
+  let savedInCleanup = l.inCleanup
+  let savedFailLabel = l.cleanupFailLabel
+  let savedErrSlot = l.cleanupErrSlot
+  let savedOrigSlot = l.cleanupOrigSlot
+  let savedCanFail = l.cleanupCanFail
+  l.inCleanup = false
+  if onError:
+    l.cleanupOrigSlot = l.newSlot(l.errVoidT)
+    var ex = newInstr(hiExtractErr)
+    ex.dst = l.cleanupOrigSlot
+    ex.a = errSrc
+    l.emit(ex)
+  else:
+    l.cleanupOrigSlot = -1
+  l.cleanupErrSlot = l.newSlot(l.errVoidT)  # {0}: ошибки очисток ещё нет
+  l.cleanupCanFail = false
   for i in countdown(l.cleanups.len - 1, 0):
     # LIFO по блокам defer, но инструкции внутри блока — в исходном порядке
     for k in countdown(l.cleanups[i].len - 1, 0):
       let c = l.cleanups[i][k]
       if c.onError and not onError:
         continue
+      let endL = l.newLabel()
+      let startIdx = l.instrs.len
+      l.inCleanup = true
+      l.cleanupFailLabel = endL
       l.lowerCleanupBody(c.body)
+      l.inCleanup = false
+      # Метка нужна, только если на неё прыгают: иначе -Wall -Wunused-label
+      # (а драйвер собирает C с -Werror) ломает сборку.
+      var used = false
+      for k2 in startIdx ..< l.instrs.len:
+        if l.instrs[k2].label == endL:
+          used = true
+      if used:
+        l.emit(newInstr(hiLabel).withLabel(endL))
+  if onError:
+    var re = newInstr(hiRetErrFrom)
+    re.a = l.cleanupOrigSlot
+    l.emit(re)
+  elif l.cleanupCanFail:
+    # `hiCheckResult` прыгает на метку при ошибке (code != 0).
+    let errL = l.newLabel()
+    let afterL = l.newLabel()
+    var chk = newInstr(hiCheckResult)
+    chk.a = l.cleanupErrSlot
+    chk.label = errL
+    l.emit(chk)
+    var j = newInstr(hiJmp)
+    j.label = afterL
+    l.emit(j)
+    l.emit(newInstr(hiLabel).withLabel(errL))
+    var re = newInstr(hiRetErrFrom)
+    re.a = l.cleanupErrSlot
+    l.emit(re)
+    l.emit(newInstr(hiLabel).withLabel(afterL))
+  l.inCleanup = savedInCleanup
+  l.cleanupFailLabel = savedFailLabel
+  l.cleanupErrSlot = savedErrSlot
+  l.cleanupOrigSlot = savedOrigSlot
+  l.cleanupCanFail = savedCanFail
+
+proc emitPropagateError(l: Lower; src: int) =
+  ## Единая точка «ошибка уходит из функции». Внутри тела очистки она не
+  ## прерывает цепочку: ошибка запоминается, репортится и завершает только
+  ## текущее тело; остальные очистки выполняет драйвер.
+  if l.inCleanup:
+    let err = l.newSlot(l.errVoidT)
+    var ex = newInstr(hiExtractErr)
+    ex.dst = err
+    ex.a = src
+    l.emit(ex)
+    var cf = newInstr(hiCleanupFail)
+    cf.a = err
+    cf.dst = l.cleanupErrSlot
+    cf.b = l.cleanupOrigSlot
+    cf.label = l.cleanupFailLabel
+    l.emit(cf)
+    l.cleanupCanFail = true
+    return
+  l.emitCleanups(true, src)
+  var re = newInstr(hiRetErrFrom)
+  re.a = src
+  l.emit(re)
 
 proc internString(l: Lower; s: string): int =
   for i, x in l.prog.strings:
@@ -78,10 +171,6 @@ proc internString(l: Lower; s: string): int =
       return i
   l.prog.strings.add s
   l.prog.strings.len - 1
-
-proc withLabel(ins: HirInstr; label: int): HirInstr =
-  result = ins
-  result.label = label
 
 proc isUnsignedConstType(t: Type): bool =
   let b = unwrapDistinct(t)
@@ -273,10 +362,7 @@ proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
   j.label = contL
   l.emit(j)
   l.emit(newInstr(hiLabel).withLabel(errL))
-  l.emitCleanups(true)
-  var re = newInstr(hiRetErrFrom)
-  re.a = src
-  l.emit(re)
+  l.emitPropagateError(src)
   l.emit(newInstr(hiLabel).withLabel(contL))
   result = dst
 
@@ -915,10 +1001,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         l.lowerCatchAction(arm.action, src, dst, endL)
         l.emit(newInstr(hiLabel).withLabel(nextL))
     if not hasElse:
-      l.emitCleanups(true)
-      var re = newInstr(hiRetErrFrom)
-      re.a = src
-      l.emit(re)
+      l.emitPropagateError(src)
     l.emit(newInstr(hiLabel).withLabel(endL))
     result = dst
   of nkTry:
@@ -1265,10 +1348,7 @@ proc lowerStmt(l: Lower; n: AstNode) =
         j.label = endL
         l.emit(j)
         l.emit(newInstr(hiLabel).withLabel(errL))
-        l.emitCleanups(true)
-        var re = newInstr(hiRetErrFrom)
-        re.a = v
-        l.emit(re)
+        l.emitPropagateError(v)
         l.emit(newInstr(hiLabel).withLabel(endL))
       else:
         l.emitCleanups(false)
@@ -1332,10 +1412,7 @@ proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
                       endL: int) =
   case action.kind
   of nkPropagate:
-    l.emitCleanups(true)
-    var re = newInstr(hiRetErrFrom)
-    re.a = src
-    l.emit(re)
+    l.emitPropagateError(src)
   of nkBreak, nkContinue, nkReturn:
     l.lowerStmt(action)
   else:
@@ -1404,10 +1481,7 @@ proc lowerRegion(l: Lower; n: AstNode): int =
       l.lowerCatchAction(arm.action, errSlot, -1, endL)
       l.emit(newInstr(hiLabel).withLabel(nextL))
   if not hasElse:
-    l.emitCleanups(true)
-    var re = newInstr(hiRetErrFrom)
-    re.a = errSlot
-    l.emit(re)
+    l.emitPropagateError(errSlot)
   l.emit(newInstr(hiLabel).withLabel(endL))
   result = -1
 
@@ -1427,6 +1501,11 @@ proc lowerProc(l: Lower; sym: Symbol): HirProc =
   l.labelSeq = 0
   l.breakLabels = @[]
   l.continueLabels = @[]
+  l.inCleanup = false
+  l.cleanupFailLabel = -1
+  l.cleanupErrSlot = -1
+  l.cleanupOrigSlot = -1
+  l.cleanupCanFail = false
 
   for ps in sym.paramSyms:
     let slot =

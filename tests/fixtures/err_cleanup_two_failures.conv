@@ -1,0 +1,24 @@
+{.profile: system.}
+import core/io
+
+# Н15: две падающие очистки. Исходная ошибка (Closed) побеждает, каждая
+# ошибка очистки репортится отдельной записью в stderr (LIFO: Bounds, Io),
+# ни одна из них не подменяет результат.
+
+proc failIo(): !void =
+  try fail[void](error.Io)
+
+proc failBounds(): !void =
+  try fail[void](error.Bounds)
+
+proc work(): !void {.propagate.} =
+  defer: failIo()
+  defer: failBounds()
+  try fail[void](error.Closed)
+
+proc main(): !void =
+  work() catch:
+    error.Closed => try println("orig-closed")
+    error.Io => try println("wrong-io")
+    error.Bounds => try println("wrong-bounds")
+    else => try println("other")

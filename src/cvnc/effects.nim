@@ -37,7 +37,7 @@ const SafeOps = {hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstU64,
                  hiStrEqual, hiUnary, hiRet, hiRetVal, hiRetErrFrom, hiConv,
                  hiStrLen, hiAssert, hiSizeof, hiAlignof, hiOffsetof,
                  hiIsNull, hiFail, hiResultErrCode, hiNop, hiCheckResult,
-                 hiCheckResultRegion, hiExtractOk, hiReinterpret}
+                 hiCheckResultRegion, hiExtractOk, hiReinterpret, hiExtractErr}
 
 ## Операции, допустимые в параллельном теле: доступ к памяти разрешён,
 ## разыменование указателя — тоже (он получен из аргумента).

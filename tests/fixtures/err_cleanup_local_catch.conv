@@ -1,0 +1,21 @@
+{.profile: system.}
+import core/io
+
+# Н15: ошибка, поймана внутри defer локальным catch — наружу ничего не
+# уходит, остальные очистки выполняются, функция завершается успешно.
+
+proc failIo(): !void =
+  try fail[void](error.Io)
+
+proc work(): !void {.propagate.} =
+  defer:
+    try:
+      failIo()
+    catch:
+      error.Io => try println("handled-in-defer")
+  defer: try println("cleanup-after")
+  try println("body-ok")
+
+proc main(): !void {.propagate.} =
+  work()
+  try println("success")

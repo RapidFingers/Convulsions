@@ -1,9 +1,9 @@
 {.profile: system.}
 import core/io
 
-# Н15 (ERROR_HANDLE_PLAN.md §6.1): падение одной очистки не обрывает
-# остальные. Ожидается: cleanup-last, cleanup-first, orig-bounds —
-# все очистки выполнены, исходная ошибка Bounds победила.
+# Н15: падение одной очистки не обрывает остальные. Ожидается: cleanup-last,
+# cleanup-first, orig-bounds — все очистки выполнены, исходная ошибка Bounds
+# победила, ошибка очистки Io ушла отдельным сообщением в stderr.
 
 proc failingCleanup(): !void =
   try fail[void](error.Io)

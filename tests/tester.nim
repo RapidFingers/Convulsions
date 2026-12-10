@@ -1298,6 +1298,8 @@ let negatives = [
   ("err_fail_unknown.conv", "E-ERROR-CODE"),
   ("err_error_alias.conv", "E-ERROR-CODE"),
   ("err_code_arith.conv", "E-TYPE"),
+  # этап 2 (Н15): очистка — последовательность вызовов, не альтернативный выход.
+  ("err_defer_break.conv", "E-LOOP-CONTROL"),
 ]
 
 for item in negatives:
@@ -3641,18 +3643,13 @@ for item in errorCodePositives:
     checkEq r.code, 0, item[0] & ": exit code"
     checkEq r.output, item[2], item[0] & ": stdout"
 
-# ============================================================================
-# Этап 0 (ERROR_HANDLE_PLAN.md §4.1.4): красные тесты.
-#
-# Каждый тест привязан к ID замечания ревью и обязан падать до реализации
-# своего этапа (Н15, Н10, Н11, Н8). Этап, закрывающий замечание, переносит
-# тест в обычный набор (negatives / положительные блоки / C-юниты) и удаляет
-# xfail-обёртку: прошедший xfail — устаревший маркер, XPASS валит прогон.
-# Наблюдаемое «сейчас» и обоснование — build/baseline-red.md.
-# ============================================================================
+# --- очистки (этап 2, Н15) ---------------------------------------------------
+# Ошибка очистки не подменяет исходную; тело упавшей очистки прерывается,
+# остальные очистки выполняются; на успешном выходе первая ошибка очистки
+# становится результатом. Диагностика — stderr `cleanup failed: ...`
+# (runRaw сливает потоки, поэтому порядок маркеров проверяется checkInOrder).
 
-# --- Н15: ошибка очистки не затирает исходную и не обрывает очистки --------
-xfail("Н15", "err_cleanup_overwrite") do ():
+block:
   let b = buildFixture("err_cleanup_overwrite.conv", "err_cleanup_overwrite")
   checkEq b.code, 0, "err_cleanup_overwrite: собирается (" & b.output & ")"
   if b.code == 0:
@@ -3662,11 +3659,31 @@ xfail("Н15", "err_cleanup_overwrite") do ():
                  ["cleanup-3", "cleanup-1", "orig-bounds"])
     check "wrong-cleanup-wins" notin r.output,
           "err_cleanup_overwrite: ошибка очистки не должна побеждать"
-    check "cleanup failed" in r.output,
-          "err_cleanup_overwrite: ошибка очистки репортится в stderr"
-    check "Io" in r.output, "err_cleanup_overwrite: в отчёте код Io"
+    checkEq r.output.count("cleanup failed"), 1,
+            "err_cleanup_overwrite: ровно одна запись cleanup failed"
+    check "error[Io]" in r.output,
+          "err_cleanup_overwrite: в отчёте ошибка очистки Io"
+    check "error[Bounds]" in r.output,
+          "err_cleanup_overwrite: в отчёте исходная ошибка Bounds"
 
-xfail("Н15", "err_cleanup_all_run") do ():
+block:
+  # Хук политики должен быть в сгенерированном C, а не только в рантайме.
+  let emitDir = tmp / "cleanup_emit"
+  if dirExists(emitDir):
+    removeDir(emitDir)
+  let b = run(cvn, @["build", fixtures / "err_cleanup_overwrite.conv",
+                     "-o", tmp / "cleanup_emit_exe", "--emit-c=" & emitDir,
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--quiet"])
+  checkEq b.code, 0, "err_cleanup_overwrite emit-c: сборка (" & b.output & ")"
+  if b.code == 0:
+    var hook = false
+    for f in walkFiles(emitDir / "*.c"):
+      if "cvn_cleanup_failed(" in readFile(f):
+        hook = true
+    check hook, "err_cleanup_overwrite emit-c: в C есть cvn_cleanup_failed"
+
+block:
   let b = buildFixture("err_cleanup_all_run.conv", "err_cleanup_all_run")
   checkEq b.code, 0, "err_cleanup_all_run: собирается (" & b.output & ")"
   if b.code == 0:
@@ -3674,6 +3691,54 @@ xfail("Н15", "err_cleanup_all_run") do ():
     checkEq r.code, 0, "err_cleanup_all_run: exit code"
     checkInOrder(r.output, "err_cleanup_all_run",
                  ["cleanup-last", "cleanup-first", "orig-bounds"])
+    checkEq r.output.count("cleanup failed"), 1,
+            "err_cleanup_all_run: ровно одна запись cleanup failed"
+
+block:
+  let b = buildFixture("err_cleanup_success_path.conv",
+                       "err_cleanup_success_path")
+  checkEq b.code, 0, "err_cleanup_success_path: собирается (" &
+            b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "err_cleanup_success_path: exit code"
+    checkInOrder(r.output, "err_cleanup_success_path",
+                 ["body-ok", "cleanup failed", "cleanup-error-caught"])
+    checkEq r.output.count("cleanup failed"), 1,
+            "err_cleanup_success_path: ровно одна запись cleanup failed"
+
+block:
+  let b = buildFixture("err_cleanup_two_failures.conv",
+                       "err_cleanup_two_failures")
+  checkEq b.code, 0, "err_cleanup_two_failures: собирается (" &
+            b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "err_cleanup_two_failures: exit code"
+    checkEq r.output.count("cleanup failed"), 2,
+            "err_cleanup_two_failures: две записи cleanup failed"
+    check "orig-closed" in r.output, "err_cleanup_two_failures: исходная Closed"
+    check "wrong-" notin r.output,
+          "err_cleanup_two_failures: ошибки очисток не подменяют результат"
+
+block:
+  let b = buildFixture("err_cleanup_local_catch.conv", "err_cleanup_local_catch")
+  checkEq b.code, 0, "err_cleanup_local_catch: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "err_cleanup_local_catch: exit code"
+    checkEq r.output, "body-ok\ncleanup-after\nhandled-in-defer\nsuccess\n",
+            "err_cleanup_local_catch: stdout (ошибка поймана локально)"
+
+# ============================================================================
+# Этап 0 (ERROR_HANDLE_PLAN.md §4.1.4): красные тесты.
+#
+# Каждый тест привязан к ID замечания ревью и обязан падать до реализации
+# своего этапа (Н10, Н11, Н8). Этап, закрывающий замечание, переносит тест в
+# обычный набор (negatives / положительные блоки / C-юниты) и удаляет
+# xfail-обёртку: прошедший xfail — устаревший маркер, XPASS валит прогон.
+# Наблюдаемое «сейчас» и обоснование — build/baseline-red.md.
+# ============================================================================
 
 # --- Н10: происхождение (file:line) и сообщение доступны в catch -----------
 xfail("Н10", "err_origin_message") do ():

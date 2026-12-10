@@ -1,0 +1,18 @@
+{.profile: system.}
+import core/io
+
+# Н15: ошибка очистки на успешном выходе становится результатом функции.
+# Тело work() завершилось успешно, очистка упала с Io — вызывающий обязан
+# получить ошибку Io (а не успех), а в stderr появится `cleanup failed`.
+
+proc failCleanup(): !void =
+  try fail[void](error.Io)
+
+proc work(): !void {.propagate.} =
+  defer: failCleanup()
+  try println("body-ok")
+
+proc main(): !void =
+  work() catch:
+    error.Io => try println("cleanup-error-caught")
+    else => try println("other")
