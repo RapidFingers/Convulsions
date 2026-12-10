@@ -1,0 +1,8 @@
+{.profile: system.}
+
+# Негатив: сообщение ошибки должно быть строковым литералом (E-FAIL-MESSAGE);
+# динамический текст логируется до fail, а не передаётся в ошибку.
+
+proc main(): !void =
+  let msg = "boom"
+  try fail[void](error.Io, msg)

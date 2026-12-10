@@ -52,8 +52,8 @@ static void expect_search(const char *pattern, const char *text, int64_t from,
                           int want_ok, int64_t want_start, int64_t want_end) {
   cvn_result_ptr r = cvn_regex_compile(g_alloc, lit(pattern));
   if (r.tag != 0u) {
-    fprintf(stderr, "FAIL: compile '%s' code=%d payload=%llu\n", pattern,
-            (int)r.u.err.code, (unsigned long long)r.u.err.payload);
+    fprintf(stderr, "FAIL: compile '%s' code=%d detail=%d\n", pattern,
+            (int)r.u.err.code, (int)r.u.err.detail);
     failures++;
     return;
   }

@@ -10,6 +10,7 @@ type
     hiCheckResult, hiCheckResultRegion,
     hiExtractOk, hiMov, hiBinary, hiStrEqual, hiHash, hiUnary, hiRet,
     hiRetVal, hiRetErrFrom, hiExtractErr, hiCleanupFail,
+    hiErrDetail, hiErrMessage, hiErrOrigin,
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,
     hiPathDestroy, hiLoadPtr, hiStorePtr, hiObjInit, hiObjCreate,
     hiObjFree, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,

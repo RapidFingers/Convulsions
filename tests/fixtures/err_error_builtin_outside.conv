@@ -1,0 +1,8 @@
+{.profile: system.}
+
+# Негатив: errorDetail()/errorMessage()/errorOrigin() доступны только внутри
+# ветви catch. Вне catch — E-UNSUPPORTED с подсказкой.
+
+proc main(): !void =
+  let m = errorMessage()
+  discard m

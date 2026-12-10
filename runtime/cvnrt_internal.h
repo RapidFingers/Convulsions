@@ -7,12 +7,11 @@
 #include <string.h>
 
 static inline cvn_error cvn_make_error_payload(int32_t code,
-                                               uintptr_t payload) {
+                                               int32_t detail) {
   cvn_error e;
-  e.code = code;
-  e._pad = 0;
-  e.payload = payload;
-  e.ctx = NULL;
+  e.code = (uint16_t)code;
+  e.origin = 0;
+  e.detail = detail;
   return e;
 }
 
@@ -24,8 +23,8 @@ static inline cvn_result_string cvn_error_result(cvn_error e) {
   return r;
 }
 
-static inline cvn_error make_error(int32_t code, uintptr_t payload) {
-  return cvn_make_error_payload(code, payload);
+static inline cvn_error make_error(int32_t code, int32_t detail) {
+  return cvn_make_error_payload(code, detail);
 }
 
 static inline cvn_result_string error_result(cvn_error e) {

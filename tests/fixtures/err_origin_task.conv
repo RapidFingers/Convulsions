@@ -1,0 +1,18 @@
+{.profile: system.}
+import core/fiber/concurrency
+import core/io
+
+# Н10: ошибка задачи. Происхождение и сообщение хранятся в статической
+# таблице, поэтому переживают spawn/await и не зависят от потока-исполнителя.
+
+proc worker(): !void =
+  try fail[void](error.Io, "task boom")
+
+proc main(): !void =
+  let t = spawn worker()
+  (await t) catch:
+    error.Io =>
+      try println(errorMessage())
+      try println(errorOrigin())
+    else =>
+      try println("other")

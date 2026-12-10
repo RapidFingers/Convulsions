@@ -63,7 +63,7 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
       of "profile":
         if stmt.pragmaValue == "user":
           fail("E-PROFILE-CONFLICT", file, stmt.line, stmt.col,
-               "профиль user не поддерживается в v0.30 (будет в v0.8)",
+               "профиль user не поддерживается в v0.31 (будет в v0.8)",
                "соберите модуль с {.profile: system.}")
         elif stmt.pragmaValue == "kernel":
           fail("E-PROFILE-CONFLICT", file, stmt.line, stmt.col,

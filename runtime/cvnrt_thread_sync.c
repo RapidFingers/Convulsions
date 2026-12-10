@@ -93,8 +93,8 @@ static cvn_result_ptr sync_ptr_err(cvn_error e) {
 #ifndef _WIN32
 static cvn_error posix_error(int rc) {
   if (rc == EINVAL || rc == EPERM || rc == EDEADLK)
-    return cvn_make_error_payload(CVN_ERR_INVALID, (uintptr_t)rc);
-  return cvn_make_error_payload(CVN_ERR_TASK, (uintptr_t)rc);
+    return cvn_make_error_payload(CVN_ERR_INVALID, (int32_t)rc);
+  return cvn_make_error_payload(CVN_ERR_TASK, (int32_t)rc);
 }
 #endif
 
@@ -183,7 +183,7 @@ static cvn_error os_cond_wait_until(cvn_os_cond *c, cvn_os_mutex *m,
     DWORD err = GetLastError();
     if (err == ERROR_TIMEOUT)
       return cvn_error_make(CVN_ERR_TIMEOUT);
-    return cvn_make_error_payload(CVN_ERR_TASK, (uintptr_t)err);
+    return cvn_make_error_payload(CVN_ERR_TASK, (int32_t)err);
   }
 }
 

@@ -184,7 +184,7 @@ static cvn_result_ptr ptr_err(int32_t code) {
   cvn_result_ptr r;
   memset(&r, 0, sizeof r);
   r.tag = 1u;
-  r.u.err = (cvn_error){code, 0, 0, NULL};
+  r.u.err = (cvn_error){(uint16_t)code, 0, 0};
   return r;
 }
 

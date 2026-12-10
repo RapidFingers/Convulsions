@@ -1300,6 +1300,9 @@ let negatives = [
   ("err_code_arith.conv", "E-TYPE"),
   # этап 2 (Н15): очистка — последовательность вызовов, не альтернативный выход.
   ("err_defer_break.conv", "E-LOOP-CONTROL"),
+  # этап 3 (Н10): builtin'ы ошибки только в catch; сообщение — литерал.
+  ("err_error_builtin_outside.conv", "E-UNSUPPORTED"),
+  ("err_fail_message_dynamic.conv", "E-FAIL-MESSAGE"),
 ]
 
 for item in negatives:
@@ -2615,6 +2618,14 @@ block:
     for f in walkFiles(emit / "cvn_mod_*.h"):
       header.add readFile(f)
     check "libValue(void)" in header, "lib: прототип экспорта"
+    check fileExists(emit / "cvn_program.h"), "lib: cvn_program.h создан"
+    if fileExists(emit / "cvn_program.h"):
+      check "cvn_lib_init(void)" in readFile(emit / "cvn_program.h"),
+            "lib: cvn_lib_init объявлен"
+    check fileExists(emit / "cvn_program.c"), "lib: cvn_program.c создан"
+    if fileExists(emit / "cvn_program.c"):
+      check "cvn_rt_set_diag_table" in readFile(emit / "cvn_program.c"),
+            "lib: инициализация регистрирует таблицу происхождения"
 
 block:
   let suffix = when defined(windows): ".dll" else: ".so"
@@ -2944,11 +2955,11 @@ block:
     checkEq r.output, "ok\n", "utf-validate: stdout"
 
 let utfNegatives = [
-  ("utf_rune_bad.conv", "utf_rune_bad", "error[3]"),
-  ("utf_rune_bounds.conv", "utf_rune_bounds", "error[5]"),
-  ("utf_offset_bad.conv", "utf_offset_bad", "error[3]"),
-  ("utf_offset_bounds.conv", "utf_offset_bounds", "error[5]"),
-  ("utf_rune_ctor_bad.conv", "utf_rune_ctor_bad", "error[3]"),
+  ("utf_rune_bad.conv", "utf_rune_bad", "error[Invalid]"),
+  ("utf_rune_bounds.conv", "utf_rune_bounds", "error[Bounds]"),
+  ("utf_offset_bad.conv", "utf_offset_bad", "error[Invalid]"),
+  ("utf_offset_bounds.conv", "utf_offset_bounds", "error[Bounds]"),
+  ("utf_rune_ctor_bad.conv", "utf_rune_ctor_bad", "error[Invalid]"),
 ]
 
 for item in utfNegatives:
@@ -3078,10 +3089,10 @@ for item in allocPositives:
     checkEq r.output, item[2], item[0] & ": stdout"
 
 let allocNegatives = [
-  ("alloc_fixed_oom.conv", "alloc_fixed_oom", 1, "error[1]"),
-  ("alloc_bad_align.conv", "alloc_bad_align", 1, "error[4]"),
-  ("alloc_null.conv", "alloc_null", 1, "error[2]"),
-  ("alloc_zero_size.conv", "alloc_zero_size", 1, "error[3]"),
+  ("alloc_fixed_oom.conv", "alloc_fixed_oom", 1, "error[OutOfMemory]"),
+  ("alloc_bad_align.conv", "alloc_bad_align", 1, "error[BadAlignment]"),
+  ("alloc_null.conv", "alloc_null", 1, "error[NoAllocator]"),
+  ("alloc_zero_size.conv", "alloc_zero_size", 1, "error[Invalid]"),
   ("alloc_stack_lifo.conv", "alloc_stack_lifo", 3, "stack free out of order"),
   ("alloc_debug_double_free.conv", "alloc_double_free", 3, "double free"),
   ("alloc_debug_bad_size.conv", "alloc_bad_size", 3, "wrong size"),
@@ -3128,7 +3139,7 @@ for item in objAllocPositives:
     checkEq r.output, item[2], item[0] & ": stdout"
 
 let objAllocNegatives = [
-  ("obj_fixed_create_oom.conv", "obj_fixed_create_oom", 1, "error[1]"),
+  ("obj_fixed_create_oom.conv", "obj_fixed_create_oom", 1, "error[OutOfMemory]"),
   ("obj_free_twice.conv", "obj_free_twice", 3, "double free"),
   ("obj_create_leak.conv", "obj_create_leak", 3, "leaked"),
 ]
@@ -3505,7 +3516,7 @@ block:
   if b.code == 0:
     let r = run(b.exe, @[])
     checkEq r.code, 1, "fiber_error: exit code"
-    check "error[3]" in r.output, "fiber_error: ошибка задачи"
+    check "error[Invalid]" in r.output, "fiber_error: ошибка задачи"
 
 # ---------------------------------------------------------------- e2e: control flow
 block:
@@ -3539,7 +3550,7 @@ for item in socketPositives:
     checkEq r.output, item[2], item[0] & ": stdout"
 
 let socketNegatives = [
-  ("sockets_bad_host.conv", "sockets_bad_host", 1, "error[3]"),
+  ("sockets_bad_host.conv", "sockets_bad_host", 1, "error[Invalid]"),
 ]
 
 for item in socketNegatives:
@@ -3611,10 +3622,10 @@ block:
     check "panic: boom" in r.output, "catch panic: сообщение"
 
 let errorRuntimeNegatives = [
-  ("err_try_region.conv", "err_try_region", "error[3]"),
-  ("err_propagate_forward.conv", "err_propagate_forward", "error[3]"),
-  ("err_catch_unmatched.conv", "err_catch_unmatched", "error[3]"),
-  ("channel_bad_capacity.conv", "channel_bad_capacity", "error[3]"),
+  ("err_try_region.conv", "err_try_region", "error[Invalid]"),
+  ("err_propagate_forward.conv", "err_propagate_forward", "error[Invalid]"),
+  ("err_catch_unmatched.conv", "err_catch_unmatched", "error[Invalid]"),
+  ("channel_bad_capacity.conv", "channel_bad_capacity", "error[Invalid]"),
 ]
 
 for item in errorRuntimeNegatives:
@@ -3730,29 +3741,59 @@ block:
     checkEq r.output, "body-ok\ncleanup-after\nhandled-in-defer\nsuccess\n",
             "err_cleanup_local_catch: stdout (ошибка поймана локально)"
 
+# --- происхождение, сообщение и detail (этап 3, Н10) ------------------------
+# errorDetail()/errorMessage()/errorOrigin() доступны в ветви catch. fail с
+# литералом пишет сообщение в статическую таблицу, происхождение — file:line;
+# у ошибки рантайма происхождения нет, а detail несёт errno/WinError.
+
+let originPositives = [
+  ("err_origin_message.conv", "err_origin_message",
+   @["open failed", "err_origin_message.conv:"]),
+  ("err_origin_default.conv", "err_origin_default",
+   @["out of bounds", "err_origin_default.conv:"]),
+  ("err_origin_runtime.conv", "err_origin_runtime",
+   @["runtime-origin-ok"]),
+  ("err_origin_wrapped.conv", "err_origin_wrapped",
+   @["open config failed", "err_origin_wrapped.conv:"]),
+  ("err_origin_task.conv", "err_origin_task",
+   @["task boom", "err_origin_task.conv:"]),
+]
+
+for item in originPositives:
+  let b = buildFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code"
+    for part in item[2]:
+      check part in r.output, item[0] & ": нет «" & part & "»"
+    check "other" notin r.output, item[0] & ": ошибка поймана нужной ветвью"
+
+# ------------------------------------------------------- C-юнит ABI ошибки
+block:
+  let ctest = tmp / ("test_error_abi" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_error_abi.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-error-abi: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-error-abi: запуск (" & r.output & ")"
+    check "c-error-abi-ok" in r.output, "c-error-abi: маркер"
+
 # ============================================================================
 # Этап 0 (ERROR_HANDLE_PLAN.md §4.1.4): красные тесты.
 #
-# Каждый тест привязан к ID замечания ревью и обязан падать до реализации
-# своего этапа (Н10, Н11, Н8). Этап, закрывающий замечание, переносит тест в
-# обычный набор (negatives / положительные блоки / C-юниты) и удаляет
+# Остался один тест — Н8 (видимость неявной пропагации, этап 4). Этап,
+# закрывающий замечание, переносит тест в обычный набор и удаляет
 # xfail-обёртку: прошедший xfail — устаревший маркер, XPASS валит прогон.
 # Наблюдаемое «сейчас» и обоснование — build/baseline-red.md.
 # ============================================================================
-
-# --- Н10: происхождение (file:line) и сообщение доступны в catch -----------
-xfail("Н10", "err_origin_message") do ():
-  let b = buildFixture("err_origin_message.conv", "err_origin_message")
-  checkEq b.code, 0, "err_origin_message: собирается (" & b.output & ")"
-  if b.code == 0:
-    let r = run(b.exe, @[])
-    checkEq r.code, 0, "err_origin_message: exit code"
-    check "open failed" in r.output,
-          "err_origin_message: errorMessage() — литерал сайта fail"
-    check "err_origin_message.conv:" in r.output,
-          "err_origin_message: errorOrigin() — file:line"
-    check "other" notin r.output,
-          "err_origin_message: ошибка поймана ветвью error.Io"
 
 # --- Н8: видимость неявной пропагации ---------------------------------------
 xfail("Н8", "err_propagate_report") do ():
@@ -3767,23 +3808,6 @@ xfail("Н8", "err_propagate_report") do ():
         "err_propagate_report: сайт auto-try на f()"
   check "catch without else" in r.output,
         "err_propagate_report: сайт catch без else на g()"
-
-# --- Н11: ABI ошибки (8 байт / 16 байт) -------------------------------------
-xfail("Н11", "c-unit test_error_abi") do ():
-  let ctest = tmp / ("test_error_abi" & ExeSuffix)
-  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
-               "-I", runtime, "-o", ctest,
-               root / "tests" / "rt" / "test_error_abi.c"] & runtimeCs
-  when defined(windows):
-    args.add "-lws2_32"
-  else:
-    args.add "-pthread"
-  let b = run("gcc", args)
-  checkEq b.code, 0, "c-error-abi: сборка"
-  if b.code == 0:
-    let r = run(ctest, @[])
-    checkEq r.code, 0, "c-error-abi: запуск"
-    check "c-error-abi-ok" in r.output, "c-error-abi: маркер"
 
 block:
   let b = run(cvn, @["run", root / "examples" / "error_levels.conv",
@@ -3910,7 +3934,7 @@ block:
   if b.code == 0:
     let r = run(b.exe, @[])
     checkEq r.code, 1, "seq null alloc: exit code"
-    check "error[2]" in r.output, "seq null alloc: ошибка"
+    check "error[NoAllocator]" in r.output, "seq null alloc: ошибка"
 
 block:
   let b = buildFixture("bad_deinit.conv", "bad_deinit")
@@ -3958,7 +3982,7 @@ block:
   if b.code == 0:
     let r = run(b.exe, @[])
     checkEq r.code, 1, "table null alloc: exit code"
-    check "error[2]" in r.output, "table null alloc: ошибка"
+    check "error[NoAllocator]" in r.output, "table null alloc: ошибка"
 
 # ---------------------------------------------------------------- concepts/for
 let iterPositives = [
@@ -4297,7 +4321,7 @@ block:
 block:
   let r = run(cvn, @["version"])
   checkEq r.code, 0, "version: exit code"
-  check "0.30.0" in r.output, "version: номер версии"
+  check "0.31.0" in r.output, "version: номер версии"
 
 # ------------------------------------------------------------ e2e: стиль ANSI
 block:
@@ -4308,9 +4332,9 @@ block:
 block:
   withEnv("CVN_COLOR", "1"):
     let r = run(cvn, @["version"])
-    check "\x1b[1m92mcvn 0.30.0\x1b[0m" in r.output,
+    check "\x1b[1m92mcvn 0.31.0\x1b[0m" in r.output,
           "style: точная SGR-последовательность"
-    check "0.30.0" in r.output, "style: версия сохранена"
+    check "0.31.0" in r.output, "style: версия сохранена"
 
 block:
   withEnv("CVN_COLOR", "1"):

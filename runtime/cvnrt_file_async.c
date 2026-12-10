@@ -31,7 +31,7 @@ static cvn_result_ptr ptr_error(int32_t code, uintptr_t payload) {
   cvn_result_ptr r;
   memset(&r, 0, sizeof r);
   r.tag = 1u;
-  r.u.err = make_error(code, payload);
+  r.u.err = make_error(code, (int32_t)payload);
   return r;
 }
 
@@ -180,7 +180,7 @@ static cvn_error backend_start(void) {
   g_flush_thread = CreateThread(NULL, 0, flusher_proc, NULL, 0, NULL);
   if (g_flush_thread == NULL) {
     io_lock_leave();
-    return make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+    return make_error(CVN_ERR_IO, (int32_t)GetLastError());
   }
   g_started = 1;
   io_lock_leave();
@@ -239,7 +239,7 @@ static int submit_write(cvn_file_op *op, cvn_error *err) {
   if (f->append) {
     int64_t size = cvn_file_size(f);
     if (size < 0) {
-      *err = make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+      *err = make_error(CVN_ERR_IO, (int32_t)GetLastError());
       return 0;
     }
     op->offset = size;
@@ -248,7 +248,7 @@ static int submit_write(cvn_file_op *op, cvn_error *err) {
   if (!WriteFile((HANDLE)f->handle, op->buf, want, NULL, &op->hdr.ov)) {
     DWORD e = GetLastError();
     if (e != ERROR_IO_PENDING) {
-      *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+      *err = make_error(CVN_ERR_IO, (int32_t)e);
       return 0;
     }
   }
@@ -347,7 +347,7 @@ cvn_result_ptr cvn_file_open_async(cvn_allocator a, cvn_string path,
   uintptr_t payload = 0;
   cvn_file *f;
   if (e.code != CVN_OK)
-    return ptr_error(CVN_ERR_IO, e.payload);
+    return ptr_error(CVN_ERR_IO, e.detail);
   f = cvn_file_open_state(a, path, mode, &code, &payload);
   if (f == NULL)
     return ptr_error(code, payload);

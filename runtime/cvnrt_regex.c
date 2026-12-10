@@ -114,7 +114,7 @@ static cvn_result_ptr regex_error_ptr(int32_t code, uintptr_t payload) {
   cvn_result_ptr r;
   memset(&r, 0, sizeof r);
   r.tag = 1u;
-  r.u.err = make_error(code, payload);
+  r.u.err = make_error(code, (int32_t)payload);
   return r;
 }
 
@@ -1286,5 +1286,5 @@ int64_t cvn_regex_error_at(cvn_allocator a, cvn_string pattern) {
   }
   if (r.u.err.code != CVN_ERR_INVALID)
     return -2;
-  return (int64_t)(r.u.err.payload == 0 ? 0 : (int64_t)r.u.err.payload - 1);
+  return (int64_t)(r.u.err.detail == 0 ? 0 : (int64_t)r.u.err.detail - 1);
 }

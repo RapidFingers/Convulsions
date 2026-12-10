@@ -46,7 +46,7 @@ static cvn_result_ptr ptr_error(int32_t code, uintptr_t payload) {
   cvn_result_ptr r;
   memset(&r, 0, sizeof r);
   r.tag = 1u;
-  r.u.err = make_error(code, payload);
+  r.u.err = make_error(code, (int32_t)payload);
   return r;
 }
 
@@ -108,7 +108,7 @@ static cvn_error win_map_error(DWORD err) {
     return make_error(CVN_OK, 0);
   if (err == ERROR_OPERATION_ABORTED)
     return make_error(CVN_ERR_CANCELLED, 0);
-  return make_error(CVN_ERR_IO, (uintptr_t)err);
+  return make_error(CVN_ERR_IO, (int32_t)err);
 }
 
 static void *platform_open(cvn_string path, const cvn_file_mode *md,
@@ -243,7 +243,7 @@ cvn_error cvn_file_exec_write(cvn_file *f, void *buf, int64_t len) {
   if (f->append) {
     int64_t size = platform_size(f);
     if (size < 0)
-      return make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+      return make_error(CVN_ERR_IO, (int32_t)GetLastError());
     f->pos = size;
   }
   fill_overlapped(&ov, f->pos);
@@ -262,7 +262,7 @@ cvn_error cvn_file_exec_write(cvn_file *f, void *buf, int64_t len) {
 
 cvn_error cvn_file_exec_flush(cvn_file *f) {
   if (!FlushFileBuffers((HANDLE)f->handle))
-    return make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+    return make_error(CVN_ERR_IO, (int32_t)GetLastError());
   return make_error(CVN_OK, 0);
 }
 
@@ -274,10 +274,10 @@ cvn_error cvn_file_remove(cvn_string path) {
   n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.ptr,
                           (int)path.len, wpath, CVN_FILE_PATH_CHARS - 1);
   if (n <= 0)
-    return make_error(CVN_ERR_INVALID, (uintptr_t)GetLastError());
+    return make_error(CVN_ERR_INVALID, (int32_t)GetLastError());
   wpath[n] = L'\0';
   if (!DeleteFileW(wpath))
-    return make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+    return make_error(CVN_ERR_IO, (int32_t)GetLastError());
   return make_error(CVN_OK, 0);
 }
 
@@ -358,7 +358,7 @@ cvn_error cvn_file_exec_read(cvn_file *f, void *buf, int64_t max_bytes,
     n = pread((int)f->fd, buf, (size_t)max_bytes, (off_t)f->pos);
   } while (n < 0 && errno == EINTR);
   if (n < 0)
-    return make_error(CVN_ERR_IO, (uintptr_t)errno);
+    return make_error(CVN_ERR_IO, (int32_t)errno);
   *bytes_out = (int64_t)n;
   f->pos += (int64_t)n;
   return make_error(CVN_OK, 0);
@@ -373,7 +373,7 @@ cvn_error cvn_file_exec_write(cvn_file *f, void *buf, int64_t len) {
   if (f->append) {
     int64_t size = platform_size(f);
     if (size < 0)
-      return make_error(CVN_ERR_IO, (uintptr_t)errno);
+      return make_error(CVN_ERR_IO, (int32_t)errno);
     f->pos = size;
   }
   while (off < len) {
@@ -382,7 +382,7 @@ cvn_error cvn_file_exec_write(cvn_file *f, void *buf, int64_t len) {
     if (n < 0) {
       if (errno == EINTR)
         continue;
-      return make_error(CVN_ERR_IO, (uintptr_t)errno);
+      return make_error(CVN_ERR_IO, (int32_t)errno);
     }
     if (n == 0)
       break;
@@ -396,7 +396,7 @@ cvn_error cvn_file_exec_write(cvn_file *f, void *buf, int64_t len) {
 
 cvn_error cvn_file_exec_flush(cvn_file *f) {
   if (fsync((int)f->fd) != 0)
-    return make_error(CVN_ERR_IO, (uintptr_t)errno);
+    return make_error(CVN_ERR_IO, (int32_t)errno);
   return make_error(CVN_OK, 0);
 }
 
@@ -407,7 +407,7 @@ cvn_error cvn_file_remove(cvn_string path) {
   memcpy(buf, path.ptr, (size_t)path.len);
   buf[path.len] = '\0';
   if (unlink(buf) != 0)
-    return make_error(CVN_ERR_IO, (uintptr_t)errno);
+    return make_error(CVN_ERR_IO, (int32_t)errno);
   return make_error(CVN_OK, 0);
 }
 

@@ -1,10 +1,10 @@
 /*
  * cvnrt.h — минимальный рантайм Convulsions (system profile, MVP).
  *
- * ABI зафиксирован docs/DESIGN.md §3.4/§5.1/§8.2:
+ * ABI (0.31): ошибка уплотнена до 8 байт.
  *   cvn_allocator : 16 байт  {vtable, state}
  *   cvn_string    : 40 байт  {ptr, len, cap, alloc}
- *   cvn_error     : 24 байта {code, pad, payload, ctx}
+ *   cvn_error     : 8 байт   {code, origin, detail}
  */
 #ifndef CVNRT_H
 #define CVNRT_H
@@ -67,12 +67,28 @@ typedef struct cvn_string {
 /* Валидная пустая строка: ptr[len] == '\0', cap = 1, аллокатор нулевой. */
 extern const cvn_string cvn_str_empty;
 
+/* Ошибка: 8 байт. `origin` — индекс в таблице происхождения (0 = нет),
+   `detail` — 32-битная нагрузка (errno/WinError/смещение/0). Поля читаются
+   через accessor'ы: тип `code` сужен до uint16_t, прямой доступ из старого
+   C-кода несовместим по ABI. */
 typedef struct cvn_error {
-  int32_t code;
-  int32_t _pad;
-  uintptr_t payload;
-  void *ctx;
+  uint16_t code;
+  uint16_t origin;
+  int32_t detail;
 } cvn_error;
+
+static inline int32_t cvn_error_code(cvn_error e) { return (int32_t)e.code; }
+static inline uint32_t cvn_error_origin(cvn_error e) {
+  return (uint32_t)e.origin;
+}
+static inline int32_t cvn_error_detail(cvn_error e) { return e.detail; }
+
+/* Таблица происхождения: генерируется компилятором, регистрируется при старте.
+   Индекс 0 — «нет происхождения» (ошибки рантайма: await, panic, errno). */
+typedef struct cvn_errdiag {
+  const char *origin;  /* "file:line" — готовая статическая строка */
+  const char *message; /* NULL — стандартное сообщение по коду */
+} cvn_errdiag;
 
 /* !string */
 typedef struct cvn_result_string {
@@ -235,6 +251,8 @@ void              cvn_seq_free(cvn_allocator a, void *p, int64_t bytes);
 void             *cvn_null_ptr(void);
 int       cvn_worker_id(void);
 cvn_error cvn_error_make(int32_t code);
+/* Ошибка с происхождением: origin — индекс в зарегистрированной таблице. */
+cvn_error cvn_error_make_at(int32_t code, uint16_t origin);
 /* POSIX: ждать готовность дескриптора (epoll). Windows: сокеты работают через
    IOCP, поэтому функция осталась legacy-совместимостью — опрашивает
    готовность кооперативно, уступая воркер между проверками. */
@@ -352,6 +370,12 @@ void              cvn_cleanup_failed(cvn_error original, cvn_error cleanup);
 void              cvn_rt_assert_fail(const char *where, const char *msg);
 void              cvn_panic(cvn_string msg);
 const char       *cvn_error_message(int32_t code);
+/* Регистрация таблицы происхождения (генерируется компилятором). */
+void              cvn_rt_set_diag_table(const cvn_errdiag *table, int count);
+/* "file:line" сайта fail или NULL, если происхождения нет. */
+const char       *cvn_error_origin_text(cvn_error e);
+/* Сообщение сайта fail либо стандартное сообщение по коду (не NULL). */
+const char       *cvn_error_text(cvn_error e);
 
 #ifdef __cplusplus
 }

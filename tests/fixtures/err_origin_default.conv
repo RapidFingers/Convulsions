@@ -1,0 +1,16 @@
+{.profile: system.}
+import core/io
+
+# Н10: fail без сообщения. errorMessage() даёт стандартное сообщение по коду,
+# errorOrigin() — file:line сайта fail (непустой).
+
+proc boom(): !void =
+  try fail[void](error.Bounds)
+
+proc main(): !void =
+  boom() catch:
+    error.Bounds =>
+      try println(errorMessage())
+      try println(errorOrigin())
+    else =>
+      try println("other")

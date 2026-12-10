@@ -295,11 +295,11 @@ proc realMain(argv: seq[string]): int =
   if opts.entry.len == 0:
     fail("E-CLI", "", 0, 0, "не указан входной файл")
   if opts.profile != "system":
-    var hint = "в v0.30 реализован только system"
+    var hint = "в v0.31 реализован только system"
     if opts.profile == "kernel":
       hint = "профиль kernel переименован в system — используйте --profile=system"
     elif opts.profile == "user":
-      hint = "в v0.30 реализован только system (user — v0.8)"
+      hint = "в v0.31 реализован только system (user — v0.8)"
     fail("E-PROFILE-CONFLICT", "", 0, 0,
          "профиль " & opts.profile & " не поддерживается", hint)
 

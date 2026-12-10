@@ -1,0 +1,25 @@
+{.profile: system.}
+import core/file
+import core/mem
+import core/io
+
+# Н10: рекомендуемый паттерн «граница модуля добавляет контекст» — поймать
+# ошибку нижнего слоя и переподнять своим fail-сайтом. Происхождение и
+# сообщение указывают на строку обёртки, detail сбрасывается.
+
+proc openMissing(): !void {.propagate.} =
+  let f = openFile(cAllocator(), "no/such/file", "rb")
+  f.destroy()
+
+proc loadConfig(): !void =
+  openMissing() catch:
+    error.Io => try fail[void](error.Io, "open config failed")
+    else => propagate
+
+proc main(): !void =
+  loadConfig() catch:
+    error.Io =>
+      assert(errorDetail() == 0)
+      try println(errorMessage())
+      try println(errorOrigin())
+    else => try println("other")

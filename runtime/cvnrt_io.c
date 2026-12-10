@@ -10,12 +10,12 @@ static cvn_error write_line(FILE *out, cvn_string s) {
   if (s.len > 0) {
     size_t want = (size_t)s.len;
     if (fwrite(s.ptr, 1, want, out) != want)
-      return make_error(CVN_ERR_IO, (uintptr_t)errno);
+      return make_error(CVN_ERR_IO, (int32_t)errno);
   }
   if (fputc('\n', out) == EOF)
-    return make_error(CVN_ERR_IO, (uintptr_t)errno);
+    return make_error(CVN_ERR_IO, (int32_t)errno);
   if (fflush(out) != 0)
-    return make_error(CVN_ERR_IO, (uintptr_t)errno);
+    return make_error(CVN_ERR_IO, (int32_t)errno);
   return make_error(CVN_OK, 0);
 }
 

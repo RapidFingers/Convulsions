@@ -3,7 +3,7 @@
 import std/[os, strutils]
 import threads
 
-const CvnVersion* = "0.30.0"
+const CvnVersion* = "0.31.0"
 
 type
   Verbosity* = enum

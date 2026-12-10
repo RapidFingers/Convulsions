@@ -28,6 +28,8 @@ type
     autoTry*: bool
     autoResultType*: Type
     errorCode*: int32
+    ## Индекс сайта fail в таблице происхождения (0 — без происхождения).
+    originId*: int
     diverges*: bool
     declConcept*: bool
     conceptSelf*: string
@@ -454,6 +456,7 @@ proc cloneAst*(n: AstNode): AstNode =
   result.autoTry = n.autoTry
   result.autoResultType = n.autoResultType
   result.errorCode = n.errorCode
+  result.originId = n.originId
   result.diverges = n.diverges
   result.declConcept = n.declConcept
   result.conceptSelf = n.conceptSelf

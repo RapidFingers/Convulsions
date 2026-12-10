@@ -41,6 +41,9 @@ type
     cleanupErrSlot: int      ## слот cvn_error первой ошибки очистки
     cleanupOrigSlot: int     ## слот cvn_error исходной ошибки (-1 на успехе)
     cleanupCanFail: bool     ## были ли в цепочке ошибочные вызовы
+    ## Стек ошибок текущего catch: errorDetail()/errorMessage()/errorOrigin()
+    ## читают верхний слот (cvn_error).
+    catchErrSlots: seq[int]
 
 proc newErrVoidType(): Type =
   ## Тип `!void`: используется как слот ошибки региона.
@@ -818,7 +821,22 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       var ins = newInstr(hiFail)
       ins.dst = result
       ins.a = c
+      ins.imm = int64(n.originId)
       ins.typeRef = n.typeRef
+      l.emit(ins)
+      return
+    if callee.builtin in ["errorDetail", "errorMessage", "errorOrigin"]:
+      if l.catchErrSlots.len == 0:
+        fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
+             "builtin " & callee.builtin & "() вне catch")
+      result = l.newSlot(n.typ)
+      var ins = newInstr(
+        case callee.builtin
+        of "errorDetail": hiErrDetail
+        of "errorMessage": hiErrMessage
+        else: hiErrOrigin)
+      ins.dst = result
+      ins.a = l.catchErrSlots[^1]
       l.emit(ins)
       return
     if callee.builtin == "ptrCast":
@@ -975,6 +993,13 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     ge.a = src
     ge.typeRef = n.catchOperand.typ
     l.emit(ge)
+    # Ошибка текущего catch — для errorDetail()/errorMessage()/errorOrigin().
+    let catchErr = l.newSlot(l.errVoidT)
+    var ex = newInstr(hiExtractErr)
+    ex.dst = catchErr
+    ex.a = src
+    l.emit(ex)
+    l.catchErrSlots.add catchErr
     var hasElse = false
     for arm in n.catchArms:
       if arm.isElse:
@@ -1000,6 +1025,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         l.emit(jf)
         l.lowerCatchAction(arm.action, src, dst, endL)
         l.emit(newInstr(hiLabel).withLabel(nextL))
+    discard l.catchErrSlots.pop()
     if not hasElse:
       l.emitPropagateError(src)
     l.emit(newInstr(hiLabel).withLabel(endL))
@@ -1455,6 +1481,8 @@ proc lowerRegion(l: Lower; n: AstNode): int =
   ge.a = errSlot
   ge.typeRef = l.errVoidT
   l.emit(ge)
+  # errSlot уже cvn_error — сразу доступен builtin'ам внутри ветвей.
+  l.catchErrSlots.add errSlot
   var hasElse = false
   for arm in n.catchArms:
     if arm.isElse:
@@ -1480,6 +1508,7 @@ proc lowerRegion(l: Lower; n: AstNode): int =
       l.emit(jf)
       l.lowerCatchAction(arm.action, errSlot, -1, endL)
       l.emit(newInstr(hiLabel).withLabel(nextL))
+  discard l.catchErrSlots.pop()
   if not hasElse:
     l.emitPropagateError(errSlot)
   l.emit(newInstr(hiLabel).withLabel(endL))
@@ -1506,6 +1535,7 @@ proc lowerProc(l: Lower; sym: Symbol): HirProc =
   l.cleanupErrSlot = -1
   l.cleanupOrigSlot = -1
   l.cleanupCanFail = false
+  l.catchErrSlots = @[]
 
   for ps in sym.paramSyms:
     let slot =

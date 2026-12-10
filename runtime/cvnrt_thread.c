@@ -139,7 +139,7 @@ cvn_result_ptr cvn_thread_start(cvn_allocator a, cvn_thread_fn fn, void *ctx,
     DWORD err = GetLastError();
     cvn_free_bytes(a, t, (int64_t)sizeof *t);
     return thread_ptr_err(
-        cvn_make_error_payload(CVN_ERR_TASK, (uintptr_t)err));
+        cvn_make_error_payload(CVN_ERR_TASK, (int32_t)err));
   }
 #else
   {
@@ -162,7 +162,7 @@ cvn_result_ptr cvn_thread_start(cvn_allocator a, cvn_thread_fn fn, void *ctx,
     if (rc != 0) {
       cvn_free_bytes(a, t, (int64_t)sizeof *t);
       return thread_ptr_err(
-          cvn_make_error_payload(CVN_ERR_TASK, (uintptr_t)rc));
+          cvn_make_error_payload(CVN_ERR_TASK, (int32_t)rc));
     }
   }
 #endif
@@ -183,7 +183,7 @@ cvn_error cvn_thread_join(void *tp) {
       /* Поток мог не завершиться: запись не трогаем — её освободит он сам. */
       DWORD err = GetLastError();
       (void)CloseHandle(t->handle);
-      return cvn_make_error_payload(CVN_ERR_TASK, (uintptr_t)err);
+      return cvn_make_error_payload(CVN_ERR_TASK, (int32_t)err);
     }
     (void)CloseHandle(t->handle);
   }
@@ -191,7 +191,7 @@ cvn_error cvn_thread_join(void *tp) {
   {
     int rc = pthread_join(t->tid, NULL);
     if (rc != 0)
-      return cvn_make_error_payload(CVN_ERR_TASK, (uintptr_t)rc);
+      return cvn_make_error_payload(CVN_ERR_TASK, (int32_t)rc);
   }
 #endif
   out = t->result;

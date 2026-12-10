@@ -33,12 +33,10 @@ static int failures = 0;
     }                                                                        \
   } while (0)
 
-static cvn_error err_make(int32_t code, uintptr_t payload) {
-  cvn_error e;
-  e.code = code;
-  e._pad = 0;
-  e.payload = payload;
-  e.ctx = NULL;
+/* Ошибка для тестового тела: detail — наследник payload (ABI 0.31). */
+static cvn_error err_make(int32_t code, int32_t detail) {
+  cvn_error e = cvn_error_make_at(code, 0);
+  e.detail = detail;
   return e;
 }
 

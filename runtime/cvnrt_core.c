@@ -13,10 +13,44 @@
 
 _Static_assert(sizeof(cvn_allocator) == 16, "allocator ABI");
 _Static_assert(sizeof(cvn_string) == 40, "string ABI");
-_Static_assert(sizeof(cvn_error) == 24, "error ABI");
+_Static_assert(sizeof(cvn_error) == 8, "error ABI");
+_Static_assert(offsetof(cvn_error, code) == 0, "error ABI: code");
+_Static_assert(offsetof(cvn_error, origin) == 2, "error ABI: origin");
+_Static_assert(offsetof(cvn_error, detail) == 4, "error ABI: detail");
+
+/* Таблица происхождения: генерируется компилятором и регистрируется при
+   старте (main либо cvn_lib_init). Ноль означает «не зарегистрирована». */
+static const cvn_errdiag *g_diag = NULL;
+static int g_diag_count = 0;
+
+void cvn_rt_set_diag_table(const cvn_errdiag *table, int count) {
+  g_diag = table;
+  g_diag_count = count > 0 ? count : 0;
+}
+
+cvn_error cvn_error_make_at(int32_t code, uint16_t origin) {
+  cvn_error e;
+  e.code = (uint16_t)code;
+  e.origin = origin;
+  e.detail = 0;
+  return e;
+}
 
 cvn_error cvn_error_make(int32_t code) {
-  return cvn_make_error_payload(code, 0);
+  return cvn_error_make_at(code, 0);
+}
+
+const char *cvn_error_origin_text(cvn_error e) {
+  if (e.origin == 0 || g_diag == NULL || (int)e.origin >= g_diag_count)
+    return NULL;
+  return g_diag[e.origin].origin;
+}
+
+const char *cvn_error_text(cvn_error e) {
+  if (e.origin != 0 && g_diag != NULL && (int)e.origin < g_diag_count &&
+      g_diag[e.origin].message != NULL)
+    return g_diag[e.origin].message;
+  return cvn_error_message((int32_t)e.code);
 }
 
 void cvn_rt_init(void) {
@@ -49,15 +83,7 @@ const char *cvn_error_message(int32_t code) {
   }
 }
 
-void cvn_rt_report_error(cvn_error e) {
-  fprintf(stderr, "error[%d]: %s\n", (int)e.code, cvn_error_message(e.code));
-  if (e.code == CVN_ERR_IO && e.payload != 0)
-    fprintf(stderr, "  errno: %d\n", (int)e.payload);
-  fflush(stderr);
-}
-
-/* Имя кода для диагностики очисток: `error[Io]`, а не `error[6]`.
-   Этап 3 (происхождение) расширит отчёт тем же именем. */
+/* Имя кода для диагностики: `error[Io]`, а не `error[6]`. */
 static const char *cvn_err_name(int32_t code) {
   switch (code) {
     case CVN_OK: return "Ok";
@@ -78,18 +104,41 @@ static const char *cvn_err_name(int32_t code) {
   }
 }
 
+/* `error[Io] at file:line: сообщение` либо `error[Io]: сообщение`. */
+static void format_error(char *buf, size_t n, cvn_error e) {
+  const char *origin = cvn_error_origin_text(e);
+  if (origin != NULL)
+    snprintf(buf, n, "error[%s] at %s: %s", cvn_err_name((int32_t)e.code),
+             origin, cvn_error_text(e));
+  else
+    snprintf(buf, n, "error[%s]: %s", cvn_err_name((int32_t)e.code),
+             cvn_error_text(e));
+}
+
+void cvn_rt_report_error(cvn_error e) {
+  char msg[1024];
+  format_error(msg, sizeof msg, e);
+  fprintf(stderr, "%s\n", msg);
+  if (e.detail != 0)
+    fprintf(stderr, "  detail: %d\n", (int)e.detail);
+  fflush(stderr);
+}
+
 void cvn_cleanup_failed(cvn_error original, cvn_error cleanup) {
   /* Политика Н15: исходная ошибка всегда побеждает на ошибочном выходе,
      поэтому очистка сообщает о себе только этим каналом. */
-  if (original.code != 0)
-    fprintf(stderr, "cleanup failed: error[%s] %s (original: error[%s] %s)\n",
-            cvn_err_name(cleanup.code), cvn_error_message(cleanup.code),
-            cvn_err_name(original.code), cvn_error_message(original.code));
-  else
-    fprintf(stderr, "cleanup failed: error[%s] %s\n",
-            cvn_err_name(cleanup.code), cvn_error_message(cleanup.code));
+  char cmsg[1024];
+  format_error(cmsg, sizeof cmsg, cleanup);
+  if (original.code != 0) {
+    char omsg[1024];
+    format_error(omsg, sizeof omsg, original);
+    fprintf(stderr, "cleanup failed: %s (original: %s)\n", cmsg, omsg);
+  } else {
+    fprintf(stderr, "cleanup failed: %s\n", cmsg);
+  }
   fflush(stderr);
 }
+
 cvn_result_i64 cvn_error_i64(int32_t code) {
   cvn_result_i64 r;
   memset(&r, 0, sizeof r);

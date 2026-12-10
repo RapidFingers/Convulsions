@@ -683,6 +683,43 @@ $ bin/cvn clean --older-than=7 --max-size=512
 - **https_server** — HTTP/1.1 поверх TLS; curl -k https://127.0.0.1:8443/hello.
 - **error_levels** — `!T`, `try:`, `catch:`, `propagate`.
 
+## Миграция 0.30 → 0.31 (ABI ошибки)
+
+Версия 0.31.0 **намеренно ломает ABI `cvn_error`**: пересоберите C-клиенты,
+DLL-плагины и любые объекты, собранные под 0.30.
+
+| Что | 0.30 | 0.31 |
+|---|---|---|
+| `cvn_error` | 24 байта `{int32 code; int32 _pad; uintptr_t payload; void *ctx;}` | **8 байт** `{uint16 code; uint16 origin; int32 detail;}` |
+| `!int` / `!ptr` / `!u32` | 32 байта | **16 байт** |
+| `!void` | 24 байта | **8 байт** (`cvn_error`) |
+| `.code` | `int32_t` | `uint16_t` — читать через `cvn_error_code(e)` |
+| Нагрузка | `.payload` (`uintptr_t`) | `.detail` (`int32_t`), `cvn_error_detail(e)` |
+| Происхождение | нет | `.origin`, `cvn_error_origin_text(e)` |
+| Отчёт об ошибке | `error[6]` | `error[Io] at file:line: сообщение` |
+| `--lib` | `cvn_rt_init()` вручную в C-хосте | `cvn_lib_init()` (рантайм + таблица происхождения) |
+
+Что делать:
+
+1. Пересобрать C-клиенты и `.dll`/`.so` — старые объекты несовместимы.
+2. В C-коде заменить `e.code` → `cvn_error_code(e)`, `e.payload` →
+   `cvn_error_detail(e)`; поля `.ctx`/`.payload` удалены.
+3. В `--lib`-хостах вызывать `cvn_lib_init()` вместо `cvn_rt_init()`
+   (пример: [`examples/threads_dll`](examples/threads_dll)).
+4. Сгенерированный `cvn_program.c` теперь всегда содержит таблицу
+   происхождения `cvn_diag_table`; в рантайме появились `cvn_error_make_at`,
+   `cvn_error_origin_text`, `cvn_error_text`, `cvn_rt_set_diag_table`.
+
+Языковые изменения 0.30 → 0.31 (совместимы по ABI, но не по исходникам):
+
+- `fail[T](...)` принимает только `ErrorCode`: `fail[void](3)` — `E-FAIL-CODE`,
+  имена кодов только канонические (`error.invalid` — `E-ERROR-CODE`).
+- `error.X` — значение `ErrorCode` в любом выражении; вторым аргументом `fail`
+  можно передать строковый литерал сообщения (`E-FAIL-MESSAGE` для переменной).
+- В `catch:` доступны `errorDetail()`, `errorMessage()`, `errorOrigin()`.
+- Ошибка в `defer`/`errdefer` больше не затирает исходную и не обрывает
+  остальные очистки (диагностика — `cleanup failed: …` в stderr).
+
 ## Приложения
 
 - **LinkBox** ([projects/linkbox](projects/linkbox)) — полноценный HTTP-сервис

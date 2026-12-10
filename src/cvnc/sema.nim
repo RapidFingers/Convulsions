@@ -10,6 +10,11 @@ proc literalToFloat(text: string; v: var float64): bool
 proc conversionAllowed(src, target: Type): bool
 
 type
+  ErrDiag* = object
+    ## Запись таблицы происхождения: сайт fail (`file:line`) и его сообщение.
+    origin*: string
+    message*: string
+
   Program* = ref object
     modules*: seq[ModuleInfo]
     entry*: ModuleInfo
@@ -22,6 +27,9 @@ type
     enumTypes*: seq[Type]
     entryMain*: Symbol
     strings*: seq[string]
+    ## Таблица происхождения ошибок: индекс 0 — «нет происхождения»
+    ## (sentinel), индексы 1..N — сайты fail.
+    errDiags*: seq[ErrDiag]
     opts*: BuildOptions
     lockfree*: HashSet[int]
     pureProcs*: HashSet[int]
@@ -57,6 +65,9 @@ type
     builtinJsonFree: Symbol
     builtinIsNull: Symbol
     builtinFail: Symbol
+    builtinErrDetail: Symbol
+    builtinErrMessage: Symbol
+    builtinErrOrigin: Symbol
     builtinSizes: Table[string, Symbol]
     builtinCreate: Symbol
     builtinFree: Symbol
@@ -69,6 +80,9 @@ type
     controlDepth: int
     autoTryDepth: int
     preserveResult: int
+    ## Глубина ветвей catch: errorDetail()/errorMessage()/errorOrigin()
+    ## доступны только внутри обработчика.
+    catchDepth: int
     # Линейность Task: сколько раз ожидали каждый хендл и какие хендлы
     # объявлены в текущей процедуре (сбрасывается на входе в процедуру).
     taskAwait: Table[int, int]
@@ -207,6 +221,21 @@ proc errorNameFor(code: int64): string =
 proc canonicalErrorNames(): string =
   ## Список имён для подсказки к E-ERROR-CODE.
   ErrorCodeNames.join(", ")
+
+proc registerErrDiag(s: Sema; where: AstNode; message: string): int =
+  ## Сайт `fail` → индекс в таблице происхождения.
+  ## Дедупликация по (origin, message): повторный анализ generic-тела и
+  ## одинаковые сайты не плодят записи.
+  let origin = s.curMod.file & ":" & $where.line
+  for i in 1 ..< s.prog.errDiags.len:
+    if s.prog.errDiags[i].origin == origin and
+       s.prog.errDiags[i].message == message:
+      return i
+  if s.prog.errDiags.len >= 65535:
+    fail("E-ORIGIN-OVERFLOW", s.curMod.file, where.line, where.col,
+         "таблица происхождения переполнена: больше 65535 сайтов fail")
+  s.prog.errDiags.add ErrDiag(origin: origin, message: message)
+  s.prog.errDiags.len - 1
 
 proc push(s: Sema) =
   s.scopes.add newScope(s.scopes[^1])
@@ -573,11 +602,11 @@ proc declareTypeShell(s: Sema; n: AstNode) =
   if n.declEnum:
     if n.genericParams.len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-           "generic-enum не поддерживается в v0.30",
+           "generic-enum не поддерживается в v0.31",
            "объявите конкретный enum")
     if pragmaVal(n.declPragmas, "importc").len > 0:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-           "importc-enum не поддерживается в v0.30",
+           "importc-enum не поддерживается в v0.31",
            "объявите enum в Convulsions")
     if pragmaVal(n.declPragmas, "derive").len > 0:
       fail("E-DERIVE-JSON", s.curMod.file, n.line, n.col,
@@ -2338,13 +2367,28 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.typ = s.builtins["bool"]
       n.symId = s.builtinIsNull.id
       return n.typ
+    if cname in ["errorDetail", "errorMessage", "errorOrigin"] and
+       s.lookup(cname).isNil:
+      if s.catchDepth == 0:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             cname & "() доступна только внутри catch:",
+             "обработайте ошибку: expr catch: error.X => " & cname & "()")
+      if n.args.len != 0:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             cname & "() не принимает аргументов")
+      n.typ = s.builtins[if cname == "errorDetail": "int" else: "string"]
+      n.symId = (case cname
+                 of "errorDetail": s.builtinErrDetail.id
+                 of "errorMessage": s.builtinErrMessage.id
+                 else: s.builtinErrOrigin.id)
+      return n.typ
     if cname == "fail" and s.lookup(cname).isNil:
       if n.genericArgs.len != 1:
         fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
              "fail требует тип: fail[T](code)")
-      if n.args.len != 1:
+      if n.args.len < 1 or n.args.len > 2:
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
-             "fail ожидает код ошибки")
+             "fail ожидает код ошибки и необязательное сообщение-литерал")
       let ct = s.analExpr(n.args[0])
       if ct.kind != tyErrorCode:
         var hint = "допустимо: " & canonicalErrorNames()
@@ -2353,6 +2397,14 @@ proc analCall(s: Sema; n: AstNode): Type =
                  errorNameFor(n.args[0].intVal) & ")"
         fail("E-FAIL-CODE", s.curMod.file, n.args[0].line, n.args[0].col,
              "fail ожидает ErrorCode (error.X), получен " & typeName(ct), hint)
+      var message = ""
+      if n.args.len == 2:
+        if n.args[1].kind != nkStrLit:
+          fail("E-FAIL-MESSAGE", s.curMod.file, n.args[1].line, n.args[1].col,
+               "сообщение ошибки должно быть строковым литералом",
+               "для динамического текста логируйте до fail, не через ошибку")
+        message = n.args[1].strVal
+      n.originId = s.registerErrDiag(n, message)
       let dt = s.typeFromNode(n.genericArgs[0])
       n.typeRef = dt
       n.typ = newType(tyResult)
@@ -3193,6 +3245,7 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
   ## Ветки `catch:`: и для постфиксной формы, и для региона.
   var seen: seq[int32]
   var hasElse = false
+  inc s.catchDepth
   for i, arm in n.catchArms:
     if arm.isElse:
       if i != n.catchArms.len - 1:
@@ -3240,6 +3293,7 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
           fail("E-TYPE", s.curMod.file, act.line, act.col,
                "ветка catch даёт " & typeName(at) & ", ожидался " &
                typeName(elem))
+  dec s.catchDepth
   if not hasElse and (s.procSym.isNil or
                       s.procSym.typ.ret.kind != tyResult):
     fail("E-CATCH-COVERAGE", s.curMod.file, n.line, n.col,
@@ -3567,7 +3621,8 @@ proc computeTypeOrder(s: Sema) =
 proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
                      objectTypes: @[], procTypes: @[], arrayTypes: @[],
-                     jsonTypes: @[], strings: @[])
+                     jsonTypes: @[], strings: @[],
+                     errDiags: @[ErrDiag(origin: "", message: "")])
   if opts.threads == tmThreads:
     # Домены-пулы — часть fiber-исполнителя. Проверяем до разбора тел, чтобы
     # threads-модуль с {.pool.} не дошёл до анализа пулов.
@@ -3676,6 +3731,19 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let failSym = Symbol(kind: skBuiltin, name: "fail", builtin: "fail")
   s.builtinFail = failSym
   discard s.addSym(failSym)
+
+  let errDetailSym = Symbol(kind: skBuiltin, name: "errorDetail",
+                            builtin: "errorDetail")
+  s.builtinErrDetail = errDetailSym
+  discard s.addSym(errDetailSym)
+  let errMessageSym = Symbol(kind: skBuiltin, name: "errorMessage",
+                             builtin: "errorMessage")
+  s.builtinErrMessage = errMessageSym
+  discard s.addSym(errMessageSym)
+  let errOriginSym = Symbol(kind: skBuiltin, name: "errorOrigin",
+                            builtin: "errorOrigin")
+  s.builtinErrOrigin = errOriginSym
+  discard s.addSym(errOriginSym)
 
   for nm in ["sizeof", "alignof", "offsetof"]:
     let ty = newType(tyProc)

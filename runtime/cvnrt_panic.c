@@ -78,9 +78,8 @@ cvn_error cvn_recover_call(cvn_panic_handler fn, void *ctx) {
   cvn_error e;
   if (fn == NULL) {
     e.code = CVN_ERR_INVALID;
-    e._pad = 0;
-    e.payload = 0;
-    e.ctx = NULL;
+    e.origin = 0;
+    e.detail = 0;
     return e;
   }
   f.prev = g_top;
@@ -99,9 +98,8 @@ cvn_error cvn_recover_call(cvn_panic_handler fn, void *ctx) {
   memcpy(g_last, f.msg, (size_t)g_last_len);
   g_last[g_last_len] = '\0';
   e.code = CVN_ERR_PANIC;
-  e._pad = 0;
-  e.payload = 0;
-  e.ctx = NULL;
+  e.origin = 0;
+  e.detail = 0;
   return e;
 }
 

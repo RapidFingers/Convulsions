@@ -70,7 +70,7 @@ cvn_error cvn_random_bytes(uint8_t *buf, int64_t n) {
       fd = open("/dev/urandom", O_RDONLY);
     } while (fd < 0 && errno == EINTR);
     if (fd < 0)
-      return make_error(CVN_ERR_IO, (uintptr_t)errno);
+      return make_error(CVN_ERR_IO, (int32_t)errno);
     while (left > 0) {
       ssize_t got = read(fd, p, (size_t)left);
       if (got < 0) {
@@ -78,7 +78,7 @@ cvn_error cvn_random_bytes(uint8_t *buf, int64_t n) {
         if (e == EINTR)
           continue;
         (void)close(fd);
-        return make_error(CVN_ERR_IO, (uintptr_t)e);
+        return make_error(CVN_ERR_IO, (int32_t)e);
       }
       if (got == 0) {
         (void)close(fd);

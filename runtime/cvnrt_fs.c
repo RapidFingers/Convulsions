@@ -236,7 +236,7 @@ static int fs_mkdir_one_w(const wchar_t *p, int allow_existing,
         (attrs & FILE_ATTRIBUTE_DIRECTORY))
       return 1;
   }
-  *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+  *err = make_error(CVN_ERR_IO, (int32_t)e);
   return 0;
 }
 
@@ -299,7 +299,7 @@ static int fs_rmdir_impl(const char *path, int64_t len, cvn_error *err) {
     return 0;
   }
   if (!RemoveDirectoryW(wpath)) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+    *err = make_error(CVN_ERR_IO, (int32_t)GetLastError());
     return 0;
   }
   return 1;
@@ -333,7 +333,7 @@ static int fs_remove_impl(const char *path, int64_t len, cvn_error *err) {
       }
     }
   }
-  *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+  *err = make_error(CVN_ERR_IO, (int32_t)e);
   return 0;
 }
 
@@ -347,7 +347,7 @@ static int fs_move_impl(const char *src, int64_t slen, const char *dst,
     return 0;
   }
   if (!MoveFileExW(wsrc, wdst, 0)) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+    *err = make_error(CVN_ERR_IO, (int32_t)GetLastError());
     return 0;
   }
   return 1;
@@ -377,13 +377,13 @@ static int fs_stat_impl(const char *path, int64_t len, bool follow,
                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                     NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (h == INVALID_HANDLE_VALUE) {
-      *err = make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+      *err = make_error(CVN_ERR_IO, (int32_t)GetLastError());
       return 0;
     }
     if (!GetFileInformationByHandle(h, &info)) {
       DWORD e = GetLastError();
       CloseHandle(h);
-      *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+      *err = make_error(CVN_ERR_IO, (int32_t)e);
       return 0;
     }
     CloseHandle(h);
@@ -403,7 +403,7 @@ static int fs_stat_impl(const char *path, int64_t len, bool follow,
   } else {
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!GetFileAttributesExW(wpath, GetFileExInfoStandard, &data)) {
-      *err = make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+      *err = make_error(CVN_ERR_IO, (int32_t)GetLastError());
       return 0;
     }
     if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
@@ -436,12 +436,12 @@ static int fs_dir_collect(fs_dir_state *d, const char *path, int64_t len,
   {
     DWORD attrs = GetFileAttributesW(wpath);
     if (attrs == INVALID_FILE_ATTRIBUTES) {
-      *err = make_error(CVN_ERR_IO, (uintptr_t)GetLastError());
+      *err = make_error(CVN_ERR_IO, (int32_t)GetLastError());
       return 0;
     }
     if (!(attrs & FILE_ATTRIBUTE_DIRECTORY) &&
         !(attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
-      *err = make_error(CVN_ERR_IO, (uintptr_t)ERROR_DIRECTORY);
+      *err = make_error(CVN_ERR_IO, (int32_t)ERROR_DIRECTORY);
       return 0;
     }
   }
@@ -465,7 +465,7 @@ static int fs_dir_collect(fs_dir_state *d, const char *path, int64_t len,
     DWORD e = GetLastError();
     if (e == ERROR_FILE_NOT_FOUND || e == ERROR_NO_MORE_FILES)
       return 1;
-    *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+    *err = make_error(CVN_ERR_IO, (int32_t)e);
     return 0;
   }
 
@@ -507,7 +507,7 @@ static int fs_dir_collect(fs_dir_state *d, const char *path, int64_t len,
       e = GetLastError();
       if (e != ERROR_NO_MORE_FILES) {
         FindClose(h);
-        *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+        *err = make_error(CVN_ERR_IO, (int32_t)e);
         return 0;
       }
       break;
@@ -540,7 +540,7 @@ static int fs_mkdir_one_c(const char *p, int allow_existing, cvn_error *err) {
       return 1;
     e = errno;
   }
-  *err = make_error(CVN_ERR_IO, (uintptr_t)e);
+  *err = make_error(CVN_ERR_IO, (int32_t)e);
   return 0;
 }
 
@@ -574,7 +574,7 @@ static int fs_rmdir_impl(const char *path, int64_t len, cvn_error *err) {
     return 0;
   }
   if (rmdir(cpath) != 0) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+    *err = make_error(CVN_ERR_IO, (int32_t)errno);
     return 0;
   }
   return 1;
@@ -587,7 +587,7 @@ static int fs_remove_impl(const char *path, int64_t len, cvn_error *err) {
     return 0;
   }
   if (unlink(cpath) != 0) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+    *err = make_error(CVN_ERR_IO, (int32_t)errno);
     return 0;
   }
   return 1;
@@ -604,15 +604,15 @@ static int fs_move_impl(const char *src, int64_t slen, const char *dst,
     return 0;
   }
   if (lstat(cdst, &st) == 0) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)EEXIST);
+    *err = make_error(CVN_ERR_IO, (int32_t)EEXIST);
     return 0;
   }
   if (errno != ENOENT) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+    *err = make_error(CVN_ERR_IO, (int32_t)errno);
     return 0;
   }
   if (rename(csrc, cdst) != 0) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+    *err = make_error(CVN_ERR_IO, (int32_t)errno);
     return 0;
   }
   return 1;
@@ -629,7 +629,7 @@ static int fs_stat_impl(const char *path, int64_t len, bool follow,
   }
   rc = follow ? stat(cpath, &st) : lstat(cpath, &st);
   if (rc != 0) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+    *err = make_error(CVN_ERR_IO, (int32_t)errno);
     return 0;
   }
   if (S_ISLNK(st.st_mode))
@@ -651,7 +651,7 @@ static int fs_dir_collect(fs_dir_state *d, const char *path, int64_t len,
   (void)len;
   dh = opendir(path);
   if (dh == NULL) {
-    *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+    *err = make_error(CVN_ERR_IO, (int32_t)errno);
     return 0;
   }
   for (;;) {
@@ -666,7 +666,7 @@ static int fs_dir_collect(fs_dir_state *d, const char *path, int64_t len,
     de = readdir(dh);
     if (de == NULL) {
       if (errno != 0) {
-        *err = make_error(CVN_ERR_IO, (uintptr_t)errno);
+        *err = make_error(CVN_ERR_IO, (int32_t)errno);
         (void)closedir(dh);
         return 0;
       }

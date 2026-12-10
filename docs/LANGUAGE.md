@@ -1,6 +1,6 @@
 # Convulsions — описание языка
 
-Статус: **v0.30.0, профиль `system`, MVP**. Это сводный документ по всем
+Статус: **v0.31.0, профиль `system`, MVP**. Это сводный документ по всем
 разделам `docs/`; подробности и примеры — в исходных файлах, ссылки в конце.
 
 Convulsions — статически типизированный язык со значениями, явным владением
@@ -371,7 +371,13 @@ let n = readInto(c, buf.slice()) catch:
   передавать параметром, возвращать из процедуры и сравнивать `==`/`!=`;
   арифметика над `ErrorCode` запрещена (`E-TYPE`).
 - `fail[T](code)` принимает только `ErrorCode`; числовой код — `E-FAIL-CODE`
-  с подсказкой `error.<Имя>`.
+  с подсказкой `error.<Имя>`. Второй аргумент — строковый литерал сообщения:
+  `fail[void](error.Io, "open failed")` (переменная — `E-FAIL-MESSAGE`).
+- В ветви `catch:` доступны `errorDetail()` (`int` — errno/WinError/смещение),
+  `errorMessage()` (`string` — сообщение сайта или стандартное) и
+  `errorOrigin()` (`string` — `file:line` сайта `fail`, пусто у ошибки
+  рантайма). Вне `catch:` — `E-UNSUPPORTED`. Строки статические: `destroy` —
+  no-op.
 - `errdefer:` выполняется при ошибочном выходе, LIFO вместе с `defer`.
   Ошибка очистки репортится в stderr и не затирает исходную (на успешном
   выходе — становится результатом); `return`/`break`/`continue` внутри
@@ -1426,8 +1432,12 @@ defer: copy.destroy()
 - `cvn_allocator` — 16 байт; vtable ABI 2: `alloc`/`realloc`/`free` +
   `destroy`/`tag`.
 - `cvn_string` — 40 байт (`ptr`, `len`, `cap`, `alloc`), NUL-инвариант.
-- `cvn_error` — 24 байта (`code`, `payload`, `ctx`).
-- `!T` — тегированный union (`tag 0/1`); `!void` — `cvn_error`.
+- `cvn_error` — 8 байт (`uint16 code`, `uint16 origin`, `int32 detail`);
+  поля читаются через accessor'ы `cvn_error_code`/`cvn_error_origin`/
+  `cvn_error_detail`. `!T` — тегированный union (`tag 0/1`); `!void` —
+  `cvn_error` (8 байт), `!int`/`!ptr`/`!u32` — 16 байт, `!string` — 48.
+  Таблица происхождения (`cvn_errdiag`) генерируется компилятором и
+  регистрируется при старте.
 - `cvn_socket` — value-структура (`fd`, `kind`); `Channel` — opaque state.
 - Generated C: `main.c`, `cvn_types.h`, `cvn_mod_*.h`, агрегатор
   `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`, по одному
@@ -1437,6 +1447,12 @@ defer: copy.destroy()
   `cvn_m_<module>_<proc>`); `--extra-c=FILE` добавляет C-файлы (мост ABI,
   обёртка `cvn_recover_call`) в ту же линковку. Библиотеки собираются только
   в `{.threads: threads.}`.
+- `--lib` и инициализация: сгенерированная библиотека экспортирует
+  `void cvn_lib_init(void)` — она вызывает `cvn_rt_init()` и регистрирует
+  таблицу происхождения ошибок. C-хост обязан вызвать её до первого экспорта
+  (атрибуты-конструкторы намеренно не используются). Без вызова код и `detail`
+  работают, но отчёт не печатает `at file:line`, а `errorOrigin()` пуст.
+  Пример — [`examples/threads_dll`](../examples/threads_dll) (`bridge.c`).
 - Runtime разбит на `cvnrt_core.c`, `cvnrt_string.c`, `cvnrt_utf8.c`,
   `cvnrt_io.c`, `cvnrt_http.c`, `cvnrt_alloc_base.c`, `cvnrt_fixed.c`,
   `cvnrt_arena.c`, `cvnrt_stack.c`, `cvnrt_debug.c`, `cvnrt_fiber.c`,
@@ -1459,7 +1475,7 @@ defer: copy.destroy()
   переопределяет `NO_COLOR`; перенаправленный вывод — чистый текст. На Windows
   VT и UTF-8 code page включаются автоматически.
 
-## 13. Ограничения v0.30
+## 13. Ограничения v0.31
 
 - Только `system`; `user`, VM, GC, `thread`-исполнитель — нет.
 - Нет `for` по диапазонам, `union`, `class`/`interface`, `nil`,

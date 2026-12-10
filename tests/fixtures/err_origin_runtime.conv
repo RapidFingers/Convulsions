@@ -1,0 +1,21 @@
+{.profile: system.}
+import core/file
+import core/mem
+import core/io
+
+# Н10: ошибку создал рантайм (open несуществующего файла), а не сайт fail.
+# detail несёт errno/WinError, сообщение стандартное, происхождения нет —
+# это ожидаемое поведение, а не дефект.
+
+proc openMissing(): !void {.propagate.} =
+  let f = openFile(cAllocator(), "no/such/file", "rb")
+  f.destroy()
+
+proc main(): !void =
+  openMissing() catch:
+    error.Io =>
+      assert(errorDetail() != 0)
+      assert(errorOrigin() == "")
+      try println("runtime-origin-ok")
+    else =>
+      try println("other")

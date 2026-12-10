@@ -51,6 +51,7 @@ run_unit() {
 }
 
 run_unit test_fiber
+run_unit test_error_abi
 run_unit test_lane 4
 run_unit test_park 8
 run_unit test_channel
