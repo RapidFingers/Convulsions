@@ -67,9 +67,10 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
   `for`, `break`, `continue`, `import`, `from`, `object`, `ptr`, `array`,
   `concept`, `true`, `false`, `not`, `and`, `or`.
 - Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
-  `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`, `{.derive: json.}`,
-  `{.link: "...".}`, `{.autodestroy.}`, `{.threads: fiber.}` /
-  `{.threads: threads.}` (модуль), `{.pure.}` и `{.lockfree.}` (процедуры).
+  `{.dynlib: "...".}`, `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`,
+  `{.derive: json.}`, `{.link: "...".}`, `{.autodestroy.}`,
+  `{.threads: fiber.}` / `{.threads: threads.}` (модуль), `{.pure.}` и
+  `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
 - `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
@@ -80,9 +81,10 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
   `core/json`, `core/sqlite`, `core/fs`, `core/time`, `core/random`,
   `core/html`, `core/fmt`, `core/log`, `core/panic`, `core/atomic`,
   `core/crypto`, `core/base64`, `core/file`, `core/args`, `core/mime`,
-  `core/query`; fiber — `core/fiber/concurrency`, `core/fiber/net`,
-  `core/fiber/http`, `core/fiber/router`, `core/fiber/sync`,
-  `core/fiber/signals`, `core/fiber/tls`, `core/fiber/asyncfile`;
+  `core/query`, `core/dynlib`; fiber — `core/fiber/concurrency`,
+  `core/fiber/net`, `core/fiber/http`, `core/fiber/router`,
+  `core/fiber/sync`, `core/fiber/signals`, `core/fiber/tls`,
+  `core/fiber/asyncfile`;
   threads — `core/threads/thread`, `core/threads/sync`. Fiber-модули лежат в
   `stdlib/core/fiber/`, threads-модули — в `stdlib/core/threads/`.
 
@@ -1285,7 +1287,7 @@ type
 - `cast[Fn](p)` — получить вызываемое значение из `pointer` (адрес функции из
   `GetProcAddress`, слот vtable); `cast[pointer](f)` — обратно. `isNull(f)` и
   `f == nullPointer()` проверяют null-proc. На x64 соглашение вызова одно;
-  `{.stdcall.}`/`{.dynlib.}` пока нет.
+  `{.stdcall.}` нет; `{.dynlib.}` — см. ниже.
 - C-callback: proc-значение можно передать в C-параметр proc-типа
   (`proc probe_call_cb(cb: Fn, ...) {.importc.}`) — адрес берётся у top-level
   процедуры; контекст — явный `pointer`-параметр (замыканий нет).
@@ -1295,6 +1297,57 @@ type
 - `{.link: "name".}` добавляет `-lname`; `--cflags`/`--ldflags` — include/lib.
 - Нет variadic, `const`-типов, C-структур с автоматическим layout; opaque-типы,
   указатели и function values (callbacks без замыканий) поддерживаются.
+
+### Динамические библиотеки
+
+```conv
+# Символ ищется по имени процедуры: dynlib_add.
+proc dynlib_add(a: int32, b: int32): int32 {.dynlib: "mymath".}
+
+# Или имя символа задаётся явно:
+proc add(a: int32, b: int32): int32
+  {.dynlib: "mymath", importc: "dynlib_add", cdecl.}
+```
+
+- `{.dynlib: "name".}` — внешняя процедура без тела. `importc` задаёт имя
+  искомого символа (C-имя обёртки генерируется); без `importc` символ равен
+  имени процедуры.
+- Библиотека загружается **лениво**, при первом вызове; повторные вызовы идут
+  через закэшированный указатель. Ошибка загрузки/поиска символа — `panic`
+  с именами библиотеки и символа: без `recover` процесс завершается с кодом 2,
+  в fiber-исполнителе паника приходит как `error.Panic`.
+- Короткое имя разворачивается по платформе: Windows — `<name>.dll`;
+  Linux — `lib<name>.so`, затем `lib<name>.so.0`; macOS — `lib<name>.dylib`,
+  затем `lib<name>.so`. Имя с путём или расширением используется как есть
+  (в литерале Windows-путь пишется с `\\` или `/`).
+  Загруженные прагмой библиотеки не выгружаются и живут до конца процесса.
+- Несовместимо с телом, `{.propagate.}`, `{.pure.}`, `{.pool.}`,
+  `{.autodestroy.}` и generic — те же правила, что у `importc`.
+- Для опциональных библиотек (отсутствие — штатная ситуация) — `core/dynlib`:
+
+```conv
+import core/dynlib
+import core/mem
+
+type AddFn = proc(a: int32, b: int32): int32
+
+proc main(): !void =
+  let a = cAllocator()
+  var lib = try loadLibrary("mymath")
+  defer: lib.destroy()
+  let p = try librarySymbol(lib, "add")
+  let add = cast[AddFn](p)
+  assert(add(2, 3) == 5)
+```
+
+- `loadLibrary(name)` — `!Library`, независимый handle; ошибка —
+  `error.Invalid`, текст — `libraryError(a)`.
+- `librarySymbol(lib, name)` — `!pointer`; отсутствие символа или закрытый
+  handle — `error.Invalid`.
+- `Library` владеющий: `lib.destroy()` (`libraryDestroy`) закрывает handle,
+  повторный destroy безопасен; копировать `Library` нельзя.
+- `libraryError(a)` копирует в allocator последнее сообщение загрузчика
+  текущего потока (`!string`).
 
 `core/sqlite`:
 
@@ -1450,8 +1503,8 @@ defer: copy.destroy()
   Замеры и методика — [`bench/error_path/README.md`](../bench/error_path/README.md).
 - `cvn_socket` — value-структура (`fd`, `kind`); `Channel` — opaque state.
 - Generated C: `main.c`, `cvn_types.h`, `cvn_mod_*.h`, агрегатор
-  `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`, по одному
-  `cvn_mod_*.c` на модуль.
+  `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`,
+  `cvn_dynlib.c` (обёртки `{.dynlib.}`), по одному `cvn_mod_*.c` на модуль.
 - `--lib` — разделяемая библиотека (`.dll`/`.so`): `main.c` не генерируется,
   точки входа — экспортируемые (`*`) процедуры входного модуля (C-имена
   `cvn_m_<module>_<proc>`); `--extra-c=FILE` добавляет C-файлы (мост ABI,
@@ -1469,7 +1522,7 @@ defer: copy.destroy()
   `cvnrt_net.c`, `cvnrt_channel.c`, `cvnrt_seq.c`, `cvnrt_hash.c`,
   `cvnrt_json.c`, `cvnrt_crypto.c`, `cvnrt_base64.c`, `cvnrt_ws.c`,
   `cvnrt_thread.c` (threads-потоки), `cvnrt_thread_sync.c` (threads-примитивы синхронизации),
-  `cvnrt_panic.c` (recover/panic);
+  `cvnrt_panic.c` (recover/panic), `cvnrt_dynlib.c` (динамические библиотеки);
   выбираются по вызванным `cvn_*`-символам с учётом препроцессора.
 - `-ffunction-sections -fdata-sections` + `--gc-sections`/`-dead_strip`
   убирают неиспользуемые функции/данные.
@@ -1497,8 +1550,8 @@ defer: copy.destroy()
   преобразование значения — `T(x)`, а не `cast`; `cast[T](addr …)` появится
   вместе с `addr`.
 - Function values: только non-generic top-level процедуры (без замыканий),
-  адрес из `pointer` — `cast[Fn](p)`; `{.stdcall.}`/`{.dynlib.}` не
-  поддержаны (x64 — одно соглашение вызова).
+  адрес из `pointer` — `cast[Fn](p)`; `{.stdcall.}` не поддержан
+  (x64 — одно соглашение вызова); `{.dynlib.}` — §10.
 - `array[N, T]`: длина — compile-time int-константа; нет срезов, динамики,
   bounds-check в рантайме (проверяется только литеральный индекс),
   `destroy(arrayValue)` и автоуничтожения массивов-локальных; элемент —
@@ -1627,7 +1680,12 @@ defer: copy.destroy()
   JSON tree/streaming/pretty.
 - FFI: нет variadic, const-типов, автоматического layout C-структур; callbacks
   поддержаны как function values без замыканий (контекст — явный `pointer`);
-  `int` — int64; `{.stdcall.}`/`{.dynlib.}` нет.
+  `int` — int64; `{.stdcall.}` нет. `{.dynlib.}` резолвит символ лениво и
+  паникует при отсутствии библиотеки/символа, прагма-библиотеки не
+  выгружаются; кандидаты имён фиксированы (см. §10).
+- `core/dynlib`: `Library` закрывается только явным `destroy()`; сообщение
+  `libraryError` — per-thread и валидно до следующего вызова загрузчика;
+  копировать `Library` нельзя.
 - SQLite: нужен системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`); нет
   callbacks/custom functions/blob API; `exec` — один statement.
 - Debug-аллокатор использует lock для live/freed, но общая конкурентная

@@ -321,6 +321,7 @@ proc main(): !void =
 | HTTP/1.1 (keep-alive, pipelining, chunked, router) | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
 | FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}` | да |
+| Динамические библиотеки: `{.dynlib.}`, `core/dynlib` | да |
 | SQLite: binding + системный runtime без dev-пакета | да |
 | Файлы: sync `open/read/write/seek/flush/close` | да |
 | Файлы: `readFile`/`writeFileAll` (целиком, бинарно) | да (`core/file`) |

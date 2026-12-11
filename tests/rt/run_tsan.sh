@@ -16,11 +16,12 @@ runtime="$root/runtime"
 out="${TMPDIR:-/tmp}/cvn-tsan"
 mkdir -p "$out"
 
-# TLS и sqlite требуют внешних библиотек и в общий набор не входят.
+# TLS, sqlite и динамический загрузчик требуют внешних библиотек и в общий
+# набор не входят (dynlib к тому же не покрыт TSan-сценариями).
 runtime_cs=""
 for f in "$runtime"/*.c; do
   case "$f" in
-    *cvnrt_tls.c|*cvnrt_sqlite.c) continue ;;
+    *cvnrt_tls.c|*cvnrt_sqlite.c|*cvnrt_dynlib.c) continue ;;
   esac
   runtime_cs="$runtime_cs $f"
 done

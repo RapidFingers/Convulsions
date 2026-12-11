@@ -1,0 +1,61 @@
+{.profile: system.}
+import core/dynlib
+import core/io
+import core/mem
+import core/string
+
+# core/dynlib: graceful-загрузка, получение символа, ошибки без паники.
+
+type
+  AddFn = proc(a: int32, b: int32): int32
+
+proc openMissing(): !int =
+  var lib = try loadLibrary("cvn_no_such_library_xyz")
+  lib.destroy()
+  return 1
+
+proc resolveMissing(lib: Library): !int =
+  let p = try librarySymbol(lib, "dynlib_missing")
+  discard p
+  return 1
+
+proc symbolOnClosed(lib: Library): !int =
+  let p = try librarySymbol(lib, "dynlib_add")
+  discard p
+  return 1
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let missing = openMissing() catch:
+    error.Invalid => 1
+    else => propagate
+  assert(missing == 1)
+  let openErr = try libraryError(a)
+  defer: openErr.destroy()
+  assert(openErr.len > 0)
+  assert(indexOf(openErr, "cvn_no_such_library_xyz") >= 0)
+
+  var lib = try loadLibrary("cvn_test_dynlib")
+  let sym = try librarySymbol(lib, "dynlib_add")
+  let add = cast[AddFn](sym)
+  assert(add(20, 22) == 42)
+
+  let bad = resolveMissing(lib) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(bad == 1)
+  let symErr = try libraryError(a)
+  assert(indexOf(symErr, "dynlib_missing") >= 0)
+  symErr.destroy()
+
+  lib.destroy()
+  let closed = symbolOnClosed(lib) catch:
+    error.Invalid => 1
+    else => propagate
+  assert(closed == 1)
+  let closedErr = try libraryError(a)
+  assert(closedErr.len > 0)
+  closedErr.destroy()
+
+  try println("dynlib-core-ok")

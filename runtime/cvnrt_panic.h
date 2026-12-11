@@ -21,6 +21,10 @@ typedef cvn_error (*cvn_panic_handler)(void *ctx);
 
 cvn_error   cvn_recover_call(cvn_panic_handler fn, void *ctx);
 
+/* Паника из C-кода по готовой C-строке (динамический загрузчик и т.п.).
+ * Строка копируется в рамку паники; владение не передаётся. */
+CVN_NORETURN void cvn_panic_cstr(const char *msg);
+
 /* Для планировщика фибер: сохранить/восстановить рамки текущей фибры. */
 void       *cvn_panic_top_take(void);
 void        cvn_panic_top_restore(void *top);

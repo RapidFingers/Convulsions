@@ -174,11 +174,12 @@ createDir(tmp)
 putEnv("CVN_CACHE_DIR", tmp / "cache")
 var runtimeCs = toSeq(walkFiles(runtime / "*.c"))
 runtimeCs.sort()
-# TLS-единица требует mbedtls: в общий список C-юнитов не входит, чтобы
-# набор тестов проходил и без библиотеки. Её подключает отдельный TLS-тест.
-let runtimeCsAll = runtimeCs
-runtimeCs = runtimeCs.filterIt(not it.endsWith("cvnrt_tls.c") and
-                               not it.endsWith("cvnrt_sqlite.c"))
+# TLS-единица требует mbedtls: в общий список C-юнитов не входит, её
+# подключает отдельный TLS-тест (через runtimeCsAll). Динамический загрузчик
+# линкуется отдельным C-тестом: на Linux ему нужен -ldl.
+let runtimeCsAll = runtimeCs.filterIt(not it.endsWith("cvnrt_dynlib.c"))
+runtimeCs = runtimeCsAll.filterIt(not it.endsWith("cvnrt_tls.c") and
+                                  not it.endsWith("cvnrt_sqlite.c"))
 
 # ------------------------------------ числовые коды fail запрещены (Н1/Н2)
 # fail принимает только ErrorCode, поэтому литеральный числовой код — регресс.
@@ -340,6 +341,33 @@ proc buildFixture(file, exeName: string;
   if b.code == 0 and not fileExists(result.exe) and
      fileExists(result.exe & ExeSuffix):
     result.exe.add ExeSuffix
+
+# Имя тестовой динамической библиотеки под платформенные правила загрузчика.
+const dynlibProbeName =
+  when defined(windows): "cvn_test_dynlib.dll"
+  elif defined(macosx): "libcvn_test_dynlib.dylib"
+  else: "libcvn_test_dynlib.so"
+
+proc runWithDynlib(exe: string): tuple[code: int, output: string] =
+  ## Запуск с тестовой библиотекой. На Windows DLL кладётся рядом с exe и
+  ## находится штатным поиском LoadLibrary; на POSIX задаём путь загрузчика.
+  when defined(windows):
+    result = run(exe, @[])
+  else:
+    const libVar = when defined(macosx): "DYLD_LIBRARY_PATH"
+                   else: "LD_LIBRARY_PATH"
+    let old = getEnv(libVar)
+    putEnv(libVar, if old.len == 0: tmp else: tmp & ":" & old)
+    try:
+      result = run(exe, @[])
+    finally:
+      try:
+        if old.len == 0:
+          delEnv(libVar)
+        else:
+          putEnv(libVar, old)
+      except OSError:
+        discard
 
 # --- mbedtls (для core/fiber/tls) --------------------------------------------------
 
@@ -842,6 +870,7 @@ block:
   check "cvnrt_time.c" notin r.output, "runtime: time не выбран"
   check "cvnrt_random.c" notin r.output, "runtime: random не выбран"
   check "cvnrt_sqlite.c" notin r.output, "runtime: sqlite не выбран"
+  check "cvnrt_dynlib.c" notin r.output, "runtime: dynlib не выбран"
   check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
   check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
   check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
@@ -1232,6 +1261,10 @@ let negatives = [
   ("bad_profile_kernel.conv", "E-PROFILE-CONFLICT"),
   ("bad_no_main.conv", "E-MAIN-MISSING"),
   ("bad_importc_body.conv", "E-UNSUPPORTED"),
+  ("bad_dynlib_no_value.conv", "E-DYNLIB"),
+  ("bad_dynlib_body.conv", "E-UNSUPPORTED"),
+  ("bad_dynlib_generic.conv", "E-UNSUPPORTED"),
+  ("bad_dynlib_propagate.conv", "E-UNSUPPORTED"),
   ("bad_defer_return.conv", "E-DEFER-CTRL"),
   ("bad_dup.conv", "E-DUP-SYMBOL"),
   ("bad_no_rettype.conv", "E-NO-RETTYPE"),
@@ -1346,6 +1379,26 @@ block:
     let r = run(ctest, @[])
     checkEq r.code, 0, "c-unit: запуск (" & r.output & ")"
     check "c-utf-ok" in r.output, "c-unit: маркер"
+
+# ---------------------------------------------- C-юнит динамических библиотек
+block:
+  let ctest = tmp / ("test_dynlib" & ExeSuffix)
+  var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
+               "-I", runtime, "-o", ctest,
+               root / "tests" / "rt" / "test_dynlib.c",
+               runtime / "cvnrt_dynlib.c"] & runtimeCs
+  when defined(windows):
+    args.add "-lws2_32"
+  else:
+    args.add "-pthread"
+    when defined(linux):
+      args.add "-ldl"
+  let b = run("gcc", args)
+  checkEq b.code, 0, "c-dynlib: сборка (" & b.output & ")"
+  if b.code == 0:
+    let r = run(ctest, @[])
+    checkEq r.code, 0, "c-dynlib: запуск (" & r.output & ")"
+    check "c-dynlib-ok" in r.output, "c-dynlib: маркер"
 
 # ------------------------------------------------------- C-юниты аллокаторов
 block:
@@ -4171,6 +4224,50 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "router e2e: exit code"
     checkEq r.output, "router-e2e-ok\n", "router e2e: stdout"
+
+# ---------------------------------------------------------- e2e: {.dynlib.}
+block:
+  var args: seq[string]
+  when defined(macosx):
+    args = @["-dynamiclib"]
+  else:
+    args = @["-shared"]
+    when not defined(windows):
+      args.add "-fPIC"
+  args.add @["-o", tmp / dynlibProbeName, fixtures / "dynlib_probe.c"]
+  let b = run("gcc", args)
+  checkEq b.code, 0, "dynlib: сборка тестовой библиотеки (" & b.output & ")"
+
+for item in [("dynlib_basic.conv", "dynlib-ok"),
+             ("dynlib_core.conv", "dynlib-core-ok"),
+             ("dynlib_lazy.conv", "dynlib-lazy-ok")]:
+  let b = buildFixture(item[0], item[0])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runWithDynlib(b.exe)
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[1] & "\n", item[0] & ": stdout"
+
+block:
+  let b = buildFixture("dynlib_missing.conv", "dynlib_missing")
+  checkEq b.code, 0, "dynlib_missing: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runWithDynlib(b.exe)
+    checkEq r.code, 2, "dynlib_missing: код паники (" & r.output & ")"
+    check "dynamic library" in r.output, "dynlib_missing: текст паники"
+    check "cvn_no_such_library_xyz" in r.output,
+          "dynlib_missing: имя библиотеки в панике"
+
+block:
+  let b = buildFixture("dynlib_missing_symbol.conv", "dynlib_missing_symbol")
+  checkEq b.code, 0, "dynlib_missing_symbol: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = runWithDynlib(b.exe)
+    checkEq r.code, 2, "dynlib_missing_symbol: код паники (" & r.output & ")"
+    check "dynlib_absent" in r.output,
+          "dynlib_missing_symbol: имя символа в панике"
+    check "cvn_test_dynlib" in r.output,
+          "dynlib_missing_symbol: имя библиотеки в панике"
 
 for item in [("ffi_cstring.conv", "ffi-cstring-ok"),
              ("ffi_outparam.conv", "ffi-outparam-ok"),

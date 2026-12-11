@@ -40,7 +40,7 @@ static void copy_msg(cvn_panic_frame *f, const char *msg, int64_t len) {
   f->msg[n] = '\0';
 }
 
-static void panic_raise(const char *msg, int64_t len) {
+static CVN_NORETURN void panic_raise(const char *msg, int64_t len) {
   cvn_panic_frame *f = g_top;
   if (f == NULL) {
     fputs("panic: ", stderr);
@@ -57,6 +57,10 @@ static void panic_raise(const char *msg, int64_t len) {
 
 void cvn_panic(cvn_string msg) {
   panic_raise(msg.ptr, msg.len);
+}
+
+CVN_NORETURN void cvn_panic_cstr(const char *msg) {
+  panic_raise(msg, msg != NULL ? (int64_t)strlen(msg) : 0);
 }
 
 void cvn_rt_assert_fail(const char *where, const char *msg) {

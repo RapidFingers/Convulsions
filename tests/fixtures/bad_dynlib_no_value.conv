@@ -1,0 +1,4 @@
+{.profile: system.}
+proc f(): int {.dynlib.}
+proc main(): !void =
+  discard f()

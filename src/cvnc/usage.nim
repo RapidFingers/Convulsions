@@ -99,6 +99,12 @@ proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
         queue.add id
         changed = true
 
+  # {.dynlib.}-процедуры внешние и не имеют HIR, но сгенерированные обёртки
+  # используют их сигнатуры: типы параметров/возврата обязаны пережить prune.
+  for sym in prog.procs:
+    if sym.kind == skProc and sym.dynamic:
+      addType(sym.typ, seenTypes, usedTypes)
+
   for hp in hirs:
     if hp.symId in reachable:
       result.add hp

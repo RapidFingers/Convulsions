@@ -1,0 +1,54 @@
+{.profile: system.}
+{.header: "<cvnrt_dynlib.h>".}
+
+import core/mem
+import core/string
+
+type
+  LoadedLib* {.importc: "cvn_dynlib".} = object
+
+  # Владеющий handle динамической библиотеки. Копировать значение нельзя:
+  # закрытие освобождает handle (как Statement у core/sqlite).
+  Library* = object
+    h: ptr LoadedLib
+
+proc cvnDynlibOpen(name: pointer): ptr LoadedLib
+  {.importc: "cvn_dynlib_open", cdecl.}
+
+proc cvnDynlibSymbol(lib: ptr LoadedLib, name: pointer): pointer
+  {.importc: "cvn_dynlib_symbol", cdecl.}
+
+proc cvnDynlibClose(lib: ptr LoadedLib): void
+  {.importc: "cvn_dynlib_close", cdecl.}
+
+proc cvnDynlibError(): pointer
+  {.importc: "cvn_dynlib_error", cdecl.}
+
+# Загрузка по платформенным правилам: короткое имя "foo" ищется как
+# libfoo.so / libfoo.so.0 (Linux), libfoo.dylib (macOS), foo.dll (Windows);
+# имя с путём или расширением используется как есть.
+# Отсутствие библиотеки — error.Invalid, текст в libraryError(a).
+proc loadLibrary*(name: string): !Library =
+  let h = cvnDynlibOpen(toCString(name))
+  if isNull(h):
+    return fail[Library](error.Invalid)
+  return Library(h: h)
+
+# Символ библиотеки; результат — pointer для cast[Fn](p).
+proc librarySymbol*(lib: Library, name: string): !pointer =
+  let p = cvnDynlibSymbol(lib.h, toCString(name))
+  if isNull(p):
+    return fail[pointer](error.Invalid)
+  return p
+
+# Последняя ошибка загрузчика текущего потока (копия в allocator).
+proc libraryError*(a: Allocator): !string =
+  let p = cvnDynlibError()
+  if isNull(p):
+    return ""
+  return fromCString(a, p)
+
+proc libraryDestroy*(lib: var Library): void {.destructor.} =
+  if not isNull(lib.h):
+    cvnDynlibClose(lib.h)
+  lib = Library()

@@ -1,0 +1,12 @@
+{.profile: system.}
+import core/io
+
+# Вызов {.dynlib.}-процедуры из отсутствующей библиотеки: panic на первом
+# обращении (без recover — exit 2 и текст в stderr).
+proc missing(a: int32): int32
+  {.dynlib: "cvn_no_such_library_xyz", cdecl.}
+
+proc main(): !void =
+  let x = missing(1)
+  assert(x == 0)
+  try println("dynlib-missing-unreachable")

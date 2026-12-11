@@ -1311,7 +1311,7 @@ proc declareProc(s: Sema; n: AstNode) =
     fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
          "повторное объявление: " & n.procName)
   s.validatePragmas(n.procPragmas,
-                    @["importc", "cdecl", "header", "propagate",
+                    @["importc", "dynlib", "cdecl", "header", "propagate",
                       "destructor", "autodestroy", "noautodestroy",
                       "pure", "lockfree", "parallel", "pool", "poolsize"],
                     "процедуры")
@@ -1323,6 +1323,19 @@ proc declareProc(s: Sema; n: AstNode) =
   let wantLockfree = hasPragma(n.procPragmas, "lockfree")
   let wantParallel = hasPragma(n.procPragmas, "parallel")
   let wantPool = hasPragma(n.procPragmas, "pool")
+  # {.dynlib: "name".}: значение приходит из лексера уже без кавычек.
+  let wantDynlib = hasPragma(n.procPragmas, "dynlib")
+  var dynlibName = ""
+  if wantDynlib:
+    dynlibName = pragmaVal(n.procPragmas, "dynlib")
+    if dynlibName.len == 0:
+      fail("E-DYNLIB", s.curMod.file, n.line, n.col,
+           "прагма {.dynlib.} требует имя библиотеки",
+           "укажите имя: {.dynlib: \"mylib\".}")
+    if '\0' in dynlibName:
+      fail("E-DYNLIB", s.curMod.file, n.line, n.col,
+           "имя динамической библиотеки не может содержать NUL",
+           "используйте обычное имя файла или путь")
   if s.prog.opts.threads == tmThreads and
      (wantPool or hasPragma(n.procPragmas, "poolsize")):
     fail("E-POOL-THREADS", s.curMod.file, n.line, n.col,
@@ -1363,9 +1376,9 @@ proc declareProc(s: Sema; n: AstNode) =
                     elif noAuto: false
                     else: s.curMod.autodestroy
   if n.genericParams.len > 0:
-    if pragmaVal(n.procPragmas, "importc").len > 0:
+    if pragmaVal(n.procPragmas, "importc").len > 0 or wantDynlib:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-           "generic-процедура не может быть importc")
+           "generic-процедура не может быть внешней ({.importc.}/{.dynlib.})")
     if n.body == nil:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
            "generic-процедура должна иметь тело")
@@ -1401,38 +1414,53 @@ proc declareProc(s: Sema; n: AstNode) =
   discard s.registerProcType(ptype)
 
   let importName = pragmaVal(n.procPragmas, "importc")
-  let isExternal = importName.len > 0
+  let isExternal = importName.len > 0 or wantDynlib
+  # Для {.dynlib.} importc задаёт имя символа, а C-имя обёртки всегда
+  # генерируется: так поддерживаются символы, недопустимые как C-идентификатор.
+  var dynlibSymbol = ""
+  if wantDynlib:
+    dynlibSymbol = if importName.len > 0: importName else: n.procName
+    if '\0' in dynlibSymbol:
+      fail("E-DYNLIB", s.curMod.file, n.line, n.col,
+           "имя символа динамической библиотеки не может содержать NUL",
+           "используйте обычное имя символа")
   if isExternal and wantPropagate:
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-         "{.propagate.} несовместима с importc")
+         "{.propagate.} несовместима с внешней процедурой " &
+           "({.importc.}/{.dynlib.})")
   if isExternal and n.body != nil:
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-         "importc-процедура не может иметь тело")
+         "внешняя процедура ({.importc.}/{.dynlib.}) не может иметь тело")
   if isExternal and wantAuto:
     fail("E-AUTODESTROY", s.curMod.file, n.line, n.col,
-         "{.autodestroy.} несовместима с {.importc.}",
-         "у importc-процедуры нет тела и нет локальных значений")
+         "{.autodestroy.} несовместима с внешней процедурой",
+         "у внешней процедуры нет тела и нет локальных значений")
   if isExternal and wantPure:
     fail("E-PURE", s.curMod.file, n.line, n.col,
-         "{.pure.} несовместима с {.importc.}",
-         "чистоту C-функции компилятор проверить не может")
+         "{.pure.} несовместима с внешней процедурой",
+         "чистоту внешней функции компилятор проверить не может")
   if isExternal and wantPool:
     fail("E-POOL", s.curMod.file, n.line, n.col,
-         "{.pool.} несовместима с {.importc.}",
-         "домен определяет маршрут задачи, а у C-функции нет тела-задачи")
+         "{.pool.} несовместима с внешней процедурой",
+         "домен определяет маршрут задачи, а у внешней функции нет тела-задачи")
   if isExternal and wantLockfree:
     # Доверенный FFI допустим: автор обещает, что функция потокобезопасна.
     discard
   if not isExternal and n.body == nil:
     fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-         "процедура без тела требует {.importc.}",
-         "импорт C-функции помечается {.importc: \"name\", cdecl.}")
+         "процедура без тела требует {.importc.} или {.dynlib.}",
+         "импорт C-функции: {.importc: \"name\", cdecl.}; " &
+           "динамическая библиотека: {.dynlib: \"name\".}")
 
   let sym = Symbol(kind: skProc, name: n.procName, typ: ptype, node: n,
                    exported: n.exportedProc, external: isExternal,
                    modulePath: s.curMod.path,
-                   cname: (if isExternal: importName
+                   cname: (if wantDynlib: procCName(s.curMod, n.procName)
+                           elif isExternal: importName
                            else: procCName(s.curMod, n.procName)),
+                   dynamic: wantDynlib,
+                   dynlibName: dynlibName,
+                   dynlibSymbol: dynlibSymbol,
                    propagate: wantPropagate,
                    destructor: wantDestructor,
                    autoDestroy: autoDestroy,

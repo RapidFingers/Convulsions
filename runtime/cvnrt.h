@@ -13,6 +13,18 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+/* «Функция не возвращает управление» без привязки к C11/C++ в публичных
+   заголовках (cvn_panic_cstr и подобные). */
+#if !defined(CVN_NORETURN)
+#  if defined(__cplusplus)
+#    define CVN_NORETURN [[noreturn]]
+#  elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 201112L)
+#    define CVN_NORETURN _Noreturn
+#  else
+#    define CVN_NORETURN
+#  endif
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif

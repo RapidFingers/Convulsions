@@ -1,0 +1,5 @@
+{.profile: system.}
+proc f(): !int {.dynlib: "x", propagate.}
+proc main(): !void =
+  let x = try f()
+  assert(x == 0)

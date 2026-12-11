@@ -1,0 +1,11 @@
+{.profile: system.}
+import core/io
+
+# Библиотека загружается, но символа нет: panic с именем символа.
+proc missing(a: int32): int32
+  {.dynlib: "cvn_test_dynlib", importc: "dynlib_absent", cdecl.}
+
+proc main(): !void =
+  let x = missing(1)
+  assert(x == 0)
+  try println("dynlib-missing-symbol-unreachable")

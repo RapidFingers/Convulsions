@@ -53,6 +53,11 @@ type
     ## {.pool: "name".} на процедуре: домен, которому она принадлежит.
     ## Пусто — домен не задан явно (наследуется от порождающей задачи).
     poolName*: string
+    ## {.dynlib: "name".}: библиотека и символ разрешаются в рантайме;
+    ## cname — сгенерированная C-обёртка, dynlibSymbol — имя для dlsym.
+    dynamic*: bool
+    dynlibName*: string
+    dynlibSymbol*: string
 
   Scope* = ref object
     parent*: Scope

@@ -1,0 +1,9 @@
+{.profile: system.}
+import core/io
+
+# Объявленная, но не вызванная {.dynlib.}-процедура не загружает библиотеку.
+proc never(a: int32): int32
+  {.dynlib: "cvn_no_such_library_xyz", cdecl.}
+
+proc main(): !void =
+  try println("dynlib-lazy-ok")

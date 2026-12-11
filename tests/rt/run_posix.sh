@@ -30,6 +30,11 @@ cc_bin="${CC:-gcc}"
 # Те же флаги, что у драйвера (release), плюс отключение двух предупреждений,
 # которые на MinGW не срабатывают, а на glibc срабатывают на существующем коде.
 cflags="-std=c11 -O2 -Wall -Wextra -Werror -Wno-discarded-qualifiers -Wno-incompatible-pointer-types"
+# dlopen: на Linux (до glibc 2.34) нужен -ldl; на macOS он в libSystem.
+dl_lib=""
+case "$(uname -s)" in
+  Linux*) dl_lib="-ldl" ;;
+esac
 fail=0
 
 run_unit() {
@@ -38,7 +43,7 @@ run_unit() {
   echo "posix: сборка $name"
   # shellcheck disable=SC2086
   if ! $cc_bin $cflags -I "$runtime" -o "$out/$name" "$here/$name.c" \
-        $runtime_cs -pthread; then
+        $runtime_cs -pthread $dl_lib; then
     echo "posix: не удалось собрать $name" >&2
     fail=1
     return
@@ -64,6 +69,7 @@ run_unit test_steal 4
 run_unit test_fdwait 256 4
 run_unit test_timer_batch 64 4
 run_unit test_pool 6
+run_unit test_dynlib
 
 # --- OS-уровневое подтверждение «один syscall на парковку» -------------------
 # test_fdwait с малым N: парковок ~ 2N+3, epoll_ctl должен быть ровно столько

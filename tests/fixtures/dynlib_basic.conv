@@ -1,0 +1,49 @@
+{.profile: system.}
+import core/io
+import core/mem
+import core/string
+
+# {.dynlib.}: символ по имени процедуры, override через importc, var-параметр,
+# pointer-возврат и proc-значение (адрес обёртки).
+
+type
+  AddFn = proc(a: int32, b: int32): int32
+
+proc dynlib_add(a: int32, b: int32): int32
+  {.dynlib: "cvn_test_dynlib", cdecl.}
+
+proc dynlib_bump(v: var int32): void
+  {.dynlib: "cvn_test_dynlib", cdecl.}
+
+proc addNumbers(a: int32, b: int32): int32
+  {.dynlib: "cvn_test_dynlib", importc: "dynlib_add", cdecl.}
+
+proc dynlib_name(): pointer
+  {.dynlib: "cvn_test_dynlib", cdecl.}
+
+proc main(): !void =
+  let a = cAllocator()
+
+  # Символ = имя процедуры.
+  assert(dynlib_add(2, 3) == 5)
+
+  # Имя символа переопределено importc.
+  assert(addNumbers(10, 5) == 15)
+
+  # var-параметр: C T*.
+  var n: int32 = 41
+  dynlib_bump(n)
+  assert(n == 42)
+
+  # Возврат pointer и копирование строки.
+  let p = dynlib_name()
+  assert(not isNull(p))
+  let name = try fromCString(a, p)
+  defer: name.destroy()
+  assert(equal(name, "cvn-dynlib-lib"))
+
+  # Обёртка как proc-значение.
+  let f: AddFn = dynlib_add
+  assert(f(1, 2) == 3)
+
+  try println("dynlib-ok")
