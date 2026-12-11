@@ -1,0 +1,9 @@
+{.profile: system.}
+
+# Негатив P0-5: адрес временного значения взять нельзя (висячий указатель).
+
+proc take(p: ptr int): void =
+  discard 1
+
+proc main(): !void =
+  take(addr (1 + 2))

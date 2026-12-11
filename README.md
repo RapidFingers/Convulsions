@@ -299,7 +299,7 @@ proc main(): !void =
 |---|---|
 | `system`-профиль, C11, gcc, плоский набор C-единиц | да |
 | Инкрементальная сборка: кэш объектов, выборочный runtime | да |
-| Объекты, `ptr T`, `create`/`free`, `defer`/`errdefer` | да |
+| Объекты, `ptr T`, `addr`/`unsafeAddr`, `create`/`free`, `defer`/`errdefer` | да |
 | Аллокаторы и debug-проверка утечек | да |
 | Дженерики (мономорфные) | да |
 | UTF-8-строки, `Rune` | да |
@@ -320,7 +320,7 @@ proc main(): !void =
 | `Option[T]`, концепт `Iterator[T]`, `for` по коллекциям | да |
 | HTTP/1.1 (keep-alive, pipelining, chunked, router) | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
-| FFI: `importc`, `{.dynlib.}`, `var ptr`, `nullPointer`, `{.link.}` | да |
+| FFI: `importc`, `{.dynlib.}`, `var ptr`, `addr`, `nullPointer`, `{.link.}` | да |
 | Динамические библиотеки: `{.dynlib.}`, `core/dynlib` | да |
 | SQLite: binding + системный runtime без dev-пакета | да |
 | Файлы: sync `open/read/write/seek/flush/close` | да |

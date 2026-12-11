@@ -770,6 +770,13 @@ proc parseAtom(p: var Parser): AstNode =
     of kwArray:
       # `array[N, T]` в позиции выражения нужен для sizeof/alignof.
       result = p.parseTypeExpr()
+    of kwAddr, kwUnsafeAddr:
+      # `addr x` / `unsafeAddr x`: адрес lvalue. Операнд — postfix-выражение,
+      # чтобы `addr a.b[0]` читалось как `addr (a.b[0])`.
+      discard p.advance()
+      result = newNode(nkAddr, t.line, t.col)
+      result.addrOperand = p.parsePostfix()
+      result.addrUnsafe = t.kw == kwUnsafeAddr
     of kwCast:
       discard p.advance()
       discard p.expect(tkLBracket, "[")
@@ -1215,6 +1222,8 @@ proc parseStmt(p: var Parser): AstNode =
     of kwCase:
       result = p.parseCase()
     of kwCast:
+      result = p.parseExprOrAssign()
+    of kwAddr, kwUnsafeAddr:
       result = p.parseExprOrAssign()
     of kwOf:
       p.failTok("E-PARSE", "'of' допустим только внутри case")

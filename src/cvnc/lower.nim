@@ -328,7 +328,7 @@ proc lowerElemAddr(l: Lower; n: AstNode): int =
 proc isValueExprKind(k: NodeKind): bool =
   k in {nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit, nkCall, nkField,
         nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
-        nkDeref, nkArrayLit, nkIndex, nkCast}
+        nkDeref, nkArrayLit, nkIndex, nkCast, nkAddr}
 
 proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
   if l.regions.len > 0:
@@ -550,6 +550,10 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
   of nkCast:
     let a = l.lowerExpr(n.castOperand)
     result = l.lowerReinterpretTo(a, n.typ)
+  of nkAddr:
+    # sema пропускает только lvalue: lowerAddr выдаёт типизированный ptr T
+    # (hiAddrSlot / hiPathAddr / hiElemAddr уже поддержаны в cgen).
+    result = l.lowerAddr(n.addrOperand)
   of nkSpawn:
     let call = n.spawnCall
     var argSlots: seq[int]

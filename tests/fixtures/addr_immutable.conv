@@ -1,0 +1,10 @@
+{.profile: system.}
+
+# Негатив P0-5: `addr` требует изменяемое место; для let нужен unsafeAddr.
+
+proc take(p: ptr int): void =
+  discard 1
+
+proc main(): !void =
+  let locked = 5
+  take(addr locked)

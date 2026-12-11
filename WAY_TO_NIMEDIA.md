@@ -38,10 +38,10 @@
 
 Дальше по списку (все — проверены, приложение A): нет `array[N, T]` (структуры C с
 массивами) — **реализовано (P0-2)**; нет `cast` — **реализовано (P0-4)**; нет `addr`
-(out-параметры, поля структур), нет прототипа для `importc` без `header` (а сборка идёт
-с `-Werror`), нет `set[Enum]`, нет `ref object`/`method`/наследования, нет исключений,
-нет модульных `let`/`var`, нет `p[i]`, нет перегрузки операторов, нет `result`,
-нет `{.dynlib.}`/`{.stdcall.}`.
+(out-параметры, поля структур) — **реализовано (P0-5)**; нет прототипа для `importc`
+без `header` (а сборка идёт с `-Werror`), нет `set[Enum]`, нет `ref object`/`method`/
+наследования, нет исключений, нет модульных `let`/`var`, нет `p[i]`, нет перегрузки
+операторов, нет `result`, нет `{.dynlib.}`/`{.stdcall.}`.
 
 **Итоговая оценка:** без доработки языка порт возможен только как «логика на
 Convulsions + весь FFI-слой в C» — это ~30 % кода библиотеки уезжает в C-шим
@@ -49,11 +49,13 @@ Convulsions + весь FFI-слой в C» — это ~30 % кода библи�
 оценка 12–19 человеко-дней) порт становится обычной миграцией.
 
 **Статус доработок языка (обновление):** **P0-1 (`float32`), P0-2
-(`array[N, T]`), P0-3 (function values + вызов по указателю) и P0-4
-(`cast[T]`) реализованы** и покрыты тестами (`tests/fixtures/types_float32.conv`,
+(`array[N, T]`), P0-3 (function values + вызов по указателю), P0-4
+(`cast[T]`) и P0-5 (`addr`/`unsafeAddr` + `ptr`↔`pointer`) реализованы** и
+покрыты тестами (`tests/fixtures/types_float32.conv`,
 `array_basic.conv`, `array_enum.conv`, `array_edge.conv`, `proc_values.conv`,
-`cast_basic.conv`, `ffi_procptr.*`, негативы `array_*`/`cast_*`/`proc_*`).
-Остальные пункты (P0-5, P0-6, P1, P2) по-прежнему открыты; текст §1–§3
+`cast_basic.conv`, `addr_basic.conv`, `ffi_procptr.*`, негативы
+`array_*`/`cast_*`/`proc_*`/`addr_*`).
+Остальные пункты (P0-6, P1, P2) по-прежнему открыты; текст §1–§3
 описывает исходный аудит, актуальные ограничения новых возможностей — в §4 и
 `docs/LANGUAGE.md` §13.
 
@@ -180,7 +182,7 @@ D3D11. Если править язык нельзя — делается вар
 | `array[N, T]`, `array[Enum, T]` | **да** (value-тип, C-раскладка `T[N]`; enum-индекс — ординалы 0..N-1) | P0-2 реализован |
 | Вызов функции по указателю (`cast[Fn](p)`) | **да** (proc-значения любых сигнатур; вызов из переменной/поля/массива/`cast`) | P0-3 реализован |
 | `cast[T](x)` — reinterpret | **да** (побитовая реинтерпретация равных размеров; объекты — `_Static_assert`) | P0-4 реализован |
-| `addr x` / `&lvalue` | **нет** (`E-UNSUPPORTED`) | **P0-5** |
+| `addr x` / `&lvalue` | **да** (`addr`/`unsafeAddr` на lvalue → `ptr T`; `cast[ptr T](addr …)`; `ptr`→`pointer` неявно) | P0-5 реализован |
 | `importc` без `header` | **нет** (codegen не печатает прототип → `-Werror`) | **P0-6** |
 | `{.dynlib: "...".}` | **нет** | **P1-1** (или LoadLibrary + P0-3) |
 | `{.stdcall.}` | **нет** | **P1-2** (на x64 не нужен) |
@@ -260,8 +262,8 @@ float-формата в `core/fmt` нет (P1-5).
 `tests/fixtures/array_basic.conv`, `array_enum.conv`, `array_edge.conv` +
 негативы `array_*`. Ограничения: нет срезов и runtime-bounds-check,
 `destroy(arrayValue)`,
-автоуничтожения массивов-локальных; `var x: T` без инициализации и передача
-массива в C как `T*` (нужен `addr`, P0-5) — отдельные открытые пункты.
+автоуничтожения массивов-локальных; `var x: T` без инициализации — открытый
+пункт. Передача массива в C как `T*` теперь возможна: `addr a[i]` (P0-5).
 
 **Зачем:** `GUID.Data4: array[8,uint8]`, `D3D11_RASTERIZER_DESC`, `VkPhysicalDeviceProperties`
 (`array[256,char]`, `array[504,uint8]`), `array[LiveObjKind,int]`, `array[2, Desc]`,
@@ -320,7 +322,7 @@ OpenGL из `wglGetProcAddress` и функцию Vulkan из `vkGetInstanceProc
 `_Static_assert` в сгенерированном C. Числовое преобразование значения
 остаётся `T(x)` (важно: `cast[float32](uint32)` сохраняет биты, а не значение).
 Тесты: `tests/fixtures/cast_basic.conv`, негативы `cast_*`. Ограничения:
-`cast[T](addr …)` — вместе с P0-5; `cast[void]`/`cast[!T]` запрещены.
+`cast[void]`/`cast[!T]` запрещены. `cast[T](addr x)` работает — P0-5 реализован.
 
 **Зачем:** 173 места в Nimedia: `cast[pointer](x)`, `cast[ptr D3D11_MESSAGE](addr buffer[0])`,
 `cast[int](p)` (проверка «мусорных» адресов GL), `cast[uint32](hr)`, union-ы
@@ -331,25 +333,36 @@ OpenGL из `wglGetProcAddress` и функцию Vulkan из `vkGetInstanceProc
 `hiReinterpret`, `cgen` — `_Static_assert(sizeof(src) == sizeof(dst))` +
 `memset`/`memcpy` (побитовая реинтерпретация; C-каст `(T)(x)` не используется,
 т.к. для float↔int он даёт преобразование значения, а не биты).
-Отдельно: `cast[T](addr lvalue)` требует P0-5.
+Отдельно: `cast[T](addr lvalue)` работает с P0-5.
 
 **Готово, когда:** `cast[pointer]`, `cast[uint32](int32)`, `cast[float32](uint32)`,
 `cast[ptr T](p)` и обратно.
 
 ### P0-5. `addr x` / `ptr T` от lvalue — 2–3 дня
 
+**Статус: реализовано.** `addr x` даёт `ptr T` и работает для переменной, поля
+объекта/`ptr`-объекта, элемента массива и `p[]`; `unsafeAddr` — то же без проверки
+изменяемости. Адрес временного значения и константы — `E-NOT-ADDRESSABLE`, адрес
+`let`/value-параметра — `E-IMMUTABLE`. `cast[ptr T](addr …)` работает (P0-4).
+Вторая часть пункта закрыта: `ptr T` → `pointer` расширяется неявно не только в
+аргументах вызова, но и в инициализации `let`/`var`, присваивании, `return` и
+инициализации поля объекта; обратное по-прежнему только `ptrCast`/`cast`.
+Тесты: `tests/fixtures/addr_basic.conv`, негативы `addr_temporary/addr_const/
+addr_immutable/addr_pure`. Ограничения (в `docs/LANGUAGE.md` §13): время жизни
+адреса не проверяется, `addr` запрещён в `{.pure.}` (адрес — доступ к памяти).
+
 **Зачем:** 303 места: `addr device`, `addr context`, `unsafeAddr v`, `addr buffer[0]`,
 `addr verts[0]` (передача данных в `newBuffer`), `addr counters` (psapi), поля структур
 в COM-вызовах.
 
-**Что менять:** `sema.nim:296` (там сейчас `E-UNSUPPORTED`), `lower`/`cgen` — `&x`;
-запрет «висячего» адреса (взять адрес поля — можно, адрес временного значения — нет);
-`unsafeAddr` как синоним (или не поддерживать, если `addr` разрешает всё);
-плюс неявное `ptr T` ↔ `pointer` в инициализации/присваивании/возврате (сейчас только
-в аргументах вызова — это лишний барьер: `let x: pointer = p` не компилируется).
+**Что менять (как сделано):** `ast.nim`/`parser.nim` — узел `nkAddr`
+(`addr`/`unsafeAddr`); `sema.nim` — `ptrTo(T)` + проверки адресуемости/изменяемости/
+константы; `lower.nim` — `lowerAddr` (готовые `hiAddrSlot`/`hiPathAddr`/`hiElemAddr`,
+cgen уже печатает `&`); `sameOrCoerce` в init/assign/return/поле для `ptr`→`pointer`.
+`unsafeAddr` поддержан как синоним (снимает только проверку изменяемости).
 
 **Готово, когда:** `var d: Desc; take(addr d)`; `newBuffer(..., addr verts[0])`;
-`cast[ptr Msg](addr buffer[0])`.
+`cast[ptr Msg](addr buffer[0])` — все три формы покрыты `addr_basic.conv`.
 
 ### P0-6. Прототип для `importc` без `header` — 0,5–1 день
 
@@ -442,7 +455,7 @@ Nimedia печатает `$color.r`, `$b.api`, `apiVersion` в логи и от�
 | P0-2 | `array[N,T]` — **реализовано** | P0 | 3–5 д | FFI-структуры, `Mat4`, `array[enum,int]` |
 | P0-3 | Function values + вызов по указателю — **реализовано** | P0 | 4–6 д | D3D11, OpenGL, Vulkan |
 | P0-4 | `cast[T]` — **реализовано** | P0 | 1–2 д | COM, union, байты |
-| P0-5 | `addr` + `ptr`↔`pointer` | P0 | 2–3 д | out-параметры, структуры |
+| P0-5 | `addr` + `ptr`↔`pointer` — **реализовано** | P0 | 2–3 д | out-параметры, структуры |
 | P0-6 | Прототипы `importc` | P0 | 0,5–1 д | весь FFI без `windows.h` |
 | P1-1 | `{.dynlib.}` | P1 | 1–2 д | загрузка GL/VK/D3DCompile |
 | P1-2 | `{.stdcall.}` | P1 | 0,5 д | перенос строк как есть |
@@ -867,7 +880,7 @@ examples/host_nim/         # Nim-обёртка для паритетных те
 | 2 | `array[N, T]` | **да** (P0-2; `array_basic.conv`, `array_enum.conv`) |
 | 3 | `set[Enum]`, литерал `{s1}` | **нет**: `E-PARSE` |
 | 4 | `tuple[a, b: int]` | **нет**: `E-PARSE` |
-| 5 | `addr x` и `cast[T](x)` | **нет**: `E-UNSUPPORTED: выражение с 'addr'/'cast' не поддерживается в v0.30` |
+| 5 | `addr x` и `cast[T](x)` | **да** (P0-4/P0-5; `addr_basic.conv`, `cast_basic.conv`) |
 | 6 | Индексация `xs[0]`, `p[0]`, `s[0]` | **нет**: `E-UNSUPPORTED: индексация p[i]` |
 | 7 | `{.dynlib.}` | **нет**: `E-PRAGMA-UNSUPPORTED` |
 | 8 | `{.stdcall.}` + `header` | **нет**: `E-PRAGMA-UNSUPPORTED` |
@@ -1007,7 +1020,8 @@ type
       `lower.nim`/`cgen.nim` (косвенный вызов, `isNull`, сравнение), тест.
 - [x] `cast[T]`: `token.nim` (ключевое слово есть), новый AST-узел (`ast.nim`),
       `parser.nim`, `sema.nim:296`, `lower.nim`, `cgen` (`_Static_assert` + `memcpy`), тест.
-- [ ] `addr`/`unsafeAddr` + `ptr↔pointer` в init/return/assign: `sema.nim:296`, `lower.nim`, тест.
+- [x] `addr`/`unsafeAddr` + `ptr↔pointer` в init/return/assign: `ast.nim`/`parser.nim`
+      (`nkAddr`), `sema.nim`, `lower.nim`, `LANGUAGE.md` §4.2, тест `addr_basic.conv`.
 - [ ] Прототипы `importc` без `header`: `cgen.nim` (эмиссия в `cvn_types.h`/`cvn_ffi.h`),
       `driver.nim` (диагностика `E-FFI-NO-PROTO`), тест.
 - [ ] `f().field`: `sema.nim` (lvalue/rvalue), тест (сейчас `E-INTERNAL`).

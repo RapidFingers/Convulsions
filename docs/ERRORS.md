@@ -648,8 +648,12 @@ proc main(): !void =
 | `E-ARRAY-ELEM: элементами массива не может быть void/!T/Task` | `array[2, void]` | элемент — value-тип |
 | `E-CAST-SIZE: cast: размеры не совпадают (N и M байт)` | `cast[T](x)` при разных известных размерах | `cast` — побитовая реинтерпретация; для преобразования значения используйте `T(x)` |
 | `E-TYPE: cast в void/!T/... не поддерживается` | `cast[void](x)`, `cast[!int](x)` | разверните `!T` через `try`; для указателей — `cast[pointer](x)` |
+| `E-NOT-ADDRESSABLE: addr требует адресуемое выражение` | `addr (1 + 2)`, `addr f()` — временное значение | сохраните значение в переменной и берите `addr` у неё |
+| `E-NOT-ADDRESSABLE: у константы нет адреса` | `const C = 5`, затем `addr C` (в т.ч. `addr arr[0]` у const-массива) | адресуемы только значения времени исполнения |
+| `E-IMMUTABLE: addr требует изменяемое значение` | `let x = 1`, затем `addr x`; value-параметр или поле `let`-объекта | объявите место `var` или используйте `unsafeAddr x` (запись через него — на ваш риск) |
+| `E-NOT-ADDRESSABLE: у процедуры нет адресуемого слота` | `addr someProc` | адрес функции — `cast[pointer](someProc)` |
 | `E-UNSUPPORTED: для proc-значений поддержаны только == и !=` | `<`/`>` по function values | сравнивайте на null: `isNull(f)` / `f == nullPointer()` |
-| `E-PURE: процедура с {.pure.} не чистая` | alloc/I/O/ptr/string/Slice/atomic/spawn или вызов impure-процедуры в теле | убрать эффект или объявить `{.lockfree.}` (с внешней синхронизацией) |
+| `E-PURE: процедура с {.pure.} не чистая` | alloc/I/O/ptr/`addr`/string/Slice/atomic/spawn или вызов impure-процедуры в теле | убрать эффект или объявить `{.lockfree.}` (с внешней синхронизацией) |
 | `E-THREADS-MODE: неизвестный режим потоков` | опечатка в `{.threads: ...}` или старые имена `fiber-sync`/`raw` | `fiber`, `tasks`, `threads`, `off`; `fiber-sync` → `fiber`, `raw` → `threads` |
 | `E-THREADS-UNSUPPORTED: режим потоков не реализован` | `tasks`/`off` (threads реализован) | `{.threads: fiber.}` или `{.threads: threads.}` |
 | `E-THREADS-CONFLICT: режим модуля не совпал с режимом программы` | режим задаёт входной модуль, а модуль с явной `{.threads.}` объявил другой | не смешивайте режимы: fiber-модули (`core/fiber/net`, `core/fiber/http`, `core/fiber/asyncfile`, …) в threads недоступны, `core/threads/*` — в fiber |

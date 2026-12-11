@@ -2185,7 +2185,7 @@ proc analCall(s: Sema; n: AstNode): Type =
                "поле " & a.namedName & " задано дважды")
         seen[a.namedName] = true
         let at = s.analExprExpected(a.namedValue, fld.typ)
-        if not sameType(at, fld.typ):
+        if not sameOrCoerce(at, fld.typ):
           fail("E-TYPE", s.curMod.file, a.namedValue.line,
                a.namedValue.col,
                "поле " & a.namedName & ": ожидался " & typeName(fld.typ) &
@@ -3055,6 +3055,33 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
            "для преобразования значения используйте " & typeName(target) &
            "(x); cast — побитовая реинтерпретация")
     n.typ = target
+  of nkAddr:
+    # `addr x` / `unsafeAddr x`: адрес места. Адресуемы переменная, поле,
+    # элемент массива и `p[]`; адрес временного значения запрещён (висячий).
+    let operand = n.addrOperand
+    let t = s.analExpr(operand)
+    if not addressable(operand):
+      fail("E-NOT-ADDRESSABLE", s.curMod.file, n.line, n.col,
+           (if n.addrUnsafe: "unsafeAddr" else: "addr") &
+           " требует адресуемое выражение",
+           "адрес берётся у переменной, поля, элемента массива или p[]; " &
+           "временное значение сначала сохраните в переменной")
+    let root = lvalueRoot(operand)
+    if root != nil and root.symId >= 0 and root.symId < s.prog.syms.len:
+      let rs = s.prog.syms[root.symId]
+      if rs.kind == skConst:
+        fail("E-NOT-ADDRESSABLE", s.curMod.file, n.line, n.col,
+             "у константы нет адреса: " & rs.name,
+             "адрес есть только у значений времени исполнения")
+      if rs.kind == skProc:
+        fail("E-NOT-ADDRESSABLE", s.curMod.file, n.line, n.col,
+             "у процедуры нет адресуемого слота: " & rs.name,
+             "адрес функции — cast[pointer](" & rs.name & ")")
+    if not n.addrUnsafe and not s.isMutableLvalue(operand):
+      fail("E-IMMUTABLE", s.curMod.file, n.line, n.col,
+           "addr требует изменяемое значение",
+           "для адреса неизменяемого значения используйте unsafeAddr")
+    n.typ = ptrTo(t)
   else:
     fail("E-PARSE", s.curMod.file, n.line, n.col, "неожиданный узел выражения")
   n.typ
@@ -3098,7 +3125,7 @@ proc analStmt(s: Sema; n: AstNode) =
     if n.varTypeNode != nil:
       typ = s.typeFromNode(n.varTypeNode)
       initType = s.analExprExpected(n.init, typ)
-      if not sameType(initType, typ):
+      if not sameOrCoerce(initType, typ):
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "инициализатор типа " & typeName(initType) & " не совпадает с " &
              typeName(typ))
@@ -3229,7 +3256,7 @@ proc analStmt(s: Sema; n: AstNode) =
   of nkAssign:
     let lt = s.analExpr(n.lhs)
     let rt = s.analExprExpected(n.rhs, lt)
-    if not sameType(lt, rt):
+    if not sameOrCoerce(rt, lt):
       fail("E-TYPE", s.curMod.file, n.line, n.col,
            "присваивание " & typeName(rt) & " в " & typeName(lt))
     if not s.isMutableLvalue(n.lhs):
@@ -3260,7 +3287,7 @@ proc analStmt(s: Sema; n: AstNode) =
         inc s.preserveResult
         let vt = s.analExprExpected(n.value, ret.elem)
         dec s.preserveResult
-        if not sameType(vt, ret.elem) and not sameType(vt, ret):
+        if not sameOrCoerce(vt, ret.elem) and not sameType(vt, ret):
           fail("E-TYPE", s.curMod.file, n.line, n.col,
                "возвращается " & typeName(vt) & ", ожидался " &
                typeName(ret.elem) & " или " & typeName(ret))
@@ -3271,7 +3298,7 @@ proc analStmt(s: Sema; n: AstNode) =
       inc s.preserveResult
       let vt = s.analExprExpected(n.value, ret)
       dec s.preserveResult
-      if not sameType(vt, ret):
+      if not sameOrCoerce(vt, ret):
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "возвращается " & typeName(vt) & ", ожидался " & typeName(ret))
     n.typ = s.builtins["void"]
@@ -3294,7 +3321,7 @@ proc analStmt(s: Sema; n: AstNode) =
 proc isValueExprKind(k: NodeKind): bool =
   k in {nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkBoolLit, nkCall,
         nkField, nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait,
-        nkSpawn, nkDeref, nkArrayLit, nkIndex, nkCast}
+        nkSpawn, nkDeref, nkArrayLit, nkIndex, nkCast, nkAddr}
 
 proc analTryBlock(s: Sema; n: AstNode): Type =
   if s.procSym.isNil or s.procSym.typ.ret.kind != tyResult:

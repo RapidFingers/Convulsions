@@ -1,0 +1,121 @@
+{.profile: system.}
+import core/mem
+import core/io
+
+# P0-5: `addr lvalue` / `unsafeAddr lvalue` → `ptr T` (передача по ссылке),
+# неявное `ptr T` -> `pointer` в init/assign/return/поле и `cast[ptr T](addr …)`.
+
+type
+  Desc = object
+    width: int32
+    height: int32
+  Holder = object
+    inner: Desc
+    tag: int
+  PtrHolder = object
+    p: pointer
+    n: int
+
+proc bump(p: ptr int): void =
+  p[] = p[] + 1
+
+proc fillDesc(p: ptr Desc, w: int32, h: int32): void =
+  p.width = w
+  p.height = h
+
+proc descWidth(p: ptr Desc): int32 =
+  return p.width
+
+proc peek(p: ptr int32): int32 =
+  return p[]
+
+proc poke(p: ptr int32, v: int32): void =
+  p[] = v
+
+proc takePointer(p: pointer): bool =
+  return not isNull(p)
+
+proc asPointer(p: ptr int): pointer =
+  return p
+
+proc fillViaVar(out: var Desc): void =
+  fillDesc(addr out, 1, 2)
+
+# addr внутри generic-тела: инстанциация клонирует узел nkAddr.
+proc addressOf[T](value: var T): ptr T =
+  return addr value
+
+proc main(): !void =
+  # 1. Локальная: адрес в процедуру, запись через ptr.
+  var n = 41
+  bump(addr n)
+  assert(n == 42)
+
+  # 2. Поле объекта и адрес поля.
+  var d = Desc(width: 3, height: 4)
+  fillDesc(addr d, 30, 40)
+  assert(d.width == 30 and d.height == 40)
+  assert(descWidth(addr d) == 30)
+
+  # 3. Вложенное поле: addr obj.inner.
+  var h = Holder(inner: Desc(width: 1, height: 2), tag: 5)
+  fillDesc(addr h.inner, 10, 20)
+  assert(h.inner.height == 20)
+
+  # 4. Элемент массива.
+  var a: array[3, int32] = [1, 2, 3]
+  assert(peek(addr a[1]) == 2)
+  poke(addr a[2], 9)
+  assert(a[2] == 9)
+
+  # 5. ptr-значение, addr от разыменования, ptr ptr T.
+  var q: ptr int = addr n
+  q[] = 7
+  assert(n == 7)
+  let r = addr q[]
+  assert(r[] == 7)
+  let pp = addr q
+  pp[] = addr n
+  assert(q[] == 7)
+
+  # 6. Адрес var-параметра (ссылка на место вызывающего).
+  var vd = Desc(width: 0, height: 0)
+  fillViaVar(vd)
+  assert(vd.width == 1 and vd.height == 2)
+
+  # 6a. addr в generic-теле (после подстановки T).
+  var gx = 5
+  let gp = addressOf[int](gx)
+  assert(gp[] == 5)
+  gp[] = 6
+  assert(gx == 6)
+
+  # 7. cast[ptr T](addr …) и обратно в число/pointer.
+  let bytes = cast[ptr uint8](addr a[0])
+  assert(not isNull(bytes))
+  assert(cast[uint64](bytes) != uint64(0))
+  assert(not isNull(cast[pointer](addr n)))
+
+  # 8. Неявное ptr T -> pointer: init, assign, return, поле конструктора.
+  let ap: pointer = addr n
+  assert(not isNull(ap))
+  var vp: pointer = nullPointer()
+  vp = addr n
+  assert(not isNull(vp))
+  assert(takePointer(addr n))
+  assert(not isNull(asPointer(addr n)))
+  var ph = PtrHolder(p: addr n, n: 1)
+  assert(not isNull(ph.p))
+  assert(ph.n == 1)
+
+  # 9. unsafeAddr: адрес неизменяемого значения (чтение, не запись).
+  let locked = 123
+  assert((unsafeAddr locked)[] == 123)
+
+  # 10. C-граница: массив уходит в C как T* через addr элемента.
+  var buf: array[8, char] = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+  memFill(addr buf[0], char(0), buf.len)
+  assert(buf[0] == char(0))
+  assert(buf.len == 8)
+
+  try println("addr-basic-ok")

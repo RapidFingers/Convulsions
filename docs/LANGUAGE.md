@@ -65,7 +65,7 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
 - Ключевые слова: `proc`, `type`, `let`, `var`, `return`, `discard`, `defer`,
   `errdefer`, `try`, `catch`, `spawn`, `await`, `if`, `elif`, `else`, `while`,
   `for`, `break`, `continue`, `import`, `from`, `object`, `ptr`, `array`,
-  `concept`, `true`, `false`, `not`, `and`, `or`.
+  `concept`, `true`, `false`, `not`, `and`, `or`, `cast`, `addr`, `unsafeAddr`.
 - Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
   `{.dynlib: "...".}`, `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`,
   `{.derive: json.}`, `{.link: "...".}`, `{.autodestroy.}`,
@@ -103,7 +103,7 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
 | `string` | UTF-8, NUL в конце, длина в байтах; 40 байт |
 | `Rune` | `uint32_t`, скаляр Unicode |
 | `pointer` | `void *` |
-| `ptr T` | `T *`; `p.x`, `p.x = v`, `p[]` |
+| `ptr T` | `T *`; `p.x`, `p.x = v`, `p[]`; адрес lvalue — `addr x` |
 | `array[N, T]` | массив фиксированной длины; C-раскладка как `T[N]` |
 | `object` | значение; копия поверхностная |
 | `proc` | C function pointer: значения-процедуры любых non-generic сигнатур |
@@ -147,8 +147,8 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
   `cast[float32](uint32)` сохраняет биты (`0x3F800000` → `1.0`); числовое
   преобразование значения — это `T(x)`. Несовпадение известных размеров —
   `E-CAST-SIZE`; для объектов/`importc`-типов равенство проверяет C
-  (`_Static_assert`). `cast[void]`/`cast[!T]` запрещены; `cast[T](addr x)` —
-  вместе с `addr` (пока нет).
+  (`_Static_assert`). `cast[void]`/`cast[!T]` запрещены; `cast[ptr T](addr x)`
+  работает: оба типа — указатели (8 байт).
 - `int128`/`uint128` требуют `__int128` (GCC/Clang x86_64); MSVC/32-bit — нет.
 - `distinct` — `type UserId = distinct uint64`; конструктор `UserId(x)`,
   разворачивание `uint64(id)`. База — целые, `char`/`uint8`, `Rune`, `bool`,
@@ -269,6 +269,62 @@ proc localPick(): int =
 - `--target-os` влияет только на `defined(...)`; C-тулчейн, заголовки и
   линковку задаёт пользователь (`--cc`/`--cflags`/`--ldflags`). Кросс-сборка
   не обещается.
+
+### 4.2. `addr` и `unsafeAddr`: адрес lvalue
+
+`addr x` берёт адрес места и даёт `ptr T`, где `T` — тип `x`. Это способ
+передать значение «по ссылке» — в процедуру Convulsions или в C
+(out-параметр `T*`). Операнд — postfix-выражение: `addr a.b[0]` читается как
+`addr (a.b[0])`.
+
+```conv
+type
+  Desc = object
+    width: int32
+    height: int32
+
+proc fill(p: ptr Desc, w: int32, h: int32): void =
+  p.width = w                     # запись через указатель
+  p.height = h
+
+proc bump(p: ptr int): void =
+  p[] = p[] + 1
+
+proc peek(p: ptr int32): int32 =
+  return p[]
+
+proc main(): !void =
+  var d = Desc(width: 0, height: 0)
+  fill(addr d, 3, 4)              # ptr Desc
+  var n = 41
+  bump(addr n)                    # ptr int; n == 42
+  var a: array[2, int32] = [1, 2]
+  assert(peek(addr a[1]) == 2)    # адрес элемента — тоже ptr T
+  let m = cast[ptr uint8](addr a[0])
+```
+
+- **Что адресуемо:** переменная (`var`, `var`-параметр), поле объекта/
+  `ptr`-объекта, элемент массива (`a[i]`, в т.ч. поле элемента), разыменование
+  `p[]`. Адрес временного значения (результат вызова, литерал, арифметика) —
+  `E-NOT-ADDRESSABLE`: такой указатель был бы висячим уже на следующем операторе.
+- **Изменяемость.** `addr` требует изменяемое место; `let`, value-параметр и поле
+  `let`-объекта дают `E-IMMUTABLE`. `unsafeAddr x` — тот же узел без этой
+  проверки (адрес неизменяемого значения для чтения); за запись через такой
+  указатель отвечает автор кода. Оба слова зарезервированы.
+- **У константы адреса нет** (`const` и его элементы) — `E-NOT-ADDRESSABLE`:
+  хранилища во времени исполнения не существует.
+- **Тип результата** — `ptr T`; `addr p`, где `p: ptr T`, даёт `ptr ptr T`
+  (C `T**`). `addr` — выражение, а не оператор: годится в аргументе,
+  инициализации, `return`, поле конструктора.
+- **`ptr T` → `pointer`** расширяется неявно в аргументах вызова, а также в
+  инициализации `let`/`var`, присваивании, `return` и инициализации поля
+  объекта. Обратно — только явно: `ptrCast[T](p)` / `cast[ptr T](p)`.
+- **`cast[ptr T](addr x)`** — обычный `cast` (побитовая реинтерпретация
+  указателей); так получают типизированный указатель на байтовый буфер.
+- **Время жизни** не проверяется (как у `Slice`): следите, чтобы адрес не пережил
+  своё значение (возврат `addr` локальной компилятор не ловит).
+- **`{.pure.}`**: взятие адреса — доступ к памяти, поэтому внутри чистой
+  процедуры `addr` запрещён (`E-PURE`), как `ptrCast`/`ptrAt`.
 
 ## 5. Процедуры, дженерики, концепты
 
@@ -1280,9 +1336,14 @@ type
   `int32`/`uint64` и объявляйте прототип с той же шириной. `int8..uint128`,
   `float64`, `bool`, `char`, `ptr T`, `pointer` передаются как
   соответствующие C-типы.
-- `ptr T` можно передать в `pointer`-параметр вызова (безопасный upcast);
-  обратно — только `ptrCast[T](p)` (или `cast[ptr T](p)`).
+- `ptr T` можно передать в `pointer`-параметр вызова (безопасный upcast); то же
+  неявное расширение действует в инициализации `let`/`var`, присваивании,
+  `return` и инициализации поля объекта. Обратно — только `ptrCast[T](p)`
+  (или `cast[ptr T](p)`).
 - `var ptr T` — C `T**` для out-параметров; `var pointer` — `void**`.
+- `addr x` даёт `ptr T` на lvalue — так вызываются C-функции с `T*`:
+  `proc getRect(out: ptr Rect): int32 {.importc: "GetRect".}` →
+  `getRect(addr rect)`; для `void*` работает тот же upcast.
 - `nullPointer()`, `isNull(p)`, `ptrCast[T](nullPointer())`.
 - `cast[Fn](p)` — получить вызываемое значение из `pointer` (адрес функции из
   `GetProcAddress`, слот vtable); `cast[pointer](f)` — обратно. `isNull(f)` и
@@ -1542,13 +1603,15 @@ defer: copy.destroy()
 
 - Только `system`; `user`, VM, GC, `thread`-исполнитель — нет.
 - Нет `for` по диапазонам, `union`, `class`/`interface`, `nil`,
-  срезов строк, `addr` (P0-5), `p[i]` (для `ptr T`). `distinct` есть для
-  scalar-баз.
+  срезов строк, `p[i]` (для `ptr T`). `distinct` есть для scalar-баз.
 - `cast[T](x)` — побитовая реинтерпретация равных размеров: несовпадение
   известных размеров — `E-CAST-SIZE`, для объектов/`importc`-типов —
   `_Static_assert` в C; `cast[void]`/`cast[!T]` запрещены; числовое
-  преобразование значения — `T(x)`, а не `cast`; `cast[T](addr …)` появится
-  вместе с `addr`.
+  преобразование значения — `T(x)`, а не `cast`; `cast[ptr T](addr x)` — да
+  (§4.2).
+- `addr`/`unsafeAddr` (§4.2): адресуемы только lvalue; время жизни адреса не
+  проверяется (нет escape-анализа); `addr` в `{.pure.}` — `E-PURE`; неявное
+  расширение `ptr T` → `pointer` есть, обратное — только `cast`/`ptrCast`.
 - Function values: только non-generic top-level процедуры (без замыканий),
   адрес из `pointer` — `cast[Fn](p)`; `{.stdcall.}` не поддержан
   (x64 — одно соглашение вызова); `{.dynlib.}` — §10.
@@ -1559,7 +1622,7 @@ defer: copy.destroy()
   ординалов `0..N-1`, индекс — `int` или член enum; массивы не сравниваются
   и не хешируются; `var x: T` без инициализации по-прежнему не поддержан
   (для массива: `var a: array[N, T] = [T(), ...]`); передача массива в C как
-  `T*` — только вместе с `addr` (P0-5), а не в этом шаге.
+  `T*` — через `addr a[i]` (§4.2).
 - `const`: compile-time скаляры/enum/distinct и литералы массивов; арифметика в
   `int64` (переполнение — `E-CONST-EXPR`), без вызовов процедур, конкатенации
   строк и значений > `high(int64)`; порядок объявлений значим (ссылка вперёд —

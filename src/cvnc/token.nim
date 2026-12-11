@@ -10,8 +10,8 @@ type
     kwFor, kwFrom, kwFunc, kwIf, kwImport, kwIn, kwInclude, kwInterface, kwIs,
     kwIsnot, kwIterator, kwLet, kwNil, kwNot, kwNotin, kwObject, kwOf, kwOr,
     kwProc, kwPtr, kwRef, kwReturn, kwShared, kwSpawn, kwStatic, kwTemplate,
-    kwThrow, kwTrue, kwTry, kwTuple, kwType, kwUnion, kwVar, kwVoid, kwWeak,
-    kwWhen, kwWhile, kwXor, kwYield
+    kwThrow, kwTrue, kwTry, kwTuple, kwType, kwUnion, kwUnsafeAddr, kwVar,
+    kwVoid, kwWeak, kwWhen, kwWhile, kwXor, kwYield
 
   TokenKind* = enum
     tkEof, tkNewline, tkIndent, tkDedent, tkIdent, tkKeyword, tkIntLit,
@@ -44,6 +44,7 @@ const keywordPairs* = [
   ("shared", kwShared), ("spawn", kwSpawn), ("static", kwStatic),
   ("template", kwTemplate), ("throw", kwThrow), ("true", kwTrue),
   ("try", kwTry), ("tuple", kwTuple), ("type", kwType), ("union", kwUnion),
+  ("unsafeAddr", kwUnsafeAddr),
   ("var", kwVar), ("void", kwVoid), ("weak", kwWeak), ("when", kwWhen),
   ("while", kwWhile), ("xor", kwXor), ("yield", kwYield)
 ]

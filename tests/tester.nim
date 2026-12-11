@@ -834,6 +834,49 @@ block:
     check castNode.castOperand != nil, "parser: cast operand"
 
 block:
+  # addr/unsafeAddr: адрес lvalue — nkAddr; cast[ptr T](addr x) — вложенность.
+  let src = "type Msg = object\n  code: int32\n\n" &
+            "proc main(): !void =\n" &
+            "  var buf: array[4, uint8] = [0, 0, 0, 0]\n" &
+            "  let p = cast[ptr Msg](addr buf[0])\n" &
+            "  discard p\n"
+  let m = parseModule(lex(src, "t.conv"), "t.conv")
+  var addrNode: AstNode = nil
+  var castAddrNode: AstNode = nil
+  for s in m.stmts:
+    if s.kind == nkProcDecl and s.procName == "main":
+      for st in s.body.stmts:
+        if st.kind == nkLet and st.init != nil and st.init.kind == nkCast and
+           st.init.castOperand != nil and st.init.castOperand.kind == nkAddr:
+          castAddrNode = st.init
+          addrNode = st.init.castOperand
+  check addrNode != nil, "parser: addr x — nkAddr"
+  check castAddrNode != nil, "parser: cast[ptr T](addr x)"
+  if addrNode != nil:
+    check addrNode.addrOperand != nil and
+          addrNode.addrOperand.kind == nkIndex,
+          "parser: addr operand — buf[0]"
+    check not addrNode.addrUnsafe, "parser: addr — не unsafeAddr"
+
+  let src2 = "proc main(): !void =\n" &
+             "  let x = 1\n" &
+             "  let p = unsafeAddr x\n" &
+             "  discard p\n"
+  let m2 = parseModule(lex(src2, "t.conv"), "t.conv")
+  var unsafeNode: AstNode = nil
+  for s in m2.stmts:
+    if s.kind == nkProcDecl and s.procName == "main":
+      for st in s.body.stmts:
+        if st.kind == nkLet and st.init != nil and st.init.kind == nkAddr:
+          unsafeNode = st.init
+  check unsafeNode != nil, "parser: unsafeAddr x — nkAddr"
+  if unsafeNode != nil:
+    check unsafeNode.addrUnsafe, "parser: unsafeAddr — флаг addrUnsafe"
+    check unsafeNode.addrOperand != nil and
+          unsafeNode.addrOperand.kind == nkIdent,
+          "parser: unsafeAddr operand — x"
+
+block:
   let entry = fixtures / "proc_values.conv"
   let opts = BuildOptions(entry: entry, profile: "system",
                           searchPaths: @[fixtures, stdlib],
@@ -866,6 +909,29 @@ block:
   let c = emitC(prog, hirs)
   check "_Static_assert(sizeof(" in c, "cgen: cast — static_assert"
   check "memcpy(&" in c, "cgen: cast — побитовая реинтерпретация (memcpy)"
+
+block:
+  let entry = fixtures / "addr_basic.conv"
+  let opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  let prog = analyze(loadProgram(entry, opts), opts)
+  let hirs = lowerProgram(prog)
+  var hasSlotAddr = false
+  var hasPathAddr = false
+  var hasElemAddr = false
+  for hp in hirs:
+    for ins in hp.instrs:
+      case ins.op
+      of hiAddrSlot: hasSlotAddr = true
+      of hiPathAddr: hasPathAddr = true
+      of hiElemAddr: hasElemAddr = true
+      else: discard
+  check hasSlotAddr, "lower: addr локальной — hiAddrSlot"
+  check hasPathAddr, "lower: addr поля — hiPathAddr"
+  check hasElemAddr, "lower: addr элемента — hiElemAddr"
+  let c = emitC(prog, hirs)
+  check "= &v" in c, "cgen: addr — &lvalue"
 
 block:
   let entry = fixtures / "array_basic.conv"
@@ -2414,7 +2480,8 @@ for item in [("array_basic.conv", "array_basic", "array-basic-ok\n"),
 
 # ------------------------------------------------ e2e: proc-values и cast
 for item in [("proc_values.conv", "proc_values", "proc-values-ok\n"),
-             ("cast_basic.conv", "cast_basic", "cast-basic-ok\n")]:
+             ("cast_basic.conv", "cast_basic", "cast-basic-ok\n"),
+             ("addr_basic.conv", "addr_basic", "addr-basic-ok\n")]:
   let b = buildFixture(item[0], item[1], @["--debug"])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
   if b.code == 0:
@@ -2471,7 +2538,11 @@ for item in [("types_range.conv", "E-LITERAL-RANGE"),
              ("cast_result.conv", "E-TYPE"),
              ("proc_value_bad_sig.conv", "E-TYPE"),
              ("proc_value_cmp.conv", "E-UNSUPPORTED"),
-             ("proc_type_bad_param.conv", "E-TYPE")]:
+             ("proc_type_bad_param.conv", "E-TYPE"),
+             ("addr_temporary.conv", "E-NOT-ADDRESSABLE"),
+             ("addr_const.conv", "E-NOT-ADDRESSABLE"),
+             ("addr_immutable.conv", "E-IMMUTABLE"),
+             ("addr_pure.conv", "E-PURE")]:
   let b = buildFixture(item[0], item[0].splitFile.name)
   checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"

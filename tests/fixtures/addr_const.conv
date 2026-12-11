@@ -1,0 +1,11 @@
+{.profile: system.}
+
+# Негатив P0-5: у compile-time константы нет адреса (нет хранилища).
+
+const Limit = 5
+
+proc take(p: ptr int): void =
+  discard 1
+
+proc main(): !void =
+  take(addr Limit)

@@ -15,7 +15,7 @@ type
     nkDeref, nkTypeApply, nkSpawn, nkAwait, nkBoolLit, nkIf, nkWhile,
     nkBreak, nkContinue, nkTryBlock, nkCatch, nkCatchArm, nkErrdefer,
     nkPropagate, nkConceptReq, nkFor, nkProcType, nkConst, nkEnumItem,
-    nkCase, nkCaseArm, nkArrayType, nkArrayLit, nkIndex, nkCast
+    nkCase, nkCaseArm, nkArrayType, nkArrayLit, nkIndex, nkCast, nkAddr
 
   AstNode* = ref object
     line*: int
@@ -124,6 +124,10 @@ type
     of nkCast:
       castTypeNode*: AstNode
       castOperand*: AstNode
+    of nkAddr:
+      addrOperand*: AstNode
+      ## `unsafeAddr` — адрес неизменяемого lvalue (проверка изменяемости снята).
+      addrUnsafe*: bool
     of nkFieldDecl:
       declFieldName*: string
       declFieldExported*: bool
@@ -206,6 +210,7 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkArrayLit: result.add " [" & $n.elems.len & "]"
   of nkIndex: result.add " []"
   of nkCast: result.add " cast"
+  of nkAddr: result.add(if n.addrUnsafe: " unsafeAddr" else: " addr")
   of nkIntLit: result.add " " & $n.intVal
   of nkFloatLit: result.add " " & $n.floatVal
   of nkCharLit: result.add " '" & $n.charVal & "'"
@@ -288,6 +293,8 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkCast:
     result.add dumpAst(n.castTypeNode, indent + 1)
     result.add dumpAst(n.castOperand, indent + 1)
+  of nkAddr:
+    result.add dumpAst(n.addrOperand, indent + 1)
   of nkFieldDecl:
     result.add dumpAst(n.declFieldType, indent + 1)
   of nkNamedField:
@@ -434,6 +441,8 @@ proc children*(n: AstNode): seq[AstNode] =
   of nkCast:
     addIf n.castTypeNode
     addIf n.castOperand
+  of nkAddr:
+    addIf n.addrOperand
   of nkProcType:
     for p in n.procTypeParams:
       result.add p
@@ -564,6 +573,9 @@ proc cloneAst*(n: AstNode): AstNode =
   of nkCast:
     result.castTypeNode = cloneAst(n.castTypeNode)
     result.castOperand = cloneAst(n.castOperand)
+  of nkAddr:
+    result.addrOperand = cloneAst(n.addrOperand)
+    result.addrUnsafe = n.addrUnsafe
   of nkFieldDecl:
     result.declFieldName = n.declFieldName
     result.declFieldExported = n.declFieldExported

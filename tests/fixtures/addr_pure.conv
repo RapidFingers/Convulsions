@@ -1,0 +1,12 @@
+{.profile: system.}
+
+# Негатив P0-5: адрес — доступ к памяти, поэтому в {.pure.} процедуре его нет
+# (как ptrCast/ptrAt: эффект-система не пускает взятие адреса).
+
+proc pureAddr(): int {.pure.} =
+  var x = 7
+  let p = addr x
+  return p[]
+
+proc main(): !void =
+  discard pureAddr()
