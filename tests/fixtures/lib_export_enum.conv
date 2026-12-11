@@ -1,0 +1,6 @@
+{.profile: system.}
+import libenum
+
+proc main(): !void =
+  assert(int(red) == 1)
+  assert(int(Color.green) == 2)

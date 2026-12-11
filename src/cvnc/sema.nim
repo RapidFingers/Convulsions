@@ -124,6 +124,9 @@ proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type
 proc analExpr(s: Sema; n: AstNode): Type
 proc isConstPattern(s: Sema; n: AstNode): bool
 proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue)
+proc moduleTarget(s: Sema; n: AstNode): ModuleInfo
+proc requireMember(s: Sema; m: ModuleInfo; name: string;
+                   where: AstNode): Symbol
 
 proc addSym(s: Sema; sym: Symbol): int =
   sym.id = s.prog.syms.len
@@ -286,6 +289,11 @@ proc define(s: Sema; sym: Symbol) =
   s.scopes[^1].define(sym)
 
 proc lookup(s: Sema; name: string): Symbol =
+  if '.' in name:
+    # Квалифицированное имя: первый сегмент подчиняется обычному shadowing,
+    # а не «перепрыгивает» через локальную переменную в родительскую область.
+    let parts = name.split('.')
+    return resolveChain(s.lookup(parts[0]), parts, 1)
   for i in countdown(s.scopes.len - 1, 0):
     let sym = s.scopes[i].lookup(name)
     if sym != nil:
@@ -295,6 +303,19 @@ proc lookup(s: Sema; name: string): Symbol =
   if s.curMod != nil:
     return s.curMod.scope.lookup(name)
   nil
+
+proc qualifiedText(n: AstNode): string =
+  ## Текст цепочки `a.b.c` из nkIdent/nkField; пусто для прочих выражений.
+  if n == nil:
+    return ""
+  case n.kind
+  of nkIdent:
+    n.name
+  of nkField:
+    let base = qualifiedText(n.obj)
+    if base.len > 0: base & "." & n.fieldName else: ""
+  else:
+    ""
 
 proc sanitizeIdent(s: string): string =
   for c in s:
@@ -336,6 +357,19 @@ proc instantiateType(s: Sema; tmpl: Symbol; args: seq[Type];
 
 proc resolveFieldsInto(s: Sema; t: Type; fieldNodes: seq[AstNode];
                        where: AstNode)
+
+proc typeSymbolAt(s: Sema; n: AstNode): Symbol =
+  ## Символ типа по nkIdent или квалифицированному nkField-пути.
+  if n == nil:
+    return nil
+  case n.kind
+  of nkIdent:
+    s.lookup(n.name)
+  of nkField:
+    let text = qualifiedText(n)
+    if text.len > 0: s.lookup(text) else: nil
+  else:
+    nil
 
 proc typeFromNode(s: Sema; n: AstNode): Type =
   case n.kind
@@ -386,8 +420,8 @@ proc typeFromNode(s: Sema; n: AstNode): Type =
     var indexType: Type = nil
     var length = 0
     let lenNode = n.arrayLenNode
-    if lenNode != nil and lenNode.kind == nkIdent:
-      let tsym = s.lookup(lenNode.name)
+    if lenNode != nil and lenNode.kind in {nkIdent, nkField}:
+      let tsym = s.typeSymbolAt(lenNode)
       if tsym != nil and tsym.kind == skType:
         if tsym.typ.kind != tyEnum:
           fail("E-ARRAY-INDEX", s.curMod.file, lenNode.line, lenNode.col,
@@ -550,20 +584,34 @@ proc typeFromName(s: Sema; n: AstNode; what: string): Type =
     return s.typeFromNode(n)
   if n.kind == nkProcType:
     return s.typeFromNode(n)
+  if n.kind == nkField:
+    let text = qualifiedText(n)
+    if text.len == 0:
+      fail("E-TYPE", s.curMod.file, n.line, n.col, what & ": ожидалось имя типа")
+    let sym = s.lookup(text)
+    if sym == nil or sym.kind != skType:
+      fail("E-TYPE", s.curMod.file, n.line, n.col,
+           what & ": неизвестный тип " & text)
+    if sym.typ.isGeneric:
+      fail("E-GENERIC-NEEDS-ARGS", s.curMod.file, n.line, n.col,
+           what & ": generic-типу '" & text & "' нужны аргументы",
+           "например: " & text & "[int]")
+    return sym.typ
   if n.kind == nkIndex:
     # `Box[int]` / `Pair[int]` в позиции типа (sizeof/alignof/offsetof):
     # парсер отдаёт индексацию с типовым аргументом, различает семантика.
     let obj = n.indexObj
-    if obj != nil and obj.kind == nkIdent:
-      let sym = s.lookup(obj.name)
+    if obj != nil and obj.kind in {nkIdent, nkField}:
+      let objName = if obj.kind == nkIdent: obj.name else: qualifiedText(obj)
+      let sym = s.lookup(objName)
       if sym != nil and sym.kind == skType:
         if not sym.typ.isGeneric:
           fail("E-GENERIC-NOT-GENERIC", s.curMod.file, n.line, n.col,
-               "'" & obj.name & "' не является generic-типом",
+               "'" & objName & "' не является generic-типом",
                what & " ожидает имя типа")
         if n.indexExpr == nil or n.indexExpr.kind notin
            {nkTypeName, nkTypeApply, nkPtrType, nkArrayType, nkResultType,
-            nkProcType}:
+            nkProcType, nkIdent, nkField}:
           fail("E-TYPE", s.curMod.file, n.line, n.col,
                what & ": ожидался тип")
         return s.instantiateType(sym, @[s.typeFromNode(n.indexExpr)], n)
@@ -907,6 +955,21 @@ proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue) =
     n.typ = sym.typ
     constCopy(cv, sym)
   of nkField:
+    block qualifiedConst:
+      let qm = s.moduleTarget(n.obj)
+      if qm != nil:
+        let sym = s.requireMember(qm, n.fieldName, n)
+        if sym.kind != skConst:
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "'" & qualifiedText(n) & "' не является compile-time константой")
+        if sym.constKind == ckArray:
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "const-массив нельзя использовать в скалярном const-выражении")
+        n.symId = sym.id
+        n.typ = sym.typ
+        n.qualified = true
+        constCopy(cv, sym)
+        return
     if n.obj != nil and n.obj.kind == nkIdent:
       let tsym = s.lookup(n.obj.name)
       if tsym != nil and tsym.kind == skType and tsym.typ.kind == tyEnum:
@@ -1566,31 +1629,148 @@ proc instantiateProc(s: Sema; tmpl: Symbol; args: seq[Type];
   s.pending.add inst
   inst
 
+proc moduleTarget(s: Sema; n: AstNode): ModuleInfo =
+  ## Модуль, если n — цепочка пространств имён. nil, если первый сегмент —
+  ## обычное значение (тогда это поле объекта/UFCS).
+  let text = qualifiedText(n)
+  if text.len == 0:
+    return nil
+  let parts = text.split('.')
+  var sym = s.lookup(parts[0])
+  if sym == nil or sym.kind != skModule or sym.targetModule == nil:
+    return nil
+  var m = sym.targetModule
+  for i in 1 ..< parts.len:
+    if m == nil:
+      return nil
+    if m.exports.hasKey(parts[i]):
+      sym = m.exports[parts[i]]
+    elif m.scope != nil and m.scope.hasOwn(parts[i]):
+      fail("E-PRIVATE", s.curMod.file, n.line, n.col,
+           "модуль '" & m.path & "' не экспортирует '" & parts[i] & "'",
+           "экспорт помечается '*' или export в модуле библиотеки")
+    else:
+      fail("E-UNDEF", s.curMod.file, n.line, n.col,
+           "модуль '" & m.path & "' не содержит '" & parts[i] & "'")
+    if sym.kind != skModule or sym.targetModule == nil:
+      # Это значение/тип из пространства имён (`a.CONST.field`): пусть
+      # обычная ветка поля сама разберёт объект.
+      return nil
+    m = sym.targetModule
+  m
+
+proc requireMember(s: Sema; m: ModuleInfo; name: string; where: AstNode): Symbol =
+  if m.exports.hasKey(name):
+    return m.exports[name]
+  if m.scope != nil and m.scope.hasOwn(name):
+    fail("E-PRIVATE", s.curMod.file, where.line, where.col,
+         "модуль '" & m.path & "' не экспортирует '" & name & "'",
+         "экспорт помечается '*' или export в модуле библиотеки")
+  fail("E-UNDEF", s.curMod.file, where.line, where.col,
+       "модуль '" & m.path & "' не экспортирует '" & name & "'")
+
+proc exportConflict(m: ModuleInfo; name: string; sym: Symbol; where: AstNode) =
+  if m.exports.hasKey(name) and m.exports[name].id != sym.id:
+    fail("E-DUP-SYMBOL", m.file, where.line, where.col,
+         "имя '" & name & "' уже экспортируется другим символом",
+         "переименуйте при импорте (from ... import X as Y) или уберите export")
+
+proc applyExport(s: Sema; m: ModuleInfo; n: AstNode) =
+  if n.exportPath.len > 0:
+    let child = m.imported.getOrDefault(n.exportPath)
+    if child == nil:
+      fail("E-EXPORT-NOT-IMPORTED", m.file, n.line, n.col,
+           "export from " & n.exportPath & ": модуль не импортирован",
+           "сначала добавьте import " & n.exportPath)
+    var names: seq[string]
+    for name in child.exports.keys:
+      names.add name
+    names.sort()
+    for name in names:
+      let sym = child.exports[name]
+      exportConflict(m, name, sym, n)
+      if m.scope.hasOwn(name):
+        let local = m.scope.lookup(name)
+        if local != nil and local.id != sym.id:
+          fail("E-DUP-SYMBOL", m.file, n.line, n.col,
+               "export from " & n.exportPath & " конфликтует с локальным именем '" &
+                 name & "'",
+               "переименуйте локальный символ или импортируйте с alias")
+      m.addExportAs(name, sym)
+      if sym.kind != skModule:
+        sym.exported = true
+    return
+  for name in n.exportNames:
+    let sym = m.scope.lookup(name)
+    if sym == nil:
+      fail("E-EXPORT-UNDEF", m.file, n.line, n.col,
+           "export " & name & ": имя не найдено в модуле",
+           "экспортировать можно локальное имя или импортированный символ")
+    exportConflict(m, name, sym, n)
+    m.addExportAs(name, sym)
+    if sym.kind != skModule:
+      sym.exported = true
+    # Публикация enum-типа без его членов делает тип бесполезным.
+    if sym.kind == skType and sym.typ != nil and sym.typ.kind == tyEnum:
+      for item in sym.typ.enumItems:
+        let isym = m.scope.lookup(item.name)
+        if isym == nil:
+          continue
+        exportConflict(m, item.name, isym, n)
+        m.addExportAs(item.name, isym)
+        isym.exported = true
+
 proc setupModule(s: Sema; m: ModuleInfo) =
   s.curMod = m
   m.scope = newScope(nil)
   for imp in m.importNodes:
     let child = m.imported[imp.modulePath]
-    if imp.importAll:
+    if imp.moduleAlias.len > 0:
+      if m.scope.hasOwn(imp.moduleAlias):
+        let prev = m.scope.lookup(imp.moduleAlias)
+        if prev != nil and prev.kind == skModule and prev.targetModule == child:
+          continue
+        fail("E-DUP-SYMBOL", m.file, imp.line, imp.col,
+             "алиас модуля '" & imp.moduleAlias & "' уже занят",
+             "выберите другое имя после as")
+      let msym = Symbol(kind: skModule, name: imp.moduleAlias,
+                        modulePath: child.path, targetModule: child)
+      discard s.addSym(msym)
+      m.scope.defineAs(imp.moduleAlias, msym)
+    elif imp.importAll:
       var names: seq[string]
       for name in child.exports.keys:
         names.add name
       names.sort()
       for name in names:
+        let sym = child.exports[name]
         if m.scope.hasOwn(name):
+          let prev = m.scope.lookup(name)
+          if prev != nil and prev.id == sym.id:
+            continue
           fail("E-DUP-SYMBOL", m.file, imp.line, imp.col,
                "имя '" & name & "' уже импортировано или объявлено",
                "import " & imp.modulePath & " вносит все экспорты; " &
-               "конфликтующие имена импортируйте выборочно через from")
-        m.scope.define(child.exports[name])
+               "для двух библиотек используйте import ... as alias и alias." &
+               name)
+        m.scope.defineAs(name, sym)
     else:
-      for name in imp.names:
+      for i, name in imp.names:
+        let localName =
+          if i < imp.nameAliases.len and imp.nameAliases[i].len > 0:
+            imp.nameAliases[i]
+          else:
+            name
         if child.exports.hasKey(name):
           let sym = child.exports[name]
-          if m.scope.hasOwn(name):
+          if m.scope.hasOwn(localName):
+            let prev = m.scope.lookup(localName)
+            if prev != nil and prev.id == sym.id:
+              continue
             fail("E-DUP-SYMBOL", m.file, imp.line, imp.col,
-                 "имя '" & name & "' уже импортировано")
-          m.scope.define(sym)
+                 "имя '" & localName & "' уже импортировано или объявлено",
+                 "выберите другой алиас: from ... import " & name & " as ...")
+          m.scope.defineAs(localName, sym)
         elif child.scope != nil and child.scope.hasOwn(name):
           fail("E-PRIVATE", m.file, imp.line, imp.col,
                "имя '" & name & "' не экспортируется модулем " & imp.modulePath,
@@ -1614,13 +1794,18 @@ proc setupModule(s: Sema; m: ModuleInfo) =
   for stmt in m.ast.stmts:
     if stmt.kind == nkProcDecl:
       s.declareProc(stmt)
+  # Экспорты обрабатываются после объявлений: export может ссылаться на
+  # процедуру/тип/константу, объявленную ниже по файлу.
+  for stmt in m.ast.stmts:
+    if stmt.kind == nkExport:
+      s.applyExport(m, stmt)
 
 proc addressable(n: AstNode): bool =
   if n.isNil:
     return false
   case n.kind
   of nkIdent: true
-  of nkField: addressable(n.obj)
+  of nkField: not n.qualified and addressable(n.obj)
   of nkIndex: addressable(n.indexObj)
   of nkDeref: true
   else: false
@@ -1630,6 +1815,8 @@ proc lvalueRoot(n: AstNode): AstNode =
   while cur != nil and
         (cur.kind == nkField or cur.kind == nkDeref or cur.kind == nkIndex):
     if cur.kind == nkField:
+      if cur.qualified:
+        return nil
       cur = cur.obj
     elif cur.kind == nkIndex:
       cur = cur.indexObj
@@ -1976,6 +2163,22 @@ proc typeNodeAsExpr(s: Sema; n: AstNode): AstNode =
          "сохраните индекс в переменной: f[idx](...)")
 
 proc analCall(s: Sema; n: AstNode): Type =
+  if n.callee.kind == nkField:
+    let qm = s.moduleTarget(n.callee.obj)
+    if qm != nil:
+      let sym = s.requireMember(qm, n.callee.fieldName, n.callee)
+      if sym.kind notin {skProc, skType}:
+        fail("E-TYPE", s.curMod.file, n.callee.line, n.callee.col,
+             "'" & qualifiedText(n.callee) & "' не является процедурой или типом")
+      # Дальше работает обычная ветка прямого вызова: она уже умеет
+      # generic-процедуры, конструкторы и приведения типов. Достаточно
+      # заменить callee на nkIdent с квалифицированным именем.
+      var ident = newNode(nkIdent, n.callee.line, n.callee.col)
+      ident.name = qualifiedText(n.callee)
+      ident.symId = sym.id
+      ident.typ = sym.typ
+      ident.qualified = true
+      n.callee = ident
   if n.callee.kind == nkIdent:
     let maybe = s.lookup(n.callee.name)
     if maybe != nil and maybe.kind in {skVar, skLet, skParam, skConst} and
@@ -2894,6 +3097,29 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
   of nkCall:
     discard s.analCall(n)
   of nkField:
+    block qualifiedMember:
+      let qm = s.moduleTarget(n.obj)
+      if qm != nil:
+        let sym = s.requireMember(qm, n.fieldName, n)
+        if sym.kind == skModule:
+          fail("E-TYPE", s.curMod.file, n.line, n.col,
+               "пространство имён '" & n.fieldName & "' нельзя использовать как значение")
+        if sym.kind == skType:
+          fail("E-TYPE", s.curMod.file, n.line, n.col,
+               "тип '" & n.fieldName & "' нельзя использовать как значение",
+               "вызовите конструктор: " & qualifiedText(n) & "(...)")
+        if sym.kind == skConcept:
+          fail("E-CONCEPT-VALUE", s.curMod.file, n.line, n.col,
+               "концепт '" & n.fieldName & "' нельзя использовать как значение")
+        if sym.kind == skProc and sym.isGeneric:
+          fail("E-GENERIC-VALUE", s.curMod.file, n.line, n.col,
+               "generic-процедура '" & qualifiedText(n) &
+                 "' не существует без конкретизации",
+               "вызовите её с аргументами или укажите [T]")
+        n.symId = sym.id
+        n.typ = sym.typ
+        n.qualified = true
+        return n.typ
     if n.obj.kind == nkIdent:
       let tsym = s.lookup(n.obj.name)
       if tsym != nil and tsym.kind == skType and tsym.typ.kind == tyEnum:
@@ -3491,6 +3717,8 @@ proc rootIdentOf(n: AstNode): AstNode =
   while cur != nil:
     case cur.kind
     of nkField:
+      if cur.qualified:
+        return nil
       cur = cur.obj
     of nkIndex:
       cur = cur.indexObj

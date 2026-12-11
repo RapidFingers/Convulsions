@@ -1,0 +1,9 @@
+{.profile: system.}
+import liba as la
+import libb as lb
+
+proc main(): !void =
+  let x = la.Client(id: 14)
+  assert(la.connect(x) == 14)
+  let y = lb.api.Client(id: 15)
+  assert(lb.api.connect(y) == 150)

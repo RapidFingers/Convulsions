@@ -1,0 +1,5 @@
+{.profile: system.}
+import pmod
+
+proc main(): !void =
+  assert(pathTwo() == 2)

@@ -1,0 +1,16 @@
+{.profile: system.}
+import liba/api as a
+import libb as lb
+
+proc main(): !void =
+  let x: a.Client = a.Client(id: 9)
+  assert(a.connect(x) == 9)
+  assert(a.LibName == "liba")
+  assert(a.LibName.len == 4)
+  let f = a.connect
+  assert(f(x) == 9)
+  assert(a.identity[int](11) == 11)
+  let b: a.Box[int] = a.Box[int](value: 5)
+  assert(b.value == 5)
+  let y = lb.api.Client(id: 2)
+  assert(lb.api.connect(y) == 20)

@@ -1,0 +1,5 @@
+{.profile: system.}
+export from liba/api
+
+proc main(): !void =
+  discard 1

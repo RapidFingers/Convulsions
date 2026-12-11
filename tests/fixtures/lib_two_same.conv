@@ -1,0 +1,10 @@
+{.profile: system.}
+import liba/api as a
+import libb/api as b
+
+proc main(): !void =
+  let x = a.Client(id: 3)
+  let y = b.Client(id: 4)
+  assert(a.connect(x) == 3)
+  assert(b.connect(y) == 40)
+  assert(sizeof(a.Client) == sizeof(b.Client))

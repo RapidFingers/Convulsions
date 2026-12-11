@@ -1,0 +1,7 @@
+{.profile: system.}
+import liba/api as a
+import libb/api as b
+
+proc main(): !void =
+  let x = a.Client(id: 1)
+  discard b.connect(x)

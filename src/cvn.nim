@@ -11,7 +11,8 @@ proc usage() =
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
                          [--lib] [--extra-c=FILE]
-                         [--cflags=FLAGS] [--ldflags=FLAGS] [--path=DIR{;DIR}]
+                         [--cflags=FLAGS] [--ldflags=FLAGS]
+                         [--path=DIR{;DIR}] [--library=NAME=DIR|DIR]
     [--debug|--release] [--leak-check=report|fail] [--define=NAME]
     [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
@@ -33,10 +34,15 @@ Only the system profile and the native (C11) backend are implemented.
 или .so) рядом с текущим каталогом, а не в корне дерева исходников.
 
 --lib собирает разделяемую библиотеку (.dll/.so) без main: точками входа
-становятся экспортируемые (`*`) процедуры входного модуля, C-имена —
-cvn_m_<module>_<proc>. --extra-c добавляет C-файлы в ту же линковку (мост
-ABI, обёртка с cvn_recover_call). Библиотеки собираются только в режиме
+становятся экспортируемые процедуры входного модуля (`*` или `export`),
+C-имена — cvn_m_<module>_<proc>. --extra-c добавляет C-файлы в ту же линковку
+(мост ABI, обёртка с cvn_recover_call). Библиотеки собираются только в режиме
 {.threads: threads.}.
+
+--library=NAME=DIR подключает внешнюю библиотеку: import NAME читает
+<DIR>/NAME.conv (или <DIR>/init.conv), import NAME/sub — <DIR>/sub.conv.
+Без NAME имя берётся из имени каталога. --path можно повторять: первое
+вхождение заменяет пути по умолчанию, последующие добавляются.
 """
 
 proc needValue(argv: seq[string]; i: var int; flag: string): string =
@@ -45,23 +51,60 @@ proc needValue(argv: seq[string]; i: var int; flag: string): string =
   inc i
   argv[i]
 
-proc addDefine(opts: var BuildOptions; name: string) =
+proc identProblem(name: string): string =
+  ## Пусто, если name — допустимый идентификатор.
   if name.len == 0:
-    fail("E-CLI", "", 0, 0, "пустое имя define")
+    return "пустое имя"
   var first = true
   for ch in name:
-    var ok = false
-    if first:
-      ok = ch.isAlphaAscii or ch == '_'
-    else:
-      ok = ch.isAlphaNumeric or ch == '_'
+    let ok = if first: ch.isAlphaAscii or ch == '_'
+             else: ch.isAlphaNumeric or ch == '_'
     if not ok:
-      fail("E-CLI", "", 0, 0,
-           "некорректное имя define: '" & name & "'",
-           "допустимы буквы, цифры и '_'; первый символ — буква или '_'")
+      return "недопустимый символ '" & $ch & "'"
     first = false
+  ""
+
+proc addDefine(opts: var BuildOptions; name: string) =
+  let problem = identProblem(name)
+  if problem.len > 0:
+    fail("E-CLI", "", 0, 0,
+         "некорректное имя define: '" & name & "' (" & problem & ")",
+         "допустимы буквы, цифры и '_'; первый символ — буква или '_'")
   if name notin opts.defines:
     opts.defines.add name
+
+proc addLibrary(opts: var BuildOptions; raw: string) =
+  ## --library=NAME=DIR или --library=DIR (имя — из basename каталога).
+  var name = ""
+  var dir = raw
+  let eq = raw.find('=')
+  if eq >= 0:
+    name = raw[0 ..< eq]
+    dir = raw[eq + 1 .. ^1]
+  if dir.len == 0:
+    fail("E-LIBRARY", "", 0, 0, "пустой путь библиотеки: --library=" & raw)
+  let abs = absolutePath(dir)
+  if not dirExists(abs):
+    fail("E-LIBRARY", "", 0, 0,
+         "каталог библиотеки не найден: " & dir,
+         "укажите --library=NAME=DIR с существующим каталогом")
+  if name.len == 0:
+    name = extractFilename(abs.strip(chars = {'/', '\\'}))
+  let problem = identProblem(name)
+  if problem.len > 0:
+    fail("E-LIBRARY", "", 0, 0,
+         "некорректное имя библиотеки: '" & name & "' (" & problem & ")",
+         "задайте имя явно: --library=NAME=DIR")
+  if name == "core":
+    fail("E-LIBRARY", "", 0, 0,
+         "имя библиотеки 'core' зарезервировано за стандартной библиотекой",
+         "выберите другое имя: --library=mylib=DIR")
+  for lib in opts.libraries:
+    if lib.name == name:
+      fail("E-LIBRARY", "", 0, 0,
+           "библиотека '" & name & "' уже подключена: " & lib.root,
+           "имена библиотек в одной сборке должны быть уникальны")
+  opts.libraries.add LibraryRoot(name: name, root: abs)
 
 proc parseIntFlag(flag, raw: string): int =
   var v = 0
@@ -100,6 +143,7 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
   result.opts.runtimePath = defaultRuntimePath()
   var sawQuiet = false
   var sawVerbose = false
+  var sawPath = false
   var i = 1
   while i < argv.len:
     let a = argv[i]
@@ -183,9 +227,23 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
     elif a.startsWith("--stack-size="):
       result.opts.stackKb = parseInt(a["--stack-size=".len .. ^1])
     elif a.startsWith("--path="):
-      result.opts.searchPaths = splitPaths(a["--path=".len .. ^1])
+      if not sawPath:
+        result.opts.searchPaths = @[]
+        sawPath = true
+      for p in splitPaths(a["--path=".len .. ^1]):
+        if p notin result.opts.searchPaths:
+          result.opts.searchPaths.add p
     elif a == "--path":
-      result.opts.searchPaths = splitPaths(needValue(argv, i, a))
+      if not sawPath:
+        result.opts.searchPaths = @[]
+        sawPath = true
+      for p in splitPaths(needValue(argv, i, a)):
+        if p notin result.opts.searchPaths:
+          result.opts.searchPaths.add p
+    elif a.startsWith("--library="):
+      addLibrary(result.opts, a["--library=".len .. ^1])
+    elif a == "--library":
+      addLibrary(result.opts, needValue(argv, i, a))
     elif a.startsWith("--runtime-path="):
       result.opts.runtimePath = a["--runtime-path=".len .. ^1]
     elif a == "--runtime-path":

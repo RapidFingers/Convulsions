@@ -1,0 +1,8 @@
+{.profile: system.}
+import liba/api as a
+import libb/api as b
+export from liba/api
+export from libb/api
+
+proc main(): !void =
+  discard 1

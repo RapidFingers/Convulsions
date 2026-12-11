@@ -1,0 +1,5 @@
+{.profile: system.}
+import libb/api as b
+
+proc main(): !void =
+  discard b.hiddenB()

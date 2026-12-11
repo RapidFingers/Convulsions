@@ -1,0 +1,11 @@
+{.profile: system.}
+
+type
+  Client* = object
+    id*: int
+
+proc connect*(c: Client): int =
+  return c.id + 1
+
+proc hiddenC(): int =
+  return 93

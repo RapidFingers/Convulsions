@@ -1,0 +1,6 @@
+{.profile: system.}
+{.threads: threads.}
+
+# --lib: точка входа ABI приходит из реэкспортированного модуля.
+import lib_abi_impl
+export from lib_abi_impl

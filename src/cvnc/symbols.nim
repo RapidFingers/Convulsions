@@ -58,10 +58,14 @@ type
     dynamic*: bool
     dynlibName*: string
     dynlibSymbol*: string
+    ## skModule: модуль, на который ссылается алиас пространства имён.
+    targetModule*: ModuleInfo
 
   Scope* = ref object
     parent*: Scope
     syms*: Table[string, Symbol]
+    ## Алиасы импорта (`from ... as`, `import ... as`): имя -> символ.
+    aliases*: Table[string, Symbol]
 
   ModuleInfo* = ref object
     path*: string
@@ -88,24 +92,56 @@ type
     poolLine*: int
 
 proc newScope*(parent: Scope = nil): Scope =
-  Scope(parent: parent, syms: initTable[string, Symbol]())
+  Scope(parent: parent, syms: initTable[string, Symbol](),
+        aliases: initTable[string, Symbol]())
 
 proc define*(s: Scope; sym: Symbol) =
   s.syms[sym.name] = sym
 
-proc lookup*(s: Scope; name: string): Symbol =
+proc defineAs*(s: Scope; name: string; sym: Symbol) =
+  ## Импорт под именем name (в т.ч. алиасом), не меняя sym.name.
+  if name == sym.name:
+    s.syms[name] = sym
+  else:
+    s.aliases[name] = sym
+
+proc lookupPlain(s: Scope; name: string): Symbol =
   var cur = s
   while cur != nil:
     if cur.syms.hasKey(name):
       return cur.syms[name]
+    if cur.aliases.hasKey(name):
+      return cur.aliases[name]
     cur = cur.parent
   nil
 
+proc resolveChain*(root: Symbol; parts: seq[string]; start: int): Symbol =
+  ## Проход по экспортам пространств имён начиная с parts[start].
+  var sym = root
+  for i in start ..< parts.len:
+    if sym == nil or sym.kind != skModule or sym.targetModule == nil:
+      return nil
+    let ex = sym.targetModule.exports
+    if not ex.hasKey(parts[i]):
+      return nil
+    sym = ex[parts[i]]
+  sym
+
+proc lookup*(s: Scope; name: string): Symbol =
+  ## Обычное имя или цепочка пространств имён `alias.member...`.
+  if '.' notin name:
+    return s.lookupPlain(name)
+  let parts = name.split('.')
+  resolveChain(s.lookupPlain(parts[0]), parts, 1)
+
 proc hasOwn*(s: Scope; name: string): bool =
-  s.syms.hasKey(name)
+  s.syms.hasKey(name) or s.aliases.hasKey(name)
 
 proc addExport*(m: ModuleInfo; sym: Symbol) =
   m.exports[sym.name] = sym
+
+proc addExportAs*(m: ModuleInfo; name: string; sym: Symbol) =
+  m.exports[name] = sym
 
 # --------------------------------------------------------------- домены ---
 # Прагма {.pool: "name".} объявляет домен-пул на модуле и выбирает его на

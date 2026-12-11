@@ -1,0 +1,6 @@
+{.profile: system.}
+import liba
+
+proc main(): !void =
+  let x = Client(id: 5)
+  assert(connect(x) == 5)

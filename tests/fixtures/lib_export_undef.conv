@@ -1,0 +1,5 @@
+{.profile: system.}
+export nope
+
+proc main(): !void =
+  discard 1

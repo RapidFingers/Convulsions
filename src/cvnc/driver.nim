@@ -484,6 +484,11 @@ proc build*(opts0: BuildOptions): string =
   progress.verbose("проверка утечек: " & leakCheckName(opts.leakCheck))
   progress.verbose("runtime path: " & absolutePath(opts.runtimePath))
   progress.verbose("search paths: " & opts.searchPaths.join(";"))
+  if opts.libraries.len > 0:
+    var libs: seq[string]
+    for lib in opts.libraries:
+      libs.add lib.name & "=" & lib.root
+    progress.verbose("библиотеки: " & libs.join("; "))
 
   progress.stage("импорт модулей")
   let mods = loadProgram(opts.entry, opts)
@@ -579,7 +584,8 @@ proc build*(opts0: BuildOptions): string =
       fail("E-LIB-NO-EXPORTS", opts.entry, 0, 0,
            "библиотеке нечего экспортировать: во входном модуле нет " &
              "экспортируемых процедур",
-           "пометьте `*` процедуры, которые должны стать точками входа ABI")
+           "пометьте `*` процедуры или добавьте export; они станут точками " &
+             "входа ABI")
     progress.verbose("экспортов библиотеки: " & $exports.len)
 
   progress.stage("понижение в HIR")

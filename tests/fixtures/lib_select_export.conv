@@ -1,0 +1,6 @@
+{.profile: system.}
+import libc
+
+proc main(): !void =
+  let x = Client(id: 7)
+  assert(connect(x) == 8)

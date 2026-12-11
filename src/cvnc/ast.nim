@@ -8,7 +8,7 @@ type
     fkIterator, fkSeq, fkSlice, fkString, fkBuffer, fkArray
 
   NodeKind* = enum
-    nkModule, nkPragma, nkFromImport, nkTypeDecl, nkProcDecl, nkParam,
+    nkModule, nkPragma, nkFromImport, nkExport, nkTypeDecl, nkProcDecl, nkParam,
     nkBlock, nkLet, nkVar, nkDefer, nkReturn, nkDiscard, nkCall, nkField,
     nkIdent, nkIntLit, nkFloatLit, nkStrLit, nkCharLit, nkUnary, nkBinary, nkTry,
     nkTypeName, nkPtrType, nkResultType, nkFieldDecl, nkNamedField, nkAssign,
@@ -27,6 +27,8 @@ type
     genericParams*: seq[string]
     autoTry*: bool
     autoResultType*: Type
+    ## Узел разрешён как член пространства имён `alias.member`.
+    qualified*: bool
     errorCode*: int32
     ## Индекс сайта fail в таблице происхождения (0 — без происхождения).
     originId*: int
@@ -80,7 +82,16 @@ type
     of nkFromImport:
       modulePath*: string
       names*: seq[string]
+      ## Параллельно names: пустая строка — импорт под исходным именем.
+      nameAliases*: seq[string]
+      ## Непустой алиас: `import path as alias` (имена не вносятся).
+      moduleAlias*: string
       importAll*: bool
+    of nkExport:
+      ## `export from <path>`: непустой exportPath.
+      exportPath*: string
+      ## `export a, B`: список имён (exportPath пуст).
+      exportNames*: seq[string]
     of nkTypeDecl:
       declName*: string
       exportedDecl*: bool
@@ -218,7 +229,23 @@ proc dumpAst*(n: AstNode; indent = 0): string =
   of nkPragma: result.add " " & n.pragmaName & "=" & n.pragmaValue
   of nkFromImport:
     result.add " " & n.modulePath
+    if n.moduleAlias.len > 0:
+      result.add " as " & n.moduleAlias
     if n.importAll: result.add " *"
+    elif n.names.len > 0:
+      result.add " ["
+      for i, name in n.names:
+        if i > 0: result.add ", "
+        result.add name
+        if i < n.nameAliases.len and n.nameAliases[i].len > 0:
+          result.add " as " & n.nameAliases[i]
+      result.add "]"
+  of nkExport:
+    result.add " "
+    if n.exportPath.len > 0:
+      result.add "from " & n.exportPath
+    else:
+      result.add n.exportNames.join(", ")
   of nkTypeDecl: result.add " " & n.declName
   of nkFieldDecl: result.add " " & n.declFieldName
   of nkEnumItem: result.add " " & n.enumItemName
@@ -515,7 +542,12 @@ proc cloneAst*(n: AstNode): AstNode =
   of nkFromImport:
     result.modulePath = n.modulePath
     result.names = n.names
+    result.nameAliases = n.nameAliases
+    result.moduleAlias = n.moduleAlias
     result.importAll = n.importAll
+  of nkExport:
+    result.exportPath = n.exportPath
+    result.exportNames = n.exportNames
   of nkTypeDecl:
     result.declName = n.declName
     result.exportedDecl = n.exportedDecl

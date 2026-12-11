@@ -1,0 +1,6 @@
+{.profile: system.}
+import libd
+
+proc main(): !void =
+  assert(helper() == 5)
+  assert(exportedThing() == 5)

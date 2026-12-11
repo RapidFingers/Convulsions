@@ -67,18 +67,29 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
 - Блоки — отступом; `proc`/`type`/`if`/`while`/`for`/`try` — двоеточием.
 - Ключевые слова: `proc`, `type`, `let`, `var`, `return`, `discard`, `defer`,
   `errdefer`, `try`, `catch`, `spawn`, `await`, `if`, `elif`, `else`, `while`,
-  `for`, `break`, `continue`, `import`, `from`, `object`, `ptr`, `array`,
-  `concept`, `true`, `false`, `not`, `and`, `or`, `cast`, `addr`, `unsafeAddr`.
+  `for`, `break`, `continue`, `import`, `from`, `export`, `as`, `object`, `ptr`,
+  `array`, `concept`, `true`, `false`, `not`, `and`, `or`, `cast`, `addr`,
+  `unsafeAddr`.
 - Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
   `{.dynlib: "...".}`, `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`,
   `{.derive: json.}`, `{.link: "...".}`, `{.autodestroy.}`,
   `{.threads: fiber.}` / `{.threads: threads.}` (модуль), `{.pure.}` и
   `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
-- `import core/io` вносит все `*`-экспорты; `from core/mem import Allocator` —
+- `import core/io` вносит все экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
   `E-DUP-SYMBOL`.
-- `*` после имени — экспорт.
+- `import path as alias` вносит только пространство имён: `alias.Client`,
+  `alias.connect()`. `from path import X as Y` переименовывает один символ.
+  Квалифицированные имена допустимы в выражениях, вызовах и позициях типа.
+- `export from path` реэкспортирует все публичные имена уже импортированного
+  модуля; `export X, Y` публикует выбранные имена; `export alias` публикует
+  пространство имён. `*` после имени — по-прежнему экспорт.
+- Внешняя библиотека подключается `--library=NAME=DIR`: `import NAME` читает
+  `<DIR>/NAME.conv` или `<DIR>/init.conv`, `import NAME/sub` — `<DIR>/sub.conv`.
+  Каноническое имя модуля включает имя библиотеки, поэтому одинаковые
+  внутренние модули разных библиотек не конфликтуют. Одинаковые имена
+  разрешаются алиасами; unqualified-коллизия — `E-DUP-SYMBOL`.
 - Стандартные модули: общие — `core/mem`, `core/string`, `core/io`,
   `core/slice`, `core/seq`, `core/table`, `core/option`, `core/iter`,
   `core/json`, `core/sqlite`, `core/fs`, `core/time`, `core/random`,
@@ -1572,10 +1583,10 @@ defer: copy.destroy()
   `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`,
   `cvn_dynlib.c` (обёртки `{.dynlib.}`), по одному `cvn_mod_*.c` на модуль.
 - `--lib` — разделяемая библиотека (`.dll`/`.so`): `main.c` не генерируется,
-  точки входа — экспортируемые (`*`) процедуры входного модуля (C-имена
-  `cvn_m_<module>_<proc>`); `--extra-c=FILE` добавляет C-файлы (мост ABI,
-  обёртка `cvn_recover_call`) в ту же линковку. Библиотеки собираются только
-  в `{.threads: threads.}`.
+  точки входа — процедуры из таблицы экспортов входного модуля (`*`, `export`
+  и реэкспорт через `export from`; C-имена `cvn_m_<module>_<proc>`);
+  `--extra-c=FILE` добавляет C-файлы (мост ABI, обёртка `cvn_recover_call`) в
+  ту же линковку. Библиотеки собираются только в `{.threads: threads.}`.
 - `--lib` и инициализация: сгенерированная библиотека экспортирует
   `void cvn_lib_init(void)` — она вызывает `cvn_rt_init()` и регистрирует
   таблицу происхождения ошибок. C-хост обязан вызвать её до первого экспорта
@@ -1609,6 +1620,10 @@ defer: copy.destroy()
 - Только `system`; `user`, VM, GC, `thread`-исполнитель — нет.
 - Нет `for` по диапазонам, `union`, `class`/`interface`, `nil`,
   срезов строк, `p[i]` (для `ptr T`). `distinct` есть для scalar-баз.
+- Нет перегрузки по сигнатуре: одинаковые имена процедур/типов разрешаются
+  только алиасами импорта и пространствами имён (§2). Нет манифеста/пакетного
+  менеджера и транзитивных зависимостей: корни библиотек передаются
+  `--library=NAME=DIR` (или `--path`) в командной строке.
 - `cast[T](x)` — побитовая реинтерпретация равных размеров: несовпадение
   известных размеров — `E-CAST-SIZE`, для объектов/`importc`-типов —
   `_Static_assert` в C; `cast[void]`/`cast[!T]` запрещены; числовое

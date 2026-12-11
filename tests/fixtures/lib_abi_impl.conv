@@ -1,0 +1,4 @@
+{.profile: system.}
+
+proc implValue*(): int =
+  return 42

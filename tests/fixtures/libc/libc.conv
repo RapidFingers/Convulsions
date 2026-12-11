@@ -1,0 +1,5 @@
+{.profile: system.}
+
+# Выборочный экспорт: hiddenC остаётся внутренним.
+from libc/api import Client, connect
+export Client, connect

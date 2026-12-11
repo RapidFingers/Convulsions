@@ -1,0 +1,8 @@
+{.profile: system.}
+import liba/api as a
+
+proc a(): int =
+  return 1
+
+proc main(): !void =
+  discard 1

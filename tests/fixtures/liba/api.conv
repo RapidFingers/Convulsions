@@ -1,0 +1,20 @@
+{.profile: system.}
+
+# Библиотека liba: те же имена Client/connect, что и в libb.
+type
+  Client* = object
+    id*: int
+
+  Box*[T] = object
+    value*: T
+
+proc connect*(c: Client): int =
+  return c.id
+
+const LibName* = "liba"
+
+proc identity*[T](x: T): T =
+  return x
+
+proc hiddenA(): int =
+  return 91

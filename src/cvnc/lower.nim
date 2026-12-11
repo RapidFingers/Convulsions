@@ -478,6 +478,14 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     if n.symId >= 0 and n.symId < l.prog.syms.len and
        l.prog.syms[n.symId].kind == skConst:
       return l.lowerConstValue(n, n.typ)
+    if n.qualified and n.symId >= 0 and n.symId < l.prog.syms.len and
+       l.prog.syms[n.symId].kind == skProc:
+      result = l.newSlot(n.typ)
+      var fr = newInstr(hiFuncRef)
+      fr.dst = result
+      fr.symId = n.symId
+      l.emit(fr)
+      return
     if n.obj.typ != nil and n.obj.typ.kind == tyArray and
        n.fieldName == "len":
       result = l.newSlot(n.typ)

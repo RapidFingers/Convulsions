@@ -1,0 +1,9 @@
+{.profile: system.}
+from liba/api import Client as AClient, connect as aConnect
+from libb/api import Client as BClient, connect as bConnect
+
+proc main(): !void =
+  let x = AClient(id: 12)
+  let y = BClient(id: 13)
+  assert(aConnect(x) == 12)
+  assert(bConnect(y) == 130)

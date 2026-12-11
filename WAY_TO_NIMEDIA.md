@@ -87,7 +87,7 @@ D3D11. Если править язык нельзя — делается вар
 | Привязки OpenGL | `opengl/opengl_core.nim` | 709 | 69 функций + WGL | загрузка по адресу, `cstring` |
 | Бэкенд Vulkan | `gfx/backends/vulkan/backend.nim` | 1 903 | instance/device/swapchain/descriptors | 84 указателя на функции |
 | Привязки Vulkan | `vulkan/vulkan_core.nim` | 891 | структуры + загрузка `vulkan-1.dll` | `std/dynlib`, массивы в структурах |
-| Точка входа | `nimmedia.nim` | 30 | реэкспорт | `export` |
+| Точка входа | `nimmedia.nim` | 30 | реэкспорт | `export` (реализован: `import module` + `export from module`) |
 | **Итого** | | **9 092** | | |
 
 ### 1.2. Что именно использует Nimedia из Nim

@@ -505,6 +505,27 @@ proc buildFixture(file, exeName: string; extra: seq[string] = @[];
       removeFile(cachePath)
     moveFile(tmpCache, cachePath)
 
+proc libraryFlags(): seq[string] =
+  ## Корни тестовых библиотек для e2e/unit-проверок.
+  @["--library=liba=" & (fixtures / "liba"),
+    "--library=libb=" & (fixtures / "libb"),
+    "--library=libc=" & (fixtures / "libc"),
+    "--library=libd=" & (fixtures / "libd"),
+    "--library=libenum=" & (fixtures / "libenum")]
+
+proc buildLibraryFixture(file, exeName: string; extra: seq[string] = @[]):
+    tuple[code: int, output: string, exe: string] =
+  let exe = tmp / exeName
+  let b = run(cvn, @["build", fixtures / file, "-o", exe,
+                     "--path=" & stdlib, "--runtime-path=" & runtime,
+                     "--quiet"] & libraryFlags() & extra)
+  result.code = b.code
+  result.output = b.output
+  result.exe = exe
+  if b.code == 0 and not fileExists(result.exe) and
+     fileExists(result.exe & ExeSuffix):
+    result.exe.add ExeSuffix
+
 # Имя тестовой динамической библиотеки под платформенные правила загрузчика.
 const dynlibProbeName =
   when defined(windows): "cvn_test_dynlib.dll"
@@ -755,6 +776,38 @@ block:
       inc procs
   checkEq procs, 1, "parser: одна процедура"
   check m.stmts.len == 3, "parser: pragma + import + proc"
+
+block:
+  let src = "{.profile: system.}\n" &
+            "import liba/api as a\n" &
+            "from libb/api import Client as C, connect\n" &
+            "export from liba/api\n" &
+            "export C\n" &
+            "proc main(): !void =\n" &
+            "  let x: a.Client = a.Client(id: 1)\n" &
+            "  discard x\n"
+  let m = parseModule(lex(src, "t.conv"), "t.conv")
+  var aliasImport: AstNode = nil
+  var fromImport: AstNode = nil
+  var exports: seq[AstNode]
+  for s in m.stmts:
+    if s.kind == nkFromImport:
+      if s.moduleAlias.len > 0: aliasImport = s
+      else: fromImport = s
+    elif s.kind == nkExport:
+      exports.add s
+  check aliasImport != nil, "parser: import as"
+  if aliasImport != nil:
+    checkEq aliasImport.modulePath, "liba/api", "parser: import as путь"
+    checkEq aliasImport.moduleAlias, "a", "parser: import as алиас"
+  check fromImport != nil, "parser: from import"
+  if fromImport != nil:
+    checkEq fromImport.names, @["Client", "connect"], "parser: from имена"
+    checkEq fromImport.nameAliases, @["C", ""], "parser: from алиасы"
+  checkEq exports.len, 2, "parser: два export"
+  if exports.len == 2:
+    checkEq exports[0].exportPath, "liba/api", "parser: export from"
+    checkEq exports[1].exportNames, @["C"], "parser: export names"
 
 block:
   let src = "type Box[T] = object\n  value: T\n\n" &
@@ -1132,6 +1185,37 @@ block:
     if f.name.startsWith("cvn_mod_") and f.name.endsWith(".h"):
       libHeader.add f.content
   check "libValue(void)" in libHeader, "lib: прототип экспорта"
+
+block:
+  # Реэкспорт: ABI-корнем становится процедура из другого модуля.
+  let entry = fixtures / "lib_abi_facade.conv"
+  var opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[fixtures, stdlib],
+                          runtimePath: runtime)
+  opts.lib = true
+  let mods = loadProgram(entry, opts)
+  let prog = analyze(mods, opts)
+  let roots = libRootIds(prog)
+  checkEq roots.len, 1, "lib export from: один корень"
+  if roots.len == 1:
+    checkEq prog.syms[roots[0]].name, "implValue",
+            "lib export from: корень — реэкспорт"
+
+block:
+  # Канонические имена модулей библиотек не смешиваются.
+  let entry = fixtures / "lib_two_same.conv"
+  let opts = BuildOptions(entry: entry, profile: "system",
+                          searchPaths: @[stdlib], runtimePath: runtime,
+                          libraries: @[
+                            LibraryRoot(name: "liba",
+                                        root: absolutePath(fixtures / "liba")),
+                            LibraryRoot(name: "libb",
+                                        root: absolutePath(fixtures / "libb"))])
+  let mods = loadProgram(entry, opts)
+  var paths: seq[string]
+  for m in mods: paths.add m.path
+  check "liba/api" in paths, "library loader: канонический путь liba/api"
+  check "libb/api" in paths, "library loader: канонический путь libb/api"
 
 block:
   let entry = root / "examples" / "fibers.conv"
@@ -3069,6 +3153,25 @@ block:
             "lib: инициализация регистрирует таблицу происхождения"
 
 block:
+  # --lib: реэкспортированная процедура становится точкой входа ABI.
+  let emit = tmp / "lib_abi_emit"
+  let suffix = when defined(windows): ".dll" else: ".so"
+  if dirExists(emit):
+    removeDir(emit)
+  let b = run(cvn, @["build", fixtures / "lib_abi_facade.conv", "--lib",
+                     "--emit-c=" & emit,
+                     "-o", tmp / ("lib_abi_facade" & suffix),
+                     "--path=" & fixtures, "--path=" & stdlib,
+                     "--runtime-path=" & runtime])
+  checkEq b.code, 0, "lib export from: сборка (" & b.output & ")"
+  if b.code == 0:
+    var header = ""
+    for f in walkFiles(emit / "cvn_mod_*.h"):
+      header.add readFile(f)
+    check "implValue(void)" in header,
+          "lib export from: реэкспорт в заголовке"
+
+block:
   let suffix = when defined(windows): ".dll" else: ".so"
   let b = run(cvn, @["build", fixtures / "lib_fiber.conv", "--lib",
                      "-o", tmp / ("lib_fiber" & suffix),
@@ -3613,6 +3716,77 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "import-all: exit code"
     checkEq r.output, "import-all-ok\n", "import-all: stdout"
+
+# ------------------------------------------------------- e2e: библиотеки/export
+let libraryPositives = [
+  ("lib_two_same.conv", "lib_two_same"),
+  ("lib_facade_flat.conv", "lib_facade_flat"),
+  ("lib_facade_ns.conv", "lib_facade_ns"),
+  ("lib_select_export.conv", "lib_select_export"),
+  ("lib_export_enum.conv", "lib_export_enum"),
+  ("lib_qualified_ops.conv", "lib_qualified_ops"),
+  ("lib_from_alias.conv", "lib_from_alias"),
+  ("lib_facades_alias.conv", "lib_facades_alias"),
+  ("lib_export_private.conv", "lib_export_private"),
+]
+
+for item in libraryPositives:
+  let b = buildLibraryFixture(item[0], item[1])
+  checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
+
+let libraryNegatives = [
+  ("lib_unqualified_conflict.conv", "E-DUP-SYMBOL"),
+  ("lib_private_member.conv", "E-PRIVATE"),
+  ("lib_export_hidden.conv", "E-UNDEF"),
+  ("lib_export_not_imported.conv", "E-EXPORT-NOT-IMPORTED"),
+  ("lib_export_undef.conv", "E-EXPORT-UNDEF"),
+  ("lib_export_conflict.conv", "E-DUP-SYMBOL"),
+  ("lib_alias_conflict.conv", "E-DUP-SYMBOL"),
+  ("lib_type_mismatch.conv", "E-TYPE"),
+]
+
+for item in libraryNegatives:
+  let b = buildLibraryFixture(item[0], "lib_neg")
+  checkEq b.code, 1, item[0] & ": exit code"
+  check item[1] in b.output, item[0] & ": ожидался " & item[1] &
+        ", вывод: " & b.output.strip
+
+block:
+  # Повторяемый --path: модуль лежит только во втором корне.
+  let b = run(cvn, @["build", fixtures / "path_two_roots.conv",
+                     "-o", tmp / "path_two_roots",
+                     "--path=" & fixtures,
+                     "--path=" & (fixtures / "pathtwo"),
+                     "--path=" & stdlib,
+                     "--runtime-path=" & runtime, "--quiet"])
+  checkEq b.code, 0, "path two roots: собирается (" & b.output & ")"
+  if b.code == 0:
+    var e = tmp / "path_two_roots"
+    if not fileExists(e) and fileExists(e & ExeSuffix):
+      e.add ExeSuffix
+    let r = run(e, @[])
+    checkEq r.code, 0, "path two roots: exit code"
+
+block:
+  # Ошибки CLI --library.
+  let cases = [
+    (@["--library=liba=" & (fixtures / "liba"),
+       "--library=liba=" & (fixtures / "libb")], "E-LIBRARY"),
+    (@["--library=core=" & (fixtures / "liba")], "E-LIBRARY"),
+    (@["--library=nope=" & (fixtures / "nope")], "E-LIBRARY"),
+    (@["--library=bad-name=" & (fixtures / "liba")], "E-LIBRARY"),
+  ]
+  for item in cases:
+    let b = run(cvn, @["build", fixtures / "lib_two_same.conv",
+                       "-o", tmp / "lib_cli_neg",
+                       "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--quiet"] & item[0])
+    checkEq b.code, 1, "library CLI: exit code"
+    check item[1] in b.output, "library CLI: ожидался " & item[1] &
+          ", вывод: " & b.output.strip
 
 # ---------------------------------------------------------------- e2e: generics
 let genericPositives = [

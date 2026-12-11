@@ -1,0 +1,6 @@
+{.profile: system.}
+
+type
+  Color* = enum
+    red = 1
+    green = 2

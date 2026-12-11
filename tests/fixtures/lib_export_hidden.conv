@@ -1,0 +1,5 @@
+{.profile: system.}
+import libc
+
+proc main(): !void =
+  discard hiddenC()

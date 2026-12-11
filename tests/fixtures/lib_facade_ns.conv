@@ -1,0 +1,6 @@
+{.profile: system.}
+import libb
+
+proc main(): !void =
+  let x = api.Client(id: 6)
+  assert(api.connect(x) == 60)

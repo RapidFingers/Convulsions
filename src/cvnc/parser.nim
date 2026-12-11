@@ -145,11 +145,20 @@ proc parseFromImport(p: var Parser): AstNode =
   let path = p.parseModulePath()
   discard p.expectKw(kwImport, "import")
   var names: seq[string]
+  var aliases: seq[string]
   while true:
     if not p.at(tkIdent):
       p.failTok("E-PARSE", "ожидалось имя для импорта")
     names.add p.cur.text
     discard p.advance()
+    var aliasName = ""
+    if p.atKw(kwAs):
+      discard p.advance()
+      if not p.at(tkIdent):
+        p.failTok("E-PARSE", "ожидалось имя алиаса после 'as'")
+      aliasName = p.cur.text
+      discard p.advance()
+    aliases.add aliasName
     if p.at(tkComma):
       discard p.advance()
       continue
@@ -157,15 +166,42 @@ proc parseFromImport(p: var Parser): AstNode =
   result = newNode(nkFromImport, start.line, start.col)
   result.modulePath = path
   result.names = names
+  result.nameAliases = aliases
 
 proc parseImport(p: var Parser): AstNode =
   let start = p.cur
   discard p.advance() # import
   let path = p.parseModulePath()
+  var aliasName = ""
+  if p.atKw(kwAs):
+    discard p.advance()
+    if not p.at(tkIdent):
+      p.failTok("E-PARSE", "ожидалось имя алиаса после 'as'")
+    aliasName = p.cur.text
+    discard p.advance()
   result = newNode(nkFromImport, start.line, start.col)
   result.modulePath = path
   result.names = @[]
+  result.moduleAlias = aliasName
   result.importAll = true
+
+proc parseExport(p: var Parser): AstNode =
+  let start = p.cur
+  discard p.advance() # export
+  result = newNode(nkExport, start.line, start.col)
+  if p.atKw(kwFrom):
+    discard p.advance()
+    result.exportPath = p.parseModulePath()
+    return
+  while true:
+    if not p.at(tkIdent):
+      p.failTok("E-PARSE", "ожидалось имя для экспорта или 'from'")
+    result.exportNames.add p.cur.text
+    discard p.advance()
+    if p.at(tkComma):
+      discard p.advance()
+      continue
+    break
 
 proc parseTypeExpr(p: var Parser): AstNode
 proc parseStmt(p: var Parser): AstNode
@@ -460,7 +496,15 @@ proc parseTypeExpr(p: var Parser): AstNode =
     result.typeName = "void"
   elif p.at(tkIdent):
     let t = p.cur
+    var name = t.text
     discard p.advance()
+    # Квалифицированное имя типа: `alias.Type`, `a.b.Type`.
+    while p.at(tkDot):
+      discard p.advance()
+      if not p.at(tkIdent):
+        p.failTok("E-PARSE", "ожидалось имя типа после '.'")
+      name.add "." & p.cur.text
+      discard p.advance()
     var args: seq[AstNode]
     if p.at(tkLBracket):
       discard p.advance()
@@ -475,11 +519,11 @@ proc parseTypeExpr(p: var Parser): AstNode =
       discard p.expect(tkRBracket, "]")
     if args.len > 0:
       result = newNode(nkTypeApply, t.line, t.col)
-      result.appliedName = (if t.text == "seq": "Seq" else: t.text)
+      result.appliedName = (if name == "seq": "Seq" else: name)
       result.appliedArgs = args
     else:
       result = newNode(nkTypeName, t.line, t.col)
-      result.typeName = t.text
+      result.typeName = name
   else:
     p.failTok("E-PARSE", "ожидался тип")
 
@@ -963,7 +1007,7 @@ proc parsePostfix(p: var Parser): AstNode =
         let afterParen = scan.closeIdx >= 0 and
                          scan.closeIdx + 1 < p.toks.len and
                          p.toks[scan.closeIdx + 1].kind == tkLParen
-        if afterParen and result.kind == nkIdent and scan.typeShape:
+        if afterParen and result.kind in {nkIdent, nkField} and scan.typeShape:
           # generic-вызов: аргументы типа перед '('.
           discard p.advance()
           var args: seq[AstNode]
@@ -1227,7 +1271,7 @@ proc parseStmt(p: var Parser): AstNode =
       result = p.parseExprOrAssign()
     of kwOf:
       p.failTok("E-PARSE", "'of' допустим только внутри case")
-    of kwProc, kwType, kwFrom, kwImport:
+    of kwProc, kwType, kwFrom, kwImport, kwExport:
       p.failTok("E-UNSUPPORTED",
                 "объявления внутри процедуры не поддерживаются в v0.1 (v0.2)")
     else:
@@ -1302,6 +1346,8 @@ proc parseModuleItems(p: var Parser; allowPragma: bool): seq[AstNode] =
     result.add p.parseFromImport()
   of kwImport:
     result.add p.parseImport()
+  of kwExport:
+    result.add p.parseExport()
   of kwWhen:
     result.add p.parseModuleWhen()
   of kwType:

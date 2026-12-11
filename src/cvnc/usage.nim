@@ -1,6 +1,6 @@
 ## Отсечение неиспользуемых процедур и типов по графу вызовов.
 
-import std/[tables, sets]
+import std/[tables, sets, algorithm]
 import types, symbols, sema, hir
 
 proc addType(t: Type; seen: var HashSet[string]; typesOut: var seq[Type]) =
@@ -31,19 +31,22 @@ proc addType(t: Type; seen: var HashSet[string]; typesOut: var seq[Type]) =
     discard
 
 proc libRootIds*(prog: Program): seq[int] =
-  ## Точки входа библиотеки (--lib): экспортируемые (`*`) процедуры входного
-  ## модуля с телом. ABI видит хост, поэтому корнями становятся именно они, а
-  ## не единственный `main`.
-  let entryPath = prog.entry.path
-  for sym in prog.procs:
-    if sym.kind != skProc or sym.isGeneric or sym.external or
-       not sym.exported:
-      continue
-    if sym.modulePath != entryPath:
+  ## Точки входа библиотеки (--lib): процедуры из таблицы экспортов входного
+  ## модуля, включая реэкспортированные через `export from`/`export name`.
+  ## ABI видит хост, поэтому корнями становятся именно они, а не `main`.
+  if prog.entry.isNil:
+    return
+  var seen = initHashSet[int]()
+  for sym in prog.entry.exports.values:
+    if sym.kind != skProc or sym.isGeneric or sym.external:
       continue
     if sym.node.isNil or sym.node.body.isNil:
       continue
+    if seen.contains(sym.id):
+      continue
+    seen.incl sym.id
     result.add sym.id
+  result.sort()
 
 proc pruneProgram*(prog: Program; hirs: seq[HirProc]): seq[HirProc] =
   ## Оставляет только процедуры, достижимые из main по hiCall/hiSpawn/hiFuncRef.

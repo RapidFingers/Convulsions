@@ -1,0 +1,5 @@
+{.profile: system.}
+
+# Фасад библиотеки: публикует пространство имён api, не смешивая имена.
+import libb/api as api
+export api

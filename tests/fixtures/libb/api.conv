@@ -1,0 +1,12 @@
+{.profile: system.}
+
+# Библиотека libb: намеренно те же имена, что и в liba.
+type
+  Client* = object
+    id*: int
+
+proc connect*(c: Client): int =
+  return c.id * 10
+
+proc hiddenB(): int =
+  return 92

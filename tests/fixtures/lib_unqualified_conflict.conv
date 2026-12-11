@@ -1,0 +1,6 @@
+{.profile: system.}
+import liba/api
+import libb/api
+
+proc main(): !void =
+  discard connect(Client(id: 1))

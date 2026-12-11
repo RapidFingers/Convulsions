@@ -226,6 +226,54 @@ DLL/so с C-хостом — `examples/threads_dll/`.
 ОС-потоков — `threads` (прежнее имя `raw`). Переименования жёсткие, без alias:
 `{.threads: fiber-sync.}` и `{.threads: raw.}` — `E-THREADS-MODE` с подсказкой.
 
+### Библиотеки на Convulsions
+
+Внешняя библиотека подключается именованным корнем:
+
+```console
+$ bin/cvn build app.conv --library=liba=libs/liba --library=libb=libs/libb
+```
+
+Раскладка библиотеки:
+
+```text
+libs/liba/
+  liba.conv      # фасад: import NAME находит этот файл (или init.conv)
+  api.conv       # import liba/api
+  types.conv
+```
+
+Внутри библиотеки импорты можно писать относительно (`import api`) — загрузчик
+канонизирует модуль как `liba/api`, поэтому одинаковые внутренние имена в
+разных библиотеках не конфликтуют. Публичная поверхность задаётся фасадом:
+
+```conv
+# libs/liba/liba.conv
+import api
+
+export from api          # все публичные имена api
+# или выборочно:
+# from api import Client, connect
+# export Client, connect
+```
+
+Потребитель может импортировать библиотеку целиком, только выбранные имена
+или как пространство имён:
+
+```conv
+import liba                       # плоские экспорты фасада
+import libb/api as b              # только b.Client, b.connect
+from liba/api import Client as C  # выборочно и с переименованием
+```
+
+Одинаковые `Client` и `connect` в двух библиотеках разрешаются алиасами:
+`a.Client`/`b.Client`, `a.connect`/`b.connect`. Unqualified-импорт двух таких
+модулей — `E-DUP-SYMBOL` с подсказкой. Квалифицированные имена работают в
+выражениях, вызовах и типах; `export api` публикует пространство имён, а
+`export from path` реэкспортирует модуль. `--path` тоже можно повторять
+(первое вхождение заменяет пути по умолчанию), но имя библиотеки надёжнее:
+оно фиксирует префикс модулей.
+
 ### Итераторы и коллекции в `for`
 
 Концепт `Iterator[T]` — это один метод `next(): Option[T]`. `seq`, `Slice`,
@@ -609,7 +657,8 @@ cvn version
 Без `-o` результат уходит в `build/<имя>.exe` рядом с текущим каталогом
 (`--lib` — `build/<имя>.dll`/`.so`): корень дерева исходников остаётся чистым.
 Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--lib`, `--extra-c=FILE`,
-`--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`, `--define=NAME`,
+`--cc`, `--cflags`, `--ldflags`, `--path` (повторяемый), `--library=NAME=DIR`,
+`--runtime-path`, `--define=NAME`,
 `--target-os=OS`, `--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
 `--workers`), `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
@@ -624,7 +673,8 @@ cvn version
 
 `--lib` собирает разделяемую библиотеку (`DLL`/`so`) вместо исполняемого
 файла: `main` не нужен и `main.c` не генерируется, точками входа ABI
-становятся экспортируемые (`*`) процедуры входного модуля (C-имена
+становятся экспортируемые процедуры входного модуля — `*` или `export`
+(включая реэкспорт из других модулей; C-имена
 `cvn_m_<module>_<proc>`), а `--extra-c=FILE` добавляет C-файлы в ту же
 линковку — например, мост с `cvn_recover_call`. Библиотеки собираются только
 в режиме `{.threads: threads.}`.

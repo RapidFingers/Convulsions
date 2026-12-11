@@ -18,6 +18,13 @@ type
     rpText, ## --report-propagate: текст
     rpJson  ## --report-propagate=json: JSON для редактора/CI
 
+  ## --library=NAME=DIR: именованный корень библиотеки на Convulsions.
+  ## Импорт `NAME` ищет <root>/NAME.conv или <root>/init.conv,
+  ## импорт `NAME/sub` — <root>/sub.conv.
+  LibraryRoot* = object
+    name*: string
+    root*: string
+
   BuildOptions* = object
     entry*: string
     outFile*: string
@@ -38,6 +45,8 @@ type
     targetOs*: string
     defines*: seq[string]
     searchPaths*: seq[string]
+    ## --library: именованные корни внешних библиотек (повторяемый флаг).
+    libraries*: seq[LibraryRoot]
     dumpAst*: bool
     dumpHir*: bool
     dumpIsolation*: bool

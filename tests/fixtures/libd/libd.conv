@@ -1,0 +1,10 @@
+{.profile: system.}
+
+# Приватная процедура публикуется явным export.
+proc helper(): int =
+  return 5
+
+proc exportedThing*(): int =
+  return helper()
+
+export helper
