@@ -5,7 +5,7 @@ import core/mem
 import core/string
 
 type
-  LoadedLib* {.importc: "cvn_dynlib".} = object
+  LoadedLib* {.importc: "cvn_dynlib", header: "<cvnrt_dynlib.h>".} = object
 
   # Владеющий handle динамической библиотеки. Копировать значение нельзя:
   # закрытие освобождает handle (как Statement у core/sqlite).

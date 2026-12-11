@@ -27,7 +27,45 @@ for f in "$runtime"/*.c; do
 done
 
 cc_bin="${CC:-cc}"
+tflags="-std=c11 -g -O1 -fsanitize=thread"
+objdir="$out/obj"
+stamp="$objdir/.stamp"
+flags_line="$cc_bin $tflags -pthread"
 fail=0
+
+build_objects() {
+  newest=""
+  for f in $runtime_cs "$runtime"/*.h; do
+    if [ -z "$newest" ] || [ "$f" -nt "$newest" ]; then
+      newest="$f"
+    fi
+  done
+  if [ -f "$stamp" ] && [ -f "$objdir/.flags" ] &&
+     [ "$(cat "$objdir/.flags")" = "$flags_line" ] &&
+     [ -n "$newest" ] && [ ! "$newest" -nt "$stamp" ] &&
+     [ "$(ls "$objdir"/*.o 2>/dev/null | wc -l | tr -d ' ')" = \
+       "$(printf '%s\n' $runtime_cs | wc -l | tr -d ' ')" ]; then
+    echo "tsan: объекты рантайма из кэша"
+    return 0
+  fi
+  echo "tsan: сборка объектов рантайма"
+  rm -rf "$objdir"
+  mkdir -p "$objdir"
+  for f in $runtime_cs; do
+    obj="$objdir/$(basename "$f" .c).o"
+    # shellcheck disable=SC2086
+    if ! $cc_bin $tflags -I "$runtime" -pthread -c "$f" -o "$obj"; then
+      echo "tsan: не удалось собрать объект $f" >&2
+      return 1
+    fi
+  done
+  printf '%s\n' "$flags_line" > "$objdir/.flags"
+  : > "$stamp"
+}
+
+if ! build_objects; then
+  exit 1
+fi
 
 for t in test_park test_lane test_fiber test_channel test_fdwait test_timer_batch test_pool test_thread test_thread_sync; do
   src="$here/$t.c"
@@ -35,8 +73,8 @@ for t in test_park test_lane test_fiber test_channel test_fdwait test_timer_batc
   exe="$out/$t"
   echo "tsan: сборка $t"
   # shellcheck disable=SC2086
-  if ! "$cc_bin" -std=c11 -g -O1 -fsanitize=thread -I "$runtime" \
-        -o "$exe" "$src" $runtime_cs -pthread; then
+  if ! "$cc_bin" $tflags -I "$runtime" \
+        -o "$exe" "$src" "$objdir"/*.o -pthread; then
     echo "tsan: не удалось собрать $t" >&2
     fail=1
     continue

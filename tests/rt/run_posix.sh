@@ -37,13 +37,52 @@ case "$(uname -s)" in
 esac
 fail=0
 
+# Рантайм собирается в объекты один раз, а не в каждой из 15 тестовых единиц.
+objdir="$out/obj"
+stamp="$objdir/.stamp"
+flags_line="$cc_bin $cflags -pthread"
+
+build_objects() {
+  newest=""
+  for f in $runtime_cs "$runtime"/*.h; do
+    if [ -z "$newest" ] || [ "$f" -nt "$newest" ]; then
+      newest="$f"
+    fi
+  done
+  if [ -f "$stamp" ] && [ -f "$objdir/.flags" ] &&
+     [ "$(cat "$objdir/.flags")" = "$flags_line" ] &&
+     [ -n "$newest" ] && [ ! "$newest" -nt "$stamp" ] &&
+     [ "$(ls "$objdir"/*.o 2>/dev/null | wc -l | tr -d ' ')" = \
+       "$(printf '%s\n' $runtime_cs | wc -l | tr -d ' ')" ]; then
+    echo "posix: объекты рантайма из кэша"
+    return 0
+  fi
+  echo "posix: сборка объектов рантайма"
+  rm -rf "$objdir"
+  mkdir -p "$objdir"
+  for f in $runtime_cs; do
+    obj="$objdir/$(basename "$f" .c).o"
+    # shellcheck disable=SC2086
+    if ! $cc_bin $cflags -I "$runtime" -pthread -c "$f" -o "$obj"; then
+      echo "posix: не удалось собрать объект $f" >&2
+      return 1
+    fi
+  done
+  printf '%s\n' "$flags_line" > "$objdir/.flags"
+  : > "$stamp"
+}
+
+if ! build_objects; then
+  exit 1
+fi
+
 run_unit() {
   name=$1
   shift
   echo "posix: сборка $name"
   # shellcheck disable=SC2086
   if ! $cc_bin $cflags -I "$runtime" -o "$out/$name" "$here/$name.c" \
-        $runtime_cs -pthread $dl_lib; then
+        "$objdir"/*.o -pthread $dl_lib; then
     echo "posix: не удалось собрать $name" >&2
     fail=1
     return

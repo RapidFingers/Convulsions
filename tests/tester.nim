@@ -1,6 +1,10 @@
 ## Тестовый раннер MVP: unit-проверки + e2e (сборка/запуск hello + негативы).
 
-import std/[os, osproc, streams, strutils, sequtils, algorithm, json]
+import std/[os, osproc, streams, strutils, sequtils, algorithm, json, times,
+            tables]
+{.push warning[Deprecated]: off.}
+import std/sha1
+{.pop.}
 import cvnc/[diag, token, lexer, parser, ast, options, modules, sema, lower,
              cgen, hir, types, usage, threads]
 
@@ -10,6 +14,16 @@ var xfails = 0           ## красные тесты, провалившиес�
 var xpasses = 0          ## маркер устарел: тест прошёл, этап реализован
 var quietChecks = false  ## внутри xfail: не печатать FAIL построчно
 var failNotes: seq[string]
+
+# --- опциональные тайминги: CVN_TEST_TIMINGS=1 -----------------------------
+let timingsEnabled = getEnv("CVN_TEST_TIMINGS") == "1"
+let testStartedAt = epochTime()
+var timingTotals = initTable[string, tuple[count: int, seconds: float]]()
+var slowCommands: seq[tuple[seconds: float, label: string]]
+var rtObjBuilt = 0
+var rtObjReused = 0
+var buildCacheHits = 0
+var buildCacheMisses = 0
 
 const ExeSuffix = when defined(windows): ".exe" else: ""
 
@@ -74,7 +88,43 @@ proc xfail(id, name: string; body: proc () {.closure.}) =
     echo "XPASS[", id, "] ", name,
          " — тест прошёл: этап реализован, снимите маркер"
 
+proc commandKind(cmd: string; args: seq[string]): string =
+  let base = extractFilename(cmd).toLowerAscii()
+  if base.startsWith("cvn"):
+    if args.len == 0:
+      return "cvn"
+    case args[0]
+    of "build":
+      let mode = if "--debug" in args: "debug"
+                 elif "--release" in args: "release"
+                 else: "default"
+      return "cvn build (" & mode & ")"
+    of "run": return "cvn run"
+    of "clean": return "cvn clean"
+    of "version": return "cvn version"
+    else: return "cvn " & args[0]
+  if base.startsWith("gcc") or base.startsWith("clang") or base == "cc" or
+     base.startsWith("cc."):
+    return "gcc"
+  "program"
+
+proc commandLabel(cmd: string; args: seq[string]): string =
+  result = extractFilename(cmd)
+  if args.len > 0:
+    result.add " " & args[0]
+  if result.contains(" build") or result.contains(" run"):
+    for a in args:
+      if a.endsWith(".conv"):
+        result.add " " & extractFilename(a)
+        break
+  elif result.startsWith("gcc"):
+    for a in args:
+      if a.endsWith(".c"):
+        result.add " " & extractFilename(a)
+        break
+
 proc runRaw(cmd: string; args: seq[string]): tuple[code: int, output: string] =
+  let t0 = if timingsEnabled: epochTime() else: 0.0
   var p: Process
   var lastErr: ref OSError
   for attempt in 0 ..< 20:
@@ -98,6 +148,41 @@ proc runRaw(cmd: string; args: seq[string]): tuple[code: int, output: string] =
   result.output = s
   result.code = p.waitForExit()
   p.close()
+  if timingsEnabled:
+    let dt = epochTime() - t0
+    let kind = commandKind(cmd, args)
+    let cur = timingTotals.getOrDefault(kind, (count: 0, seconds: 0.0))
+    timingTotals[kind] = (cur.count + 1, cur.seconds + dt)
+    slowCommands.add (dt, commandLabel(cmd, args))
+
+proc printTimings() =
+  let total = epochTime() - testStartedAt
+  echo "\ntimings: total ", formatFloat(total, ffDecimal, 1), " s"
+  var rows = toSeq(timingTotals.pairs)
+  rows.sort(proc(a, b: (string, tuple[count: int, seconds: float])): int =
+    cmp(b[1].seconds, a[1].seconds))
+  for row in rows:
+    echo "  ", alignLeft(row[0], 24), " ", align($row[1].count, 5), " x ",
+         align(formatFloat(row[1].seconds, ffDecimal, 1), 8), " s"
+  echo "  runtime objects: built ", rtObjBuilt, ", reused ", rtObjReused,
+       "; build cache: ", buildCacheHits, " hit / ", buildCacheMisses, " miss"
+  slowCommands.sort(proc(a, b: tuple[seconds: float, label: string]): int =
+    cmp(b.seconds, a.seconds))
+  echo "  slowest commands:"
+  for i in 0 ..< min(10, slowCommands.len):
+    echo "    ", align(formatFloat(slowCommands[i].seconds, ffDecimal, 2), 8),
+         " s  ", slowCommands[i].label
+
+var gccVersionCache = ""
+
+proc gccVersion(): string =
+  if gccVersionCache.len == 0:
+    let r = runRaw("gcc", @["--version"])
+    gccVersionCache = if r.code == 0: r.output else: "unknown"
+  gccVersionCache
+
+proc hostTag(): string =
+  $hostOS & "-" & $hostCPU
 
 proc findStatsLine(output: string): string =
   ## Строка сводки `cvn-stats ...`; "" если её нет.
@@ -177,7 +262,7 @@ runtimeCs.sort()
 # TLS-единица требует mbedtls: в общий список C-юнитов не входит, её
 # подключает отдельный TLS-тест (через runtimeCsAll). Динамический загрузчик
 # линкуется отдельным C-тестом: на Linux ему нужен -ldl.
-let runtimeCsAll = runtimeCs.filterIt(not it.endsWith("cvnrt_dynlib.c"))
+var runtimeCsAll = runtimeCs.filterIt(not it.endsWith("cvnrt_dynlib.c"))
 runtimeCs = runtimeCsAll.filterIt(not it.endsWith("cvnrt_tls.c") and
                                   not it.endsWith("cvnrt_sqlite.c"))
 
@@ -328,10 +413,77 @@ block:
     checkEq rr.code, 0, "profile: system exit code (" & rr.output & ")"
     checkEq rr.output, "hello, convulsions\n", "profile: system stdout"
 
-proc buildFixture(file, exeName: string;
-                  extra: seq[string] = @[]): tuple[code: int, output: string,
-                                                   exe: string] =
+var buildFingerprintCache = ""
+
+proc hashTree(dir: string; acc: var string) =
+  for path in walkDirRec(dir):
+    acc.add path
+    acc.add "\0"
+    acc.add readFile(path)
+    acc.add "\0"
+
+proc buildFingerprint(): string =
+  ## Отпечаток всего, что влияет на собранный бинарь фикстуры. Кэш сбрасывается
+  ## при изменении компилятора, stdlib, runtime, фикстур или gcc.
+  if buildFingerprintCache.len > 0:
+    return buildFingerprintCache
+  var h = "cvn-test-buildcache-v1\0" & hostTag() & "\0" & gccVersion() & "\0"
+  for dir in [root / "src", stdlib, runtime, fixtures]:
+    hashTree(dir, h)
+  h.add(readFile(cvn))
+  buildFingerprintCache = $secureHash(h)
+  buildFingerprintCache
+
+proc needsFreshBuild(extra: seq[string]): bool =
+  ## Сборки с побочными эффектами (emit-c, вывод, управление кэшем) не кэшируем.
+  for a in extra:
+    if a.startsWith("--emit-c") or a.startsWith("--cache-dir") or
+       a.startsWith("--dump") or a.startsWith("--report") or
+       a in ["--verbose", "--no-cache", "--keep-temp"]:
+      return true
+  false
+
+proc buildCachePath(file, exeName: string; extra: seq[string]): string =
+  var h = buildFingerprint() & "\0" & file & "\0" & exeName & "\0" &
+          (if autoRelease: "rel" else: "dbg") & "\0"
+  for a in extra:
+    h.add(a)
+    h.add("\0")
+    if a.startsWith("--extra-c="):
+      let eq = a.find('=')
+      if eq >= 0 and eq + 1 < a.len:
+        let p = a[eq + 1 .. ^1]
+        if fileExists(p):
+          h.add(readFile(p))
+      h.add("\0")
+  let key = $secureHash(h)
+  tmp / "buildcache" / buildFingerprint() / (key & ExeSuffix)
+
+proc buildFixture(file, exeName: string; extra: seq[string] = @[];
+                  fresh = false): tuple[code: int, output: string,
+                                        exe: string] =
   let exe = tmp / exeName
+  let cacheable = not fresh and not needsFreshBuild(extra) and
+                  getEnv("CVN_TEST_NO_BUILD_CACHE") != "1"
+  var cachePath = ""
+  if cacheable:
+    cachePath = buildCachePath(file, exeName, extra)
+    if fileExists(cachePath):
+      var target = exe
+      if ExeSuffix.len > 0 and not target.toLowerAscii.endsWith(ExeSuffix):
+        target.add ExeSuffix
+      if fileExists(target):
+        removeFile(target)
+      copyFile(cachePath, target)
+      when not defined(windows):
+        setFilePermissions(target, {fpUserRead, fpUserWrite, fpUserExec,
+                                    fpGroupRead, fpGroupExec,
+                                    fpOthersRead, fpOthersExec})
+      inc buildCacheHits
+      result.code = 0
+      result.output = ""
+      result.exe = target
+      return
   let b = run(cvn, @["build", fixtures / file, "-o", exe,
                      "--path=" & fixtures, "--path=" & stdlib,
                      "--runtime-path=" & runtime, "--quiet"] & extra)
@@ -341,6 +493,17 @@ proc buildFixture(file, exeName: string;
   if b.code == 0 and not fileExists(result.exe) and
      fileExists(result.exe & ExeSuffix):
     result.exe.add ExeSuffix
+  if cacheable and b.code == 0 and fileExists(result.exe):
+    inc buildCacheMisses
+    let cacheDir = parentDir(cachePath)
+    createDir(cacheDir)
+    let tmpCache = cachePath & ".tmp" & $getCurrentProcessId()
+    if fileExists(tmpCache):
+      removeFile(tmpCache)
+    copyFile(result.exe, tmpCache)
+    if fileExists(cachePath):
+      removeFile(cachePath)
+    moveFile(tmpCache, cachePath)
 
 # Имя тестовой динамической библиотеки под платформенные правила загрузчика.
 const dynlibProbeName =
@@ -386,17 +549,129 @@ proc findMbedtlsDir(): string =
       return c
   ""
 
-proc mbedtlsFlags(dir: string): seq[string] =
+proc mbedtlsIncludeFlags(dir: string): seq[string] =
+  @["-I" & (dir / "include")]
+
+proc mbedtlsLinkFlags(dir: string): seq[string] =
   when defined(windows):
-    @["-I" & (dir / "include"), "-L" & (dir / "lib"),
-      "-Wl,-Bstatic", "-lmbedtls", "-lmbedx509", "-lmbedcrypto",
-      "-lssp", "-lwinpthread", "-Wl,-Bdynamic", "-lbcrypt"]
+    @["-L" & (dir / "lib"), "-Wl,-Bstatic", "-lmbedtls", "-lmbedx509",
+      "-lmbedcrypto", "-lssp", "-lwinpthread", "-Wl,-Bdynamic", "-lbcrypt"]
   else:
-    @["-I" & (dir / "include"), "-L" & (dir / "lib"),
-      "-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
+    @["-L" & (dir / "lib"), "-lmbedtls", "-lmbedx509", "-lmbedcrypto"]
+
+proc mbedtlsFlags(dir: string): seq[string] =
+  mbedtlsIncludeFlags(dir) & mbedtlsLinkFlags(dir)
 
 let mbedtlsDir = findMbedtlsDir()
 let mbedtlsAvailable = mbedtlsDir.len > 0
+
+# --- объектный кэш C-рантайма для C-юнитов ----------------------------------
+# Раньше каждый C-юнит заново компилировал ~35 runtime-исходников (≈12 с × 33).
+# Теперь исходники собираются один раз в tests/tmp/rtobj/<set>-<hash>/, а
+# тесты линкуются с готовыми объектами.
+
+proc runtimeObjectKey(sources: seq[string]; cflags: seq[string]): string =
+  var h = hostTag() & "\0" & gccVersion() & "\0" & cflags.join("\0") & "\0"
+  var paths = sources
+  for f in toSeq(walkFiles(runtime / "*.h")):
+    paths.add f
+  paths.sort()
+  for p in paths:
+    h.add(p)
+    h.add("\0")
+    if fileExists(p):
+      h.add(readFile(p))
+    h.add("\0")
+  $secureHash(h)
+
+proc compileObjectsParallel(srcs: seq[string]; cflags: seq[string];
+                            buildDir: string): bool =
+  ## Компилирует объекты батчами по 4 gcc-процесса. Вывод gcc наследуется
+  ## (poParentStreams): при ошибке он попадёт в лог теста, а не в пайп,
+  ## который может переполниться.
+  const Jobs = 4
+  var running: seq[Process]
+  var i = 0
+  var failed = false
+  while i < srcs.len or running.len > 0:
+    while running.len < Jobs and i < srcs.len:
+      let src = srcs[i]
+      let obj = buildDir / extractFilename(src).changeFileExt("o")
+      inc i
+      try:
+        running.add startProcess("gcc",
+                                 args = cflags & @["-c", src, "-o", obj],
+                                 options = {poUsePath, poParentStreams})
+      except OSError:
+        echo "FAIL: не удалось запустить gcc для ", src
+        failed = true
+    if running.len > 0:
+      let p = running[0]
+      running.delete(0)
+      if p.waitForExit() != 0:
+        failed = true
+      p.close()
+  not failed
+
+proc prepareRuntimeObjects(name: string; sources: seq[string];
+                           cflags: seq[string]): seq[string] =
+  let srcs = sources.sorted()
+  let key = runtimeObjectKey(srcs, cflags)[0 ..< 16]
+  let dir = tmp / "rtobj" / (name & "-" & key)
+  let stamp = dir / ".ok"
+  if getEnv("CVN_TEST_RTOBJ_REBUILD") != "1" and fileExists(stamp):
+    var objs: seq[string]
+    for src in srcs:
+      let o = dir / extractFilename(src).changeFileExt("o")
+      if not fileExists(o):
+        objs.setLen(0)
+        break
+      objs.add o
+    if objs.len == srcs.len:
+      inc rtObjReused
+      return objs
+
+  let buildDir = dir & ".tmp" & $getCurrentProcessId()
+  if dirExists(buildDir):
+    removeDir(buildDir)
+  createDir(buildDir)
+  let t0 = if timingsEnabled: epochTime() else: 0.0
+  let ok = compileObjectsParallel(srcs, cflags, buildDir)
+  if timingsEnabled:
+    let cur = timingTotals.getOrDefault("gcc", (count: 0, seconds: 0.0))
+    timingTotals["gcc"] = (cur.count + srcs.len,
+                           cur.seconds + (epochTime() - t0))
+  if not ok:
+    echo "FAIL: сборка runtime-объектов ", name
+    removeDir(buildDir)
+    quit 1
+  writeFile(buildDir / ".ok", "")
+  if dirExists(dir):
+    removeDir(dir)
+  moveDir(buildDir, dir)
+  inc rtObjBuilt
+  # Пути возвращаем уже относительно финального каталога: временный удаляется
+  # moveDir-ом и в командах линковки фигурировать не должен.
+  for src in srcs:
+    result.add dir / extractFilename(src).changeFileExt("o")
+
+# Предсборка один раз: --emit-c-single, C-юниты и test_error_abi используют
+# runtimeCs, TLS-блок — runtimeCsAll.
+var baseCflags = @["-std=c11", "-Wall", "-Wextra", "-Werror", "-I", runtime]
+when not defined(windows):
+  baseCflags.add "-pthread"
+let runtimeBaseSrcs = runtimeCs
+let runtimeTlsSrcs = runtimeCsAll
+let dynlibSrc = runtime / "cvnrt_dynlib.c"
+var runtimeTlsObjs: seq[string] = @[]
+if mbedtlsAvailable:
+  runtimeTlsObjs = prepareRuntimeObjects("tls", runtimeTlsSrcs,
+                                         baseCflags & mbedtlsIncludeFlags(mbedtlsDir))
+let runtimeBaseObjs = prepareRuntimeObjects("base", runtimeBaseSrcs, baseCflags)
+let dynlibObj = prepareRuntimeObjects("dynlib", @[dynlibSrc], baseCflags)
+runtimeCs = runtimeBaseObjs
+if runtimeTlsObjs.len > 0:
+  runtimeCsAll = runtimeTlsObjs
 
 # ---------------------------------------------------------------- unit: lexer
 block:
@@ -1129,12 +1404,12 @@ block:
   let first = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                             "-o", tmp / "inc1",
                             "--path=" & stdlib, "--runtime-path=" & runtime,
-                            "--cache-dir=" & cache, "--verbose"])
+                            "--release", "--cache-dir=" & cache, "--verbose"])
   checkEq first.code, 0, "cache: первая сборка"
   let second = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                              "-o", tmp / "inc2",
                              "--path=" & stdlib, "--runtime-path=" & runtime,
-                             "--cache-dir=" & cache, "--verbose"])
+                             "--release", "--cache-dir=" & cache, "--verbose"])
   checkEq second.code, 0, "cache: вторая сборка"
   check "cache hit:" in second.output, "cache: попадания"
   check "compile: cvnrt_core.c" notin second.output,
@@ -1149,7 +1424,7 @@ block:
   let r = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                         "-o", tmp / "nocache",
                         "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--cache-dir=" & cache, "--no-cache"])
+                        "--release", "--cache-dir=" & cache, "--no-cache"])
   checkEq r.code, 0, "no-cache: сборка"
   check not dirExists(cache), "no-cache: cache-dir не создан"
 
@@ -1158,7 +1433,7 @@ block:
   let r = runRaw(cvn, @["build", root / "examples" / "fibers.conv",
                         "-o", exe,
                         "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--no-cache", "--verbose"])
+                        "--release", "--no-cache", "--verbose"])
   checkEq r.code, 0, "runtime fibers: сборка"
   check "cvnrt_fiber.c" in r.output, "runtime fibers: fiber выбран"
   check "cvnrt_channel.c" notin r.output,
@@ -1171,7 +1446,7 @@ block:
   let b = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                         "-o", tmp / "cleancache",
                         "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--cache-dir=" & cache, "--quiet"])
+                        "--release", "--cache-dir=" & cache, "--quiet"])
   checkEq b.code, 0, "clean: исходная сборка"
   let dry = runRaw(cvn, @["clean", "--cache-dir=" & cache, "--dry-run"])
   checkEq dry.code, 0, "clean: dry-run"
@@ -1187,7 +1462,7 @@ block:
   let b2 = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                          "-o", tmp / "cleancache2",
                          "--path=" & stdlib, "--runtime-path=" & runtime,
-                         "--cache-dir=" & cache, "--quiet"])
+                         "--release", "--cache-dir=" & cache, "--quiet"])
   checkEq b2.code, 0, "clean: сборка после очистки"
 
 block:
@@ -1211,7 +1486,7 @@ block:
   let r = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                         "-o", tmp / "cache_limit",
                         "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--cache-dir=" & cache,
+                        "--release", "--cache-dir=" & cache,
                         "--cache-max-size=1", "--quiet"])
   checkEq r.code, 0, "cache max-size: сборка"
 
@@ -1221,7 +1496,7 @@ block:
                         "-o", tmp / "single_exe",
                         "--emit-c-single=" & single,
                         "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--quiet"])
+                        "--release", "--quiet"])
   checkEq r.code, 0, "emit-c-single: сборка"
   check fileExists(single), "emit-c-single: файл создан"
   if fileExists(single):
@@ -1386,7 +1661,7 @@ block:
   var args = @["-std=c11", "-Wall", "-Wextra", "-Werror",
                "-I", runtime, "-o", ctest,
                root / "tests" / "rt" / "test_dynlib.c",
-               runtime / "cvnrt_dynlib.c"] & runtimeCs
+               dynlibObj[0]] & runtimeCs
   when defined(windows):
     args.add "-lws2_32"
   else:
@@ -2013,6 +2288,8 @@ block:
       args.add "-lws2_32"
     else:
       args.add "-pthread"
+      when defined(linux):
+        args.add "-ldl"
     let b = run("gcc", args)
     checkEq b.code, 0, "c-tls: сборка (" & b.output & ")"
     if b.code == 0:
@@ -2983,7 +3260,7 @@ block:
                   "https get"),
                  ("tls_verify_fail.conv", "tls_verify_fail",
                   "tls-verify-ok\n", "tls verify")]:
-      let b = buildFixture(item[0], item[1])
+      let b = buildFixture(item[0], item[1], fresh = true)
       checkEq b.code, 0, item[3] & ": собирается (" & b.output & ")"
       if b.code == 0:
         let r = run(b.exe, @[])
@@ -4240,7 +4517,8 @@ block:
 
 for item in [("dynlib_basic.conv", "dynlib-ok"),
              ("dynlib_core.conv", "dynlib-core-ok"),
-             ("dynlib_lazy.conv", "dynlib-lazy-ok")]:
+             ("dynlib_lazy.conv", "dynlib-lazy-ok"),
+             ("dynlib_threads.conv", "dynlib-threads-ok")]:
   let b = buildFixture(item[0], item[0])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"
   if b.code == 0:
@@ -4596,6 +4874,9 @@ block:
           let e = run(exe, @[])
           check e.code in [0, 2],
                 "docs: пример " & $idx & " запускается (" & e.output & ")"
+
+if timingsEnabled:
+  printTimings()
 
 if xpasses > 0:
   echo "\nустаревших xfail-маркеров: ", xpasses,

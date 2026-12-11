@@ -1,3 +1,5 @@
+import std/os
+
 version       = "0.31.0"
 author        = "Convulsions contributors"
 description   = "Convulsions compiler (system profile, MVP: hello world via C11)"
@@ -11,6 +13,13 @@ requires "nim >= 2.0.0"
 task test, "build compiler and run unit + e2e tests":
   exec "nim c -d:release --path:src -o:bin/cvn src/cvn.nim"
   exec "nim c -r --path:src tests/tester.nim"
+
+task testClean, "remove test caches (tests/tmp) and rebuild from cold":
+  echo "removing tests/tmp (compiler cache, runtime objects, build cache)"
+  when defined(windows):
+    exec "cmd /c if exist tests\\tmp rmdir /s /q tests\\tmp"
+  else:
+    exec "rm -rf tests/tmp"
 
 task smoke, "compile and run examples/hello.conv":
   exec "bin/cvn build examples/hello.conv -o build/hello"

@@ -320,7 +320,7 @@ proc main(): !void =
 | `Option[T]`, концепт `Iterator[T]`, `for` по коллекциям | да |
 | HTTP/1.1 (keep-alive, pipelining, chunked, router) | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |
-| FFI: `importc`, `var ptr`, `nullPointer`, `{.link.}` | да |
+| FFI: `importc`, `{.dynlib.}`, `var ptr`, `nullPointer`, `{.link.}` | да |
 | Динамические библиотеки: `{.dynlib.}`, `core/dynlib` | да |
 | SQLite: binding + системный runtime без dev-пакета | да |
 | Файлы: sync `open/read/write/seek/flush/close` | да |
@@ -747,6 +747,7 @@ DLL-плагины и любые объекты, собранные под 0.30.
 - [SQLite](docs/SQLITE.md) — binding, prepared statements.
 - [Destroy](docs/DESTROY.md) — унифицированное освобождение.
 - [Сборка](docs/BUILD.md) — единицы C, кэш объектов, выборочный runtime.
+- [Тестирование](docs/TESTING.md) — кэши тестов, тайминги, `nimble testClean`.
 - [Аллокаторы](docs/MEMORY.md) — выбор allocator-а, arena, debug, lifetime.
 - [Асинхронный файловый I/O](io.md) — план и статус реализации (Windows:
   overlapped + IOCP; Linux: backend ещё не написан).

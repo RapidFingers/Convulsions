@@ -1,0 +1,11 @@
+{.profile: system.}
+{.threads: threads.}
+import core/io
+
+# {.dynlib.} не зависит от fiber-исполнителя: работает и в режиме OS-потоков.
+proc dynlib_add(a: int32, b: int32): int32
+  {.dynlib: "cvn_test_dynlib", cdecl.}
+
+proc main(): !void =
+  assert(dynlib_add(3, 4) == 7)
+  try println("dynlib-threads-ok")
