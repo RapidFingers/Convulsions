@@ -5,10 +5,10 @@ import types
 type
   HirOp* = enum
     hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstU64, hiConstWide,
-    hiConstFloat, hiConstStr, hiCall, hiPrint,
+    hiConstFloat, hiConstStr, hiConstWStr, hiCall, hiPrint,
     hiCallPtr, hiFuncRef, hiDestroy,
     hiCheckResult, hiCheckResultRegion,
-    hiExtractOk, hiMov, hiBinary, hiStrEqual, hiHash, hiUnary, hiRet,
+    hiExtractOk, hiMov, hiBinary, hiStrEqual, hiWStrEqual, hiHash, hiUnary, hiRet,
     hiRetVal, hiRetErrFrom, hiExtractErr, hiCleanupFail,
     hiErrDetail, hiErrMessage, hiErrOrigin,
     hiConv, hiStrLen, hiAssert, hiPathGet, hiPathSet, hiPathAddr,

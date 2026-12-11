@@ -78,6 +78,7 @@ proc typeLabel(t: Type): string =
   of tyChar: "char"
   of tyRune: "rune"
   of tyString: "string"
+  of tyWString: "wstring"
   of tyPointer: "pointer"
   of tyPtr: "ptr"
   of tyObject: "object"

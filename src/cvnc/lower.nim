@@ -175,6 +175,85 @@ proc internString(l: Lower; s: string): int =
   l.prog.strings.add s
   l.prog.strings.len - 1
 
+proc internWString(l: Lower; units: seq[uint16]): int =
+  for i, x in l.prog.wstrings:
+    if x == units:
+      return i
+  l.prog.wstrings.add units
+  l.prog.wstrings.len - 1
+
+proc encodeUtf16Lit(l: Lower; s: string; n: AstNode): seq[uint16] =
+  ## Строгий UTF-8 -> UTF-16BE-независимое представление code units.
+  ## Невалидный вход — ошибка компиляции: литерал не должен молча
+  ## превращаться в U+FFFD.
+  var i = 0
+  while i < s.len:
+    let b0 = uint8(s[i])
+    var cp: uint32
+    var width: int
+    if b0 < 0x80'u8:
+      cp = uint32(b0)
+      width = 1
+    elif b0 >= 0xC2'u8 and b0 <= 0xDF'u8:
+      if i + 1 >= s.len:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "незавершённая UTF-8 последовательность в литерале")
+      let b1 = uint8(s[i + 1])
+      if (b1 and 0xC0'u8) != 0x80'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "некорректная UTF-8 последовательность в литерале")
+      cp = (uint32(b0 and 0x1F'u8) shl 6) or uint32(b1 and 0x3F'u8)
+      width = 2
+    elif b0 >= 0xE0'u8 and b0 <= 0xEF'u8:
+      if i + 2 >= s.len:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "незавершённая UTF-8 последовательность в литерале")
+      let b1 = uint8(s[i + 1])
+      let b2 = uint8(s[i + 2])
+      if (b1 and 0xC0'u8) != 0x80'u8 or (b2 and 0xC0'u8) != 0x80'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "некорректная UTF-8 последовательность в литерале")
+      if b0 == 0xE0'u8 and b1 < 0xA0'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "overlong UTF-8 последовательность в литерале")
+      if b0 == 0xED'u8 and b1 >= 0xA0'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "суррогат закодирован в UTF-8: недопустимый литерал")
+      cp = (uint32(b0 and 0x0F'u8) shl 12) or
+           (uint32(b1 and 0x3F'u8) shl 6) or uint32(b2 and 0x3F'u8)
+      width = 3
+    elif b0 >= 0xF0'u8 and b0 <= 0xF4'u8:
+      if i + 3 >= s.len:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "незавершённая UTF-8 последовательность в литерале")
+      let b1 = uint8(s[i + 1])
+      let b2 = uint8(s[i + 2])
+      let b3 = uint8(s[i + 3])
+      if (b1 and 0xC0'u8) != 0x80'u8 or (b2 and 0xC0'u8) != 0x80'u8 or
+         (b3 and 0xC0'u8) != 0x80'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "некорректная UTF-8 последовательность в литерале")
+      if b0 == 0xF0'u8 and b1 < 0x90'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "overlong UTF-8 последовательность в литерале")
+      if b0 == 0xF4'u8 and b1 > 0x8F'u8:
+        fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+             "кодпоинт больше U+10FFFF в литерале")
+      cp = (uint32(b0 and 0x07'u8) shl 18) or
+           (uint32(b1 and 0x3F'u8) shl 12) or
+           (uint32(b2 and 0x3F'u8) shl 6) or uint32(b3 and 0x3F'u8)
+      width = 4
+    else:
+      fail("E-UTF16-LITERAL", l.curFile, n.line, n.col,
+           "некорректный первый байт UTF-8 в литерале")
+    if cp > 0xFFFF'u32:
+      let v = cp - 0x10000'u32
+      result.add uint16(0xD800'u32 or (v shr 10))
+      result.add uint16(0xDC00'u32 or (v and 0x3FF'u32))
+    else:
+      result.add uint16(cp)
+    i += width
+
 proc isUnsignedConstType(t: Type): bool =
   let b = unwrapDistinct(t)
   if b == nil:
@@ -439,10 +518,16 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     l.emit(ins)
   of nkStrLit:
     result = l.newSlot(n.typ)
-    var ins = newInstr(hiConstStr)
-    ins.dst = result
-    ins.strIdx = l.internString(n.strVal)
-    l.emit(ins)
+    if n.typ != nil and n.typ.kind == tyWString:
+      var ins = newInstr(hiConstWStr)
+      ins.dst = result
+      ins.strIdx = l.internWString(l.encodeUtf16Lit(n.strVal, n))
+      l.emit(ins)
+    else:
+      var ins = newInstr(hiConstStr)
+      ins.dst = result
+      ins.strIdx = l.internString(n.strVal)
+      l.emit(ins)
   of nkIdent:
     let sym0 = l.prog.syms[n.symId]
     if sym0.kind == skConst:
@@ -511,7 +596,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ld.a = p
       l.emit(ld)
       return
-    if n.obj.typ != nil and n.obj.typ.kind == tyString and
+    if n.obj.typ != nil and n.obj.typ.kind in {tyString, tyWString} and
        n.fieldName == "len":
       let a = l.lowerExpr(n.obj)
       result = l.newSlot(n.typ)
@@ -606,8 +691,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     var a = l.lowerExpr(n.a)
     var b = l.lowerExpr(n.b)
     result = l.newSlot(n.typ)
-    if n.a.typ.kind == tyString and n.op in ["==", "!="]:
-      var eq = newInstr(hiStrEqual)
+    if n.a.typ.kind in {tyString, tyWString} and n.op in ["==", "!="]:
+      var eq = newInstr(if n.a.typ.kind == tyWString: hiWStrEqual
+                        else: hiStrEqual)
       eq.dst = result
       eq.a = a
       eq.b = b

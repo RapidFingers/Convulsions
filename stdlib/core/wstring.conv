@@ -1,0 +1,26 @@
+{.profile: system.}
+{.header: "<cvnrt.h>".}
+
+from core/mem import Allocator
+
+## UTF-16 строки: хранение — code units uint16_t, `.len` — число units.
+## Конверсии проверяют вход строго: невалидный UTF-8/одиночный суррогат
+## возвращает error.Invalid, а не U+FFFD.
+
+proc toWString*(a: Allocator, s: string): !wstring
+  {.importc: "cvn_wstr_from_utf8", cdecl.}
+
+proc toString*(a: Allocator, s: wstring): !string
+  {.importc: "cvn_wstr_to_utf8", cdecl.}
+
+proc validate*(s: wstring): bool
+  {.importc: "cvn_wstr_validate", cdecl.}
+
+proc codePointCount*(s: wstring): int
+  {.importc: "cvn_wstr_code_points", cdecl.}
+
+proc equal*(x: wstring, y: wstring): bool
+  {.importc: "cvn_wstr_equal", cdecl.}
+
+proc destroy*(s: var wstring): void
+  {.importc: "cvn_wstr_destroy", cdecl.}

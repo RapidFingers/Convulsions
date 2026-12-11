@@ -4,9 +4,9 @@ import std/strutils
 
 type
   TypeKind* = enum
-    tyVoid, tyInt, tyBool, tyChar, tyString, tyRune, tyPointer, tyPtr,
-    tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode, tyConcept,
-    tyIntN, tyFloat, tyDistinct, tyEnum, tyArray, tyUnknown
+    tyVoid, tyInt, tyBool, tyChar, tyString, tyWString, tyRune, tyPointer,
+    tyPtr, tyObject, tyProc, tyResult, tyTask, tyError, tyErrorCode,
+    tyConcept, tyIntN, tyFloat, tyDistinct, tyEnum, tyArray, tyUnknown
 
   Field* = object
     name*: string
@@ -109,6 +109,7 @@ proc typeKey*(t: Type): string =
   of tyBool: "bool"
   of tyChar: "u8"
   of tyString: "string"
+  of tyWString: "wstring"
   of tyRune: "r32"
   of tyPointer: "pointer"
   of tyPtr: "ptr_" & typeKey(t.elem)
@@ -221,6 +222,7 @@ proc typeName*(t: Type): string =
   of tyBool: "bool"
   of tyChar: (if t.name.len > 0: t.name else: "char")
   of tyString: "string"
+  of tyWString: "wstring"
   of tyRune: "Rune"
   of tyPointer: "pointer"
   of tyPtr: "ptr " & typeName(t.elem)

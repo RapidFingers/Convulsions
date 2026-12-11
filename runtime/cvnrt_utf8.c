@@ -205,3 +205,210 @@ cvn_result_string cvn_str_from_rune(cvn_allocator a, uint32_t r) {
   res.u.ok.alloc = a;
   return res;
 }
+/* --------------------------------------------------------------- UTF-16 --- */
+
+static uint16_t cvn_wstr_empty_buf[1] = {0};
+const cvn_wstring cvn_wstr_empty = {cvn_wstr_empty_buf, 0, 2, {NULL, NULL}};
+
+static cvn_result_wstring err_wstr(int32_t code) {
+  cvn_result_wstring r;
+  memset(&r, 0, sizeof r);
+  r.tag = 1u;
+  r.u.err = make_error(code, 0);
+  return r;
+}
+
+static int cvn_wstr_unit_is_high(uint16_t u) {
+  return u >= 0xD800u && u <= 0xDBFFu;
+}
+
+static int cvn_wstr_unit_is_low(uint16_t u) {
+  return u >= 0xDC00u && u <= 0xDFFFu;
+}
+
+cvn_result_wstring cvn_wstr_from_utf8(cvn_allocator a, cvn_string s) {
+  cvn_result_wstring res;
+  uint16_t *out;
+  int64_t i = 0;
+  int64_t n = 0;
+  int64_t alloc_bytes;
+
+  if (s.len < 0 || (s.len > 0 && s.ptr == NULL))
+    return err_wstr(CVN_ERR_INVALID);
+  if (a.vtable == NULL || a.vtable->alloc == NULL)
+    return err_wstr(CVN_ERR_NO_ALLOC);
+  if (s.len > (INT64_MAX / 2) - 2)
+    return err_wstr(CVN_ERR_INVALID);
+  alloc_bytes = (s.len + 1) * 2;
+  out = (uint16_t *)a.vtable->alloc(a.state, (size_t)alloc_bytes, 2);
+  if (out == NULL)
+    return err_wstr(CVN_ERR_OOM);
+
+  while (i < s.len) {
+    uint32_t cp;
+    int64_t w;
+    if (!cvn_utf8_decode((const unsigned char *)s.ptr, s.len, i, &cp, &w))
+      goto invalid;
+    if (cp > 0xFFFFu) {
+      uint32_t v = cp - 0x10000u;
+      out[n++] = (uint16_t)(0xD800u | (v >> 10));
+      out[n++] = (uint16_t)(0xDC00u | (v & 0x3FFu));
+    } else {
+      out[n++] = (uint16_t)cp;
+    }
+    i += w;
+  }
+  out[n] = 0;
+  memset(&res, 0, sizeof res);
+  res.tag = 0u;
+  res.u.ok.ptr = out;
+  res.u.ok.len = n;
+  res.u.ok.cap = alloc_bytes;
+  res.u.ok.alloc = a;
+  return res;
+
+invalid:
+  a.vtable->free(a.state, out, (size_t)alloc_bytes);
+  return err_wstr(CVN_ERR_INVALID);
+}
+
+static int64_t cvn_utf8_encode(uint32_t cp, char *p) {
+  if (cp < 0x80u) {
+    p[0] = (char)cp;
+    return 1;
+  }
+  if (cp < 0x800u) {
+    p[0] = (char)(0xC0u | (cp >> 6));
+    p[1] = (char)(0x80u | (cp & 0x3Fu));
+    return 2;
+  }
+  if (cp < 0x10000u) {
+    p[0] = (char)(0xE0u | (cp >> 12));
+    p[1] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+    p[2] = (char)(0x80u | (cp & 0x3Fu));
+    return 3;
+  }
+  p[0] = (char)(0xF0u | (cp >> 18));
+  p[1] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+  p[2] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+  p[3] = (char)(0x80u | (cp & 0x3Fu));
+  return 4;
+}
+
+cvn_result_string cvn_wstr_to_utf8(cvn_allocator a, cvn_wstring s) {
+  cvn_result_string res;
+  char *out;
+  int64_t i = 0;
+  int64_t n = 0;
+  int64_t alloc_bytes;
+
+  if (s.len < 0 || (s.len > 0 && s.ptr == NULL))
+    return error_result(make_error(CVN_ERR_INVALID, 0));
+  if (a.vtable == NULL || a.vtable->alloc == NULL)
+    return error_result(make_error(CVN_ERR_NO_ALLOC, 0));
+  if (s.len > (INT64_MAX / 4) - 2)
+    return error_result(make_error(CVN_ERR_INVALID, 0));
+  alloc_bytes = s.len * 4 + 1;
+  out = (char *)a.vtable->alloc(a.state, (size_t)alloc_bytes, 1);
+  if (out == NULL)
+    return error_result(make_error(CVN_ERR_OOM, 0));
+
+  while (i < s.len) {
+    uint32_t cp = (uint32_t)s.ptr[i];
+    if (cvn_wstr_unit_is_high((uint16_t)cp)) {
+      if (i + 1 >= s.len || !cvn_wstr_unit_is_low(s.ptr[i + 1]))
+        goto invalid;
+      cp = 0x10000u + (((uint32_t)s.ptr[i] - 0xD800u) << 10) +
+           ((uint32_t)s.ptr[i + 1] - 0xDC00u);
+      i += 2;
+    } else if (cvn_wstr_unit_is_low((uint16_t)cp)) {
+      goto invalid;
+    } else {
+      i += 1;
+    }
+    n += cvn_utf8_encode(cp, out + n);
+  }
+  out[n] = '\0';
+  memset(&res, 0, sizeof res);
+  res.tag = 0u;
+  res.u.ok.ptr = out;
+  res.u.ok.len = n;
+  res.u.ok.cap = alloc_bytes;
+  res.u.ok.alloc = a;
+  return res;
+
+invalid:
+  a.vtable->free(a.state, out, (size_t)alloc_bytes);
+  return error_result(make_error(CVN_ERR_INVALID, 0));
+}
+
+void cvn_wstr_destroy(cvn_wstring *s) {
+  if (s == NULL)
+    return;
+  if (s->ptr != NULL && s->alloc.vtable != NULL &&
+      s->alloc.vtable->free != NULL)
+    s->alloc.vtable->free(s->alloc.state, s->ptr, (size_t)s->cap);
+  memset(s, 0, sizeof *s);
+}
+
+bool cvn_wstr_equal(cvn_wstring x, cvn_wstring y) {
+  if (x.len != y.len)
+    return false;
+  if (x.len == 0)
+    return true;
+  if (x.ptr == NULL || y.ptr == NULL)
+    return false;
+  return memcmp(x.ptr, y.ptr, (size_t)x.len * 2u) == 0;
+}
+
+int64_t cvn_wstr_hash(cvn_wstring s) {
+  uint64_t h = 14695981039346656037ULL;
+  int64_t i;
+  if (s.ptr == NULL || s.len <= 0)
+    return 0;
+  for (i = 0; i < s.len; i++) {
+    h ^= (uint64_t)(s.ptr[i] & 0xFFu);
+    h *= 1099511628211ULL;
+    h ^= (uint64_t)((s.ptr[i] >> 8) & 0xFFu);
+    h *= 1099511628211ULL;
+  }
+  return (int64_t)(h & 0x7fffffffffffffffULL);
+}
+
+bool cvn_wstr_validate(cvn_wstring s) {
+  int64_t i = 0;
+  if (s.len < 0 || (s.len > 0 && s.ptr == NULL))
+    return false;
+  while (i < s.len) {
+    if (cvn_wstr_unit_is_high(s.ptr[i])) {
+      if (i + 1 >= s.len || !cvn_wstr_unit_is_low(s.ptr[i + 1]))
+        return false;
+      i += 2;
+    } else if (cvn_wstr_unit_is_low(s.ptr[i])) {
+      return false;
+    } else {
+      i += 1;
+    }
+  }
+  return true;
+}
+
+int64_t cvn_wstr_code_points(cvn_wstring s) {
+  int64_t i = 0;
+  int64_t n = 0;
+  if (s.len < 0 || (s.len > 0 && s.ptr == NULL))
+    return -1;
+  while (i < s.len) {
+    if (cvn_wstr_unit_is_high(s.ptr[i])) {
+      if (i + 1 >= s.len || !cvn_wstr_unit_is_low(s.ptr[i + 1]))
+        return -1;
+      i += 2;
+    } else if (cvn_wstr_unit_is_low(s.ptr[i])) {
+      return -1;
+    } else {
+      i += 1;
+    }
+    n += 1;
+  }
+  return n;
+}

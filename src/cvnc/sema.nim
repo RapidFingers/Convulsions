@@ -44,6 +44,8 @@ type
     enumTypes*: seq[Type]
     entryMain*: Symbol
     strings*: seq[string]
+    ## UTF-16 литералы wstring: code units без завершающего нуля.
+    wstrings*: seq[seq[uint16]]
     ## Таблица происхождения ошибок: индекс 0 — «нет происхождения»
     ## (sentinel), индексы 1..N — сайты fail.
     errDiags*: seq[ErrDiag]
@@ -222,6 +224,7 @@ proc makeBuiltins(): Table[string, Type] =
   result["float64"] = floatType(64)
   result["float32"] = floatType(32)
   result["string"] = newType(tyString, "string")
+  result["wstring"] = newType(tyWString, "wstring")
   result["Rune"] = newType(tyRune, "Rune")
   result["ErrorCode"] = newType(tyErrorCode, "ErrorCode")
   result["pointer"] = newType(tyPointer, "pointer")
@@ -2283,7 +2286,7 @@ proc analCall(s: Sema; n: AstNode): Type =
                            objType.destructorCName.len > 0) and
                           not (objType.name.startsWith("Slice[") and
                                objType.ownerModule.endsWith("core/slice"))
-      if objType.kind != tyString and not isOwnedObject:
+      if objType.kind notin {tyString, tyWString} and not isOwnedObject:
         fail("E-UNSUPPORTED", s.curMod.file, fld.line, fld.col,
              "destroy требует владеющий тип")
       if not addressable(fld.obj):
@@ -2529,7 +2532,7 @@ proc analCall(s: Sema; n: AstNode): Type =
              "hash ожидает один аргумент")
       let at = s.analExpr(n.args[0])
       var hashable = at.kind in {tyInt, tyBool, tyChar, tyRune, tyString,
-                                 tyPtr, tyPointer}
+                                 tyWString, tyPtr, tyPointer}
       if at.kind == tyIntN:
         hashable = at.intBits <= 64
       elif at.kind == tyDistinct:
@@ -2860,6 +2863,8 @@ proc staticSizeOf(t: Type; depth = 0): int =
     staticSizeOf(t.elem, depth + 1)
   of tyString:
     40
+  of tyWString:
+    40
   of tyArray:
     let es = staticSizeOf(t.elem, depth + 1)
     if es < 0: -1 else: es * t.arrayLen
@@ -2873,6 +2878,10 @@ proc analExprExpected(s: Sema; node: AstNode; expected: Type): Type =
   if node.kind == nkFloatLit and expected != nil and expected.kind == tyFloat:
     # Вещественный литерал по умолчанию float64; в ожидаемом float32 (и в
     # float64) он принимает тип контекста.
+    node.typ = expected
+    return expected
+  if node.kind == nkStrLit and expected != nil and expected.kind == tyWString:
+    # Строковый литерал в позиции wstring кодируется в UTF-16 на lowering.
     node.typ = expected
     return expected
   if node.kind == nkArrayLit and expected != nil and expected.kind == tyArray:
@@ -3098,7 +3107,7 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
           fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
                "для ErrorCode поддержаны только == и !=")
         comparable = true
-      elif ta.kind == tyString and n.op in ["==", "!="]:
+      elif ta.kind in {tyString, tyWString} and n.op in ["==", "!="]:
         comparable = true
       if not comparable:
         fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
@@ -3183,7 +3192,7 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     let ot = s.analExpr(n.obj)
     if ot.kind == tyArray and n.fieldName == "len":
       n.typ = s.builtins["int"]
-    elif ot.kind == tyString and n.fieldName == "len":
+    elif ot.kind in {tyString, tyWString} and n.fieldName == "len":
       n.typ = s.builtins["int"]
     elif ot.kind == tyPtr and ot.elem.kind == tyObject:
       if ot.elem.opaque:
@@ -3721,7 +3730,7 @@ proc ownsResources(t: Type; depth = 0): bool =
   ## деструктора владения не дают.
   if t == nil or depth > 32:
     return false
-  if t.kind == tyString:
+  if t.kind in {tyString, tyWString}:
     return true
   if t.kind == tyArray:
     return ownsResources(t.elem, depth + 1)
@@ -4006,7 +4015,7 @@ proc computeTypeOrder(s: Sema) =
 proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
                      objectTypes: @[], procTypes: @[], arrayTypes: @[],
-                     jsonTypes: @[], strings: @[],
+                     jsonTypes: @[], strings: @[], wstrings: @[],
                      errDiags: @[ErrDiag(origin: "", message: "")])
   if opts.threads == tmThreads:
     # Домены-пулы — часть fiber-исполнителя. Проверяем до разбора тел, чтобы

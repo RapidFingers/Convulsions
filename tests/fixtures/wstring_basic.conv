@@ -1,0 +1,55 @@
+{.profile: system.}
+from core/mem import cAllocator
+from core/wstring import toWString, toString, validate, codePointCount
+from core/io import println
+
+proc unitCount(x: wstring): int =
+  return x.len
+
+proc make(): wstring =
+  return "ok🙂"
+
+proc main(): !void =
+  let a = cAllocator()
+
+  let hello: wstring = "привет🙂"
+  assert(hello.len == 8)
+  assert(validate(hello))
+  assert(codePointCount(hello) == 7)
+
+  let same: wstring = "привет🙂"
+  let other: wstring = "привет"
+  assert(hello == same)
+  assert(hello != other)
+
+  let zh: wstring = "Ж"
+  assert(zh.len == 1)
+  assert(codePointCount(zh) == 1)
+
+  let empty: wstring = ""
+  assert(empty.len == 0)
+  assert(validate(empty))
+
+  let back = try toString(a, hello)
+  defer: back.destroy()
+  assert(back == "привет🙂")
+
+  let fromVar = try toWString(a, "мир🙂")
+  defer: fromVar.destroy()
+  assert(validate(fromVar))
+  assert(fromVar.len == 5)
+  assert(codePointCount(fromVar) == 4)
+
+  var changed: wstring = "a"
+  changed = "б"
+  assert(changed.len == 1)
+  let be: wstring = "б"
+  assert(changed == be)
+
+  assert(unitCount("abc") == 3)
+  let made = make()
+  assert(made.len == 4)
+  assert(hash(made) == hash(made))
+  assert(hash(made) != hash(zh))
+
+  try println(back)

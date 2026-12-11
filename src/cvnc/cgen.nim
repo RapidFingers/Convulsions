@@ -16,6 +16,7 @@ proc resultSuffix(t: Type): string =
   of tyRune: "u32"
   of tyPointer: "ptr"
   of tyString: "string"
+  of tyWString: "wstring"
   of tyPtr: "ptr"
   of tyObject: "obj_" & cSanitize(t.cname)
   of tyIntN: (if t.intSigned: "i" else: "u") & $t.intBits
@@ -31,6 +32,8 @@ proc resultName(t: Type): string =
     "cvn_error"
   elif t.elem.kind == tyString:
     "cvn_result_string"
+  elif t.elem.kind == tyWString:
+    "cvn_result_wstring"
   else:
     "cvn_result_" & resultSuffix(t.elem)
 
@@ -43,6 +46,7 @@ proc cType(t: Type): string =
   of tyRune: "uint32_t"
   of tyPointer: "void *"
   of tyString: "cvn_string"
+  of tyWString: "cvn_wstring"
   of tyPtr:
     if t.elem.kind == tyObject:
       "struct " & t.elem.cname & " *"
@@ -90,6 +94,8 @@ proc isOptionType(t: Type): bool =
 proc destroyTarget(t: Type): string =
   if t.kind == tyString:
     return "cvn_str_destroy"
+  if t.kind == tyWString:
+    return "cvn_wstr_destroy"
   if t.kind == tyObject:
     if t.destructorCName.len > 0:
       return t.destructorCName
@@ -192,6 +198,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
             formatFloat(ins.fimm, ffDecimal, 17) & ");\n"
   of hiConstStr:
     acc.add "  " & localName(ins.dst) & " = cvn_slit_" & $ins.strIdx & ";\n"
+  of hiConstWStr:
+    acc.add "  " & localName(ins.dst) & " = cvn_slit_w" & $ins.strIdx & ";\n"
   of hiCall:
     # Метка «точка в коде» для watchdog: дешёвый store статической строки,
     # только в debug-сборке (в release не генерируется вовсе).
@@ -315,7 +323,9 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
             ".len + 1;\n"
     acc.add "    " & localName(ins.dst) & ".alloc = cvn_null_allocator(); }\n"
   of hiDestroy:
-    acc.add "  cvn_str_destroy(&" & localName(ins.a) & ");\n"
+    let dt = destroyTarget(hp.slotTypes[ins.a])
+    acc.add "  " & (if dt.len > 0: dt else: "cvn_str_destroy") & "(&" &
+            localName(ins.a) & ");\n"
   of hiCheckResult:
     let st = hp.slotTypes[ins.a]
     if st.elem.kind == tyVoid:
@@ -353,10 +363,16 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiStrEqual:
     acc.add "  " & localName(ins.dst) & " = cvn_str_equal(" &
             localName(ins.a) & ", " & localName(ins.b) & ");\n"
+  of hiWStrEqual:
+    acc.add "  " & localName(ins.dst) & " = cvn_wstr_equal(" &
+            localName(ins.a) & ", " & localName(ins.b) & ");\n"
   of hiHash:
     case ins.typeRef.kind
     of tyString:
       acc.add "  " & localName(ins.dst) & " = cvn_hash_string(" &
+              localName(ins.a) & ");\n"
+    of tyWString:
+      acc.add "  " & localName(ins.dst) & " = cvn_wstr_hash(" &
               localName(ins.a) & ");\n"
     of tyPtr, tyPointer:
       acc.add "  " & localName(ins.dst) & " = cvn_hash_ptr((void *)" &
@@ -664,7 +680,8 @@ proc needsResultTypedef(t: Type): bool =
   if t == nil or t.kind != tyResult or t.elem == nil:
     return false
   let e = t.elem
-  e.kind notin {tyVoid, tyString, tyRune, tyInt, tyPtr, tyPointer} and
+  e.kind notin {tyVoid, tyString, tyWString, tyRune, tyInt, tyPtr,
+                tyPointer} and
     not (e.kind == tyIntN and e.intBits == 32 and not e.intSigned) and
     not (e.kind == tyObject and e.opaque)
 
@@ -867,7 +884,10 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
   for i, s in prog.strings:
     discard s
     acc.add "extern cvn_string cvn_slit_" & $i & ";\n"
-  if prog.strings.len > 0:
+  for i, s in prog.wstrings:
+    discard s
+    acc.add "extern cvn_wstring cvn_slit_w" & $i & ";\n"
+  if prog.strings.len > 0 or prog.wstrings.len > 0:
     acc.add "\n"
 
   acc.add "#endif\n"
@@ -893,6 +913,18 @@ proc emitLiterals(prog: Program): string =
   for i, s in prog.strings:
     acc.add "cvn_string cvn_slit_" & $i & " = {" & cStringLit(s) &
             ", " & $s.len & ", " & $(s.len + 1) & ", {NULL, NULL}};\n"
+  for i, units in prog.wstrings:
+    acc.add "static uint16_t cvn_slit_w" & $i & "_data[] = {"
+    for k, u in units:
+      if k > 0:
+        acc.add ", "
+      acc.add "0x" & toHex(int(u), 4) & "u"
+    if units.len > 0:
+      acc.add ", "
+    acc.add "0u};\n"
+    acc.add "cvn_wstring cvn_slit_w" & $i & " = {cvn_slit_w" & $i &
+            "_data, " & $units.len & ", " & $((units.len + 1) * 2) &
+            ", {NULL, NULL}};\n"
   # Таблица происхождения ошибок (этап 3): индекс 0 — «нет происхождения».
   acc.add "\nconst cvn_errdiag cvn_diag_table[] = {\n"
   for d in prog.errDiags:
@@ -923,7 +955,7 @@ proc emitTypes(prog: Program): string =
     if t == nil or depth > 16:
       return false
     case t.kind
-    of tyString:
+    of tyString, tyWString:
       true
     of tyObject:
       not t.opaque and not t.isGeneric
@@ -939,6 +971,8 @@ proc emitTypes(prog: Program): string =
       return
     if t.kind == tyString:
       acc.add "  " & access & " = cvn_str_empty;\n"
+    elif t.kind == tyWString:
+      acc.add "  " & access & " = cvn_wstr_empty;\n"
     elif t.kind == tyObject and not t.opaque and not t.isGeneric:
       acc.add "  cvn_zero_" & t.cname & "(&" & access & ");\n"
     elif t.kind == tyArray and needsZero(t.elem, depth + 1):
@@ -1224,7 +1258,8 @@ proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
     result.add GeneratedFile(name: moduleFileBase(mp) & ".h",
                              content: moduleHeaders[mp])
 
-  if prog.strings.len > 0 or prog.errDiags.len > 0 or prog.opts.lib:
+  if prog.strings.len > 0 or prog.wstrings.len > 0 or
+     prog.errDiags.len > 0 or prog.opts.lib:
     result.add GeneratedFile(name: "cvn_program.c",
                              content: emitLiterals(prog))
   if prog.objectTypes.len > 0:

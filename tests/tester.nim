@@ -3536,6 +3536,14 @@ block:
     checkEq r.output, "привет🙂\n😀\n", "utf: stdout"
 
 block:
+  let b = buildFixture("wstring_basic.conv", "wstring_basic")
+  checkEq b.code, 0, "wstring: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "wstring: exit code"
+    checkEq r.output, "привет🙂\n", "wstring: stdout"
+
+block:
   let b = buildFixture("utf_validate_false.conv", "utf_vf")
   checkEq b.code, 0, "utf-validate: собирается (" & b.output & ")"
   if b.code == 0:

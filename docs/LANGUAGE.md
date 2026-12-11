@@ -115,6 +115,7 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
 | `float32` | `float` (IEEE-754 binary32; GPU/FFI-ABI) |
 | `bool` | `bool` |
 | `string` | UTF-8, NUL в конце, длина в байтах; 40 байт |
+| `wstring` | UTF-16, NUL в конце, длина в code units; 40 байт |
 | `Rune` | `uint32_t`, скаляр Unicode |
 | `pointer` | `void *` |
 | `ptr T` | `T *`; `p.x`, `p.x = v`, `p[]`; адрес lvalue — `addr x` |
@@ -515,6 +516,12 @@ exit 3; `CVN_DEBUG_FAIL_ON_LEAK=0` перекрывает strict. `--release` �
 
 - `string`: UTF-8, NUL-инвариант, `len` — байты; `"text".bytes()` —
   невладеющий `Slice[byte]` без копирования.
+- `wstring`: UTF-16, NUL-инвариант, `len` — code units (суррогатная пара
+  даёт 2). Литерал `"..."` в позиции `wstring` (инициализатор, аргумент,
+  `return`) кодируется в UTF-16 на компиляции; невалидный UTF-8 — ошибка
+  компиляции. Поддержаны `==`/`!=`, `hash`, `.len`, `.destroy()`. Конверсии —
+  `core/wstring`: `toWString(a, s)` и `toString(a, w)` (строгая проверка,
+  ошибка — `error.Invalid`), `validate`, `codePointCount`, `equal`.
 - UTF-8 API: `runeAt`, `runeOffset`, `runeLen`, `validate`, `fromRune`,
   `Rune(char)`, `int(char/Rune)`. Невалидный байт/границы — `error.Invalid`/
   `error.Bounds`; `runeOffset(s, runeLen(s)) == s.len`.
@@ -1592,6 +1599,8 @@ defer: copy.destroy()
 - `cvn_allocator` — 16 байт; vtable ABI 2: `alloc`/`realloc`/`free` +
   `destroy`/`tag`.
 - `cvn_string` — 40 байт (`ptr`, `len`, `cap`, `alloc`), NUL-инвариант.
+- `cvn_wstring` — 40 байт (`uint16_t *ptr`, `len`, `cap`, `alloc`), NUL-
+  инвариант; `cap` — размер буфера в байтах. `!wstring` — 48 байт.
 - `cvn_error` — 8 байт (`uint16 code`, `uint16 origin`, `int32 detail`);
   поля читаются через accessor'ы `cvn_error_code`/`cvn_error_origin`/
   `cvn_error_detail`. `!T` — тегированный union (`tag 0/1`); `!void` —

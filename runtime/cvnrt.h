@@ -76,8 +76,20 @@ typedef struct cvn_string {
   cvn_allocator alloc;
 } cvn_string;
 
+/* UTF-16: code units uint16_t, NUL-инвариант ptr[len] == 0,
+   cap — размер буфера в байтах (>= (len + 1) * 2). */
+typedef struct cvn_wstring {
+  uint16_t *ptr;
+  int64_t len;
+  int64_t cap;
+  cvn_allocator alloc;
+} cvn_wstring;
+
 /* Валидная пустая строка: ptr[len] == '\0', cap = 1, аллокатор нулевой. */
 extern const cvn_string cvn_str_empty;
+
+/* Пустая UTF-16-строка: ptr[len] == 0, cap = 2, аллокатор нулевой. */
+extern const cvn_wstring cvn_wstr_empty;
 
 /* Часть форматированного вывода: текст, целое, bool или строка.
    Массив частей собирает кодогенератор `print`; аллокаций нет. */
@@ -125,6 +137,16 @@ typedef struct cvn_result_string {
     cvn_error err;
   } u;
 } cvn_result_string;
+
+/* !wstring */
+typedef struct cvn_result_wstring {
+  uint32_t tag;
+  uint32_t _pad;
+  union {
+    cvn_wstring ok;
+    cvn_error err;
+  } u;
+} cvn_result_wstring;
 
 /* !Rune (uint32_t) и !int — канонические типы: cgen их не дублирует. */
 typedef struct cvn_result_u32 {
@@ -386,6 +408,15 @@ cvn_result_i64    cvn_str_rune_offset(cvn_string s, int64_t rune_idx);
 int64_t           cvn_str_rune_len(cvn_string s);
 cvn_result_u32    cvn_rune_checked(int64_t x);
 cvn_result_string cvn_str_from_rune(cvn_allocator a, uint32_t r);
+
+/* UTF-16: конверсии, проверка, длина в code points. */
+cvn_result_wstring cvn_wstr_from_utf8(cvn_allocator a, cvn_string s);
+cvn_result_string  cvn_wstr_to_utf8(cvn_allocator a, cvn_wstring s);
+void               cvn_wstr_destroy(cvn_wstring *s);
+bool               cvn_wstr_equal(cvn_wstring x, cvn_wstring y);
+int64_t            cvn_wstr_hash(cvn_wstring s);
+bool               cvn_wstr_validate(cvn_wstring s);
+int64_t            cvn_wstr_code_points(cvn_wstring s);
 cvn_string        cvn_http_date(void);
 cvn_result_i64    cvn_error_i64(int32_t code);
 
