@@ -79,6 +79,20 @@ typedef struct cvn_string {
 /* Валидная пустая строка: ptr[len] == '\0', cap = 1, аллокатор нулевой. */
 extern const cvn_string cvn_str_empty;
 
+/* Часть форматированного вывода: текст, целое, bool или строка.
+   Массив частей собирает кодогенератор `print`; аллокаций нет. */
+typedef struct cvn_print_part {
+  int32_t kind; /* 0 — текст, 1 — int, 2 — bool, 3 — string */
+  int64_t i;
+  const char *ptr;
+  int64_t len;
+} cvn_print_part;
+
+cvn_print_part cvn_pp_text(const char *p, int64_t n);
+cvn_print_part cvn_pp_int(int64_t v);
+cvn_print_part cvn_pp_bool(bool v);
+cvn_print_part cvn_pp_str(cvn_string s);
+
 /* Ошибка: 8 байт. `origin` — индекс в таблице происхождения (0 = нет),
    `detail` — 32-битная нагрузка (errno/WinError/смещение/0). Поля читаются
    через accessor'ы: тип `code` сужен до uint16_t, прямой доступ из старого
@@ -363,6 +377,7 @@ int64_t           cvn_hash_ptr(void *p);
 int64_t           cvn_hash_string(cvn_string s);
 cvn_error         cvn_io_println(cvn_string s);
 cvn_error         cvn_io_eprintln(cvn_string s);
+cvn_error         cvn_io_print_parts(const cvn_print_part *parts, int64_t n);
 
 /* UTF-8: декодирование, проверка, обратное кодирование. */
 bool              cvn_utf8_validate(cvn_string s);

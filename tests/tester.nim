@@ -1281,6 +1281,51 @@ block:
   checkEq runr.output, "hello, convulsions\n", "default run: stdout"
   check not fileExists(stray), "default run: корень проекта чист"
 
+# ------------------------------------------------------------ e2e: print/fmt
+block:
+  let exe = tmp / "fmt_print"
+  let b = run(cvn, @["build", root / "examples" / "fmt_print.conv",
+                     "-o", exe,
+                     "--path=" & stdlib, "--runtime-path=" & runtime])
+  checkEq b.code, 0, "print: сборка (" & b.output & ")"
+  var realExe = exe
+  if not fileExists(realExe) and fileExists(exe & ExeSuffix):
+    realExe = exe & ExeSuffix
+  if fileExists(realExe):
+    let r = run(realExe, @[])
+    checkEq r.code, 0, "print: exit code"
+    checkEq r.output,
+      "name = convulsions, port = 8080\n" &
+      "8080 + 8080 = 16160\n" &
+      "{debug} = true\n", "print: stdout"
+
+block:
+  let cases = [
+    ("fmt_noarg", "try print(\"x = {}\")", "E-ARG-COUNT"),
+    ("fmt_index", "try print(\"{2}\", 1, 2)", "E-ARG-COUNT"),
+    ("fmt_type", "try print(\"{}\", 1.5)", "E-TYPE"),
+    ("fmt_brace", "try print(\"{\", 1)", "E-FMT-PLACEHOLDER"),
+  ]
+  for item in cases:
+    let (name, stmt, code) = item
+    let src = tmp / (name & ".conv")
+    writeFile(src, "{.profile: system.}\n\nproc main(): !void =\n  " &
+                   stmt & "\n")
+    let r = run(cvn, @["build", src, "--no-cache",
+                       "--path=" & stdlib, "--runtime-path=" & runtime])
+    check r.code != 0, "print negative: " & name & " не компилируется"
+    check code in r.output, "print negative: " & name & ": код " & code
+
+block:
+  # Шаблон-переменная в v1 запрещён явно.
+  let src = tmp / "fmt_dynamic.conv"
+  writeFile(src, "{.profile: system.}\n\nproc main(): !void =\n" &
+                 "  let t = \"x\"\n  try print(t, 1)\n")
+  let r = run(cvn, @["build", src, "--no-cache",
+                     "--path=" & stdlib, "--runtime-path=" & runtime])
+  check r.code != 0, "print negative: динамический шаблон не компилируется"
+  check "E-UNSUPPORTED" in r.output, "print negative: динамический шаблон"
+
 # ------------------------------------------------------------ e2e: progress
 block:
   let exe = tmp / "progress_hello"

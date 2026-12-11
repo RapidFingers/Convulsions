@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convulsions: форматированный вывод — рабочий план</title>
+<style>
+  :root{
+    --bg:#F0F4F8; --ink:#111111; --muted:#666769; --accent:#4A90D9; --line:#D5D9DC;
+    --alarm:#B3261E;
+    --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+    --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--sans);}
+  .wrap{max-width:1040px;margin:0 auto;padding:40px 32px 56px;animation:fade .35s ease-out}
+  @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){.wrap{animation:none}}
+
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  h1{font-size:30px;line-height:1.2;letter-spacing:-.01em;margin:10px 0 10px}
+  h1 code{font-size:.85em}
+  .lead{margin:0;max-width:72ch;font-size:17px}
+  h2{font-size:20px;margin:42px 0 12px;letter-spacing:-.005em}
+  h2 .kicker{display:block;font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:4px}
+  p{margin:10px 0}
+  code{font-family:var(--mono);font-size:.92em;background:#fff;border:1px solid var(--line);padding:1px 4px;border-radius:2px}
+  pre{background:#fff;border:1px solid var(--line);padding:12px 14px;overflow:auto;margin:12px 0;font-family:var(--mono);font-size:14px;line-height:1.5}
+  pre code{border:0;padding:0;background:none}
+
+  .figures{display:grid;grid-template-columns:repeat(5,1fr);gap:14px;margin:24px 0 4px}
+  .fig{border-top:2px solid var(--accent);padding-top:8px}
+  .fig b{display:block;font-family:var(--mono);font-size:21px;font-weight:600;line-height:1.2}
+  .fig span{display:block;color:var(--muted);font-size:12.5px;margin-top:3px}
+
+  table{width:100%;border-collapse:collapse;font-size:15px;margin:12px 0 6px}
+  th{text-align:left;font-size:11.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);padding:8px 10px 6px;font-weight:600}
+  td{border-bottom:1px solid var(--line);padding:10px;vertical-align:top}
+  td:first-child,th:first-child{padding-left:0}
+  .est{color:var(--muted);font-size:13px}
+
+  .rail{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin:18px 0 12px}
+  .stage{background:#fff;border:1px solid var(--line);border-top:3px solid var(--accent);padding:12px 12px 14px}
+  .stage::before{content:attr(data-stage);display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);margin-bottom:6px}
+  .stage b{display:block;font-size:14px;line-height:1.35}
+  .stage p{margin:5px 0 0;font-size:13px;color:var(--muted);line-height:1.45}
+  .stage.untouched{border-top-color:var(--line)}
+  .stage.untouched b{color:var(--muted)}
+  .gate{font-size:13.5px;color:var(--muted);max-width:78ch}
+
+  .phase{margin:30px 0 6px;padding-bottom:6px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;align-items:baseline}
+  .phase h3{margin:0;font-size:17px}
+  .phase .meta{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap}
+
+  ul.check{list-style:none;padding:0;margin:10px 0 0}
+  ul.check li{margin:0 0 12px}
+  ul.check label{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+  ul.check input{width:17px;height:17px;margin:3px 0 0;accent-color:var(--accent);flex:0 0 auto}
+  ul.check .txt{display:block;font-size:15.5px}
+  ul.check .why{display:block;color:var(--muted);font-size:13.5px;line-height:1.45;margin-top:2px}
+  .tag{font-style:normal;font-family:var(--mono);font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;color:var(--alarm);border:1px solid var(--alarm);padding:0 5px;margin-left:8px;white-space:nowrap}
+
+  .note{border-left:3px solid var(--accent);padding:4px 0 4px 14px;color:var(--muted);font-size:14px;margin:14px 0}
+  .warn{border-left-color:var(--alarm);color:var(--ink)}
+
+  .cols{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:14px}
+  .col{border:1px solid var(--line);border-left:3px solid var(--accent);background:#fff;padding:14px 16px}
+  .col.no{border-left-color:var(--alarm)}
+  .col h4{margin:0 0 8px;font-size:14px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted)}
+  .col p{margin:6px 0;font-size:15px}
+  .col .q{font-family:var(--sans);font-style:italic}
+
+  footer{margin-top:46px;border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:13px;line-height:1.55}
+  footer p{margin:4px 0}
+
+  @media (max-width:900px){
+    .wrap{padding:28px 18px 40px}
+    .figures{grid-template-columns:repeat(2,1fr)}
+    .rail{grid-template-columns:1fr}
+    .cols{grid-template-columns:1fr}
+    h1{font-size:25px}
+  }
+  @media print{
+    body{background:#fff}
+    .wrap{padding:0;max-width:none}
+    h2{break-after:avoid}
+    .stage, table, .col, footer{break-inside:avoid}
+    ul.check li{break-inside:avoid}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="eyebrow">Рабочий план · Convulsions 0.31.0 · компилятор cvn</div>
+  <h1>Форматированный вывод: <code>print("x = {}", x)</code></h1>
+  <p class="lead">Сегодня строка собирается вручную: <code>concat(a, "x = ", formatInt(a, x))</code>, затем <code>println</code>. Задача — «чтобы можно было вставлять в строки параметры»: одна процедура, шаблон и значения, без ручной склейки.</p>
+
+  <div class="figures">
+    <div class="fig"><b>0</b><span>изменений в lexer и parser</span></div>
+    <div class="fig"><b>4</b><span>файла компилятора: sema, lower, cgen, hir</span></div>
+    <div class="fig"><b>3</b><span>типа в v1: int, string, bool</span></div>
+    <div class="fig"><b>5–10</b><span>дней до v1, оценка</span></div>
+    <div class="fig"><b>__.__</b><span>дата старта</span></div>
+  </div>
+
+  <h2><span class="kicker">Контракт</span>Что именно появляется</h2>
+  <pre><code>print("x = {}, y = {}", x, y)   # !void, пишет в stdout, добавляет \n
+print("{{скобки}} и {} значение", 42)  # {{ }} печатают литеральные скобки
+print("просто строка")          # работает без аргументов</code></pre>
+
+  <table>
+    <thead><tr><th>Входит в v1</th><th>Не входит и почему</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Позиционные <code>{}</code>, цепочка литеральных кусков, <code>{{</code>/<code>}}</code>.</td>
+        <td>Индексы вида <code>{0}</code>, ширина, точность, выравнивание — это уже мини-язык шаблонов, для вывода хватает позиций.</td>
+      </tr>
+      <tr>
+        <td>Шаблон — строковый литерал; число плейсхолдеров проверяется на компиляции.</td>
+        <td>Шаблон из переменной: нужен интерпретатор шаблона в рантайме. Для <code>assert</code> в языке уже принято то же ограничение (<code>sema.nim:2457</code>).</td>
+      </tr>
+      <tr>
+        <td>Типы <code>int</code>, <code>string</code>, <code>bool</code>.</td>
+        <td><code>float64</code> — в <code>core/fmt</code> нет форматтера; <code>distinct</code> — нужно разворачивание до базового типа. Оба — отдельным шагом.</td>
+      </tr>
+      <tr>
+        <td>Вывод без аллокатора: значения не превращаются во владеемые строки.</td>
+        <td>Value-форма <code>format(a, "...", x) -&gt; !string</code> — вторым API после v1.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note">Коды ошибок: новый только <code>E-FMT-PLACEHOLDER</code> для битых скобок. Несовпадение числа аргументов — существующий <code>E-ARG-COUNT</code>, неподдерживаемый тип — <code>E-TYPE</code>, шаблон-переменная — <code>E-UNSUPPORTED</code>. Три из четырёх кодов уже есть; тесты сверяют код, а не текст сообщения.</div>
+
+  <h2><span class="kicker">Развилка</span>Чем платим за вариант</h2>
+  <table>
+    <thead><tr><th>Вариант</th><th>Что это на самом деле</th><th>Кому подходит</th><th>Вердикт</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><b>Builtin <code>print</code></b> с <code>{}</code></td>
+        <td>4 файла компилятора и 2 файла runtime. Lexer и parser не трогаются. Распознаётся как <code>assert</code> в <code>sema.nim:2449</code>.</td>
+        <td>Нужен вывод; пользовательские вариадики не нужны.</td>
+        <td><b>Берём.</b> Наименьшая площадь при честной диагностике.</td>
+      </tr>
+      <tr>
+        <td>Вариадики в языке</td>
+        <td>Новая механика: разбор списка переменной длины, правило гетерогенных аргументов, ABI в cgen.</td>
+        <td>Если вариадики нужны и вне вывода.</td>
+        <td>Отложить: для одной процедуры непропорционально.</td>
+      </tr>
+      <tr>
+        <td>Перегрузки <code>print1…print8</code> в stdlib</td>
+        <td>Ноль изменений компилятора, потолок по арности, форматирование дублируется в каждой перегрузке.</td>
+        <td>Прототип на вечер.</td>
+        <td>Отсеять: не даёт типовой диспетчеризации и упирается в 8 аргументов.</td>
+      </tr>
+      <tr>
+        <td>Интерполяция в литералах <code>"x = {x}"</code></td>
+        <td>Lexer и parser, рекурсивный разбор выражений внутри строки, вопрос аллокатора для результата.</td>
+        <td>Лучший UX, когда v1 уже есть.</td>
+        <td>Этап 5 поверх той же раскладки, не вместо неё.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="kicker">Порядок</span>Где проходит шов</h2>
+  <div class="rail">
+    <div class="stage untouched" data-stage="Lexer">
+      <b>Не меняется</b>
+      <p>Строка остаётся обычным литералом: <code>{</code> и <code>}</code> — просто байты.</p>
+    </div>
+    <div class="stage untouched" data-stage="Parser">
+      <b>Не меняется</b>
+      <p>Вызов с любым числом аргументов уже разбирается (<code>parser.nim:957</code>).</p>
+    </div>
+    <div class="stage" data-stage="Sema">
+      <b>Builtin и проверки</b>
+      <p>Имя <code>print</code>, число плейсхолдеров, тип каждого аргумента, <code>symId</code>.</p>
+    </div>
+    <div class="stage" data-stage="Lower">
+      <b>Развёртка</b>
+      <p>Шаблон распадается на куски и слоты значений; сначала слоты, потом запись.</p>
+    </div>
+    <div class="stage" data-stage="Cgen">
+      <b>Диспетчер по типу</b>
+      <p>Для каждого слота — вызов своего runtime-принтера.</p>
+    </div>
+    <div class="stage" data-stage="Runtime">
+      <b>Примитивы</b>
+      <p><code>write</code> без <code>\n</code>, печать int/string/bool, один flush в конце.</p>
+    </div>
+  </div>
+  <p class="gate">Два первых этапа конвейера не меняются — это и есть главный аргумент за builtin. Контракт шаблона и коды ошибок фиксируются до правки sema: их потребляют сразу sema, lower и тесты.</p>
+
+  <div class="phase"><h3>Этап 0. Контракт</h3><span class="meta">0,5–1 день</span></div>
+  <ul class="check">
+    <li class="blocker"><label><input type="checkbox"><span class="txt"><b>Зафиксировать грамматику шаблона: <code>{}</code>, <code>{{</code>, <code>}}</code>, без индексов и ширины.</b><i class="tag">блокер</i><span class="why">Любая правка после sema ломает тесты и обещание в документации. Здесь же решается, что делать с одиночной <code>{</code> — ошибка, а не литерал.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Определить типы v1: <code>int</code>, <code>string</code>, <code>bool</code>.</b><span class="why">Каждый тип — ветка в cgen и runtime. <code>float64</code> требует нового форматтера: в <code>core/fmt</code> его нет, есть только целые.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Записать 8 приёмочных файлов в <code>tests/fixtures/fmt/</code>: 5 печатают ожидаемое, 3 падают с конкретным кодом.</b><span class="why">Без них «готово» становится вкусовым решением, а негативные тесты появляются в конце и не влияют на дизайн.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Решить, что шаблон в v1 — только литерал.</b><span class="why">Динамический шаблон тянет интерпретатор в рантайме. Отказ должен быть явным: <code>E-UNSUPPORTED</code> с подсказкой, а не тихая печать скобок.</span></span></label></li>
+  </ul>
+
+  <div class="phase"><h3>Этап 1. Шов: от sema до stdout</h3><span class="meta">1–2 дня</span></div>
+  <ul class="check">
+    <li><label><input type="checkbox"><span class="txt"><b>Добавить builtin <code>print</code> в sema по образцу <code>assert</code> (<code>sema.nim:2449</code>).</b><span class="why">Нужны проверка аргументов и <code>symId</code>: без него lower не отличит <code>print</code> от обычного вызова. Builtin срабатывает только если имя не занято пользователем — как у <code>assert</code>.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Развернуть <code>print("литерал")</code> в одну запись в stdout.</b><span class="why">Минимальный пример проверяет весь шов, не втягивая форматирование значений.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Добавить <code>cvn_io_print(cvn_string)</code> рядом с <code>cvn_io_println</code> (<code>cvnrt_io.c:22</code>).</b><span class="why"><code>write_line</code> уже пишет по длине через <code>fwrite</code>; примитив без <code>\n</code> — это пять строк C и ноль аллокаций.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Связать HIR-инструкцию с вызовом runtime в cgen.</b><span class="why">Если существующая <code>hiCall</code> не несёт нужного типа или символа — это выяснится здесь, на одном литерале, а не на трёх форматтерах.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Прогнать <code>nimble test</code> и smoke-сборку.</b><span class="why">Регресс в существующем наборе e2e должен всплыть до того, как добавлены новые операции.</span></span></label></li>
+    <li class="blocker"><label><input type="checkbox"><span class="txt"><b>Записать результат спайка: либо вызовы синтезируются существующей <code>hiCall</code>, либо вводится операция <code>hiFmtWrite</code>.</b><i class="tag">блокер</i><span class="why">От этого зависит вся фаза значений. Переделка после форматтеров — двойная работа и второй проход по тестам.</span></span></label></li>
+  </ul>
+
+  <div class="phase"><h3>Этап 2. Значения</h3><span class="meta">2–4 дня</span></div>
+  <ul class="check">
+    <li><label><input type="checkbox"><span class="txt"><b>Операция записи значения: слот плюс тип.</b><span class="why">cgen должен знать, какой принтер вызвать. В C тип значения уже стёрт, восстановить его из слота нельзя.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Runtime: <code>int</code> через <code>snprintf</code> в стековый буфер, <code>bool</code> как <code>true</code>/<code>false</code>, <code>string</code> как есть.</b><span class="why">Вывод не должен создавать владеемые строки — иначе появляется вопрос, кто их освобождает, и <code>print</code> начинает течь на каждой строке.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Sema: сверить число <code>{}</code> с числом аргументов и проверить тип каждого.</b><span class="why">Ошибка на компиляции дешевле, чем половина строки в stdout и <code>E-TYPE</code> в рантайме.</span></span></label></li>
+    <li class="blocker"><label><input type="checkbox"><span class="txt"><b>Зафиксировать порядок: сначала вычислить все аргументы в слоты, затем писать.</b><i class="tag">блокер</i><span class="why">Если писать по мере вычисления, <code>print("{} {}", f(), g())</code> перемешает вывод <code>f</code> и <code>g</code> с шаблоном. Порядок вычисления аргументов в языке не документирован — фиксируем его здесь и в <code>LANGUAGE.md</code>.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Тест на порядок и на несколько аргументов подряд.</b><span class="why">Единственный тест, который ловит перестановку; на одном аргументе она не видна.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Проверить <code>{{</code>/<code>}}</code>, пустой шаблон и плейсхолдер в начале строки.</b><span class="why">Границы разбора шаблона — типичное место off-by-one: пустой кусок перед первым <code>{}</code> не должен превращаться в лишний вызов.</span></span></label></li>
+  </ul>
+
+  <div class="phase"><h3>Этап 3. Ошибки и негативные тесты</h3><span class="meta">1–2 дня</span></div>
+  <ul class="check">
+    <li><label><input type="checkbox"><span class="txt"><b>Негативные e2e: лишний <code>{}</code>, нехватка аргументов, <code>float64</code>, <code>{</code> без пары, шаблон-переменная.</b><span class="why">Диагностика — часть API. Без тестов коды ошибок расползутся между sema и lower.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Позиция ошибки — на конкретный аргумент или плейсхолдер.</b><span class="why">В длинном <code>print</code> ошибка «на весь вызов» не подсказывает, что чинить.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Прогон с <code>--no-cache</code>.</b><span class="why">Кэш сборки может отдать старый объект и скрыть регресс именно в runtime, который менялся последним.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Проверить, что пользовательская процедура с именем <code>print</code> не ломается.</b><span class="why">Builtin не должен отнимать имя: образец — проверка <code>s.lookup(cname).isNil</code> у остальных builtin'ов.</span></span></label></li>
+  </ul>
+
+  <div class="phase"><h3>Этап 4. Документация и пример</h3><span class="meta">0,5–1 день</span></div>
+  <ul class="check">
+    <li><label><input type="checkbox"><span class="txt"><b><code>docs/LANGUAGE.md</code>: короткий раздел рядом с §8.5 (числа и <code>fmt</code>).</b><span class="why">Синтаксис, типы, коды ошибок и ограничение «шаблон — литерал» должны читаться в одном месте, а не собираться из тестов.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b><code>README.md</code>: один пример вместо ручной склейки в быстром старте.</b><span class="why">Сейчас первый пример показывает <code>concat</code> + <code>println</code>; после v1 это устаревший образец.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b><code>examples/fmt_print.conv</code> — попадёт в <code>nimble examples</code> автоматически.</b><span class="why">Задача обходит все <code>examples/*.conv</code>; отдельная регистрация не нужна.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Обновить <code>SKILL.md</code>, если он перечисляет возможности io.</b><span class="why">Агентские инструкции читают чаще, чем полный LANGUAGE.md.</span></span></label></li>
+  </ul>
+
+  <div class="phase"><h3>Этап 5. По желанию: <code>format</code> и интерполяция</h3><span class="meta">3–6 дней</span></div>
+  <ul class="check">
+    <li><label><input type="checkbox"><span class="txt"><b><code>format(a, "...", args) -&gt; !string</code> из существующих <code>concat</code> и <code>formatInt</code>; освобождает вызывающий.</b><span class="why">Value-форма нужна для логов и HTTP-ответов, но это второй API и второй набор тестов — после того, как <code>print</code> стабилен.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Интерполяция <code>"x = {x}"</code>: lexer + parser, та же раскладка в lower.</b><span class="why">Лучший UX, но рекурсивный разбор выражений внутри литерала и вопрос аллокатора результата. Делать только поверх работающего v1.</span></span></label></li>
+    <li><label><input type="checkbox"><span class="txt"><b>Не начинать этап 5, пока v1 не в основной ветке.</b><span class="why">Два недоделанных синтаксиса дороже одного готового: оба используют один и тот же lowering, и правки в нём будут задевать сразу оба.</span></span></label></li>
+  </ul>
+
+  <h2><span class="kicker">Ресурсы</span>Сколько это стоит</h2>
+  <table>
+    <thead><tr><th>Ресурс</th><th>Экономно</th><th>Комфортно</th></tr></thead>
+    <tbody>
+      <tr><td>Этапы 0–4 (v1)</td><td>5 дней</td><td>8 дней</td></tr>
+      <tr><td>Спайк шва отдельной строкой риска</td><td>1 день</td><td>2 дня</td></tr>
+      <tr><td>Ревью и прогон полного набора</td><td>2 часа</td><td>4 часа</td></tr>
+      <tr><td>Этап 5 (<code>format</code> + интерполяция)</td><td>3 дня</td><td>6 дней</td></tr>
+      <tr><td><b>Итого до v1</b></td><td><b>5–6 дней</b></td><td><b>9–10 дней</b></td></tr>
+      <tr><td>Если делать вечерами по 2–3 часа</td><td>2–3 недели</td><td>3–4 недели</td></tr>
+    </tbody>
+  </table>
+  <p class="est">Оценка экспертная, по объёму правок в четырёх файлах компилятора и двух файлах runtime; внешние данные не использовались. Деньги не задействованы — ресурс здесь только время автора и ревьюера.</p>
+
+  <h2><span class="kicker">Риски</span>Что ломается и что тогда делать</h2>
+  <table>
+    <thead><tr><th>Что ломается</th><th>Как заметить</th><th>Что делать</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>lower не может синтезировать вызов без символа</td>
+        <td>Ошибка генерации C на пустом месте или пустой вывод</td>
+        <td>Ввести <code>hiFmtWrite</code> по решению спайка. Порог: две неудачные попытки — эскалация maintainer'у, не третья переделка.</td>
+      </tr>
+      <tr>
+        <td>Аргументы вычисляются во время записи</td>
+        <td>Тест <code>f()/g()</code> показывает перемешанный вывод</td>
+        <td>Сначала слоты, потом запись; порядок задокументировать в <code>LANGUAGE.md</code>.</td>
+      </tr>
+      <tr>
+        <td>Кэш отдаёт старый бинарник</td>
+        <td>Правка runtime не меняет вывод</td>
+        <td><code>--no-cache</code>, проверить ключ кэша. Если новые файлы runtime не в ключе — это блокер сборки, а не фичи.</td>
+      </tr>
+      <tr>
+        <td>Утечка или двойное освобождение</td>
+        <td><code>--leak-check=fail</code></td>
+        <td><code>print</code> ничем не владеет и ничего не освобождает; строковые аргументы остаются за вызывающим.</td>
+      </tr>
+      <tr>
+        <td><code>float64</code>, <code>distinct</code>, enum</td>
+        <td><code>E-TYPE</code> на аргументе</td>
+        <td>Честная подсказка «в v1 int/string/bool»; расширение — отдельным этапом с форматтером.</td>
+      </tr>
+      <tr>
+        <td>Ложное срабатывание на UTF-8</td>
+        <td>Кириллица рядом с <code>{}</code> ведёт себя странно</td>
+        <td>Скобки — ASCII <code>0x7B</code>/<code>0x7D</code>, продолжения UTF-8 ≥ <code>0x80</code>; добавить тест с кириллицей вокруг плейсхолдера.</td>
+      </tr>
+    </tbody>
+  </table>
+  <div class="note warn">Порог эскалации: внутри этапов 0–4 решения принимаются без согласования. Наружу выносятся только смена грамматики шаблона, необходимость вариадиков, добавление <code>float64</code> в v1 и любая правка публичного API после релиза.</div>
+
+  <h2><span class="kicker">Люди</span>Что говорить и чего не говорить</h2>
+  <div class="cols">
+    <div class="col">
+      <h4>Говорить</h4>
+      <p class="q">«В v1: <code>print("x = {}", x)</code>, шаблон — литерал, типы int/string/bool. <code>format</code> и интерполяция — следующим шагом».</p>
+      <p class="q">«Синтаксис наш, не printf: скобки <code>{}</code>, без <code>%d</code>».</p>
+      <p class="q">«Ошибки числа аргументов ловятся на компиляции».</p>
+    </div>
+    <div class="col no">
+      <h4>Не говорить</h4>
+      <p class="q">«Полноценный printf» — обещает форматы, ширину и динамические шаблоны, которых нет.</p>
+      <p class="q">«Любые типы» — до этапа 5 это неправда.</p>
+      <p class="q">«Шаблон можно собрать в переменной» — это <code>E-UNSUPPORTED</code>, а не «пока не проверял».</p>
+    </div>
+  </div>
+
+  <footer>
+    <p>Проверено 11.12.2026 по репозиторию: разбор строк — <code>lexer.nim:148</code>; вызовы и аргументы — <code>parser.nim:957</code>; builtin-механизм — <code>sema.nim:2449</code>; понижение вызова — <code>lower.nim:573</code>; набор HIR-операций — <code>hir.nim:5</code>; вывод — <code>runtime/cvnrt_io.c:22</code>; отсутствие float-форматтера — <code>stdlib/core/fmt.conv</code>.</p>
+    <p>Сроки — экспертная оценка, не измерение. Внешние источники и цены не использовались: у задачи нет внешних данных, которые нужно перепроверять перед тратой денег.</p>
+    <p>Отметки чекбоксов не сохраняются: предпросмотр открывает файл в изолированном окне без хранилища. Файл рассчитан на печать в PDF.</p>
+  </footer>
+</div>
+</body>
+</html>

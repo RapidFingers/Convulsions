@@ -1,0 +1,19 @@
+{.profile: system.}
+
+# Форматированный вывод: {} — следующий аргумент, {N} — явный индекс,
+# {{ и }} — литеральные скобки. Шаблон обязан быть строковым литералом.
+
+import core/io
+import core/mem
+import core/string
+
+proc main(): !void =
+  let a = cAllocator()
+  let name = try concat(a, "con", "vulsions")
+  defer: name.destroy()
+  let port = 8080
+  let debug = true
+
+  try print("name = {}, port = {}", name, port)
+  try print("{0} + {0} = {1}", port, port * 2)
+  try print("{{debug}} = {}", debug)

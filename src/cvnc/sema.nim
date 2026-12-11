@@ -1,7 +1,7 @@
 ## Семантический анализ: имена, типы, импорты, профиль, builtin destroy/free.
 
 import std/[tables, strutils, algorithm, sets]
-import diag, ast, types, symbols, options, numlit, threads
+import diag, ast, types, symbols, options, numlit, threads, fmtparse
 
 proc literalText(n: AstNode): string
 proc intTarget(t: Type; bits: var int; signed: var bool): bool
@@ -73,6 +73,7 @@ type
     builtinDestroy: Symbol
     builtinAssert: Symbol
     builtinPanic: Symbol
+    builtinPrint: Symbol
     builtinStrData: Symbol
     builtinHash: Symbol
     builtinPtrOffset: Symbol
@@ -2472,6 +2473,45 @@ proc analCall(s: Sema; n: AstNode): Type =
       n.symId = s.builtinPanic.id
       n.typ = s.builtins["void"]
       return n.typ
+    if cname == "print" and s.lookup(cname).isNil:
+      if n.args.len < 1:
+        fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
+             "print ожидает шаблон и аргументы")
+      let tmpl = n.args[0]
+      if tmpl.kind != nkStrLit:
+        fail("E-UNSUPPORTED", s.curMod.file, tmpl.line, tmpl.col,
+             "print: шаблон обязан быть строковым литералом",
+             "вычисляемый шаблон не поддерживается")
+      var ferr: FmtError
+      let parts = parseTemplate(tmpl.strVal, ferr)
+      if ferr.code.len > 0:
+        fail(ferr.code, s.curMod.file, tmpl.line, tmpl.col + ferr.offset,
+             "print: " & ferr.msg, "формат: {}, {0}, {{, }}")
+      let argc = n.args.len - 1
+      var used = newSeq[bool](argc)
+      for p in parts:
+        if p.kind == fpArg:
+          if p.index >= argc:
+            fail("E-ARG-COUNT", s.curMod.file, tmpl.line, tmpl.col,
+                 "print: плейсхолдер {" & $p.index & "} без аргумента " &
+                 "(передано аргументов: " & $argc & ")")
+          used[p.index] = true
+      for i in 0 ..< argc:
+        if not used[i]:
+          fail("E-ARG-COUNT", s.curMod.file, n.args[i + 1].line,
+               n.args[i + 1].col,
+               "print: аргумент " & $(i + 1) & " не используется в шаблоне")
+      for i in 1 ..< n.args.len:
+        let at = s.analExpr(n.args[i])
+        if at.kind notin {tyInt, tyString, tyBool}:
+          fail("E-TYPE", s.curMod.file, n.args[i].line, n.args[i].col,
+               "print: тип " & typeName(at) & " не поддерживается",
+               "в v1 поддерживаются int, string, bool")
+      n.symId = s.builtinPrint.id
+      let rt = newType(tyResult)
+      rt.elem = s.builtins["void"]
+      n.typ = rt
+      return n.typ
     if cname == "stringData" and s.lookup(cname).isNil:
       if n.args.len != 1:
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
@@ -4009,6 +4049,15 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
                         builtin: "panic")
   s.builtinPanic = panicSym
   discard s.addSym(panicSym)
+
+  let printType = newType(tyProc)
+  printType.params = @[s.builtins["string"]]
+  printType.ret = s.builtins["void"]
+  let printSym = Symbol(kind: skBuiltin, name: "print",
+                        cname: "cvn_io_print_parts", typ: printType,
+                        builtin: "print")
+  s.builtinPrint = printSym
+  discard s.addSym(printSym)
 
   let strDataType = newType(tyProc)
   strDataType.params = @[s.builtins["string"]]

@@ -5,7 +5,7 @@ import types
 type
   HirOp* = enum
     hiLabel, hiJmp, hiJmpIfFalse, hiConstInt, hiConstU64, hiConstWide,
-    hiConstFloat, hiConstStr, hiCall,
+    hiConstFloat, hiConstStr, hiCall, hiPrint,
     hiCallPtr, hiFuncRef, hiDestroy,
     hiCheckResult, hiCheckResultRegion,
     hiExtractOk, hiMov, hiBinary, hiStrEqual, hiHash, hiUnary, hiRet,
@@ -41,6 +41,7 @@ type
     rootPtr*: bool
     path*: seq[string]
     args*: seq[int]
+    chunks*: seq[string]
 
   HirProc* = object
     symId*: int

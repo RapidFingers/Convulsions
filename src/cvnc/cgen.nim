@@ -209,6 +209,30 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       acc.add "  " & localName(ins.dst) & " = " & call & ";\n"
     else:
       acc.add "  " & call & ";\n"
+  of hiPrint:
+    var parts: seq[string]
+    for i, ch in ins.chunks:
+      if ch.len > 0:
+        parts.add "cvn_pp_text(" & cStringLit(ch) & ", " & $ch.len & ")"
+      if i < ins.args.len:
+        let slot = ins.args[i]
+        case hp.slotTypes[slot].kind
+        of tyInt:
+          parts.add "cvn_pp_int(" & localName(slot) & ")"
+        of tyBool:
+          parts.add "cvn_pp_bool(" & localName(slot) & ")"
+        of tyString:
+          parts.add "cvn_pp_str(" & localName(slot) & ")"
+        else:
+          parts.add "cvn_pp_int(0)"
+    if parts.len == 0:
+      parts.add "cvn_pp_text(\"\", 0)"
+    acc.add "  {\n"
+    acc.add "    cvn_print_part __pp[" & $parts.len & "] = {" &
+            parts.join(", ") & "};\n"
+    acc.add "    " & localName(ins.dst) & " = cvn_io_print_parts(__pp, " &
+            $parts.len & ");\n"
+    acc.add "  }\n"
   of hiFuncRef:
     let callee = prog.syms[ins.symId]
     acc.add "  " & localName(ins.dst) & " = " & callee.cname & ";\n"

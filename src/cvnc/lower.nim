@@ -1,7 +1,7 @@
 ## Понижение AST -> HIR: try, defer, builtin destroy/free, литералы.
 
 import std/[tables, strutils]
-import diag, ast, types, symbols, sema, hir, numlit
+import diag, ast, types, symbols, sema, hir, numlit, fmtparse
 
 proc literalToFloatForLower(text: string; v: var float64): bool =
   try:
@@ -714,6 +714,34 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         st.rootPtr = false
         l.emit(st)
       return
+    if callee.builtin == "print":
+      # Sema уже проверил шаблон и типы; здесь только раскладка по слотам.
+      var ferr: FmtError
+      let parts = parseTemplate(n.args[0].strVal, ferr)
+      if ferr.code.len > 0:
+        fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
+             "print: шаблон разошёлся между sema и lower")
+      var argSlots: seq[int]
+      for i in 1 ..< n.args.len:
+        argSlots.add l.lowerExpr(n.args[i])
+      var chunks: seq[string]
+      var occ: seq[int]
+      var text = ""
+      for p in parts:
+        if p.kind == fpText:
+          text.add p.text
+        else:
+          chunks.add text
+          text = ""
+          occ.add argSlots[p.index]
+      chunks.add text
+      let dst = l.newSlot(n.typ)
+      var ins = newInstr(hiPrint)
+      ins.dst = dst
+      ins.args = occ
+      ins.chunks = chunks
+      l.emit(ins)
+      return dst
     if callee.builtin in ["sizeof", "alignof", "offsetof"]:
       result = l.newSlot(n.typ)
       var ins = newInstr(
