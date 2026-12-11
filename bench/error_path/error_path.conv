@@ -1,0 +1,281 @@
+{.profile: system.}
+# Микробенчмарк пути ошибки (Н14, этап 5).
+#
+# Один бинарник, режим выбирается окружением (argv в языке нет). Формат вывода —
+# key=value, чтобы run_bench.ps1/run_bench.sh считали медианы и писали
+# results.json.
+#
+# Ядра (step/failWith/maybe/cleanN/tick) живут в отдельном модуле kernels:
+# gcc без LTO не инлайнит их в циклы, поэтому замер отражает реальный вызов,
+# создание ошибки и работу очисток, а не свёрнутый оптимизатором цикл.
+#
+# Параметры:
+#   BENCH_MODE      0=call, 1=catch, 2=mix, 3=cleanup, 4=task
+#   BENCH_N         число итераций (0/пусто — значение по умолчанию режима)
+#   BENCH_BRANCHES  catch: 1|4|13 ветвей
+#   BENCH_FIRST     catch: 1 — ошибка в первой ветви, 0 — в последней
+#   BENCH_ERRORS    mix: доля ошибок в процентах (0|1|100)
+#   BENCH_CLEANUPS  cleanup: число defer-ов (1|3|7)
+#   BENCH_EXIT_ERR  cleanup: 1 — ошибочный выход, 0 — успешный
+#
+# Вывод: mode= n= elapsed_ms= sum= ok= + режимное поле:
+#   call/mix/cleanup -> ps_per_op=;  catch/task -> ps_per_error=;
+#   catch -> branches= last=;  mix -> errors=;  cleanup -> cleanups= exit_err=.
+#
+# Время — monotonicMillis(): разрешение 1 мс. N выбраны так, чтобы прогон
+# занимал десятки-сотни миллисекунд; ns считается как
+# ps = elapsed_ms * 1_000_000_000 / n: пикосекунды, чтобы 1 мс не терялась на
+# делении при десятках миллионов итераций (0.02 нс = 20 пс на шаг).
+
+import core/fiber/concurrency
+import core/mem
+import core/string
+import core/io
+import core/fmt
+import core/time
+import kernels
+
+# --- окружение ---------------------------------------------------------------
+
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < 0:
+    return def
+  return v
+
+proc emitNum(a: Allocator, key: string, v: int): !void {.propagate.} =
+  var num = try formatInt(a, v)
+  defer: num.destroy()
+  var line = concat(a, key, num)
+  defer: line.destroy()
+  try println(line)
+
+# --- успешный путь: !T-вызов ------------------------------------------------
+
+proc runCall(n: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    let v = try stepK(i)
+    acc = acc + v
+    i = i + 1
+  return acc
+
+# --- плотный catch: 1/4/13 ветвей -------------------------------------------
+
+proc runCatch1(n: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    let v = failWithK(error.OutOfMemory) catch:
+      error.OutOfMemory => 1
+      else => 0
+    acc = acc + v
+    i = i + 1
+  return acc
+
+proc runCatch4(n: int, last: bool): !int {.propagate.} =
+  var code = error.OutOfMemory
+  if last:
+    code = error.Panic
+  var acc = 0
+  var i = 0
+  while i < n:
+    let v = failWithK(code) catch:
+      error.OutOfMemory => 1
+      error.NoAllocator => 2
+      error.Invalid => 3
+      error.Panic => 4
+      else => 0
+    acc = acc + v
+    i = i + 1
+  return acc
+
+proc runCatch13(n: int, last: bool): !int {.propagate.} =
+  var code = error.OutOfMemory
+  if last:
+    code = error.Panic
+  var acc = 0
+  var i = 0
+  while i < n:
+    let v = failWithK(code) catch:
+      error.OutOfMemory => 1
+      error.NoAllocator => 2
+      error.Invalid => 3
+      error.BadAlignment => 4
+      error.Bounds => 5
+      error.Io => 6
+      error.Eof => 7
+      error.Cancelled => 8
+      error.Task => 9
+      error.Closed => 10
+      error.WouldBlock => 11
+      error.Timeout => 12
+      error.Panic => 13
+      else => 0
+    acc = acc + v
+    i = i + 1
+  return acc
+
+# --- доля ошибок 0/1/100 % ---------------------------------------------------
+
+proc runMix(n: int, pct: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    let v = maybeK(i, pct) catch:
+      error.Io => 0
+      else => 1
+    acc = acc + v
+    i = i + 1
+  return acc
+
+# --- очистки: 1/3/7 defer на успешном и ошибочном выходе --------------------
+
+proc runCleanupOk(n: int, count: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    var v = 0
+    if count == 7:
+      v = try clean7OkK(i)
+    elif count == 3:
+      v = try clean3OkK(i)
+    else:
+      v = try clean1OkK(i)
+    acc = acc + v
+    i = i + 1
+  return acc
+
+proc runCleanupErr(n: int, count: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    var v = 0
+    if count == 7:
+      v = clean7ErrK(i) catch:
+        error.Io => 0
+        else => 1
+    elif count == 3:
+      v = clean3ErrK(i) catch:
+        error.Io => 0
+        else => 1
+    else:
+      v = clean1ErrK(i) catch:
+        error.Io => 0
+        else => 1
+    acc = acc + v
+    i = i + 1
+  return acc
+
+# --- задача: ошибка в spawn + await -----------------------------------------
+
+proc failingJob(x: int): !int {.pure.} =
+  return fail[int](error.Io)
+
+proc runTask(n: int): !int {.propagate.} =
+  var acc = 0
+  var i = 0
+  while i < n:
+    let t = spawn failingJob(i)
+    let v = (await t) catch:
+      error.Io => 0
+      else => 1
+    acc = acc + v
+    i = i + 1
+  return acc
+
+# --- main -------------------------------------------------------------------
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  let mode = envInt("BENCH_MODE", 0)
+  var n = envInt("BENCH_N", 0)
+  var sum = 0
+  var t0 = 0
+  var t1 = 0
+  var total = 0
+  var ps = 0
+
+  if mode == 1:
+    let branches = envInt("BENCH_BRANCHES", 1)
+    let last = envInt("BENCH_FIRST", 1) == 0
+    if n <= 0:
+      n = 2000000
+    total = n
+    t0 = monotonicMillis()
+    if branches == 13:
+      sum = try runCatch13(n, last)
+    elif branches == 4:
+      sum = try runCatch4(n, last)
+    else:
+      sum = try runCatch1(n)
+    t1 = monotonicMillis()
+    try println("mode=catch")
+    try emitNum(a, "branches=", branches)
+    var lastNum = 0
+    if last:
+      lastNum = 1
+    try emitNum(a, "last=", lastNum)
+  elif mode == 2:
+    let pct = envInt("BENCH_ERRORS", 0)
+    if n <= 0:
+      n = 20000000
+    total = n
+    t0 = monotonicMillis()
+    sum = try runMix(n, pct)
+    t1 = monotonicMillis()
+    try println("mode=mix")
+    try emitNum(a, "errors=", pct)
+  elif mode == 3:
+    let count = envInt("BENCH_CLEANUPS", 1)
+    let exitErr = envInt("BENCH_EXIT_ERR", 0) == 1
+    if n <= 0:
+      n = 10000000
+    total = n
+    t0 = monotonicMillis()
+    if exitErr:
+      sum = try runCleanupErr(n, count)
+    else:
+      sum = try runCleanupOk(n, count)
+    t1 = monotonicMillis()
+    try println("mode=cleanup")
+    try emitNum(a, "cleanups=", count)
+    var errNum = 0
+    if exitErr:
+      errNum = 1
+    try emitNum(a, "exit_err=", errNum)
+  elif mode == 4:
+    if n <= 0:
+      n = 50000
+    total = n
+    t0 = monotonicMillis()
+    sum = try runTask(n)
+    t1 = monotonicMillis()
+    try println("mode=task")
+  else:
+    if n <= 0:
+      n = 50000000
+    total = n
+    t0 = monotonicMillis()
+    sum = try runCall(n)
+    t1 = monotonicMillis()
+    try println("mode=call")
+
+  let elapsed = t1 - t0
+  if total > 0:
+    ps = elapsed * 1000000000 / total
+  try emitNum(a, "n=", total)
+  if mode == 1 or mode == 4:
+    try emitNum(a, "ps_per_error=", ps)
+  else:
+    try emitNum(a, "ps_per_op=", ps)
+  try emitNum(a, "elapsed_ms=", elapsed)
+  try emitNum(a, "sum=", sum)
+  try println("ok=1")

@@ -11,6 +11,7 @@
 | [`channel_pingpong/`](channel_pingpong/README.md) | µs на пару `send`/`recv` и CPU «заблокированной» пары | этап 4 |
 | [`echo_server/`](echo_server/README.md) | qps и p50/p99 эхо-сервера при 1/64/512 соединениях | этап 6: POSIX-прогон — **гейт** (рост qps и p99), Windows — регресс-контроль |
 | [`timer_churn/`](timer_churn/README.md) | циклов `sleep(1)` в секунду из многих фибер; коалесинг команд и батчинг таймеров | этап 6 |
+| [`error_path/`](error_path/README.md) | стоимость `!T`-вызова, `catch` на 1/4/13 ветвей, очистки 1/3/7 `defer`, ошибка `spawn`+`await`, ABI ошибки | этап 5 — приёмка Н11/Н14 и регресс happy path (>5 % к снимку `results_baseline.json`) |
 
 ## POSIX-прогон (этап 6)
 

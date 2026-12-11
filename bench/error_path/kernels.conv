@@ -1,0 +1,75 @@
+{.profile: system.}
+# Ядра бенчмарка пути ошибки (Н14).
+#
+# Отдельный модуль намеренно: C-код каждого модуля компилируется в свою
+# единицу трансляции, и gcc без LTO не инлайнит эти процедуры в циклы
+# error_path.conv. Иначе -O2 сворачивает «!T-вызов + проверка» в пару
+# инструкций, и замер перестаёт отражать реальный путь ошибки.
+#
+# Очистки вызывают cvn_worker_id() через importc: внешний вызов сохраняет
+# тело defer от удаления оптимизатором (иначе `discard touch(i)` исчезает).
+
+import core/mem
+
+proc cvnWorkerId(): int {.importc: "cvn_worker_id", header: "<cvnrt.h>", cdecl.}
+
+proc tick(x: int): int =
+  ## Наблюдаемая работа очистки: внешний вызов + арифметика.
+  return cvnWorkerId() + x
+
+# --- успешный путь ----------------------------------------------------------
+
+proc stepK*(x: int): !int =
+  return x + 1
+
+# --- ошибка ----------------------------------------------------------------
+
+proc failWithK*(code: ErrorCode): !int =
+  return fail[int](code)
+
+proc maybeK*(x: int, pct: int): !int =
+  if pct > 0 and (x % 100) < pct:
+    return fail[int](error.Io)
+  return x
+
+# --- очистки ---------------------------------------------------------------
+
+proc clean1OkK*(i: int): !int =
+  defer: discard tick(i)
+  return i
+
+proc clean3OkK*(i: int): !int =
+  defer: discard tick(i)
+  defer: discard tick(i + 1)
+  defer: discard tick(i + 2)
+  return i
+
+proc clean7OkK*(i: int): !int =
+  defer: discard tick(i)
+  defer: discard tick(i + 1)
+  defer: discard tick(i + 2)
+  defer: discard tick(i + 3)
+  defer: discard tick(i + 4)
+  defer: discard tick(i + 5)
+  defer: discard tick(i + 6)
+  return i
+
+proc clean1ErrK*(i: int): !int =
+  defer: discard tick(i)
+  return fail[int](error.Io)
+
+proc clean3ErrK*(i: int): !int =
+  defer: discard tick(i)
+  defer: discard tick(i + 1)
+  defer: discard tick(i + 2)
+  return fail[int](error.Io)
+
+proc clean7ErrK*(i: int): !int =
+  defer: discard tick(i)
+  defer: discard tick(i + 1)
+  defer: discard tick(i + 2)
+  defer: discard tick(i + 3)
+  defer: discard tick(i + 4)
+  defer: discard tick(i + 5)
+  defer: discard tick(i + 6)
+  return fail[int](error.Io)

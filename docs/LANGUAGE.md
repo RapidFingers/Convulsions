@@ -1444,7 +1444,10 @@ defer: copy.destroy()
   `cvn_error_detail`. `!T` — тегированный union (`tag 0/1`); `!void` —
   `cvn_error` (8 байт), `!int`/`!ptr`/`!u32` — 16 байт, `!string` — 48.
   Таблица происхождения (`cvn_errdiag`) генерируется компилятором и
-  регистрируется при старте.
+  регистрируется при старте. Стоимость (`--release`): `!int`-вызов — 0.94–1.26 нс,
+  ошибка в `catch` — 2.35–3.90 нс, очистка `defer` — ≈15 нс; на SysV x86-64
+  16-байтовый результат возвращается в регистрах (без скрытого `sret`).
+  Замеры и методика — [`bench/error_path/README.md`](../bench/error_path/README.md).
 - `cvn_socket` — value-структура (`fd`, `kind`); `Channel` — opaque state.
 - Generated C: `main.c`, `cvn_types.h`, `cvn_mod_*.h`, агрегатор
   `cvn_program.h`, `cvn_program.c`, `cvn_types.c`, `cvn_json.c`, по одному

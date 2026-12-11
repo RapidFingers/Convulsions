@@ -1,0 +1,1560 @@
+{
+  "tool": "error_path",
+  "environment": {
+    "os": "Майкрософт Windows 10 Pro",
+    "cpu": "Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz",
+    "physicalCores": 6,
+    "logicalCores": 12,
+    "ramGb": 31.9,
+    "convVersion": "cvn 0.31.0",
+    "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
+    "commit": "1ca59cd",
+    "date": "2026-12-10 16:29:13 +03:00"
+  },
+  "builds": {
+    "conv": "bin/cvn build bench/error_path/error_path.conv --release -o build/error_path"
+  },
+  "parameters": {
+    "callN": 50000000,
+    "catchN": 20000000,
+    "mixN": 20000000,
+    "cleanupN": 10000000,
+    "taskN": 200000,
+    "branches": [
+      1,
+      4,
+      13
+    ],
+    "errorShares": [
+      0,
+      1,
+      100
+    ],
+    "cleanups": [
+      1,
+      3,
+      7
+    ],
+    "repeats": 5,
+    "tag": "baseline"
+  },
+  "abi": {
+    "error": 8,
+    "ptr": 16,
+    "int": 16,
+    "string": 48
+  },
+  "cleanupCBytes": {
+    "1": 4602,
+    "3": 6170,
+    "7": 9329
+  },
+  "runs": [
+    {
+      "name": "call",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "call",
+      "n": 50000000,
+      "ps": 1260,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "1250000025000000",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "call",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "call",
+      "n": 50000000,
+      "ps": 1260,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "1250000025000000",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "call",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "call",
+      "n": 50000000,
+      "ps": 940,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "1250000025000000",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "call",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "call",
+      "n": 50000000,
+      "ps": 940,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "1250000025000000",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "call",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "call",
+      "n": 50000000,
+      "ps": 1260,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "1250000025000000",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "catch1-first",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2300,
+      "psKey": "ps_per_error",
+      "elapsedMs": 46,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch1-first",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch1-first",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2300,
+      "psKey": "ps_per_error",
+      "elapsedMs": 46,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch1-first",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch1-first",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch1-last",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch1-last",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch1-last",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch1-last",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch1-last",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2300,
+      "psKey": "ps_per_error",
+      "elapsedMs": 46,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 1,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch4-first",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch4-first",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch4-first",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2300,
+      "psKey": "ps_per_error",
+      "elapsedMs": 46,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch4-first",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch4-first",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch4-last",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2300,
+      "psKey": "ps_per_error",
+      "elapsedMs": 46,
+      "sum": "80000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch4-last",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_error",
+      "elapsedMs": 47,
+      "sum": "80000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch4-last",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "80000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch4-last",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "80000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch4-last",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "80000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 4,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch13-first",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3900,
+      "psKey": "ps_per_error",
+      "elapsedMs": 78,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch13-first",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3100,
+      "psKey": "ps_per_error",
+      "elapsedMs": 62,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch13-first",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch13-first",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch13-first",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_error",
+      "elapsedMs": 63,
+      "sum": "20000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 1
+      }
+    },
+    {
+      "name": "catch13-last",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3100,
+      "psKey": "ps_per_error",
+      "elapsedMs": 62,
+      "sum": "260000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch13-last",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3950,
+      "psKey": "ps_per_error",
+      "elapsedMs": 79,
+      "sum": "260000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch13-last",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3900,
+      "psKey": "ps_per_error",
+      "elapsedMs": 78,
+      "sum": "260000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch13-last",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3900,
+      "psKey": "ps_per_error",
+      "elapsedMs": 78,
+      "sum": "260000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "catch13-last",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "catch",
+      "n": 20000000,
+      "ps": 3100,
+      "psKey": "ps_per_error",
+      "elapsedMs": 62,
+      "sum": "260000000",
+      "ok": "1",
+      "variant": {
+        "BRANCHES": 13,
+        "FIRST": 0
+      }
+    },
+    {
+      "name": "mix0",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "199999990000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 0
+      }
+    },
+    {
+      "name": "mix0",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "199999990000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 0
+      }
+    },
+    {
+      "name": "mix0",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "199999990000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 0
+      }
+    },
+    {
+      "name": "mix0",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "199999990000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 0
+      }
+    },
+    {
+      "name": "mix0",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "199999990000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 0
+      }
+    },
+    {
+      "name": "mix1",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "198000000000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 1
+      }
+    },
+    {
+      "name": "mix1",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "198000000000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 1
+      }
+    },
+    {
+      "name": "mix1",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 2350,
+      "psKey": "ps_per_op",
+      "elapsedMs": 47,
+      "sum": "198000000000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 1
+      }
+    },
+    {
+      "name": "mix1",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "198000000000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 1
+      }
+    },
+    {
+      "name": "mix1",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "198000000000000",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 1
+      }
+    },
+    {
+      "name": "mix100",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3100,
+      "psKey": "ps_per_op",
+      "elapsedMs": 62,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 100
+      }
+    },
+    {
+      "name": "mix100",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3900,
+      "psKey": "ps_per_op",
+      "elapsedMs": 78,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 100
+      }
+    },
+    {
+      "name": "mix100",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3900,
+      "psKey": "ps_per_op",
+      "elapsedMs": 78,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 100
+      }
+    },
+    {
+      "name": "mix100",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 100
+      }
+    },
+    {
+      "name": "mix100",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "mix",
+      "n": 20000000,
+      "ps": 3150,
+      "psKey": "ps_per_op",
+      "elapsedMs": 63,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "ERRORS": 100
+      }
+    },
+    {
+      "name": "cleanup1-ok",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 15600,
+      "psKey": "ps_per_op",
+      "elapsedMs": 156,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup1-ok",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 17200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 172,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup1-ok",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 17200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 172,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup1-ok",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 15600,
+      "psKey": "ps_per_op",
+      "elapsedMs": 156,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup1-ok",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 17200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 172,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup1-err",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 17100,
+      "psKey": "ps_per_op",
+      "elapsedMs": 171,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup1-err",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 18800,
+      "psKey": "ps_per_op",
+      "elapsedMs": 188,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup1-err",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 17200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 172,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup1-err",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 18700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 187,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup1-err",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 17200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 172,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 1,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup3-ok",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 46900,
+      "psKey": "ps_per_op",
+      "elapsedMs": 469,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup3-ok",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 437,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup3-ok",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 437,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup3-ok",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43800,
+      "psKey": "ps_per_op",
+      "elapsedMs": 438,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup3-ok",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 42200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 422,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup3-err",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 437,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup3-err",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 45300,
+      "psKey": "ps_per_op",
+      "elapsedMs": 453,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup3-err",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43800,
+      "psKey": "ps_per_op",
+      "elapsedMs": 438,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup3-err",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43800,
+      "psKey": "ps_per_op",
+      "elapsedMs": 438,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup3-err",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 43800,
+      "psKey": "ps_per_op",
+      "elapsedMs": 438,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 3,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup7-ok",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 112500,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1125,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup7-ok",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 104700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1047,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup7-ok",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 104700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1047,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup7-ok",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 109400,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1094,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup7-ok",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 106300,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1063,
+      "sum": "49999995000000",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 0
+      }
+    },
+    {
+      "name": "cleanup7-err",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 103200,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1032,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup7-err",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 103100,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1031,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup7-err",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 104700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1047,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup7-err",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 109400,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1094,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "cleanup7-err",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "cleanup",
+      "n": 10000000,
+      "ps": 104700,
+      "psKey": "ps_per_op",
+      "elapsedMs": 1047,
+      "sum": "0",
+      "ok": "1",
+      "variant": {
+        "CLEANUPS": 7,
+        "EXIT_ERR": 1
+      }
+    },
+    {
+      "name": "task",
+      "repeat": 1,
+      "exitCode": 0,
+      "mode": "task",
+      "n": 200000,
+      "ps": 550000,
+      "psKey": "ps_per_error",
+      "elapsedMs": 110,
+      "sum": "0",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "task",
+      "repeat": 2,
+      "exitCode": 0,
+      "mode": "task",
+      "n": 200000,
+      "ps": 625000,
+      "psKey": "ps_per_error",
+      "elapsedMs": 125,
+      "sum": "0",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "task",
+      "repeat": 3,
+      "exitCode": 0,
+      "mode": "task",
+      "n": 200000,
+      "ps": 625000,
+      "psKey": "ps_per_error",
+      "elapsedMs": 125,
+      "sum": "0",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "task",
+      "repeat": 4,
+      "exitCode": 0,
+      "mode": "task",
+      "n": 200000,
+      "ps": 550000,
+      "psKey": "ps_per_error",
+      "elapsedMs": 110,
+      "sum": "0",
+      "ok": "1",
+      "variant": {}
+    },
+    {
+      "name": "task",
+      "repeat": 5,
+      "exitCode": 0,
+      "mode": "task",
+      "n": 200000,
+      "ps": 550000,
+      "psKey": "ps_per_error",
+      "elapsedMs": 110,
+      "sum": "0",
+      "ok": "1",
+      "variant": {}
+    }
+  ],
+  "summary": {
+    "call": {
+      "metric": "ps_per_op",
+      "psMedian": 1260.0,
+      "psMin": 940.0,
+      "psMax": 1260.0,
+      "elapsedMedian": 63.0,
+      "repeats": 5
+    },
+    "catch1-first": {
+      "metric": "ps_per_error",
+      "psMedian": 2350.0,
+      "psMin": 2300.0,
+      "psMax": 2350.0,
+      "elapsedMedian": 47.0,
+      "repeats": 5
+    },
+    "catch1-last": {
+      "metric": "ps_per_error",
+      "psMedian": 2350.0,
+      "psMin": 2300.0,
+      "psMax": 2350.0,
+      "elapsedMedian": 47.0,
+      "repeats": 5
+    },
+    "catch4-first": {
+      "metric": "ps_per_error",
+      "psMedian": 2350.0,
+      "psMin": 2300.0,
+      "psMax": 3150.0,
+      "elapsedMedian": 47.0,
+      "repeats": 5
+    },
+    "catch4-last": {
+      "metric": "ps_per_error",
+      "psMedian": 3150.0,
+      "psMin": 2300.0,
+      "psMax": 3150.0,
+      "elapsedMedian": 63.0,
+      "repeats": 5
+    },
+    "catch13-first": {
+      "metric": "ps_per_error",
+      "psMedian": 3150.0,
+      "psMin": 3100.0,
+      "psMax": 3900.0,
+      "elapsedMedian": 63.0,
+      "repeats": 5
+    },
+    "catch13-last": {
+      "metric": "ps_per_error",
+      "psMedian": 3900.0,
+      "psMin": 3100.0,
+      "psMax": 3950.0,
+      "elapsedMedian": 78.0,
+      "repeats": 5
+    },
+    "mix0": {
+      "metric": "ps_per_op",
+      "psMedian": 2350.0,
+      "psMin": 2350.0,
+      "psMax": 2350.0,
+      "elapsedMedian": 47.0,
+      "repeats": 5
+    },
+    "mix1": {
+      "metric": "ps_per_op",
+      "psMedian": 2350.0,
+      "psMin": 2350.0,
+      "psMax": 3150.0,
+      "elapsedMedian": 47.0,
+      "repeats": 5
+    },
+    "mix100": {
+      "metric": "ps_per_op",
+      "psMedian": 3150.0,
+      "psMin": 3100.0,
+      "psMax": 3900.0,
+      "elapsedMedian": 63.0,
+      "repeats": 5
+    },
+    "cleanup1-ok": {
+      "metric": "ps_per_op",
+      "psMedian": 17200.0,
+      "psMin": 15600.0,
+      "psMax": 17200.0,
+      "elapsedMedian": 172.0,
+      "repeats": 5
+    },
+    "cleanup1-err": {
+      "metric": "ps_per_op",
+      "psMedian": 17200.0,
+      "psMin": 17100.0,
+      "psMax": 18800.0,
+      "elapsedMedian": 172.0,
+      "repeats": 5
+    },
+    "cleanup3-ok": {
+      "metric": "ps_per_op",
+      "psMedian": 43700.0,
+      "psMin": 42200.0,
+      "psMax": 46900.0,
+      "elapsedMedian": 437.0,
+      "repeats": 5
+    },
+    "cleanup3-err": {
+      "metric": "ps_per_op",
+      "psMedian": 43800.0,
+      "psMin": 43700.0,
+      "psMax": 45300.0,
+      "elapsedMedian": 438.0,
+      "repeats": 5
+    },
+    "cleanup7-ok": {
+      "metric": "ps_per_op",
+      "psMedian": 106300.0,
+      "psMin": 104700.0,
+      "psMax": 112500.0,
+      "elapsedMedian": 1063.0,
+      "repeats": 5
+    },
+    "cleanup7-err": {
+      "metric": "ps_per_op",
+      "psMedian": 104700.0,
+      "psMin": 103100.0,
+      "psMax": 109400.0,
+      "elapsedMedian": 1047.0,
+      "repeats": 5
+    },
+    "task": {
+      "metric": "ps_per_error",
+      "psMedian": 550000.0,
+      "psMin": 550000.0,
+      "psMax": 625000.0,
+      "elapsedMedian": 110.0,
+      "repeats": 5
+    }
+  },
+  "checks": [
+    {
+      "name": "все прогоны завершились и выдали метрики",
+      "ok": true,
+      "detail": "85 прогонов"
+    },
+    {
+      "name": "ни один прогон не упирается в разрешение таймера (elapsed_ms > 0)",
+      "ok": true,
+      "detail": "все прогоны >= 1 мс"
+    },
+    {
+      "name": "ok=1 во всех прогонах",
+      "ok": true,
+      "detail": "программа подтвердила выполнение"
+    },
+    {
+      "name": "контрольные суммы совпадают с расчётными",
+      "ok": true,
+      "detail": "суммы совпали с расчётными"
+    },
+    {
+      "name": "ABI ошибки: cvn_error=8, !int/!ptr=16, !string=48",
+      "ok": true,
+      "detail": "error=8, int=16, ptr=16, string=48"
+    },
+    {
+      "name": "стоимость ошибки измерима: ns/error > ns/op(call)",
+      "ok": true,
+      "detail": "ns/op=0.940, ns/error(catch13-first)=3.100"
+    },
+    {
+      "name": "happy path не зависит от доли ошибок (mix 1% в модели)",
+      "ok": true,
+      "detail": "mix0=2.350, mix1=2.350, порог 2.512 (0.02 x ns/error)"
+    },
+    {
+      "name": "100% ошибок не дешевле 1%",
+      "ok": true,
+      "detail": "mix1=2.350, mix100=3.100"
+    },
+    {
+      "name": "диспетчеризация catch 13 ветвей <= 3x одной ветви",
+      "ok": true,
+      "detail": "catch1=2.300, catch13-first=3.100, порог 3x"
+    },
+    {
+      "name": "регресс happy path относительно baseline <= 5%",
+      "ok": true,
+      "detail": "baseline нет — пропущено (создайте: -Tag baseline)"
+    }
+  ],
+  "ok": true
+}
