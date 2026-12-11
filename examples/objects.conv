@@ -1,9 +1,30 @@
 {.profile: system.}
+import core/mem
+import core/string
 import core/io
+
+# Объекты, дженерики и явная память — в одном примере.
+#
+# Объект — значение: присваивание копирует, `var`-параметр меняет место
+# вызова, `sizeof`/`offsetof` видят раскладку как C. Дженерики
+# мономорфизируются: Box[int] и Box[string] — разные C-типы. Владеющие
+# значения (string) освобождает тот, кто их выделил.
 
 type
   Point* = object
     x*, y*: int
+
+  Box*[T] = object
+    value*: T
+
+  Pair*[T] = object
+    first*: T
+    second*: T
+
+  Node*[T] = object
+    id*: int
+    name*: string
+    next*: ptr Node[T]
 
 proc shift(p: Point, dx: int): !Point =
   var q = p
@@ -13,13 +34,96 @@ proc shift(p: Point, dx: int): !Point =
 proc bump(v: var int): void =
   v = v + 1
 
+proc identity[T](x: T): T =
+  return x
+
+proc swap[T](p: Pair[T]): Pair[T] =
+  return Pair[T](first: p.second, second: p.first)
+
+proc make[T](v: T): !Box[T] =
+  return Box[T](value: v)
+
+proc link(a: Allocator, first: Node[int], second: ptr Node[int]): !Node[int] =
+  # Узел-значение с владеющим полем name; владение переходит в результат.
+  var n = first
+  n.name = try concat(a, "node-", "root")
+  n.next = second
+  return n
+
 proc main(): !void =
+  # --- значения и var-параметры ------------------------------------------
   var p = Point(x: 1, y: 2)
   bump(p.x)
   let q = try shift(p, 10)
-  assert(p.x == 2)
+  assert(p.x == 2)          # shift получил копию: p не изменился
   assert(q.x == 12)
   assert(q.y == 2)
   assert(sizeof(Point) == 16)
   assert(offsetof(Point, y) == 8)
-  try println("objects ok")
+
+  # --- дженерики ---------------------------------------------------------
+  assert(identity(5) == 5)
+  assert(identity[int](5) == 5)
+
+  let pair = Pair(first: 1, second: 2)
+  let swapped = swap(pair)
+  assert(swapped.first == 2)
+
+  let b = Box[int](value: 7)
+  let z = Box[int]()
+  assert(b.value == 7)
+  assert(z.value == 0)
+
+  let nested = Box[Pair[int]](value: pair)
+  assert(nested.value.first == 1)
+
+  let boxed = try make(9)
+  assert(boxed.value == 9)
+
+  # --- объекты в явной памяти --------------------------------------------
+  let page = pageAllocator()
+  let root = try page.create(Node[int])
+  defer: page.free(root)
+  assert(root.id == 0)
+  assert(root.name.len == 0)
+  root.id = 1
+  root.name = try concat(cAllocator(), "root", "")
+  defer: root.name.destroy()
+
+  let value = root[]
+  assert(value.id == 1)
+  assert(value.name.len == 4)
+  assert(root[].id == 1)
+
+  let child = try page.create(Node[int], Node[int](id: 2))
+  defer: page.free(child)
+  root.next = child
+  assert(root.next.id == 2)
+
+  # Узел со связью и владеющим полем: destroy() у p[].destroy() освобождает.
+  let a = cAllocator()
+  let linked = try a.create(Node[int])
+  defer: a.free(linked)
+  linked[] = try link(a, Node[int](id: 3), child)
+  defer: linked.name.destroy()
+  assert(linked.id == 3)
+  assert(equal(linked.name, "node-root"))
+  assert(linked.next.id == 2)
+
+  # --- арена и debug-аллокатор -------------------------------------------
+  let arena = arenaAllocator(cAllocator(), 256)
+  defer: arena.destroy()
+  let n = try arena.create(Node[int])
+  n.id = 7
+  assert(n.id == 7)
+  n[] = Node[int](id: 8)
+  assert(n.id == 8)
+
+  let dbg = initDebug(cAllocator())
+  defer: dbg.destroy()
+  let d = try dbg.create(Node[int])
+  d.id = 9
+  dbg.free(d)
+  assert(debugReport(dbg) == 0)
+
+  try println("objects-ok")

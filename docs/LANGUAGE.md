@@ -20,6 +20,9 @@ $ bin/cvn build --release examples/hello.conv
 $ bin/cvn build app.conv --cflags="-IC:/lib" --ldflags="-LC:/lib -lmylib"
 ```
 
+Без `-o` результат собирается в `build/<имя>.exe` (`--lib` —
+`build/<имя>.dll`/`.so`), а не в каталог исходника.
+
 ```conv
 {.profile: system.}
 import core/io
@@ -1311,8 +1314,10 @@ proc main(): !void =
   панике не выполняется.
 - Аллокаторы: `cAllocator` потокобезопасен; `arena`/`fixed`/`stack` — только
   в потоке-создателе.
-- Пример: `examples/threads.conv`; плагин-DLL и C-хост —
-  `examples/threads_dll/`.
+- Примеры: `examples/threads.conv` (счётчик под `Mutex`),
+  `examples/threads_sync.conv` (`Mutex`/`CondVar`/`Once`),
+  `examples/threads_panic.conv` (атомики, паника из `join`, `detach`+семафор);
+  плагин-DLL и C-хост — `examples/threads_dll/`.
 
 ## 10. FFI и SQLite
 

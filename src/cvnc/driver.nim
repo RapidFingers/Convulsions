@@ -714,10 +714,12 @@ proc build*(opts0: BuildOptions): string =
 
     var outPath = opts.outFile
     if outPath.len == 0:
-      outPath = extractFilename(opts.entry)
-      if outPath.toLowerAscii.endsWith(".conv"):
-        outPath.setLen(outPath.len - 5)
-      outPath.add(if opts.lib: libSuffix else: exeSuffix)
+      # Без -o результат уходит в build/ рядом с текущим каталогом, а не в
+      # корень проекта: примеры и разовые сборки не мусорят дерево исходников.
+      var stem = extractFilename(opts.entry)
+      if stem.toLowerAscii.endsWith(".conv"):
+        stem.setLen(stem.len - 5)
+      outPath = "build" / (stem & (if opts.lib: libSuffix else: exeSuffix))
     let outAbs = absolutePath(outPath)
     let outDir = parentDir(outAbs)
     if outDir.len > 0 and not dirExists(outDir):

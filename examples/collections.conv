@@ -1,0 +1,97 @@
+{.profile: system.}
+import core/seq
+import core/slice
+import core/table
+import core/string
+import core/mem
+import core/io
+
+# Последовательности, срезы и хеш-таблицы — в одном примере.
+#
+# Seq — владеющий динамический массив; освобождает destroy(). Slice —
+# невладеющий вид на те же байты: subSlice не копирует, изменения видны.
+# Table — цепочки с владеющими ключами и значениями, destroy() освобождает
+# бакеты и пары.
+
+type
+  Node* = object
+    value*: int
+
+proc seqDemo(a: Allocator): !void =
+  var xs = try newSeq[int](a, 5)
+  defer: xs.destroy()
+
+  var i = 0
+  while i < 5:
+    xs.set(i, i * 10)
+    i = i + 1
+
+  let all = xs.asSlice()
+  let mid = xs.subSlice(1, 3)
+  assert(all.len == 5)
+  assert(mid.len == 3)
+  assert(mid.at(0) == 10)
+  assert(mid.at(2) == 30)
+
+  # Срез zero-copy: запись через seq видна в срезе.
+  xs.set(1, 99)
+  assert(mid.at(0) == 99)
+
+  var sum = 0
+  for x in mid:
+    sum = sum + x
+  assert(sum == 149)          # 99 + 20 + 30
+
+  # Рост: add перевыделяет backing, старый срез после этого невалиден.
+  var ys = try newSeq[Node](a, 0)
+  defer: ys.destroy()
+  try ys.add(Node(value: 10))
+  try ys.add(Node(value: 20))
+  assert(ys.len == 2)
+  let second = ys.get(1)
+  assert(second.value == 20)
+  let nodeView = ys.asSlice()
+  let firstNode = nodeView.at(0)
+  assert(firstNode.value == 10)
+
+proc tableDemo(a: Allocator): !void =
+  var roles = try newTable[string, string](a)
+  defer: roles.destroy()
+
+  try roles.put("alice", "admin")
+  try roles.put("bob", "user")
+  try roles.put("carol", "guest")
+  assert(roles.len() == 3)
+
+  # Ключ собран отдельно, но равен по содержимому — поиск находит пару.
+  let probe = try concat(a, "b", "ob")
+  let bob = roles.lookup(probe)
+  probe.destroy()
+  assert(bob.has and bob.value == "user")
+
+  # Замена существующего ключа: старая пара освобождена.
+  try roles.put("bob", "editor")
+  let bob2 = roles.lookup("bob")
+  assert(bob2.has and bob2.value == "editor")
+  assert(not roles.hasKey("dave"))
+
+  assert(roles.remove("carol"))
+  assert(not roles.remove("carol"))
+  assert(roles.len() == 2)
+
+  roles.clearAll()
+  assert(roles.isEmpty())
+
+  try roles.put("root", "admin")
+  try roles.put(try concat(a, "z", "oe"), try concat(a, "boss", ""))
+  let zoe = roles.lookup("zoe")
+  assert(zoe.has and zoe.value == "boss")
+
+proc main(): !void =
+  let dbg = initDebug(cAllocator())
+  defer: dbg.destroy()
+
+  try seqDemo(dbg)
+  try tableDemo(dbg)
+  assert(debugReport(dbg) == 0)
+  try println("collections-ok")

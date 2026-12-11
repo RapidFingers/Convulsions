@@ -1,0 +1,85 @@
+{.profile: system.}
+import core/seq
+import core/slice
+import core/option
+import core/iter
+import core/mem
+import core/io
+
+# `for` по коллекциям и пользовательские итераторы.
+#
+# Протокол итератора — концепт: `next(var it): Option[T]`; при has=false
+# цикл завершается. `for` работает по seq, Slice, string и Buffer, а break и
+# continue управляют циклом так же, как в остальном языке.
+
+type
+  Counter = object
+    n: int
+
+proc next(c: var Counter): Option[int] =
+  if c.n >= 3:
+    return Option[int]()
+  let v = c.n
+  c.n = c.n + 1
+  return Option[int](has: true, value: v)
+
+proc main(): !void =
+  let a = cAllocator()
+
+  # --- for по seq --------------------------------------------------------
+  var xs = try newSeq[int](a, 0)
+  defer: xs.destroy()
+  try xs.add(10)
+  try xs.add(20)
+  try xs.add(30)
+
+  var seqSum = 0
+  for x in xs:
+    seqSum = seqSum + x
+  assert(seqSum == 60)
+
+  # --- for по срезу ------------------------------------------------------
+  let part = xs.subSlice(1, 2)
+  var sliceSum = 0
+  for x in part:
+    sliceSum = sliceSum + x
+  assert(sliceSum == 50)
+
+  # --- for по строке и буферу -------------------------------------------
+  var bytes = 0
+  for b in "abc":
+    bytes = bytes + int(b)
+  assert(bytes == 294)
+
+  let buf = try newBuffer(a, 3)
+  defer: buf.destroy()
+  var bufBytes = 0
+  for b in buf:
+    bufBytes = bufBytes + 1
+  assert(bufBytes == 3)
+
+  # --- пользовательский итератор: Counter до 3 ---------------------------
+  var it = Counter(n: 0)
+  var sum = 0
+  for x in it:
+    sum = sum + x
+  assert(sum == 3)             # 0 + 1 + 2
+
+  # --- break и continue --------------------------------------------------
+  var itBreak = Counter(n: 0)
+  var head = 0
+  for x in itBreak:
+    if x == 2:
+      break
+    head = head + x
+  assert(head == 1)            # 0 + 1, затем break
+
+  var itSkip = Counter(n: 0)
+  var skipped = 0
+  for x in itSkip:
+    if x == 1:
+      continue
+    skipped = skipped + 1
+  assert(skipped == 2)         # 0 и 2
+
+  try println("iterators-ok")

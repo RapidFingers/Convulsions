@@ -1,0 +1,79 @@
+{.profile: system.}
+{.threads: threads.}
+
+import core/mem
+import core/atomic
+import core/string
+import core/panic
+import core/threads/thread
+import core/threads/sync
+import core/io
+
+# Ошибки и паники ОС-потоков без планировщика.
+#
+# joinable-поток возвращает ошибку тела через join: паника приходит как
+# error.Panic, а её текст — через panicMessage в потоке-джойнере. Отсоединённый
+# (detach) поток результат никому не возвращает, поэтому дожидаемся его
+# семафором, а не join. Атомики дают счётчик без мьютекса — он общий для всех
+# воркеров.
+
+type
+  Shared = object
+    total: AtomicInt
+    gate: Semaphore
+
+proc adder(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  var i = 0
+  while i < 1000:
+    discard atomicIntAdd(env.total, 1)
+    i = i + 1
+
+proc boom(ctx: pointer): !void =
+  discard ctx
+  panic("os-boom")
+
+proc oneShot(ctx: pointer): !void =
+  let env = ptrCast[Shared](ctx)
+  var i = 0
+  while i < 100:
+    discard atomicIntAdd(env.total, 1)
+    i = i + 1
+  # Сигнал о завершении: без join у main нет другого способа это узнать.
+  semPost(env.gate)
+
+proc main(): !void =
+  let a = cAllocator()
+  let env = try a.create(Shared)
+  defer: a.free(env)
+  env.total = try atomicIntNew(a, 0)
+  env.gate = try semNew(a, 0)
+
+  # --- четыре joinable-воркера, счётчик без мьютекса ---------------------
+  let t1 = try start(a, adder, env, 0)
+  let t2 = try start(a, adder, env, 0)
+  let t3 = try start(a, adder, env, 0)
+  let t4 = try start(a, adder, env, 0)
+  try join(t1)
+  try join(t2)
+  try join(t3)
+  try join(t4)
+  assert(atomicIntLoad(env.total) == 4000)
+
+  # --- паника тела возвращается из join ----------------------------------
+  let tb = try start(a, boom, env, 0)
+  join(tb) catch:
+    error.Panic =>
+      let msg = try panicMessage(a)
+      defer: msg.destroy()
+      assert(equal(msg, "os-boom"))
+    else => propagate
+
+  # --- detach + семафор: дожидаемся фонового потока -----------------------
+  detach(try start(a, oneShot, env, 0))
+  try semTimedWait(env.gate, 5000)   # error.Timeout, если поток завис
+  assert(atomicIntLoad(env.total) == 4100)
+
+  env.gate.destroy()
+  env.total.destroy()
+  try println("threads-panic-ok")

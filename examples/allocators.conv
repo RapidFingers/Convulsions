@@ -2,11 +2,29 @@
 import core/mem
 import core/io
 
+# Аллокаторы и диагностика утечек в одном примере.
+#
+# cAllocator — системный malloc; page — страницы ОС; fixed — один буфер без
+# роста; arena — чанки, растёт и сбрасывается целиком; stack — LIFO; debug —
+# обёртка с redzone/double-free/leak tracking. Утечку debug-аллокатор видит
+# по debugReport, а строгий режим (--leak-check=fail) завершает процесс кодом 3.
+
+type
+  Node* = object
+    id*: int
+    next*: ptr Node
+
 proc main(): !void =
+  # --- page: выравнивание и размер ---------------------------------------
   let page = pageAllocator()
   let buf = try allocBytes(page, 1024)
   defer: freeBytes(page, buf, 1024)
 
+  let big = try allocAligned(page, 10, 4096)
+  assert(isAligned(big, 4096))
+  freeBytes(page, big, 10)
+
+  # --- fixed: весь пул занят заранее -------------------------------------
   let fx = fixedAllocator(buf, 1024)
   defer: fx.destroy()
   let p1 = try allocBytes(fx, 64)
@@ -19,6 +37,7 @@ proc main(): !void =
   memFill(p2, 'B', 128)
   assert(memByte(p2, 0) == 'B')
 
+  # --- arena: сброс целиком, старые указатели мертвы ---------------------
   let ar = arenaAllocator(cAllocator(), 256)
   defer: ar.destroy()
   let a1 = try allocBytes(ar, 100)
@@ -28,6 +47,7 @@ proc main(): !void =
   let a2 = try allocBytes(ar, 100)
   assert(not isNilPtr(a2))
 
+  # --- stack: отметка и откат (LIFO) -------------------------------------
   let st = stackAllocator(cAllocator(), 4096)
   defer: st.destroy()
   let mark = stackMark(st)
@@ -40,10 +60,7 @@ proc main(): !void =
   freeBytes(st, s1, 32)
   stackReset(st, mark)
 
-  let big = try allocAligned(page, 10, 4096)
-  assert(isAligned(big, 4096))
-  freeBytes(page, big, 10)
-
+  # --- debug: проверка памяти и отчёт об утечках -------------------------
   let dbg = initDebug(cAllocator())
   defer: dbg.destroy()
   let d1 = try allocZeroedBytes(dbg, 16)
@@ -52,9 +69,22 @@ proc main(): !void =
   freeBytes(dbg, d1, 16)
   assert(debugReport(dbg) == 0)
 
+  # Объект в debug-аллокаторе: сначала держим, потом освобождаем.
+  let keep = try dbg.create(Node)
+  keep.id = 1
+  let tmp = try dbg.create(Node, Node(id: 2))
+  dbg.free(tmp)
+
+  assert(debugCheck(dbg))
+  assert(debugReport(dbg) == 1)   # один блок ещё удерживается — отчёт в stderr
+
+  dbg.free(keep)
+  assert(debugReport(dbg) == 0)   # утечек больше нет
+
+  # freeBytes у арены — no-op: освобождает только destroy/Reset.
   let arena = arenaAllocator(cAllocator(), 4096)
   defer: arena.destroy()
   let t1 = try allocBytes(arena, 8)
   freeBytes(arena, t1, 8)
 
-  try println("allocators ok")
+  try println("allocators-ok")

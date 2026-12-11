@@ -2,11 +2,24 @@
 import core/mem
 import core/file
 import core/fiber/asyncfile
-import core/slice
 import core/fiber/concurrency
+import core/fs
+import core/seq
+import core/slice
+import core/string
 import core/io
 
-# Синхронный и асинхронный файловый ввод-вывод.
+# Файлы и каталоги: синхронный и асинхронный ввод-вывод плюс обход дерева.
+#
+# Синхронные операции блокируют текущую фиберу; асинхронные (`*Async`) паркуют
+# её в event loop, поэтому пишущая и читающая фиберы идут параллельно и
+# синхронизируются каналом. Всё временное живёт в build/ и удаляется в конце.
+
+proc writeText(a: Allocator, path: string, text: string): !void {.propagate.} =
+  var f = try openFile(a, path, "w+")
+  defer: f.destroy()
+  try writeFile(f, text.bytes())
+  try closeFile(f)
 
 proc asyncWriter(path: string, ch: Channel): !void {.propagate.} =
   let a = cAllocator()
@@ -31,9 +44,10 @@ proc asyncReader(path: string, ch: Channel): !int {.propagate.} =
 
 proc main(): !void {.propagate.} =
   let a = cAllocator()
-  let path = "examples_file_io.tmp"
+  try createDirs("build")
 
-  # Синхронно: операции блокируют текущую фиберу.
+  # --- синхронный файл ---------------------------------------------------
+  let path = "build/examples_file_io.tmp"
   var f = try openFile(a, path, "w+")
   try writeFile(f, "file io ok\n".bytes())
   try flushFile(f)
@@ -46,7 +60,7 @@ proc main(): !void {.propagate.} =
   f.destroy()
   buf.destroy()
 
-  # Асинхронно: операции паркуют фиберу в event loop.
+  # --- асинхронный файл: две фиберы и канал ------------------------------
   let ch = newChannel(a, 1)
   defer: ch.destroy()
   let w = spawn asyncWriter(path, ch)
@@ -55,4 +69,39 @@ proc main(): !void {.propagate.} =
   let got = try await r
   assert(got == 14)
   try removeFile(path)
+
+  # --- каталоги: создание, обход, поиск, удаление -----------------------
+  let root = "build/cvn_fs_demo"
+  if pathExists(root):
+    try removeTree(root)
+
+  let sub = try pathJoin(a, root, "sub")
+  defer: sub.destroy()
+  try createDirs(sub)
+
+  let readme = try pathJoin(a, root, "readme.txt")
+  defer: readme.destroy()
+  let data = try pathJoin(a, sub, "data.bin")
+  defer: data.destroy()
+  try writeText(a, readme, "hello fs")
+  try writeText(a, data, "bin")
+
+  let entries = try listDir(a, root)
+  defer: entries.destroy()
+  for e in entries:
+    try println(e.path)
+
+  let files = try findFiles(a, root, "*.txt")
+  defer: files.destroy()
+  for found in files:
+    try println(found)
+
+  let all = try walkDir(a, root)
+  defer: all.destroy()
+  try println("entries:")
+  for e in all:
+    try println(e.name)
+
+  try removeTree(root)
+  assert(not pathExists(root))
   try println("file-io-ok")

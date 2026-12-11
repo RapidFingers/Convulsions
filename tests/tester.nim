@@ -1174,6 +1174,29 @@ block:
   checkEq r.code, 0, "e2e: cvn run exit code"
   checkEq r.output, "hello, convulsions\n", "e2e: cvn run stdout"
 
+block:
+  # Без -o результат собирается в build/ рабочего каталога, а не в корень.
+  let outDir = getCurrentDir() / "build"
+  let outExe = outDir / ("hello" & ExeSuffix)
+  let stray = getCurrentDir() / ("hello" & ExeSuffix)
+  if fileExists(outExe):
+    removeFile(outExe)
+  if fileExists(stray):
+    removeFile(stray)
+  let r = run(cvn, @["build", root / "examples" / "hello.conv", "--quiet"])
+  checkEq r.code, 0, "default out: сборка (" & r.output & ")"
+  check fileExists(outExe), "default out: бинарник в build/"
+  check not fileExists(stray), "default out: корень проекта чист"
+  if fileExists(outExe):
+    let rr = run(outExe, @[])
+    checkEq rr.code, 0, "default out: запуск"
+    checkEq rr.output, "hello, convulsions\n", "default out: stdout"
+  # cvn run тоже не оставляет бинарник в корне.
+  let runr = run(cvn, @["run", root / "examples" / "hello.conv", "--quiet"])
+  checkEq runr.code, 0, "default run: запуск (" & runr.output & ")"
+  checkEq runr.output, "hello, convulsions\n", "default run: stdout"
+  check not fileExists(stray), "default run: корень проекта чист"
+
 # ------------------------------------------------------------ e2e: progress
 block:
   let exe = tmp / "progress_hello"
@@ -1502,8 +1525,8 @@ block:
                         "--release", "--no-cache", "--verbose"])
   checkEq r.code, 0, "runtime fibers: сборка"
   check "cvnrt_fiber.c" in r.output, "runtime fibers: fiber выбран"
-  check "cvnrt_channel.c" notin r.output,
-        "runtime fibers: channel не выбран"
+  check "cvnrt_channel.c" in r.output,
+        "runtime fibers: channel выбран (канал в примере)"
 
 block:
   let cache = tmp / "cache-clean"
@@ -2827,6 +2850,23 @@ block:
           checkEq par, 0, item[0] & ": задача обязана остаться в serial lane"
 
 
+# --------------------------------------------------- e2e: примеры threads-режима
+for item in [("threads.conv", "threads", "os-threads-ok\n"),
+             ("threads_sync.conv", "threads_sync", "threads-sync-ok\n"),
+             ("threads_panic.conv", "threads_panic", "threads-panic-ok\n")]:
+  let exe = tmp / item[1]
+  let b = run(cvn, @["build", root / "examples" / item[0],
+                     "-o", exe, "--debug",
+                     "--path=" & stdlib, "--runtime-path=" & runtime])
+  checkEq b.code, 0, "example " & item[0] & ": собирается (" & b.output & ")"
+  if b.code == 0:
+    var e = exe
+    if not fileExists(e) and fileExists(exe & ExeSuffix):
+      e = exe & ExeSuffix
+    let r = run(e, @[])
+    checkEq r.code, 0, "example " & item[0] & ": exit code (" & r.output & ")"
+    checkEq r.output, item[2], "example " & item[0] & ": stdout"
+
 # ------------------------------------------------ e2e: негативы прагм/чистоты
 block:
   let items = [("threads_unknown.conv", "E-THREADS-MODE"),
@@ -3474,7 +3514,9 @@ block:
       e = exe & ExeSuffix
     let r = run(e, @[])
     checkEq r.code, 0, "alloc: exit code"
-    checkEq r.output, "allocators ok\n", "alloc: stdout"
+    check "allocators-ok" in r.output, "alloc: stdout"
+    check "leaked 1 block" in r.output, "alloc: отчёт об утечке"
+    check "Node" in r.output, "alloc: тип в отчёте"
 
 let allocPositives = [
   ("alloc_debug_check_false.conv", "alloc_dbg_check", "debug-check-ok\n"),
@@ -3509,20 +3551,20 @@ for item in allocNegatives:
     checkEq r.code, item[2], item[0] & ": exit code"
     check item[3] in r.output, item[0] & ": ожидался " & item[3]
 
-# ------------------------------------------------- e2e: аллокация объектов
+# ------------------------------------------------- e2e: объекты и дженерики
 block:
-  let exe = tmp / "objects_alloc"
-  let b = run(cvn, @["build", root / "examples" / "objects_alloc.conv",
+  let exe = tmp / "objects"
+  let b = run(cvn, @["build", root / "examples" / "objects.conv",
                      "-o", exe,
                      "--path=" & stdlib, "--runtime-path=" & runtime])
-  checkEq b.code, 0, "objalloc: пример собирается (" & b.output & ")"
+  checkEq b.code, 0, "objects: пример собирается (" & b.output & ")"
   if b.code == 0:
     var e = exe
     if not fileExists(e) and fileExists(exe & ExeSuffix):
       e = exe & ExeSuffix
     let r = run(e, @[])
-    checkEq r.code, 0, "objalloc: exit code"
-    checkEq r.output, "objects-alloc ok\n", "objalloc: stdout"
+    checkEq r.code, 0, "objects: exit code"
+    checkEq r.output, "objects-ok\n", "objects: stdout"
 
 let objAllocPositives = [
   ("obj_create_zero.conv", "obj_create_zero", "create-zero-ok\n"),
@@ -3553,24 +3595,6 @@ for item in objAllocNegatives:
     checkEq r.code, item[2], item[0] & ": exit code"
     check item[3] in r.output, item[0] & ": ожидался " & item[3]
 
-# -------------------------------------------------------- e2e: отладка утечек
-block:
-  let exe = tmp / "leak_debug"
-  let b = run(cvn, @["build", root / "examples" / "leak_debug.conv",
-                     "-o", exe,
-                     "--path=" & stdlib, "--runtime-path=" & runtime])
-  checkEq b.code, 0, "leak-debug: пример собирается (" & b.output & ")"
-  if b.code == 0:
-    var e = exe
-    if not fileExists(e) and fileExists(exe & ExeSuffix):
-      e = exe & ExeSuffix
-    let r = run(e, @[])
-    checkEq r.code, 0, "leak-debug: exit code"
-    check "leak-debug ok" in r.output, "leak-debug: stdout"
-    check "Node" in r.output, "leak-debug: тип в отчёте"
-    check "leak_debug.conv" in r.output, "leak-debug: место в отчёте"
-    check "leaked 1 block" in r.output, "leak-debug: счётчик"
-
 block:
   let b = buildFixture("obj_leak_auto.conv", "obj_leak_auto")
   checkEq b.code, 0, "leak-auto: собирается (" & b.output & ")"
@@ -3591,20 +3615,6 @@ block:
     checkEq r.output, "import-all-ok\n", "import-all: stdout"
 
 # ---------------------------------------------------------------- e2e: generics
-block:
-  let exe = tmp / "generics"
-  let b = run(cvn, @["build", root / "examples" / "generics.conv",
-                     "-o", exe,
-                     "--path=" & stdlib, "--runtime-path=" & runtime])
-  checkEq b.code, 0, "generics: пример собирается (" & b.output & ")"
-  if b.code == 0:
-    var e = exe
-    if not fileExists(e) and fileExists(exe & ExeSuffix):
-      e = exe & ExeSuffix
-    let r = run(e, @[])
-    checkEq r.code, 0, "generics: exit code"
-    checkEq r.output, "generics ok\n", "generics: stdout"
-
 let genericPositives = [
   ("generics_basic.conv", "gen_basic", "gen-basic-ok\n"),
   ("generics_nested.conv", "gen_nested", "gen-nested-ok\n"),
@@ -3628,17 +3638,17 @@ for item in genericPositives:
 block:
   let c1 = tmp / "genc1"
   let c2 = tmp / "genc2"
-  let r1 = run(cvn, @["build", root / "examples" / "generics.conv",
+  let r1 = run(cvn, @["build", root / "examples" / "objects.conv",
                       "-o", tmp / "g1", "--emit-c=" & c1,
                       "--path=" & stdlib, "--runtime-path=" & runtime])
-  let r2 = run(cvn, @["build", root / "examples" / "generics.conv",
+  let r2 = run(cvn, @["build", root / "examples" / "objects.conv",
                       "-o", tmp / "g2", "--emit-c=" & c2,
                       "--path=" & stdlib, "--runtime-path=" & runtime])
-  checkEq r1.code, 0, "generics emit-c: первая сборка"
-  checkEq r2.code, 0, "generics emit-c: вторая сборка"
+  checkEq r1.code, 0, "objects emit-c: первая сборка"
+  checkEq r2.code, 0, "objects emit-c: вторая сборка"
   if fileExists(c1 / "main.c") and fileExists(c2 / "main.c"):
     checkEq readFile(c1 / "main.c"), readFile(c2 / "main.c"),
-            "generics emit-c: детерминизм"
+            "objects emit-c: детерминизм"
 
 # ------------------------------------------------------------------ e2e: fiber
 block:
@@ -3962,11 +3972,21 @@ for item in socketNegatives:
     checkEq r.code, item[2], item[0] & ": exit code"
     check item[3] in r.output, item[0] & ": ожидался " & item[3]
 
-for ex in ["echo_server.conv", "echo_client.conv"]:
-  let b = run(cvn, @["build", root / "examples" / ex,
-                     "-o", tmp / ex.splitFile.name,
+block:
+  # Эхо-сервер и клиент в одном примере: сервер берёт свободный порт, клиент
+  # подключается к нему же, поэтому пример запускается без внешних процессов.
+  let exe = tmp / "echo"
+  let b = run(cvn, @["build", root / "examples" / "echo.conv",
+                     "-o", exe,
                      "--path=" & stdlib, "--runtime-path=" & runtime])
-  checkEq b.code, 0, "sockets: пример " & ex & " собирается (" & b.output & ")"
+  checkEq b.code, 0, "echo example: собирается (" & b.output & ")"
+  if b.code == 0:
+    var e = exe
+    if not fileExists(e) and fileExists(exe & ExeSuffix):
+      e = exe & ExeSuffix
+    let r = run(e, @[])
+    checkEq r.code, 0, "echo example: exit code (" & r.output & ")"
+    checkEq r.output, "echo-ok\n", "echo example: stdout"
 
 # ---------------------------------------------------------------- e2e: ошибки
 let errorPositives = [
@@ -4419,18 +4439,11 @@ block:
   check "E-UNDEF" in b.output, "bad_deinit: код ошибки"
 
 block:
-  let r = run(cvn, @["run", root / "examples" / "seq.conv",
+  let r = run(cvn, @["run", root / "examples" / "collections.conv",
                      "--path=" & stdlib, "--runtime-path=" & runtime,
                      "--quiet"])
-  checkEq r.code, 0, "seq example: запуск (" & r.output & ")"
-  checkEq r.output, "seq-objects-ok\n", "seq example: stdout"
-
-block:
-  let r = run(cvn, @["run", root / "examples" / "seq_slice.conv",
-                     "--path=" & stdlib, "--runtime-path=" & runtime,
-                     "--quiet"])
-  checkEq r.code, 0, "seq_slice example: запуск (" & r.output & ")"
-  checkEq r.output, "seq-slice-ok\n", "seq_slice example: stdout"
+  checkEq r.code, 0, "collections example: запуск (" & r.output & ")"
+  checkEq r.output, "collections-ok\n", "collections example: stdout"
 
 # ---------------------------------------------------------------- e2e: Table
 let tablePositives = [
@@ -4445,13 +4458,6 @@ for item in tablePositives:
     let r = run(b.exe, @[])
     checkEq r.code, 0, item[0] & ": exit code"
     checkEq r.output, item[2], item[0] & ": stdout"
-
-block:
-  let r = run(cvn, @["run", root / "examples" / "table.conv",
-                     "--path=" & stdlib, "--runtime-path=" & runtime,
-                     "--quiet"])
-  checkEq r.code, 0, "table example: запуск (" & r.output & ")"
-  checkEq r.output, "table-ok\n", "table example: stdout"
 
 block:
   let b = buildFixture("table_null_alloc.conv", "table_null_alloc")
@@ -4486,13 +4492,12 @@ for item in [("iterator_missing_concept.conv", "E-CONCEPT-MISSING"),
   checkEq b.code, 1, item[0] & ": ошибка сборки"
   check item[1] in b.output, item[0] & ": код ошибки"
 
-for item in [("iterator_for.conv", "iterator-for-ok\n"),
-             ("iterator_break.conv", "iterator-control-ok\n")]:
-  let r = run(cvn, @["run", root / "examples" / item[0],
+block:
+  let r = run(cvn, @["run", root / "examples" / "iterators.conv",
                      "--path=" & stdlib, "--runtime-path=" & runtime,
                      "--quiet"])
-  checkEq r.code, 0, "example " & item[0] & ": запуск (" & r.output & ")"
-  checkEq r.output, item[1], "example " & item[0] & ": stdout"
+  checkEq r.code, 0, "iterators example: запуск (" & r.output & ")"
+  checkEq r.output, "iterators-ok\n", "iterators example: stdout"
 
 # ---------------------------------------------------- e2e: for по коллекциям
 let forCollectionPositives = [
@@ -4519,20 +4524,12 @@ block:
   check "E-CONCEPT-MISSING" in b.output, "for option: код ошибки"
 
 block:
-  let r = run(cvn, @["run", root / "examples" / "for_collections.conv",
+  let r = run(cvn, @["run", root / "examples" / "file_io.conv",
                      "--path=" & stdlib, "--runtime-path=" & runtime,
                      "--quiet"])
-  checkEq r.code, 0, "for collections example: запуск (" &
-            r.output & ")"
-  checkEq r.output, "for-collections-ok\n",
-          "for collections example: stdout"
-
-block:
-  let r = run(cvn, @["run", root / "examples" / "fs_walk.conv",
-                     "--path=" & stdlib, "--runtime-path=" & runtime,
-                     "--quiet"])
-  checkEq r.code, 0, "fs walk example: запуск (" & r.output & ")"
-  check "fs-walk-ok" in r.output, "fs walk example: stdout"
+  checkEq r.code, 0, "file_io example: запуск (" & r.output & ")"
+  check "file-io-ok" in r.output, "file_io example: stdout"
+  check "entries:" in r.output, "file_io example: обход каталога"
 
 block:
   let r = run(cvn, @["run", root / "examples" / "time_demo.conv",

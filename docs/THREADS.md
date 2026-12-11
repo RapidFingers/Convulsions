@@ -188,7 +188,9 @@ proc main(): !void =
 ## 5. Примеры
 
 Фрагменты ниже опускают прагмы и импорты (`core/mem`, `core/threads/thread`,
-`core/threads/sync`); полная запускаемая программа — `examples/threads.conv`.
+`core/threads/sync`); полные запускаемые программы — `examples/threads.conv`
+(счётчик), `examples/threads_sync.conv` (`Mutex`/`CondVar`/`Once`) и
+`examples/threads_panic.conv` (атомики, паника из `join`, `detach`+семафор).
 
 ### Счётчик под мьютексом
 
@@ -246,6 +248,8 @@ proc main(): !void =
   try println("os-detach-ok")
 ```
 
+Полный вариант с атомарным счётчиком — `examples/threads_panic.conv`.
+
 ### `once`: тело ровно один раз
 
 ```conv
@@ -276,6 +280,9 @@ proc main(): !void =
   env.o.destroy()
   try println("os-once-ok")
 ```
+
+Полный вариант (очередь на `Mutex`+`CondVar` и `Once`) —
+`examples/threads_sync.conv`.
 
 ### CondVar: ожидание флага
 
@@ -311,6 +318,8 @@ proc main(): !void =
   try println("os-cond-ok")
 ```
 
+Полный вариант — `examples/threads_sync.conv`.
+
 ## 6. Плагин в DLL/.so
 
 Пример целиком — `examples/threads_dll/`: `plugin.conv` (threads-библиотека),
@@ -334,9 +343,10 @@ $ build/host.exe build/plugin.dll
 plugin-dll-ok
 ```
 
-На POSIX — то же с `-o build/plugin.so`; если `-o` не задан, суффикс
-(`.dll`/`.so`/`.dylib`) добавляется по хосту. `--emit-c=DIR` дополнительно
-сохраняет сгенерированный C — `main.c` в нём уже не появляется.
+На POSIX — то же с `-o build/plugin.so`; если `-o` не задан, результат
+собирается в `build/<имя>` с суффиксом по хосту (`.dll`/`.so`/`.dylib`).
+`--emit-c=DIR` дополнительно сохраняет сгенерированный C — `main.c` в нём уже
+не появляется.
 
 Граница ABI — только два экспорта:
 

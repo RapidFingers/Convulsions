@@ -262,12 +262,16 @@ Unicode. Дженерики мономорфизируются — каждый 
 ```console
 $ nimble build
 $ bin/cvn run examples/hello.conv
+$ bin/cvn run examples/objects.conv
+$ bin/cvn run examples/collections.conv
+$ bin/cvn run examples/iterators.conv
 $ bin/cvn run examples/fibers.conv
-$ bin/cvn run examples/producer_consumer.conv
 $ bin/cvn run examples/threads.conv
+$ bin/cvn run examples/threads_sync.conv
+$ bin/cvn run examples/threads_panic.conv
+$ bin/cvn run examples/echo.conv
 $ bin/cvn run examples/http_server.conv
 $ bin/cvn run examples/file_io.conv
-$ bin/cvn run examples/fs_walk.conv
 $ bin/cvn run examples/time_demo.conv
 $ bin/cvn run examples/logging.conv
 $ bin/cvn run examples/regex.conv
@@ -276,6 +280,9 @@ $ bin/cvn run examples/cli.conv -- --verbose -o out.txt a.txt
 $ bin/cvn run examples/https_server.conv
 $ curl -k https://127.0.0.1:8443/hello
 ```
+
+Без `-o` бинарник собирается в `build/` (`build/<имя>.exe`, `--lib` —
+`build/<имя>.dll`/`.so`), поэтому примеры не мусорят корень дерева исходников.
 
 По умолчанию — debug: `-O0 -g3`, глобальный debug-аллокатор,
 redzone/double-free/leak tracking; утечки печатаются на выходе, но код
@@ -599,6 +606,8 @@ cvn clean [--cache-dir=DIR] [--older-than=DAYS] [--max-size=MB] [--dry-run]
 cvn version
 ```
 
+Без `-o` результат уходит в `build/<имя>.exe` рядом с текущим каталогом
+(`--lib` — `build/<имя>.dll`/`.so`): корень дерева исходников остаётся чистым.
 Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--lib`, `--extra-c=FILE`,
 `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`, `--define=NAME`,
 `--target-os=OS`, `--cache-dir=DIR`, `--no-cache`,
@@ -663,32 +672,41 @@ $ bin/cvn clean --older-than=7 --max-size=512
 
 ## Примеры
 
+Каждый пример самодостаточен и запускается одной командой; без `-o` бинарник
+собирается в `build/`, а не в корень проекта.
+
 - **hello** — минимальный запуск.
-- **objects_alloc** — объекты и явная память.
-- **allocators** — выбор аллокатора, arena, debug.
-- **generics** — мономорфные дженерики.
-- **seq / seq_slice** — последовательности и zero-copy срезы.
-- **table** — хеш-таблица.
-- **for_collections / iterator_for / iterator_break** — `for` и итераторы.
-- **fs_walk** — `createDirs`, `listDir`/`walkDir`, `findFiles`, `removeTree`.
-- **time_demo** — `now`, ISO-формат, календарь и `Span`.
-- **http_server** — HTTP/1.1 с роутером; `curl http://127.0.0.1:8080/hello`.
+- **objects** — объекты, дженерики и объекты в явной памяти: `sizeof`/`offsetof`,
+  `ptr`-поля, `page`/`arena`/`debug`, владение `string`.
+- **allocators** — `page`/`fixed`/`arena`/`stack`/`debug`: сброс, LIFO, redzone
+  и отчёт об утечках.
+- **collections** — `Seq`, zero-copy срезы и `Table`; рост, замена ключей,
+  освобождение.
+- **iterators** — `for` по seq/срезу/строке/буферу и свой итератор
+  (`next(var it): Option[T]`), `break`/`continue`.
+- **error_levels** — `!T`, `try:`/`try expr`, `catch:` с `else`, `propagate`,
+  `fail`, `panic` и `recover`.
 - **json** — `{.derive: json.}`, кодирование/декодирование.
+- **regex** — поиск, захват групп, итерация по совпадениям.
+- **file_io** — синхронный и асинхронный файловый ввод-вывод, `createDirs`,
+  `listDir`/`walkDir`/`findFiles`, `removeTree`.
+- **time_demo** — `now`, ISO-формат, календарь и `Span`.
+- **logging** — уровни, приёмники, цвета; запись не блокирует фиберу.
+- **cli** — флаги, опции и позиционные аргументы, `--help`, коды возврата.
 - **sqlite** — системный runtime (`winsqlite3.dll`/`libsqlite3.so.0`), без
   `sqlite3.h` и `-lsqlite3`.
-- **fibers / producer_consumer** — `spawn`/`await`, канал.
-- **os_threads** — ручные ОС-потоки: `start`/`join`, счётчик под `Mutex`.
+- **fibers** — `spawn`/`await` и канал: производитель/потребитель.
+- **threads** — ручные ОС-потоки: `start`/`join`, счётчик под `Mutex`.
+- **threads_sync** — `Mutex`+`CondVar` (ограниченная очередь), `Once`.
+- **threads_panic** — атомарный счётчик, паника из `join`, `detach`+семафор.
 - **threads_dll** — плагин в DLL/so без планировщика + C-хост, вызывающий экспорт
   из двух своих потоков (`build.ps1` / `build.sh`).
-- **echo_client** — нужен запущенный `echo_server`.
-- **file_io** — синхронный и асинхронный файловый ввод-вывод в одной программе.
-- **logging** — уровни, приёмники, цвета; запись не блокирует фиберу.
-- **regex** — поиск, захват групп, итерация по совпадениям.
+- **echo** — эхо-сервер и клиент в одной программе (свободный порт, фибера).
+- **http_server** — HTTP/1.1 с роутером; `curl http://127.0.0.1:8080/hello`.
 - **graceful_server** — эхо-сервер; Ctrl+C останавливает приём, дожидается
   клиента и выходит с кодом 0.
-- **cli** — флаги, опции и позиционные аргументы, --help, коды возврата.
 - **https_server** — HTTP/1.1 поверх TLS; curl -k https://127.0.0.1:8443/hello.
-- **error_levels** — `!T`, `try:`, `catch:`, `propagate`.
+- **ws_echo** — WebSocket-эхо на кадрах `core/ws`.
 
 ## Миграция 0.30 → 0.31 (ABI ошибки)
 

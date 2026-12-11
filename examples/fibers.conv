@@ -1,12 +1,36 @@
 {.profile: system.}
 import core/fiber/concurrency
+import core/mem
 import core/io
+
+# Фиберы: spawn/await и канал — в одном примере.
+#
+# spawn ставит задачу в пул, await паркует текущую фиберу до результата (ошибка
+# задачи возвращается как результат await). Канал передаёт владение строкой:
+# отправитель отдаёт, получатель обязан вызвать destroy().
 
 proc work(x: int): !int =
   sleep(20)
   return x * 2
 
-proc main(): !void =
+proc producer(ch: Channel): !void {.propagate.} =
+  ch.send("alpha")
+  ch.send("beta")
+  ch.send("gamma")
+  ch.closeChannel()
+
+proc consumer(ch: Channel): !int =
+  var total = 0
+  while true:
+    let item = ch.recv() catch:
+      error.Closed => break
+      else => propagate
+    total = total + item.len
+    item.destroy()
+  return total
+
+proc main(): !void {.propagate.} =
+  # --- spawn/await: три задачи и их результаты ---------------------------
   let a = spawn work(1)
   let b = spawn work(2)
   let c = spawn work(3)
@@ -16,4 +40,14 @@ proc main(): !void =
   assert(ra == 2)
   assert(rb == 4)
   assert(rc == 6)
+
+  # --- канал: производитель и потребитель --------------------------------
+  let ch = newChannel(cAllocator(), 1)
+  defer: ch.destroy()
+  let p = spawn producer(ch)
+  let c2 = spawn consumer(ch)
+  discard await p
+  let total = try await c2
+  assert(total == 14)          # длины "alpha" + "beta" + "gamma"
+
   try println("fibers ok")

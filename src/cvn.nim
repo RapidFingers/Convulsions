@@ -29,6 +29,9 @@ proc usage() =
 
 Only the system profile and the native (C11) backend are implemented.
 
+Без -o результат собирается в build/ (build/<имя>.exe; --lib — build/<имя>.dll
+или .so) рядом с текущим каталогом, а не в корне дерева исходников.
+
 --lib собирает разделяемую библиотеку (.dll/.so) без main: точками входа
 становятся экспортируемые (`*`) процедуры входного модуля, C-имена —
 cvn_m_<module>_<proc>. --extra-c добавляет C-файлы в ту же линковку (мост

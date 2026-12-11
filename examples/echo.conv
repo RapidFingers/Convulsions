@@ -1,0 +1,46 @@
+{.profile: system.}
+import core/fiber/net
+import core/fiber/concurrency
+import core/slice
+import core/mem
+import core/io
+
+# Эхо-сервер и клиент в одной программе (проверка сокетов без внешних
+# процессов). Слушающий сокет берёт свободный порт у ОС (port=0), сервер живёт
+# в отдельной фибере, клиент — в main; канал не нужен: await дожидается сервера.
+#
+# Так же устроены серверные примеры: заменить port=0 на фиксированный и
+# принимать соединения в цикле — получится обычный TCP-сервер.
+
+proc serve(l: Socket): !void {.propagate.} =
+  defer: l.close()
+  let c = l.accept()
+  defer: c.close()
+  let a = arenaAllocator(cAllocator(), 4096)
+  defer: a.destroy()
+  let buf = newBuffer(a, 256)
+  defer: buf.destroy()
+  let n = try readInto(c, buf.slice())
+  try write(c, buf.view(n))
+
+proc main(): !void {.propagate.} =
+  let l = listen("127.0.0.1", 0)
+  let port = localPort(l)
+
+  let srv = spawn serve(l)
+  let c = connect("127.0.0.1", port)
+  defer: c.close()
+
+  let a = cAllocator()
+  let buf = newBuffer(a, 64)
+  defer: buf.destroy()
+
+  try write(c, "ping".bytes())
+  let n = try readInto(c, buf.slice())
+  assert(n == 4)
+  let got = buf.view(n)
+  assert(got.at(0) == 'p')
+  assert(got.at(3) == 'g')
+
+  try await srv
+  try println("echo-ok")

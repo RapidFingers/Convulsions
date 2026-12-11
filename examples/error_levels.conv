@@ -1,26 +1,72 @@
 {.profile: system.}
+import core/fmt
+import core/mem
 import core/string
+import core/panic
 import core/io
 
-proc readInt(): !int =
-  let q = try rune(65)
-  return int(q)
+# Ошибки как значения: `!T`, try, catch/else, propagate и восстановление
+# после panic. Ошибка — не исключение: её видно в типе и нельзя «проглотить»
+# случайно (`catch` без `else` компилятор помечает предупреждением).
+
+proc parseUser(s: string): !int =
+  # try в выражении: ошибка parseInt уходит вызывающему без ручного кода.
+  let v = try parseInt(s)
+  if v < 0:
+    try fail[void](error.Bounds)
+  return v
 
 proc a(): !int {.propagate.} =
-  return readInt()
+  # propagate: возврат ошибки автоматический.
+  return parseUser("42")
 
 proc b(): !int =
+  # try: блок вычисляется целиком, ошибка внутри выходит из процедуры.
   let x = try:
-    let y = readInt()
+    let y = parseUser("7")
     y + 1
   return x
 
 proc c(): !int =
-  let x = try readInt()
+  let x = try parseUser("9")
   return x
 
+proc fallback(s: string): !int =
+  # Перехват конкретного кода; всё остальное — дальше по стеку.
+  let v = parseInt(s) catch:
+    error.Invalid => return 0 - 1
+    else => propagate
+  return v
+
+proc boom(ctx: pointer): !void =
+  discard ctx
+  panic("recovered panic")
+
 proc main(): !void {.propagate.} =
-  assert(a() == 65)
-  assert(b() == 66)
-  assert(c() == 65)
-  println("error-levels-ok")
+  assert(try a() == 42)
+  assert(try b() == 8)
+  assert(try c() == 9)
+
+  # parseInt от нечисловой строки — error.Invalid; fallback его ловит.
+  assert(try fallback("12") == 12)
+  assert(try fallback("nope") == 0 - 1)
+
+  var caught = 0
+  try:
+    let v = try parseUser("bad")
+    discard v
+  catch:
+    error.Invalid =>
+      caught = 1
+    else => propagate
+  assert(caught == 1)
+
+  # panic ловится на границе recover, текст доступен вызывающему.
+  recover(boom, nullPointer()) catch:
+    error.Panic =>
+      let msg = try panicMessage(cAllocator())
+      defer: msg.destroy()
+      assert(equal(msg, "recovered panic"))
+    else => propagate
+
+  try println("error-levels-ok")
