@@ -1,0 +1,9 @@
+{.profile: system.}
+import core/io
+
+# E-CALLCONV: два соглашения вызова сразу несовместимы.
+proc dynlib_add(a: int32, b: int32): int32
+  {.dynlib: "cvn_test_dynlib", cdecl, stdcall.}
+
+proc main(): !void =
+  try println("bad")

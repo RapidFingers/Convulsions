@@ -71,8 +71,8 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
   `array`, `concept`, `true`, `false`, `not`, `and`, `or`, `cast`, `addr`,
   `unsafeAddr`.
 - Прагмы: `{.profile: system.}`, `{.header: "...".}`, `{.importc: "...".}`,
-  `{.dynlib: "...".}`, `{.cdecl.}`, `{.propagate.}`, `{.destructor.}`,
-  `{.derive: json.}`, `{.link: "...".}`, `{.autodestroy.}`,
+  `{.dynlib: "...".}`, `{.cdecl.}`, `{.stdcall.}`, `{.propagate.}`,
+  `{.destructor.}`, `{.derive: json.}`, `{.link: "...".}`, `{.autodestroy.}`,
   `{.threads: fiber.}` / `{.threads: threads.}` (модуль), `{.pure.}` и
   `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
@@ -1393,8 +1393,9 @@ type
 - `nullPointer()`, `isNull(p)`, `ptrCast[T](nullPointer())`.
 - `cast[Fn](p)` — получить вызываемое значение из `pointer` (адрес функции из
   `GetProcAddress`, слот vtable); `cast[pointer](f)` — обратно. `isNull(f)` и
-  `f == nullPointer()` проверяют null-proc. На x64 соглашение вызова одно;
-  `{.stdcall.}` нет; `{.dynlib.}` — см. ниже.
+  `f == nullPointer()` проверяют null-proc. На x64 и POSIX соглашение вызова
+  одно, поэтому `{.stdcall.}` там ничего не меняет; на 32-битном Windows
+  прагма даёт `__stdcall` в C-объявлении (см. ниже). `{.dynlib.}` — см. ниже.
 - C-callback: proc-значение можно передать в C-параметр proc-типа
   (`proc probe_call_cb(cb: Fn, ...) {.importc.}`) — адрес берётся у top-level
   процедуры; контекст — явный `pointer`-параметр (замыканий нет).
@@ -1668,8 +1669,9 @@ defer: copy.destroy()
   проверяется (нет escape-анализа); `addr` в `{.pure.}` — `E-PURE`; неявное
   расширение `ptr T` → `pointer` есть, обратное — только `cast`/`ptrCast`.
 - Function values: только non-generic top-level процедуры (без замыканий),
-  адрес из `pointer` — `cast[Fn](p)`; `{.stdcall.}` не поддержан
-  (x64 — одно соглашение вызова); `{.dynlib.}` — §10.
+  адрес из `pointer` — `cast[Fn](p)`; `{.stdcall.}` допустим у процедуры и
+  превращается в `CVN_STDCALL` (на 32-битном Windows — `__stdcall`);
+  `{.dynlib.}` — §10.
 - `array[N, T]`: длина — compile-time int-константа; нет срезов, динамики,
   bounds-check в рантайме (проверяется только литеральный индекс),
   `destroy(arrayValue)` и автоуничтожения массивов-локальных; элемент —
@@ -1798,7 +1800,10 @@ defer: copy.destroy()
   JSON tree/streaming/pretty.
 - FFI: нет variadic, const-типов, автоматического layout C-структур; callbacks
   поддержаны как function values без замыканий (контекст — явный `pointer`);
-  `int` — int64; `{.stdcall.}` нет. `{.dynlib.}` (x64, C ABI) резолвит символ
+  `int` — int64; `{.stdcall.}` есть, но действует только на 32-битном Windows,
+  где соглашение вызова реально различается (на x64/POSIX макрос пуст, а
+  смешивать его с `{.cdecl.}` нельзя — `E-CALLCONV`). `{.dynlib.}` (x64, C ABI)
+  резолвит символ
   лениво и паникует при отсутствии библиотеки/символа, прагма-библиотеки не
   выгружаются; кандидаты имён фиксированы (см. §10).
 - `core/dynlib`: `Library` закрывается только явным `destroy()`; сообщение

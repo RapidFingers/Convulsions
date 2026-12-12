@@ -58,6 +58,10 @@ type
     dynamic*: bool
     dynlibName*: string
     dynlibSymbol*: string
+    ## {.stdcall.}: соглашение вызова Win32 stdcall. В C попадает макросом
+    ## CVN_STDCALL, который раскрывается в __stdcall только на 32-битном
+    ## Windows; на x64 и POSIX соглашение одно, и макрос пуст.
+    stdcall*: bool
     ## skModule: модуль, на который ссылается алиас пространства имён.
     targetModule*: ModuleInfo
 

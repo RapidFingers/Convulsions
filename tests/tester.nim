@@ -1761,6 +1761,7 @@ let negatives = [
   ("bad_dynlib_body.conv", "E-UNSUPPORTED"),
   ("bad_dynlib_generic.conv", "E-UNSUPPORTED"),
   ("bad_dynlib_propagate.conv", "E-UNSUPPORTED"),
+  ("bad_stdcall_cdecl.conv", "E-CALLCONV"),
   ("bad_defer_return.conv", "E-DEFER-CTRL"),
   ("bad_dup.conv", "E-DUP-SYMBOL"),
   ("bad_no_rettype.conv", "E-NO-RETTYPE"),
@@ -4847,6 +4848,7 @@ block:
 for item in [("dynlib_basic.conv", "dynlib-ok"),
              ("dynlib_core.conv", "dynlib-core-ok"),
              ("dynlib_lazy.conv", "dynlib-lazy-ok"),
+             ("dynlib_stdcall.conv", "stdcall-ok"),
              ("dynlib_threads.conv", "dynlib-threads-ok")]:
   let b = buildFixture(item[0], item[0])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"

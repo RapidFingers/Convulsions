@@ -1,0 +1,29 @@
+{.profile: system.}
+import core/io
+import core/mem
+import core/string
+
+# {.stdcall.}: соглашение вызова Win32 API. В C уходит макросом CVN_STDCALL:
+# на 32-битном Windows он раскрывается в __stdcall, на x64 и POSIX пуст,
+# поэтому тест одинаково проходит на всех площадках.
+
+type
+  AddFn = proc(a: int32, b: int32): int32
+
+proc dynlib_add(a: int32, b: int32): int32
+  {.dynlib: "cvn_test_dynlib", stdcall.}
+
+proc addNumbers(a: int32, b: int32): int32
+  {.dynlib: "cvn_test_dynlib", importc: "dynlib_add", stdcall.}
+
+proc main(): !void =
+  let a = cAllocator()
+
+  assert(dynlib_add(4, 5) == 9)
+  assert(addNumbers(20, 1) == 21)
+
+  # Адрес обёртки как proc-значение: тип указателя тоже stdcall.
+  let f: AddFn = dynlib_add
+  assert(f(10, 32) == 42)
+
+  try println("stdcall-ok")

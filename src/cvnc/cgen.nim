@@ -154,6 +154,11 @@ proc externParamDecls(t: Type): string =
     parts.add ps & " v" & $i
   parts.join(", ")
 
+proc callConv(sym: Symbol): string =
+  ## Префикс соглашения вызова в C-объявлении процедуры.
+  ## Пусто для обычного C ABI; CVN_STDCALL — только по прагме {.stdcall.}.
+  result = if sym.stdcall: "CVN_STDCALL " else: ""
+
 proc dynamicProcs(prog: Program): seq[Symbol] =
   for sym in prog.procs:
     if sym.kind == skProc and sym.dynamic:
@@ -624,7 +629,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
 proc emitProc(acc: var string; prog: Program; hp: HirProc) =
   let sym = prog.syms[hp.symId]
   let ret = sym.typ.ret
-  acc.add cType(ret) & " " & sym.cname & "(" & paramList(hp) & ") {\n"
+  acc.add cType(ret) & " " & callConv(sym) & sym.cname & "(" & paramList(hp) &
+          ") {\n"
   if ret.kind != tyVoid:
     acc.add "  " & cType(ret) & " ret = {0};\n"
   for i in hp.paramCount ..< hp.slotTypes.len:
@@ -742,6 +748,18 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
   for inc in collectIncludes(prog):
     acc.add "#include " & inc & "\n"
   acc.add "\n"
+
+  # Соглашение вызова {.stdcall.}: на 32-битном Windows stdcall отличается
+  # от cdecl (аргументы со стека снимает вызываемый), на x64 и POSIX
+  # соглашение одно. Макрос пуст вне Win32 — иначе GCC выдаёт предупреждение
+  # об игнорируемом атрибуте, а сборка идёт с -Werror.
+  acc.add "#ifndef CVN_STDCALL\n"
+  acc.add "#  if defined(_WIN32) && !defined(_WIN64)\n"
+  acc.add "#    define CVN_STDCALL __stdcall\n"
+  acc.add "#  else\n"
+  acc.add "#    define CVN_STDCALL\n"
+  acc.add "#  endif\n"
+  acc.add "#endif\n\n"
 
   # Enum-типы: целочисленные typedef, нужны до структур и result-типов.
   for t in prog.enumTypes:
@@ -863,8 +881,8 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
   for hp in hirs:
     let sym = prog.syms[hp.symId]
     if sym.destructor:
-      acc.add cType(sym.typ.ret) & " " & sym.cname & "(" & paramList(hp) &
-              ");\n"
+      acc.add cType(sym.typ.ret) & " " & callConv(sym) & sym.cname & "(" &
+              paramList(hp) & ");\n"
   var hasDestructors = false
   for hp in hirs:
     if prog.syms[hp.symId].destructor:
@@ -876,7 +894,7 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
   # вызывающие модули видят их через cvn_types.h.
   let dynsyms = dynamicProcs(prog)
   for sym in dynsyms:
-    acc.add cType(sym.typ.ret) & " " & sym.cname & "(" &
+    acc.add cType(sym.typ.ret) & " " & callConv(sym) & sym.cname & "(" &
             externParamDecls(sym.typ) & ");\n"
   if dynsyms.len > 0:
     acc.add "\n"
@@ -902,8 +920,8 @@ proc emitModuleHeader(prog: Program; modulePath: string;
   acc.add "#include \"cvn_types.h\"\n\n"
   for hp in hirs:
     let sym = prog.syms[hp.symId]
-    acc.add cType(sym.typ.ret) & " " & sym.cname & "(" & paramList(hp) &
-            ");\n"
+    acc.add cType(sym.typ.ret) & " " & callConv(sym) & sym.cname & "(" &
+            paramList(hp) & ");\n"
   acc.add "\n#endif\n"
   result = acc
 
@@ -1174,10 +1192,10 @@ proc emitDynlibWrappers(prog: Program): string =
     let t = sym.typ
     let id = $sym.id
     acc.add "static _Atomic(void *) cvn_dlb_p_" & id & ";\n\n"
-    acc.add cType(t.ret) & " " & sym.cname & "(" & externParamDecls(t) &
-            ") {\n"
-    acc.add "  typedef " & cType(t.ret) & " (*cvn_dlb_fn_" & id & ")(" &
-            externParamTypes(t) & ");\n"
+    acc.add cType(t.ret) & " " & callConv(sym) & sym.cname & "(" &
+            externParamDecls(t) & ") {\n"
+    acc.add "  typedef " & cType(t.ret) & " (" & callConv(sym) &
+            "*cvn_dlb_fn_" & id & ")(" & externParamTypes(t) & ");\n"
     acc.add "  _Static_assert(sizeof(cvn_dlb_fn_" & id &
             ") == sizeof(void *), \"dynlib function pointer size\");\n"
     acc.add "  void *p = cvn_dynlib_proc(&cvn_dlb_p_" & id & ", " &

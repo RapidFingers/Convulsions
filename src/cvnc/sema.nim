@@ -1378,9 +1378,10 @@ proc declareProc(s: Sema; n: AstNode) =
     fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
          "повторное объявление: " & n.procName)
   s.validatePragmas(n.procPragmas,
-                    @["importc", "dynlib", "cdecl", "header", "propagate",
-                      "destructor", "autodestroy", "noautodestroy",
-                      "pure", "lockfree", "parallel", "pool", "poolsize"],
+                    @["importc", "dynlib", "cdecl", "stdcall", "header",
+                      "propagate", "destructor", "autodestroy",
+                      "noautodestroy", "pure", "lockfree", "parallel", "pool",
+                      "poolsize"],
                     "процедуры")
   let wantDestructor = hasPragma(n.procPragmas, "destructor")
   let wantPropagate = hasPragma(n.procPragmas, "propagate")
@@ -1390,6 +1391,11 @@ proc declareProc(s: Sema; n: AstNode) =
   let wantLockfree = hasPragma(n.procPragmas, "lockfree")
   let wantParallel = hasPragma(n.procPragmas, "parallel")
   let wantPool = hasPragma(n.procPragmas, "pool")
+  let wantStdcall = hasPragma(n.procPragmas, "stdcall")
+  if wantStdcall and hasPragma(n.procPragmas, "cdecl"):
+    fail("E-CALLCONV", s.curMod.file, n.line, n.col,
+         "{.cdecl.} и {.stdcall.} задают разные соглашения вызова",
+         "оставьте одно: {.stdcall.} нужен только для 32-битного Win32 API")
   # {.dynlib: "name".}: значение приходит из лексера уже без кавычек.
   let wantDynlib = hasPragma(n.procPragmas, "dynlib")
   var dynlibName = ""
@@ -1446,6 +1452,11 @@ proc declareProc(s: Sema; n: AstNode) =
     if pragmaVal(n.procPragmas, "importc").len > 0 or wantDynlib:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
            "generic-процедура не может быть внешней ({.importc.}/{.dynlib.})")
+    if wantStdcall:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "generic-процедура не может быть {.stdcall.}",
+           "у generic нет стабильного C-символа: соглашение задаётся у " &
+             "нешаблонной процедуры-обёртки")
     if n.body == nil:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
            "generic-процедура должна иметь тело")
@@ -1528,6 +1539,7 @@ proc declareProc(s: Sema; n: AstNode) =
                    dynamic: wantDynlib,
                    dynlibName: dynlibName,
                    dynlibSymbol: dynlibSymbol,
+                   stdcall: wantStdcall,
                    propagate: wantPropagate,
                    destructor: wantDestructor,
                    autoDestroy: autoDestroy,
