@@ -487,6 +487,10 @@ proc build*(opts0: BuildOptions): string =
   # core/fiber/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
   # открытия кэша, чтобы ключ объектов учитывал include-путь.
   if mods.anyIt(it.path == "core/fiber/tls"):
+    if cc.dialect == cdMsvc:
+      fail("E-CC-UNSUPPORTED", opts.entry, 0, 0,
+           "TLS под MSVC не поддерживается",
+           "соберите с --cc=gcc или --cc=clang")
     if "mbedtls" notin opts.cflags and "mbedtls" notin opts.ldflags:
       let dir = resolveMbedtlsDir()
       if dir.len == 0:

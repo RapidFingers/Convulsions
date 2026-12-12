@@ -229,8 +229,8 @@
       </tr>
       <tr>
         <td>3. MSVC</td>
-        <td class="none">не начато</td>
-        <td><code>--cc=msvc</code> отвечает <code>E-CC-UNSUPPORTED</code> — это осознанный отказ, а не драйвер.</td>
+        <td class="pick">выполнено</td>
+        <td>Диалект <code>cdMsvc</code>: проба по баннеру, <code>/std:c11 /experimental:c11atomics</code>, <code>/Fo</code>, <code>/Fe</code>, <code>/Z7</code>, <code>ws2_32.lib</code>. hello и threads собраны и запускаются из Developer Command Prompt; без vcvars — внятная ошибка; TLS — явный отказ.</td>
       </tr>
       <tr>
         <td>4. Заглушка native</td>
@@ -312,9 +312,9 @@
       </div>
       <div class="branch">
         <b>msvc</b>
-        <span class="status">Не начато</span>
+        <span class="status">Сделано 12.12</span>
         <p>Другая модель вызова: <code>cl.exe</code> + <code>/Fo</code>, <code>/Fe</code>, окружение vcvars, <code>.lib</code> вместо <code>-l</code>.</p>
-        <span class="done">Готово: hello собирается из Developer Command Prompt.</span>
+        <span class="done">Проверено: hello и threads из Developer Command Prompt.</span>
       </div>
       <div class="branch stub">
         <b>native</b>
@@ -490,56 +490,64 @@
     <span class="phase-no">Фаза 3</span>
     <h2>MSVC</h2>
     <span class="when">3–4 дня · главный риск</span>
-    <span class="phase-state none">не начато</span>
+    <span class="phase-state">выполнено 12.12</span>
   </div>
   <p class="goal">Цель фазы: <code>--cc=msvc</code> собирает hello на Windows из окружения Visual Studio. Не «флаги похожи», а бинарник запускается.</p>
   <ul class="check">
     <li class="check">
-      <input type="checkbox" id="c3-1">
+      <input type="checkbox" id="c3-1" checked>
       <label for="c3-1"><span class="tag">блокирует</span> Решаю, откуда берётся окружение <code>cl.exe</code>: требую Developer Command Prompt или драйвер сам ищет через <code>vswhere</code>.
         <span class="why">Это меняет объём фазы вдвое: поиск окружения — отдельный код с реестром, путями и версиями Windows SDK. Решение принимаю до первой строки драйвера.</span>
+        <span class="pnote">Решено: Developer Command Prompt; <code>vswhere</code> не ищем.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-2">
+      <input type="checkbox" id="c3-2" checked>
       <label for="c3-2">По умолчанию окружение не ищу: если <code>cl</code> не в PATH — понятная ошибка с одной строкой про <code>vcvarsall.bat</code> и Developer Command Prompt.
         <span class="why">В отладочном инструменте честный отказ лучше умного поиска, который ломается на нестандартной установке и врёт «не найдено».</span>
+        <span class="pnote">Проверено: без vcvars — <code>E-CC-NOT-FOUND</code> с подсказкой про vcvarsall.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-3">
+      <input type="checkbox" id="c3-3" checked>
       <label for="c3-3">Пишу свою пробу: <code>cl</code> печатает баннер и на <code>--version</code> возвращает ошибку.
         <span class="why"><code>probeCC</code> (<code>driver.nim:28</code>) сегодня считает успехом код 0; живой MSVC провалит такую пробу, и выбор <code>msvc</code> будет всегда «не найден».</span>
+        <span class="pnote">Сделано: проба без аргументов, признак — «Microsoft» в баннере; код возврата не важен.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-4">
+      <input type="checkbox" id="c3-4" checked>
       <label for="c3-4">Собираю флаги MSVC в драйвере: <code>/std:c11</code>, <code>/W4</code>, <code>/I&lt;dir&gt;</code>, <code>/Fo&lt;obj&gt;</code>, <code>/Fe&lt;exe&gt;</code>, <code>/O2</code> или <code>/Od /Zi</code>.
         <span class="why"><code>cl</code> не понимает <code>-o</code>: объект и exe задаются префиксными ключами. Это третья точка диалекта, и она не лечится общим кодом.</span>
+        <span class="pnote">Сделано: <code>/std:c11 /experimental:c11atomics</code> (без второго <code>_Atomic</code> даёт C1189), <code>/W4</code>, <code>/Fo</code>, <code>/Fe</code>, <code>/Z7</code> вместо <code>/Zi</code> — иначе в рабочем каталоге остаётся <code>vc140.pdb</code>.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-5">
+      <input type="checkbox" id="c3-5" checked>
       <label for="c3-5">Линковка: объекты плюс <code>ws2_32.lib</code>, <code>bcrypt.lib</code>; без <code>-Wl,--gc-sections</code>, <code>-pthread</code>, <code>-mwindows</code>.
         <span class="why">Это вторая половина <code>linkArgs</code> (<code>driver.nim:366</code>). MinGW-синтаксис здесь не «частично работает» — он не работает вовсе.</span>
+        <span class="pnote">Сделано: объекты <code>.obj</code> + <code>ws2_32.lib</code>; <code>bcrypt.lib</code> не понадобился — TLS под MSVC вне области.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-6">
+      <input type="checkbox" id="c3-6" checked>
       <label for="c3-6">Убираю единственный <code>__attribute__((unused))</code> из вывода через <code>#if defined(_MSC_VER)</code> в <code>cgen.nim:968</code>.
         <span class="why">Единственное GCC-расширение в генерируемом C. Дешевле починить сразу, чем ловить на первом же hello и решать, что «MSVC не умеет C».</span>
+        <span class="pnote">Сделано через <code>#if defined(__GNUC__)</code>: атрибут видят gcc и clang, MSVC — нет.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-7">
+      <input type="checkbox" id="c3-7" checked>
       <label for="c3-7">Проверяю препроцессинг: у <code>cl</code> другой вызов и маркеры <code>#line</code>; если разбор не сходится — под msvc отключаю кэш препроцессинга и собираю runtime целиком.
         <span class="why">На препроцессинге держится отбор runtime-юнитов. Тихая поломка здесь даёт «undefined symbol» вместо ошибки препроцессора — самый долгий вид отладки.</span>
+        <span class="pnote">Проверено: <code>/P /Fi</code> и маркеры <code>#line</code> разбираются. <code>cvnrt_tls.c</code> падает из-за отсутствия mbedtls и уходит в fallback — так же, как под gcc.</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c3-8">
+      <input type="checkbox" id="c3-8" checked>
       <label for="c3-8">Явно объявляю mbedtls и чужие <code>.a</code> вне области MSVC: при попытке — ошибка «TLS под MSVC не поддерживается», а не попытка линковать <code>-Wl,-Bstatic</code>.
         <span class="why"><code>resolveMbedtlsDir</code> ищет <code>.a</code> (<code>driver.nim:73–114</code>). Под MSVC это заведомо мимо, а тихая попытка съест полдня.</span>
+        <span class="pnote">Проверено: <code>https_server</code> под <code>--cc=msvc</code> даёт <code>E-CC-UNSUPPORTED</code> с советом взять gcc или clang.</span>
       </label>
     </li>
   </ul>
@@ -745,7 +753,7 @@
 </section>
 
 <footer>
-  <p><b>Ход работ 12.12.2026:</b> фазы 1 и 2 закрыты — <code>src/cvnc/toolchain.nim</code>, пять точек диалекта, свои пробы и наборы флагов у gcc и clang. <code>nimble test</code>: 1962 проверки до и после, xfail 0. gcc и clang 23.1.3 (WinLibs, GNU-таргет): hello и threads собраны и запускаются, общий <code>--cache-dir</code> проверен. Руками проверены <code>gcc</code>, путь к gcc, <code>auto</code>, отказы <code>msvc</code>/<code>native</code> и неизвестное имя. Не проверены: MSVC (фаза 3) и harness под clang.</p>
+  <p><b>Ход работ 12.12.2026:</b> фазы 1–3 закрыты — <code>src/cvnc/toolchain.nim</code>, три диалекта и свои пробы. <code>nimble test</code>: 1962 проверки до и после, xfail 0. gcc, clang 23.1.3 (WinLibs, GNU-таргет) и MSVC 19.44: hello и threads собраны и запускаются; общий <code>--cache-dir</code> проверен на gcc/clang, TLS под MSVC — явный отказ. Не проверены: harness под clang и MSVC, MSVC-сборка библиотек и остальных примеров.</p>
   <p><b>Проверено 12.12.2026</b> по рабочему дереву <code>Langs/Convulsions</code>, версия <code>0.31.0</code> (<code>src/cvnc/options.nim</code>), последний коммит <code>0844f0e</code>. Факты в разделе «Земля» сверены с кодом; номера строк — на эту дату.</p>
   <p><b>Оставлено прочерком:</b> целевая версия релиза; наличие и версия MSVC на машине; формат решения по окружению <code>cl.exe</code>; объём перевода <code>tests/tester.nim</code> на выбранный cc; стоимость установки MSVC, если её не окажется.</p>
   <p><b>Перепроверить до первой траты времени:</b> что <code>nimble test</code> зелёный на текущем дереве; что <code>--cc</code> нигде не используется в CI вне репозитория; что версия <code>cl</code> знает <code>/std:c11</code>; что в <code>--cache-dir</code> нет мусора от старых прогонов.</p>

@@ -11,6 +11,7 @@ type
   CcDialect* = enum
     cdGcc   ## gcc, cc и совместимые: -std, -o, -Wl, -l
     cdClang ## clang: тот же CLI, но свой список подавлений
+    cdMsvc  ## cl.exe: /Fo, /Fe, /std:c11, окружение vcvars
 
   CcDriver* = object
     name*: string
@@ -26,14 +27,23 @@ const
   msvcName* = "msvc"
 
 proc dialectFor(name: string): CcDialect =
-  if extractFilename(name).toLowerAscii.startsWith("clang"):
+  let base = extractFilename(name).toLowerAscii
+  if base.startsWith("clang"):
     cdClang
+  elif base == "cl" or base == "cl.exe" or base == "msvc":
+    cdMsvc
   else:
     cdGcc
 
 proc makeDriver(name, exe: string; dialect = cdGcc): CcDriver =
-  CcDriver(name: name, exe: exe, dialect: dialect, objSuffix: ".o",
-           probeArgs: @["--version"])
+  result = CcDriver(name: name, exe: exe, dialect: dialect)
+  case dialect
+  of cdMsvc:
+    result.objSuffix = ".obj"
+    result.probeArgs = @[]
+  else:
+    result.objSuffix = ".o"
+    result.probeArgs = @["--version"]
 
 proc probe*(d: var CcDriver): bool =
   ## Проверяет, что компилятор запускается и отвечает на свою пробу.
@@ -41,22 +51,26 @@ proc probe*(d: var CcDriver): bool =
   try:
     let p = startProcess(d.exe, args = d.probeArgs,
                          options = {poUsePath, poStdErrToStdOut})
-    d.version = p.outputStream.readAll()
-    result = p.waitForExit() == 0
+    let text = p.outputStream.readAll()
+    let code = p.waitForExit()
     p.close()
+    d.version = text
+    case d.dialect
+    of cdMsvc:
+      # cl без аргументов печатает баннер и выходит с кодом 0 даже без
+      # окружения vcvars; признак живого MSVC — сам баннер.
+      result = text.toLowerAscii.contains("microsoft")
+    else:
+      result = code == 0
   except OSError:
     result = false
   progress.verbose("cc " & d.exe & ": " & (if result: "ok" else: "не найден"))
 
 proc resolveCc*(spec: string): CcDriver =
-  ## Разрешает --cc: имя профиля, auto или путь к GCC-совместимому компилятору.
+  ## Разрешает --cc: имя профиля, auto или путь к компилятору.
   var want = spec.strip()
   if want == "auto":
     want = ""
-  if want == msvcName:
-    fail("E-CC-UNSUPPORTED", "", 0, 0,
-         "диалект msvc ещё не реализован",
-         "допустимы --cc=gcc, --cc=clang, --cc=auto или путь к компилятору")
 
   var cands: seq[string]
   var named = false
@@ -64,7 +78,10 @@ proc resolveCc*(spec: string): CcDriver =
     if existsEnv("CC"):
       cands = @[getEnv("CC")]
     else:
-      cands = @["gcc", "clang", "cc"]
+      cands = @["gcc", "clang", "cc", "cl"]
+  elif want == msvcName:
+    named = true
+    cands = @["cl"]
   elif want in knownCcNames:
     named = true
     cands = @[want]
@@ -79,8 +96,12 @@ proc resolveCc*(spec: string): CcDriver =
     if d.probe:
       progress.verbose("cc найден: " & cand)
       return d
-  fail("E-CC-NOT-FOUND", "", 0, 0, "C-компилятор не найден",
-       "укажите --cc=gcc|clang|auto|<путь> или установите компилятор в PATH")
+  let hint = if want == msvcName:
+    "запустите из Developer Command Prompt или выполните vcvarsall.bat, " &
+      "затем --cc=msvc"
+  else:
+    "укажите --cc=gcc|clang|msvc|auto|<путь> или установите компилятор в PATH"
+  fail("E-CC-NOT-FOUND", "", 0, 0, "C-компилятор не найден", hint)
 
 proc addFlags(args: var seq[string]; text: string) =
   for f in text.splitWhitespace():
@@ -122,6 +143,21 @@ proc compileArgs*(d: CcDriver; opts: BuildOptions;
         # экспорты моста (--extra-c) — сгенерированные cvn_m_* остаются скрытыми.
         result.add @["-fPIC", "-fvisibility=hidden"]
     result.addFlags(opts.cflags)
+  of cdMsvc:
+    result = @["/nologo", "/std:c11", "/experimental:c11atomics", "/W4",
+               "/I" & absolutePath(runtimeDir), "/I" & absolutePath(genDir)]
+    if opts.release:
+      result.add @["/O2", "/DNDEBUG"]
+    else:
+      # /Z7 держит отладку в объекте и не оставляет vc*.pdb в рабочем каталоге.
+      result.add @["/Od", "/Z7", "/DCVN_DEBUG_ALLOC=1"]
+      if opts.leakCheck == lcFail:
+        result.add "/DCVN_DEBUG_LEAK_FAIL=1"
+    if opts.threads == tmThreads:
+      result.add "/DCVN_THREADS_RUNTIME=1"
+    if opts.lib:
+      result.add "/LD"
+    result.addFlags(opts.cflags)
 
 proc objectArgs*(d: CcDriver; base: seq[string];
                  sourcePath, objPath: string): seq[string] =
@@ -129,6 +165,8 @@ proc objectArgs*(d: CcDriver; base: seq[string];
   case d.dialect
   of cdGcc, cdClang:
     base & @["-c", sourcePath, "-o", objPath]
+  of cdMsvc:
+    base & @["/c", sourcePath, "/Fo" & objPath]
 
 proc preprocessArgs*(d: CcDriver; base: seq[string];
                      outFile, sourcePath: string): seq[string] =
@@ -136,6 +174,8 @@ proc preprocessArgs*(d: CcDriver; base: seq[string];
   case d.dialect
   of cdGcc, cdClang:
     base & @["-E", "-w", "-o", outFile, sourcePath]
+  of cdMsvc:
+    base & @["/P", "/Fi" & outFile, sourcePath]
 
 proc linkArgs*(d: CcDriver; opts: BuildOptions; outAbs: string;
                objects, libs: seq[string]): seq[string] =
@@ -167,4 +207,18 @@ proc linkArgs*(d: CcDriver; opts: BuildOptions; outAbs: string;
         result.add "-Wl,--no-undefined"
     for lib in libs:
       result.add "-l" & lib
+    result.addFlags(opts.ldflags)
+  of cdMsvc:
+    result = @["/nologo", "/Fe" & outAbs]
+    if opts.lib:
+      result.add "/LD"
+    for obj in objects:
+      result.add obj
+    if opts.gui and effectiveTargetOs(opts) == "windows":
+      result.add @["/link", "/SUBSYSTEM:WINDOWS"]
+    for lib in libs:
+      if lib.len > 0:
+        result.add(if lib.toLowerAscii.endsWith(".lib"): lib else: lib & ".lib")
+    when defined(windows):
+      result.add "ws2_32.lib"
     result.addFlags(opts.ldflags)
