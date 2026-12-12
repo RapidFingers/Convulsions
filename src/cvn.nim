@@ -10,7 +10,7 @@ proc usage() =
        "cvn " & Version & " — Convulsions compiler (system profile, MVP)")
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
-                         [--lib] [--extra-c=FILE]
+                         [--lib] [--gui] [--extra-c=FILE]
                          [--cflags=FLAGS] [--ldflags=FLAGS]
                          [--path=DIR{;DIR}] [--library=NAME=DIR|DIR]
     [--debug|--release] [--leak-check=report|fail] [--define=NAME]
@@ -38,6 +38,9 @@ Only the system profile and the native (C11) backend are implemented.
 C-имена — cvn_m_<module>_<proc>. --extra-c добавляет C-файлы в ту же линковку
 (мост ABI, обёртка с cvn_recover_call). Библиотеки собираются только в режиме
 {.threads: threads.}.
+
+--gui собирает Windows-приложение с GUI-подсистемой: консольное окно не
+создаётся. На других ОС флаг игнорируется; с --lib несовместим.
 
 --library=NAME=DIR подключает внешнюю библиотеку: import NAME читает
 <DIR>/NAME.conv (или <DIR>/init.conv), import NAME/sub — <DIR>/sub.conv.
@@ -165,6 +168,8 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.emitCSingle = needValue(argv, i, a)
     elif a == "--lib":
       result.opts.lib = true
+    elif a == "--gui":
+      result.opts.gui = true
     elif a.startsWith("--extra-c="):
       result.opts.extraCs.add a["--extra-c=".len .. ^1]
     elif a == "--extra-c":
@@ -310,6 +315,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
     fail("E-CLI", "", 0, 0,
          "неизвестный --target-os: " & result.opts.targetOs,
          "допустимо: auto, windows, linux, macosx, other")
+  if result.opts.gui and result.opts.lib:
+    fail("E-CLI", "", 0, 0,
+         "--gui несовместим с --lib",
+         "GUI-подсистема задаётся для исполняемого файла, а не для .dll/.so")
 
 proc parseClean(argv: seq[string]): CleanOptions =
   result.cacheDir = ""

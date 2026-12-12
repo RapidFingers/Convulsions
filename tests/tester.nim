@@ -1614,26 +1614,66 @@ block:
     checkEq readFile(c1 / "main.c"), readFile(c2 / "main.c"),
             "emit-c: детерминизм"
 
-# ------------------------------------------------- e2e: инкрементальный кэш
+# ------------------------------------------------- e2e: кэш (одна холодная сборка)
 block:
-  let cache = tmp / "cache-incremental"
-  if dirExists(cache):
-    removeDir(cache)
-  let first = runRaw(cvn, @["build", root / "examples" / "hello.conv",
-                            "-o", tmp / "inc1",
-                            "--path=" & stdlib, "--runtime-path=" & runtime,
-                            "--release", "--cache-dir=" & cache, "--verbose"])
-  checkEq first.code, 0, "cache: первая сборка"
+  ## Дорогая холодная сборка hello выполняется один раз; сценарии кэша
+  ## работают на копиях. Проверки те же, но runtime не компилируется заново
+  ## для каждого сценария.
+  let base = tmp / "cache-base"
+  if dirExists(base):
+    removeDir(base)
+  let warm = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                           "-o", tmp / "cache_base",
+                           "--path=" & stdlib, "--runtime-path=" & runtime,
+                           "--release", "--cache-dir=" & base, "--quiet"])
+  checkEq warm.code, 0, "cache: базовая холодная сборка"
+
+  proc copyCache(dst: string) =
+    if dirExists(dst):
+      removeDir(dst)
+    if dirExists(base):
+      copyDir(base, dst)
+
+  let inc = tmp / "cache-incremental"
+  copyCache(inc)
   let second = runRaw(cvn, @["build", root / "examples" / "hello.conv",
                              "-o", tmp / "inc2",
                              "--path=" & stdlib, "--runtime-path=" & runtime,
-                             "--release", "--cache-dir=" & cache, "--verbose"])
+                             "--release", "--cache-dir=" & inc, "--verbose"])
   checkEq second.code, 0, "cache: вторая сборка"
   check "cache hit:" in second.output, "cache: попадания"
   check "compile: cvnrt_core.c" notin second.output,
         "cache: runtime не перекомпилируется"
   check "compile: main.c" notin second.output,
         "cache: main не перекомпилируется"
+
+  let clean = tmp / "cache-clean"
+  copyCache(clean)
+  let dry = runRaw(cvn, @["clean", "--cache-dir=" & clean, "--dry-run"])
+  checkEq dry.code, 0, "clean: dry-run"
+  check "dry-run" in dry.output, "clean: dry-run вывод"
+  let r = runRaw(cvn, @["clean", "--cache-dir=" & clean,
+                        "--older-than=0"])
+  checkEq r.code, 0, "clean: удаление"
+  var left = 0
+  for f in walkFiles(clean / "src" / "*"):
+    discard f
+    inc left
+  checkEq left, 0, "clean: src очищен"
+  let b2 = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                         "-o", tmp / "cleancache2",
+                         "--path=" & stdlib, "--runtime-path=" & runtime,
+                         "--release", "--cache-dir=" & clean, "--quiet"])
+  checkEq b2.code, 0, "clean: сборка после очистки"
+
+  let limit = tmp / "cache-limit"
+  copyCache(limit)
+  let lim = runRaw(cvn, @["build", root / "examples" / "hello.conv",
+                          "-o", tmp / "cache_limit",
+                          "--path=" & stdlib, "--runtime-path=" & runtime,
+                          "--release", "--cache-dir=" & limit,
+                          "--cache-max-size=1", "--quiet"])
+  checkEq lim.code, 0, "cache max-size: сборка"
 
 block:
   let cache = tmp / "cache-nocache"
@@ -1658,32 +1698,6 @@ block:
         "runtime fibers: channel выбран (канал в примере)"
 
 block:
-  let cache = tmp / "cache-clean"
-  if dirExists(cache):
-    removeDir(cache)
-  let b = runRaw(cvn, @["build", root / "examples" / "hello.conv",
-                        "-o", tmp / "cleancache",
-                        "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--release", "--cache-dir=" & cache, "--quiet"])
-  checkEq b.code, 0, "clean: исходная сборка"
-  let dry = runRaw(cvn, @["clean", "--cache-dir=" & cache, "--dry-run"])
-  checkEq dry.code, 0, "clean: dry-run"
-  check "dry-run" in dry.output, "clean: dry-run вывод"
-  let r = runRaw(cvn, @["clean", "--cache-dir=" & cache,
-                        "--older-than=0"])
-  checkEq r.code, 0, "clean: удаление"
-  var left = 0
-  for f in walkFiles(cache / "src" / "*"):
-    discard f
-    inc left
-  checkEq left, 0, "clean: src очищен"
-  let b2 = runRaw(cvn, @["build", root / "examples" / "hello.conv",
-                         "-o", tmp / "cleancache2",
-                         "--path=" & stdlib, "--runtime-path=" & runtime,
-                         "--release", "--cache-dir=" & cache, "--quiet"])
-  checkEq b2.code, 0, "clean: сборка после очистки"
-
-block:
   let cache = tmp / "cache-active"
   if dirExists(cache):
     removeDir(cache)
@@ -1696,17 +1710,6 @@ block:
   let f = runRaw(cvn, @["clean", "--cache-dir=" & cache,
                         "--older-than=0", "--force"])
   checkEq f.code, 0, "clean active: --force"
-
-block:
-  let cache = tmp / "cache-limit"
-  if dirExists(cache):
-    removeDir(cache)
-  let r = runRaw(cvn, @["build", root / "examples" / "hello.conv",
-                        "-o", tmp / "cache_limit",
-                        "--path=" & stdlib, "--runtime-path=" & runtime,
-                        "--release", "--cache-dir=" & cache,
-                        "--cache-max-size=1", "--quiet"])
-  checkEq r.code, 0, "cache max-size: сборка"
 
 block:
   let single = tmp / "single.c"
@@ -3542,6 +3545,37 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "wstring: exit code"
     checkEq r.output, "привет🙂\n", "wstring: stdout"
+
+block:
+  proc peSubsystem(path: string): int =
+    let data = readFile(path)
+    if data.len < 0x40:
+      return -1
+    let pe = ord(data[0x3C]) or (ord(data[0x3D]) shl 8) or
+             (ord(data[0x3E]) shl 16) or (ord(data[0x3F]) shl 24)
+    let off = pe + 4 + 20 + 68
+    if pe <= 0 or off + 1 >= data.len:
+      return -1
+    ord(data[off]) or (ord(data[off + 1]) shl 8)
+
+  let console = buildFixture("gui_basic.conv", "gui_basic_console")
+  checkEq console.code, 0, "gui: обычная сборка (" & console.output & ")"
+  when defined(windows):
+    if console.code == 0:
+      checkEq peSubsystem(console.exe), 3,
+               "gui: без --gui — console subsystem"
+
+  let gui = buildFixture("gui_basic.conv", "gui_basic_gui", @["--gui"])
+  checkEq gui.code, 0, "gui: --gui собирается (" & gui.output & ")"
+  when defined(windows):
+    if gui.code == 0:
+      checkEq peSubsystem(gui.exe), 2,
+               "gui: --gui — windows subsystem"
+
+  let bad = buildFixture("gui_basic.conv", "gui_basic_lib",
+                         @["--gui", "--lib"])
+  checkEq bad.code, 1, "gui: --gui --lib отклоняется"
+  check "E-CLI" in bad.output, "gui: --gui --lib — код ошибки"
 
 block:
   let b = buildFixture("utf_validate_false.conv", "utf_vf")

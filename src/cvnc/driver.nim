@@ -147,6 +147,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
            (if opts.release: "release" else: "debug") & "\0" &
            "threads=" & threadsModeName(opts.threads) & "\0" &
            "lib=" & $(opts.lib) & "\0" &
+           "gui=" & $(opts.gui) & "\0" &
            "leak=" & $opts.leakCheck & "\0" &
            opts.cflags & "\0" & runtimeHeadersHash(runtimeDir) &
            "\0sections-gc-v1"
@@ -369,6 +370,10 @@ proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
     result.add "-shared"
   for obj in objects:
     result.add obj
+  if opts.gui and effectiveTargetOs(opts) == "windows":
+    # MinGW: подсистема windows, точка входа WinMainCRTStartup; CRT даёт
+    # WinMain-обёртку, которая вызывает сгенерированный main.
+    result.add "-mwindows"
   when defined(windows) or defined(linux):
     result.add "-Wl,--gc-sections"
   elif defined(macosx):
@@ -477,6 +482,10 @@ proc build*(opts0: BuildOptions): string =
     fail("E-CLI", opts.entry, 0, 0,
          "--leak-check=fail доступен только в debug-сборке",
          "уберите --release или выберите --leak-check=report")
+  if opts.gui and opts.lib:
+    fail("E-CLI", opts.entry, 0, 0,
+         "--gui несовместим с --lib",
+         "GUI-подсистема задаётся для исполняемого файла, а не для .dll/.so")
   progress.header("сборка " & opts.entry)
   progress.verbose("entry: " & absolutePath(opts.entry))
   progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
@@ -536,6 +545,9 @@ proc build*(opts0: BuildOptions): string =
     # {.threads: fiber.} в самих модулях, поэтому их импорт из threads-программы
     # отклоняет общий цикл выше.
   opts.threads = programThreads
+  if opts.gui and effectiveTargetOs(opts) != "windows":
+    progress.info("--gui: GUI-подсистема поддерживается только на Windows; " &
+                  "флаг игнорируется")
   if opts.lib and programThreads != tmThreads:
     # Библиотека не запускает исполнитель: cvn_exec_run вызывает только
     # сгенерированный main, которого в библиотеке нет.

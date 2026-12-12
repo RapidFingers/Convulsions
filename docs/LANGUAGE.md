@@ -49,9 +49,9 @@ cvn version
 Полезные флаги: `--debug` (по умолчанию), `--release`,
 `--leak-check=report|fail`, `--define=NAME`,
 `--target-os=OS`, `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
-`--fiber-workers` (alias `--workers`), `--stack-size`, `--cache-dir`,
-`--no-cache`, `--cache-max-age`, `--cache-max-size`, `--dump-ast`,
-`--dump-hir`, `--keep-temp`, `--report-propagate[=text|json]`,
+`--lib`, `--gui`, `--fiber-workers` (alias `--workers`), `--stack-size`,
+`--cache-dir`, `--no-cache`, `--cache-max-age`, `--cache-max-size`,
+`--dump-ast`, `--dump-hir`, `--keep-temp`, `--report-propagate[=text|json]`,
 `--strict-propagate`, `--no-warnings`, `-q`/`--verbose`.
 
 Диагностика неявной пропагации (Н8): `catch` без `else` в `!T`-функции даёт
@@ -1619,6 +1619,9 @@ defer: copy.destroy()
   и реэкспорт через `export from`; C-имена `cvn_m_<module>_<proc>`);
   `--extra-c=FILE` добавляет C-файлы (мост ABI, обёртка `cvn_recover_call`) в
   ту же линковку. Библиотеки собираются только в `{.threads: threads.}`.
+- `--gui` — Windows GUI-подсистема (`-mwindows`): при запуске не создаётся
+  консольное окно. `main` остаётся обычным; на других ОС флаг игнорируется,
+  с `--lib` несовместим. Проверка: PE `Subsystem` равен 2 вместо 3.
 - `--lib` и инициализация: сгенерированная библиотека экспортирует
   `void cvn_lib_init(void)` — она вызывает `cvn_rt_init()` и регистрирует
   таблицу происхождения ошибок. C-хост обязан вызвать её до первого экспорта
