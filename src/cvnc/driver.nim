@@ -5,9 +5,9 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import diag, options, toolchain, modules, symbols, sema, lower, cgen, hir, ast,
-       progress, usage, cacheclean, threads, effects, isolation, pools,
-       propreport
+import diag, options, toolchain, backend, modules, symbols, sema, lower, cgen,
+       hir, ast, progress, usage, cacheclean, threads, effects, isolation,
+       pools, propreport
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 const libSuffix = when defined(windows): ".dll"
@@ -399,12 +399,10 @@ proc build*(opts0: BuildOptions): string =
     fail("E-CLI", opts.entry, 0, 0,
          "--gui несовместим с --lib",
          "GUI-подсистема задаётся для исполняемого файла, а не для .dll/.so")
-  if opts.backend == bkNative:
-    fail("E-BACKEND-UNIMPLEMENTED", "", 0, 0,
-         "нативный бэкенд не реализован",
-         "доступен --backend=c; нативный генератор — отдельная задача")
-  let cc = resolveCc(opts.cc)
-  progress.verbose("cc: " & cc.name & " (" & cc.exe & ")")
+  var cc: CcDriver
+  if opts.backend == bkC:
+    cc = resolveCc(opts.cc)
+    progress.verbose("cc: " & cc.name & " (" & cc.exe & ")")
   progress.header("сборка " & opts.entry)
   progress.verbose("entry: " & absolutePath(opts.entry))
   progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
@@ -613,8 +611,8 @@ proc build*(opts0: BuildOptions): string =
     for hp in hirs:
       echo dumpHir(hp)
 
-  progress.stage("генерация C")
-  let generated = emitProgram(prog, hirs)
+  progress.stage(if opts.backend == bkNative: "генерация native" else: "генерация C")
+  let generated = emitFor(opts.backend, prog, hirs).files
   var csize = 0
   for f in generated:
     csize += f.content.len
