@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Свой кодоген cvn без сторонних компиляторов — рабочий план</title>
+<style>
+:root{
+  --bg:#F4F4F4; --ink:#222222; --muted:#6E6E6E; --accent:#444444; --line:#DCDCDC;
+  --alarm:#B3261E;
+  --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font-family:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+  font-size:16px; line-height:1.6;
+}
+.wrap{max-width:1000px; margin:0 auto; padding:40px 28px 64px}
+code,.num,.meta,.tag,.when,.stat b,.mono{font-family:var(--mono)}
+code{font-size:.88em; border-bottom:1px dotted var(--line); padding:0 1px}
+h1,h2,h3,h4{margin:0; font-weight:650; letter-spacing:-0.01em}
+h1{font-size:clamp(28px,4.2vw,42px); line-height:1.12; margin:10px 0 14px}
+h2{font-size:13px; letter-spacing:.12em; text-transform:uppercase; color:var(--accent); margin:0 0 4px; font-weight:700}
+h3{font-size:20px; line-height:1.3}
+h4{font-size:15px; letter-spacing:.02em}
+p{margin:8px 0}
+.eyebrow{font-family:var(--mono); font-size:12px; letter-spacing:.14em; text-transform:uppercase; color:var(--muted)}
+.lede{font-size:17px; max-width:72ch}
+.lede em{font-style:normal; border-bottom:2px solid var(--accent); padding-bottom:1px}
+header{border-bottom:1px solid var(--line); padding-bottom:26px; margin-bottom:26px}
+.stats{display:grid; grid-template-columns:repeat(5,1fr); margin-top:24px; border-top:1px solid var(--line); border-bottom:1px solid var(--line)}
+.stat{padding:12px 14px 12px 0; border-right:1px solid var(--line)}
+.stat:last-child{border-right:none}
+.stat b{display:block; font-size:22px; line-height:1.2; color:var(--accent); font-weight:700}
+.stat span{display:block; font-size:12px; color:var(--muted); margin-top:4px; line-height:1.35}
+
+section{margin:0 0 40px; break-inside:avoid}
+.sec-head{display:flex; align-items:baseline; gap:14px; border-bottom:1px solid var(--line); padding-bottom:8px; margin-bottom:18px}
+.sec-num{font-family:var(--mono); font-size:26px; font-weight:700; color:var(--accent); line-height:1}
+.sec-head .when{margin-left:auto; font-size:12px; color:var(--muted); white-space:nowrap}
+
+.phase{display:flex; align-items:center; gap:10px; margin:22px 0 10px; padding-top:14px; border-top:1px solid var(--line)}
+.phase:first-of-type{border-top:none; padding-top:0; margin-top:8px}
+.phase .tag{font-size:11px; letter-spacing:.08em; text-transform:uppercase; font-weight:700; color:var(--accent); border:1px solid var(--line); padding:2px 7px; border-radius:2px; white-space:nowrap}
+.phase .when{font-size:13px; color:var(--muted)}
+
+ul.check{list-style:none; margin:0; padding:0}
+ul.check > li{margin:0; padding:9px 0; border-bottom:1px solid var(--line); break-inside:avoid}
+ul.check > li:last-child{border-bottom:none}
+label.item{display:flex; gap:12px; align-items:flex-start; cursor:pointer}
+input[type=checkbox]{appearance:none; -webkit-appearance:none; flex:0 0 auto; width:18px; height:18px; margin:3px 0 0; border:1.5px solid var(--muted); border-radius:3px; background:var(--bg); position:relative}
+input[type=checkbox]:checked{background:var(--accent); border-color:var(--accent)}
+input[type=checkbox]:checked::after{content:""; position:absolute; left:5px; top:1px; width:5px; height:10px; border-right:2px solid var(--bg); border-bottom:2px solid var(--bg); transform:rotate(40deg)}
+input[type=checkbox]:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.txt{display:block; font-size:16px}
+.why{display:block; font-size:14px; line-height:1.5; color:var(--muted); margin-top:3px; max-width:80ch}
+li.crit{border-left:3px solid var(--alarm); padding-left:12px}
+.badge{display:inline-block; font-family:var(--mono); font-size:10.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--alarm); border:1px solid var(--alarm); padding:1px 5px; margin-left:8px; vertical-align:1px; white-space:nowrap}
+
+table{width:100%; border-collapse:collapse; margin:12px 0 6px; font-size:15px}
+th,td{text-align:left; vertical-align:top; padding:9px 12px 9px 0; border-bottom:1px solid var(--line)}
+th{font-size:11.5px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:700; border-bottom:1px solid var(--muted)}
+td.num,th.num{font-family:var(--mono); white-space:nowrap}
+tr.sum td{border-top:1px solid var(--muted); border-bottom:none; font-weight:650}
+.caption{font-size:12.5px; color:var(--muted); margin:6px 0 0}
+.verdict{font-family:var(--mono); font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; white-space:nowrap}
+.no{color:var(--alarm); font-weight:700}
+.yes{color:var(--accent); font-weight:700}
+
+/* структурный центр: граница «выпуск / сборка» */
+.center{border-top:2px solid var(--accent); border-bottom:1px solid var(--line); padding:22px 0 18px; margin:0 0 40px; break-inside:avoid}
+.band{border:1px solid var(--line); border-left:4px solid var(--accent); padding:14px 16px}
+.band.one{border-left-color:var(--accent)}
+.band.two{border-left-color:var(--ink)}
+.band-tag{display:block; font-family:var(--mono); font-size:11px; letter-spacing:.1em; text-transform:uppercase; color:var(--accent); margin-bottom:6px}
+.band p{margin:0; font-size:14.5px}
+.crossing{display:flex; align-items:center; gap:12px; margin:12px 0; color:var(--muted); font-size:13px}
+.crossing::before,.crossing::after{content:""; flex:1; height:1px; background:var(--line)}
+.outs{display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin-top:14px}
+.out{border:1px solid var(--line); padding:10px 12px}
+.out b{display:block; font-family:var(--mono); font-size:13px; color:var(--accent); margin-bottom:4px}
+.out span{font-size:13.5px; color:var(--muted); line-height:1.45}
+
+.two{display:grid; grid-template-columns:1fr 1fr; gap:18px}
+.card{border:1px solid var(--line); padding:14px 16px}
+.card h4{margin-bottom:6px}
+.card ul{margin:0; padding-left:18px; font-size:14.5px}
+.card li{margin:4px 0}
+.card.bad{border-left:3px solid var(--alarm)}
+.card.good{border-left:3px solid var(--accent)}
+.note{font-size:14.5px; color:var(--muted); max-width:82ch}
+.blank{display:inline-block; min-width:64px; border-bottom:1.5px dashed var(--muted); height:1.05em; vertical-align:-2px}
+footer{border-top:1px solid var(--line); padding-top:18px; margin-top:44px; font-size:13.5px; color:var(--muted)}
+footer p{margin:5px 0}
+
+@media (max-width:820px){
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .stat{border-right:none; border-bottom:1px solid var(--line)}
+  .outs,.two{grid-template-columns:1fr}
+  .sec-head{flex-wrap:wrap}
+  .sec-head .when{margin-left:0; width:100%}
+  .wrap{padding:26px 18px 48px}
+}
+@media print{
+  body{background:#fff; font-size:11.5pt; line-height:1.45}
+  .wrap{max-width:none; padding:0}
+  header,section,.center,table,.card,ul.check > li,.out{break-inside:avoid}
+  h1{font-size:22pt}
+  .stats,.outs{grid-template-columns:repeat(5,1fr)}
+  .outs{grid-template-columns:repeat(3,1fr)}
+  a{color:inherit; text-decoration:none}
+}
+@media (prefers-reduced-motion:no-preference){
+  header{animation:fade .35s ease-out both}
+  @keyframes fade{from{opacity:0; transform:translateY(4px)} to{opacity:1; transform:none}}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="eyebrow">рабочий план · cvn 0.31.0 · x86-64 · Windows</div>
+  <h1>Свой кодоген без сторонних компиляторов</h1>
+  <p class="lede">Нативный путь нужен для отладочного цикла: <em>быстро собрать, прогнать тест, пересобрать до устранения ошибки</em>. Поэтому cc в сборке программы не участвует: код генерируем сами в COFF-объекты, debug-рантайм приходит предкомпилированным, линковка — разрешённый <code>ld</code>. gcc остаётся только при выпуске cvn. Релизные сборки — по-прежнему C-бэкенд.</p>
+  <div class="stats">
+    <div class="stat"><b>64</b><span>опкода HIR — вход эмиттера</span></div>
+    <div class="stat"><b>77</b><span>уникальных <code>cvn_*</code> в <code>cgen</code></span></div>
+    <div class="stat"><b>38</b><span>C-файлов рантайма в варианте</span></div>
+    <div class="stat"><b>2</b><span>варианта рантайма: fiber и threads, только debug</span></div>
+    <div class="stat"><b><span class="blank"></span></b><span>время сборки эталона, с — заполнить после замера</span></div>
+  </div>
+</header>
+
+<section>
+  <div class="sec-head"><h2>Решения, от которых зависит весь объём</h2></div>
+  <p class="note">Три из них меняют не детали, а размер работы: формат вывода, судьба рантайма и то, чем линкуем. Остальное — детали этапов.</p>
+  <table>
+    <thead><tr><th style="width:24%">Вопрос</th><th style="width:34%">Решение для v1</th><th>Что будет, если решить иначе</th></tr></thead>
+    <tbody>
+      <tr><td>Чем генерируем инструкции</td><td>Свой эмиттер пишет COFF-объект x64 напрямую</td><td><code>.s</code> + <code>as</code> — ассемблер тоже сторонний генератор кода; это противоречит «самостоятельно генерировать код», хотя и дешевле.</td></tr>
+      <tr><td>Откуда берётся рантайм</td><td>Два debug-варианта (fiber, threads) собираются при выпуске cvn разрешённым gcc и поставляются с компилятором</td><td>Release-варианты не нужны: релизные сборки остаются на C-бэкенде. Каждый лишний вариант — ещё канарейка и ещё одно «символ отсутствует не в том варианте».</td></tr>
+      <tr><td>Чем линкуем</td><td><code>ld</code> из mingw-w64 по зафиксированному профилю библиотек — разрешён явно</td><td>Свой PE-линкер — отдельные недели на COMDAT, архивы и импорты, и на скорость цикла он не влияет. Возвращаться к нему только если <code>ld</code> не соберёт пачку.</td></tr>
+      <tr><td>Что сравниваем по скорости</td><td>Серия из 20 инкрементальных пересборок минимального набора из пяти примеров с правкой между итерациями, включая прогон: native против <code>--backend=c</code></td><td>Одиночная сборка файла не отражает отладочный цикл: в нём доминируют линковка и повтор, а не кодоген. Сравнение «только эмиттер» покажет упражнение, а не задачу.</td></tr>
+      <tr><td>Оптимизации кода</td><td>Нет. Качество кода хуже gcc — это ожидаемо</td><td>Любая попытка «заодно соптимизировать» удваивает срок и не влияет на критерий.</td></tr>
+      <tr><td>Релизные сборки</td><td>Остаются на C-бэкенде и gcc; натив в release не ведём</td><td>Дублировать релизный путь нативом — работа без сценария: отладка и тесты идут в debug.</td></tr>
+      <tr><td>Режимы</td><td>exe — fiber и threads; dll — только threads (<code>E-LIB-THREADS</code>)</td><td>DLL в fiber противоречит правилу репозитория: библиотеке не откуда взять <code>cvn_exec_run</code>.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <div class="sec-head"><h2>Минимальный набор: пять программ и одна условная DLL</h2></div>
+  <p class="note">Это не тест-сьют, а рабочая площадка: набор должен проходить нативно целиком, прежде чем добавлять что-то ещё. Каждый пример добавляет класс проверок, которого нет у предыдущих; всё, что дублирует покрытие, в набор не входит.</p>
+  <table>
+    <thead><tr><th style="width:26%">Пример</th><th style="width:30%">Что проверяет</th><th style="width:12%">Режим</th><th>Почему без него нельзя</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><code>examples/hello.conv</code></td>
+        <td>печать строки, конкатенация, <code>defer</code>, аллокатор, <code>main: !void</code></td>
+        <td class="num">exe · оба</td>
+        <td>Проверяет, что управление доходит до entry, что вызов рантайма с Result-возвратом и уничтожение строки вообще работают. Если он не зелёный, остальные примеры бессмысленны.</td>
+      </tr>
+      <tr>
+        <td><code>examples/objects.conv</code></td>
+        <td>объекты-значения, поля, дженерики, <code>sizeof</code>/<code>offsetof</code>, объекты в явной памяти, деструкторы</td>
+        <td class="num">exe · оба</td>
+        <td>Программа сама ассертит смещения полей — это исполняемая канарейка раскладки. Ошибка эмиттера ловится assert'ом здесь, а не порчей памяти через неделю.</td>
+      </tr>
+      <tr>
+        <td><code>examples/error_levels.conv</code></td>
+        <td><code>!T</code>, <code>try</code>, <code>catch</code>/<code>else</code>, <code>propagate</code>, <code>panic</code>/<code>recover</code></td>
+        <td class="num">exe · оба</td>
+        <td>Result-опкоды и граница <code>setjmp</code>/<code>longjmp</code>: без него ошибки либо тихо теряются, либо валят процесс вместо возврата кода.</td>
+      </tr>
+      <tr>
+        <td><code>examples/fibers.conv</code></td>
+        <td><code>spawn</code>/<code>await</code>, канал, <code>sleep</code>, парковка</td>
+        <td class="num">exe · fiber</td>
+        <td>Единственный пример, который проверяет spawn-обвязку (env-структуру и точку входа) и переключение стека. Всё остальное может быть зелёным, а файберы — падать.</td>
+      </tr>
+      <tr>
+        <td><code>examples/threads.conv</code></td>
+        <td>ОС-потоки, мьютекс, <code>join</code>, контекст потока через указатель</td>
+        <td class="num">exe · threads</td>
+        <td>Проверяет второй вариант рантайма и вызовы из чужого потока. Без него можно прожить весь цикл на fiber-сборке и не узнать, что threads-вариант не линкуется.</td>
+      </tr>
+      <tr>
+        <td><code>examples/threads_dll/plugin.conv</code></td>
+        <td>экспорт <code>cvn_m_*</code>, каталог экспортов PE, загрузка хостом, вызов из двух потоков</td>
+        <td class="num">dll · threads</td>
+        <td>Единственная проверка ABI на границе DLL. Делать последней и только после зелёных exe: отладочному циклу DLL не нужна, но требование «dll в threads» закрывает именно она.</td>
+      </tr>
+    </tbody>
+  </table>
+  <p class="caption">Критерий готовности набора: пять exe-примеров собираются нативно, печатают тот же текст и завершаются с тем же кодом, что при <code>--backend=c</code>. DLL добавляется после этого.</p>
+
+  <div class="two" style="margin-top:18px">
+    <div class="card">
+      <h4>Не входит сейчас</h4>
+      <ul>
+        <li><code>fmt_print</code> — форматирование; дублирует печать <code>hello</code>, добавить, когда он зелёный.</li>
+        <li><code>collections</code>, <code>threads_sync</code> — объём и stdlib, но не новый класс ошибок; хороший стресс после MVP.</li>
+        <li><code>iterators</code>, <code>allocators</code> — отдельные механизмы языка, расширение после каркаса.</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h4>Не входит и не войдёт на этом этапе</h4>
+      <ul>
+        <li><code>json</code>, <code>regex</code> — свои таблицы дескрипторов, отдельная работа.</li>
+        <li><code>file_io</code>, <code>logging</code>, <code>cli</code>, <code>time_demo</code> — файловая система и окружение.</li>
+        <li><code>http_server</code>, <code>https_server</code>, <code>ws_echo</code>, <code>echo</code>, <code>graceful_server</code>, <code>sqlite</code> — сеть и внешние библиотеки.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="caption">Расширение — по факту: пример добавляется, когда нативный путь на нём ломается, а не заранее «на всякий случай». Набор из пяти программ — то, что должно быть зелёным в каждой пересборке цикла.</p>
+</section>
+
+<div class="center">
+  <div class="band one">
+    <span class="band-tag">один раз · при выпуске cvn</span>
+    <p>два debug-варианта рантайма (fiber, threads; release остаётся за C-бэкендом) · манифест «символ → юнит» на каждый вариант · таблица раскладки структур + канарейка по <code>cvnrt.h</code> · профиль линковки: объекты CRT, библиотеки, порядок, entry</p>
+  </div>
+  <div class="crossing">через границу передаётся контракт: смещения полей, имена символов, индекс варианта, командная строка линковки</div>
+  <div class="band two">
+    <span class="band-tag">каждая сборка программы</span>
+    <p>модули → sema → lower (как сейчас) → свой COFF-эмиттер → <code>ld</code> → готовый файл. Ни одного вызова C-компилятора.</p>
+  </div>
+  <div class="outs">
+    <div class="out"><b>exe · fiber</b><span>main зовёт <code>cvn_exec_run_mode(CVN_THREADS_FIBER, …)</code>, работает <code>spawn</code>/<code>await</code></span></div>
+    <div class="out"><b>exe · threads</b><span>тот же main с <code>CVN_THREADS_OS</code>, свой вариант рантайма</span></div>
+    <div class="out"><b>dll · threads</b><span>без main, экспорты <code>cvn_m_*</code>, <code>cvn_lib_init</code></span></div>
+  </div>
+</div>
+
+<section>
+  <div class="sec-head"><h2>Что и почему быстрее — до первой строки кода</h2></div>
+  <p class="note">Мерить одну сборку файла — почти бесполезно: цель натива — цикл по минимальному набору. Решение «достаточно ли быстро» принимается по серии инкрементальных пересборок минимального набора, и доминирующая статья там — линковка предкомпилированного рантайма, а не кодоген. Эмиттер обязан лишь не съесть выигрыш: не порождать по объекту на каждую мелочь и не линковать сотни мелких файлов.</p>
+  <table>
+    <thead><tr><th style="width:30%">Фаза сборки</th><th style="width:32%">Сейчас (<code>--backend=c</code>)</th><th>После (native)</th></tr></thead>
+    <tbody>
+      <tr><td>Импорт, sema, lower</td><td>есть</td><td>то же самое, не меняется</td></tr>
+      <tr><td>Генерация кода</td><td>C-файлы, далее gcc парсит и компилирует каждый</td><td>свои байты в COFF, без парсера и оптимизатора</td></tr>
+      <tr><td>Рантайм</td><td>компилируется из C (с кэшем объектов)</td><td>готовые объекты из пачки, компиляции нет</td></tr>
+      <tr><td>Линковка</td><td>cc как драйвер линковки</td><td><code>ld</code> с профилем</td></tr>
+      <tr class="sum"><td>Скорость цикла</td><td>эталон: <span class="blank"></span> с на 20 пересборок</td><td>цель: меньше эталона, насколько — не важно</td></tr>
+    </tbody>
+  </table>
+  <p class="caption">Протокол: серия из 20 инкрементальных пересборок минимального набора из пяти примеров с правкой между итерациями, включая прогон; фиксировать версию gcc и дату. Вторично — одна сборка <code>hello.conv</code>, чтобы видеть цену одной итерации.</p>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">1</span><h3>Замер и профиль линковки</h3><span class="when">2–3 дня</span></div>
+  <p class="note">Цель этапа: известно, сколько стоит текущая сборка, и доказано, что объекты, сделанные не gcc-драйвером, линкуются в рабочий exe.</p>
+
+  <div class="phase"><span class="tag">Т-0</span><span class="when">до любых изменений в бэкенде</span></div>
+  <ul class="check">
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Собрать харнесс цикла: 20 инкрементальных пересборок минимального набора из пяти примеров с правкой между итерациями, включая прогон
+          <span class="why">Эталон — <span class="blank"></span> с на весь цикл, <span class="blank"></span> с на одну пересборку. Мерить одну сборку файла бессмысленно: в отладочном цикле время уходит на линковку и повторы, а не на кодоген.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Составить карту покрытия: какие HIR-опкоды и какие режимы реально встречаются в минимальном наборе
+          <span class="why">Объём этапа 5 определяется тестами, а не всеми 64 опкодами. Если набор покрывает половину — половину и делать; остальное закрывается ошибкой <code>E-NATIVE-OP</code>, а не тишиной.</span>
+        </span></label>
+    </li>
+    <li class="crit">
+      <label class="item"><input type="checkbox">
+        <span class="txt">Снять фактическую команду линковки у gcc (<code>gcc -###</code>) и зафиксировать профиль: объекты CRT, библиотеки, порядок, entry
+          <span class="why">Профиль — часть пачки, а не деталь этапа 4. Ошибка здесь даёт «undefined symbol» или «entry point not found» уже после того, как эмиттер написан, и выглядит как баг кодогена.</span><span class="badge">блокирует</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Граничный тест без cc: взять готовые C-объекты текущей сборки и слинковать их <code>ld</code> по профилю
+          <span class="why">Доказывает профиль на существующих артефактах, не написав ни байта эмиттера. Провал показывает конкретный отсутствующий символ или библиотеку — это данные для пачки.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Проверить, что <code>ld</code> даёт рабочий fiber-exe и threads-exe из этих объектов
+          <span class="why">Fiber на Windows требует CRT-инициализации и корректного entry; проверить до эмиттера дешевле, чем после.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">2</span><h3>Пачка: предкомпилированный рантайм и контракт</h3><span class="when">3–5 дней</span></div>
+  <p class="note">Цель этапа: на каждой сборке программы рантайм не компилируется, но оба режима работают, а расхождение ABI ловится при выпуске cvn, а не в рантайме.</p>
+
+  <div class="phase"><span class="tag">Т-1</span><span class="when">один раз, при выпуске</span></div>
+  <ul class="check">
+    <li class="crit">
+      <label class="item"><input type="checkbox">
+        <span class="txt">Собрать два debug-варианта — fiber и threads — и проверить fiber из предкомпилированного варианта, а не только компиляцию
+          <span class="why">Переключение фиберов живёт в <code>cvnrt_fiber.c</code> (<code>CreateFiberEx</code>/<code>SwitchToFiber</code>, <code>FIBER_FLAG_FLOAT_SWITCH</code>), panic — в <code>setjmp/longjmp</code>. Если вариант собран, но не работает, весь план рушится на последнем этапе.</span><span class="badge">блокирует</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Манифест «символ → юнит» отдельно для каждого варианта
+          <span class="why">Сейчас юниты подбираются сканированием текста C-файлов. При бинарных объектах этого текста нет, а в threads-варианте часть fiber-символов отсутствует (<code>CVN_THREADS_RUNTIME</code>). Манифест должен давать внятную ошибку, а не молчаливую линковку в битый бинарник.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Таблица раскладки: <code>cvn_string</code> (ptr/len/cap/alloc, 32 Б), <code>cvn_error</code> (8 Б), Result (tag + union), поля объектов, env-структуры spawn
+          <span class="why">Раньше раскладку считал gcc. Теперь источник истины — наша таблица, и она обязана совпасть с тем, что скомпилировано в пачке.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Канарейка при выпуске: C-проба печатает <code>sizeof</code>/<code>offsetof</code>, значения сверяются с таблицей, расхождение валит выпуск
+          <span class="why">Единственная проверка, которая ловит класс ошибок «не тот offset» до того, как они станут порчей памяти в проде.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Проверить границы вариантов: fiber-программа против threads-пачки должна падать с внятной ошибкой
+          <span class="why">Иначе неверный выбор варианта даст бинарник, который линкуется и падает при первом <code>spawn</code>.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Гейт после пачки: если цикл уже быстрее эталона из этапа 1 — сократить этап 3 до объёма, который проходят тесты
+          <span class="why">Пачка без эмиттера уже убирает компиляцию рантайма из каждой сборки. Если цикл стал приемлемым на C-объектах, «все 64 опкода красиво» — не задача; сначала зелёные тесты.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">3</span><h3>COFF-эмиттер: каркас и ABI</h3><span class="when">2–3 недели</span></div>
+  <p class="note">Цель этапа: нативная функция вызывается из рантайма и наоборот, объект линкуется и запускается.</p>
+
+  <div class="phase"><span class="tag">Т-2</span><span class="when">инструкции и формат файла</span></div>
+  <ul class="check">
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Писатель COFF x64: заголовок, <code>.text</code>/<code>.rdata</code>/<code>.data</code>, таблица символов, релокации (<code>REL32</code>, <code>ADDR64</code>, <code>SECREL</code>)
+          <span class="why">Без корректной таблицы символов линковка предкомпилированного рантайма не найдёт наши <code>cvn_m_*</code>, а без релокаций не поедут адреса строк и функций.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Соглашение MS x64: rcx/rdx/r8/r9, 32 байта shadow space, <code>rsp % 16 == 0</code> на входе, структуры &gt; 8 байт — через скрытый указатель
+          <span class="why">Строка — 32 байта: возврат идёт указателем. Перепутать — получить валидный адрес и битые поля без единой ошибки компиляции.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Буфер эмиссии: один массив байт, дописывание в конец; метки — списком патчей, применяемым на финализации
+          <span class="why">Патчи вперёд — единственный «второй проход», который остаётся. Повторное сканирование кода ради меток и есть та скорость, которую мы экономим.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Слоты HIR → фиксированные смещения на стеке, без регистрового аллокатора
+          <span class="why">Аллокатор — главный источник и времени, и багов; качество кода не приоритет этапа.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Кадр и стек: не более 4 КБ на процедуру либо явная проверка страниц; кадр обязан переживать переключение фибера
+          <span class="why">Fiber-стек ограничен (<code>--stack-size</code>, по умолчанию 256 КБ). Большой кадр без probe ловит guard page и падает в чужом коде; указатели на стек нельзя держать через <code>await</code>.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Проверка: нативная <code>cvn_sum(int,int)</code> вызывается из C-хэлпера, дизассемблер читается глазами
+          <span class="why">Дешёвая проверка ABI до появления сотен инструкций, когда непонятно, что именно сломано.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">4</span><h3>Данные, литералы и точки входа</h3><span class="when">1–2 недели</span></div>
+  <p class="note">Цель этапа: программа без единого C-файла: все данные и обвязка тоже наши. Это то, что раньше делал <code>cgen</code> и компилировал gcc.</p>
+
+  <div class="phase"><span class="tag">Т-3</span><span class="when">то, что C-бэкенд писал как данные и обёртки</span></div>
+  <ul class="check">
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Литералы <code>cvn_slit_N</code> и <code>cvn_slit_wN</code> как структуры <code>cvn_string</code> в <code>.rdata</code>
+          <span class="why">Имена и содержимое обязаны совпасть с тем, что ожидает рантайм: на них ссылаются HIR-инструкции <code>hiConstStr</code>.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Конструкторы и деструкторы объектов: <code>cvn_new_*</code>, <code>cvn_destroy_*</code> — генерируемым кодом, а не C
+          <span class="why">Они вызываются по имени из HIR и из <code>hiDestroy</code>; без них объекты из <code>objects.conv</code> не собираются вообще.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt"><code>main</code> и <code>cvn_lib_init</code>: инициализация рантайма, таблица диагов, вызов entry, для fiber — <code>cvn_exec_run_mode</code>
+          <span class="why">Точка входа — тоже код. Пока её не эмитим, нативный путь не может обойтись без C-файла, а значит и без компилятора.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Spawn-обвязка: env-структура <code>cvn_spawn_env_&lt;site&gt;</code> и точка входа <code>cvn_spawn_entry_&lt;site&gt;</code> с вызовом тела и <code>cvn_task_finish_current</code>
+          <span class="why">Без неё не работают <code>spawn</code>/<code>await</code>, а значит и режим fiber. Флаги (<code>noLock</code>, вид результата, stackless, detached, пул) вычисляет кодоген — их надо повторить точно.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">JSON-дескрипторы и диспетчеризация: либо эмитим сами, либо честная ошибка «не поддержано»
+          <span class="why">Молчаливая пустая таблица даст падение в рантайме на первом <code>json.encode</code>; лучше отказ на сборке.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">5</span><h3>Опкоды по батчам</h3><span class="when">2–3 недели</span></div>
+  <p class="note">Цель этапа: примеры без сети и SQLite собираются нативно и ведут себя как на C.</p>
+
+  <div class="phase"><span class="tag">Т-4</span><span class="when">сначала то, что нужно hello и collections</span></div>
+  <ul class="check">
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Посчитать частоты <code>HirOp</code> по <code>examples/*.conv</code> через <code>--dump-hir</code> и вести батчи по этому списку
+          <span class="why">64 опкода не значит «все сразу»: <code>hiJsonEncode</code> и <code>hiPathGet</code> не нужны, чтобы проверить каркас. Частоты дают порядок без гадания.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Батч 1: константы, <code>hiMov</code>, <code>hiBinary</code>, <code>hiUnary</code>, <code>hiConv</code>, метки и переходы, <code>hiCall</code>, <code>hiCallPtr</code>, <code>hiFuncRef</code>, <code>hiRet</code>/<code>hiRetVal</code>, <code>hiPrint</code>
+          <span class="why">Это минимум, на котором работают <code>hello.conv</code> и <code>collections.conv</code>; ошибки вызовов и ветвлений видны сразу.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Батч 2: <code>hiCheckResult</code>, <code>hiExtractOk</code>/<code>hiExtractErr</code>, <code>hiFail</code>, <code>hiErrMessage</code>, <code>hiDestroy</code>, <code>hiRetErrFrom</code>
+          <span class="why">В языке ошибка — обычное возвращаемое значение; без Result-опкодов не собирается почти ничего из примеров.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Батч 3: объекты и память — <code>hiObjCreate</code>, <code>hiObjInit</code>, <code>hiObjFree</code>, <code>hiPathGet</code>/<code>Set</code>/<code>Addr</code>, <code>hiField*</code>
+          <span class="why">Здесь впервые проверяется таблица раскладки на реальных полях, а не на типах рантайма.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Неподдержанный опкод — ошибка <code>E-NATIVE-OP</code> с именем опкода и процедурой
+          <span class="why">Тихий пропуск инструкции — худший вариант: программа собирается и врёт. Отказ должен быть громким и точным.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Каждый батч закрывать сравнением stdout и exit code с C-сборкой
+          <span class="why">«Сгенерировалось» и «работает» — разные события; расхождение обычно всплывает на первом же Result.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">6</span><h3>Оба режима; DLL — в конце, условно</h3><span class="when">2 недели</span></div>
+  <p class="note">Цель этапа: fiber-exe со <code>spawn</code>/<code>await</code> и threads-exe. DLL отладочному циклу не нужна: она остаётся последним шагом — только если threads-сценарий тестов действительно требует загрузки библиотеки.</p>
+
+  <div class="phase"><span class="tag">Т-5</span><span class="when">проверка того, что дороже всего переделывать</span></div>
+  <ul class="check">
+    <li class="crit">
+      <label class="item"><input type="checkbox">
+        <span class="txt">Fiber-exe со <code>spawn</code>/<code>await</code> и panic внутри задачи — на предкомпилированном fiber-варианте
+          <span class="why">Это главный поздний риск: переключение стека и <code>setjmp</code> живут в рантайме, а код обязан не держать указатели на стек и не рассчитывать на регистры между вызовами.</span><span class="badge">блокирует</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Проверить стек: <code>--stack-size</code> по умолчанию (256 КБ), глубокая рекурсия и большой кадр
+          <span class="why">Fiber-стек не растёт как главный; превышение — падение по guard page без внятного сообщения. Кадр и probe — часть контракта, а не деталь.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Threads-exe: <code>cvn_exec_run_mode(CVN_THREADS_OS, …)</code>, проверка, что fiber-символы не тянутся
+          <span class="why">Threads-вариант собран без fiber-исполнителя; если кодоген сошлётся на отсутствующий символ, линковка это поймает — и это должно быть понятной ошибкой, а не «undefined symbol» в чужом юните.</span>
+        </span></label>
+    </li>
+  </ul>
+
+  <div class="phase"><span class="tag">условно</span><span class="when">только если тесты потребуют DLL</span></div>
+  <ul class="check">
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">DLL: экспорты <code>cvn_m_&lt;module&gt;_&lt;proc&gt;</code> без декорации, каталог экспортов в PE, <code>cvn_lib_init</code>
+          <span class="why">Хост грузит по имени; <code>--lib</code> в репозитории требует threads, и эту проверку нативный путь не должен обходить.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Собрать <code>examples/threads_dll</code> нативно и прогнать существующим <code>host.exe</code>
+          <span class="why">Мост <code>bridge.c</code> — C-файл; для нативного пути его роль должен взять на себя экспорт, иначе пример перестаёт быть проверкой.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Адреса функций и строк — только символами, никогда числами
+          <span class="why">В DLL база загрузки и ASLR меняют адреса; релокации должен считать линкер, а не мы.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><span class="sec-num">7</span><h3>Замер против gcc и приёмка</h3><span class="when">1 неделя</span></div>
+  <p class="note">Цель этапа: цифра вместо обещания, паритет поведения на наборе примеров и регрессия, которая не даст нативному пути тихо сломаться.</p>
+
+  <div class="phase"><span class="tag">Т-6</span><span class="when">критерий и защита результата</span></div>
+  <ul class="check">
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Замерить серию пересборок по протоколу и сравнить с эталоном из этапа 1
+          <span class="why">20 инкрементальных пересборок минимального набора с прогоном, как в эталоне. Если быстрее — критерий выполнен; если нет, искать не микрооптимизации, а лишние процессы и объекты.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Прогнать минимальный набор и записать расхождения с C; расширять набор только по факту поломки
+          <span class="why">Список расхождений — честная граница поддержки; держать её в голове нельзя.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Добавить в <code>tester</code> регрессию: native-сборка примеров + сверка stdout и exit code
+          <span class="why">Сейчас тестов на backend ноль; без них нативный путь сломается на первом изменении <code>cgen</code> или HIR.</span>
+        </span></label>
+    </li>
+    <li>
+      <label class="item"><input type="checkbox">
+        <span class="txt">Записать в README: что поддержано, что нет, чем native быстрее и на чём
+          <span class="why">Прочерк в таблице лучше, чем отсутствие таблицы: пользователь выбирает бэкенд по ней.</span>
+        </span></label>
+    </li>
+  </ul>
+</section>
+
+<section>
+  <div class="sec-head"><h2>Ресурсы — оценка, не факт</h2></div>
+  <table>
+    <thead><tr><th style="width:34%">Этап</th><th class="num" style="width:16%">экономно</th><th class="num" style="width:16%">комфортно</th><th>Что съедает разницу</th></tr></thead>
+    <tbody>
+      <tr><td>1. Замер и профиль линковки</td><td class="num">2–3 дня</td><td class="num">3–5 дней</td><td>профиль CRT, entry, первый fiber из объектов</td></tr>
+      <tr><td>2. Пачка рантайма</td><td class="num">3–5 дней</td><td class="num">5–8 дней</td><td>два debug-варианта, манифест, канарейка</td></tr>
+      <tr><td>3. COFF-эмиттер и ABI</td><td class="num">10–15 дней</td><td class="num">15–22 дня</td><td>релокации, кадр, отладка первого вызова</td></tr>
+      <tr><td>4. Данные и точки входа</td><td class="num">5–10 дней</td><td class="num">8–14 дней</td><td>литералы, объекты, main, spawn-обвязка</td></tr>
+      <tr><td>5. Опкоды батчами</td><td class="num">10–15 дней</td><td class="num">15–22 дня</td><td>Result, объекты, сверка поведения</td></tr>
+      <tr><td>6. fiber, threads; DLL — потом</td><td class="num">8–12 дней</td><td class="num">12–18 дней</td><td>переключение стека и гонки; экспорты отдельным шагом</td></tr>
+      <tr><td>7. Замер и регрессия</td><td class="num">4–6 дней</td><td class="num">6–9 дней</td><td>замеры, тесты, README</td></tr>
+      <tr class="sum"><td>Итого, один человек</td><td class="num">42–66 дней</td><td class="num">64–98 дней</td><td>≈ 8–13 / 13–20 недель</td></tr>
+    </tbody>
+  </table>
+  <p class="caption">Оценка от 12.12.2026 по объёму репозитория (64 опкода, 77 символов рантайма, 38 C-файлов), не проверена практикой. Деньги: внешних расходов нет. Ваше личное время: <span class="blank"></span> ч/нед — эта строка рушит планы чаще, чем нехватка денег; заполнить до старта.</p>
+</section>
+
+<section>
+  <div class="sec-head"><h2>Что ломается и что тогда делать</h2></div>
+  <table>
+    <thead><tr><th style="width:20%">Отказ</th><th style="width:28%">Как выглядит</th><th>Действие</th><th style="width:20%">Порог: сам / эскалация</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Раскладка не совпала с пачкой</td>
+        <td>Печать читает мусор, падение на <code>.tag</code> первого Result</td>
+        <td>Канарейка заново; источник истины — таблица, а не «подогнать константу»</td>
+        <td>Больше дня — менять источник истины, а не значения</td>
+      </tr>
+      <tr>
+        <td>Профиль линковки не тот</td>
+        <td>undefined symbol, entry point not found, падение при старте</td>
+        <td>Сверять с <code>gcc -###</code>, идти от рабочей команды, а не собирать библиотеки по памяти</td>
+        <td>Полдня — дальше пересмотреть решение про <code>ld</code></td>
+      </tr>
+      <tr>
+        <td>Fiber не работает из пачки</td>
+        <td>Падение при первом <code>spawn</code>, потерянные результаты задач</td>
+        <td>Проверить вариант рантайма и кадр/указатели; пересобрать пачку</td>
+        <td>Если пересборка не помогает — эскалация: возможно, fiber требует компиляции рантайма под программу</td>
+      </tr>
+      <tr>
+        <td>Fiber-стек переполнен</td>
+        <td>Падение по guard page без сообщения</td>
+        <td>Ограничить кадр, добавить probe, проверить <code>--stack-size</code></td>
+        <td>Сам: это контракт эмиттера</td>
+      </tr>
+      <tr>
+        <td>DLL не грузится</td>
+        <td>«Procedure not found» у хоста</td>
+        <td>Проверить каталог экспортов и имена <code>cvn_m_*</code>; хост не переименовывать</td>
+        <td>Сразу: это ABI, а не деталь</td>
+      </tr>
+      <tr>
+        <td>Цель по скорости не достигнута</td>
+        <td>native не быстрее эталона</td>
+        <td>Искать лишние объекты и процессы, а не ускорять эмиттер: выигрыш даёт отсутствие cc</td>
+        <td>Сам: цифры важнее вывода</td>
+      </tr>
+      <tr>
+        <td>Пачка разъехалась с эмиттером</td>
+        <td>Программа падает на полях Result, хотя вчера тесты были зелёные</td>
+        <td>Сверить версию пачки и таблицу раскладки, пересобрать рантайм и канарейку; offsets руками не подкручивать</td>
+        <td>Сам: версия пачки — часть контракта</td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <div class="sec-head"><h2>Что говорить и чего не говорить</h2></div>
+  <div class="two">
+    <div class="card good">
+      <h4>Формулировка, которая работает</h4>
+      <ul>
+        <li>«Нативный путь не вызывает cc: кодоген свой, линковка <code>ld</code>, рантайм предкомпилирован; gcc нужен только при выпуске cvn».</li>
+        <li>«Сравнение — 20 пересборок пяти примеров: столько-то секунд против стольких-то».</li>
+        <li>«Работают fiber и threads; DLL — только threads, как и раньше».</li>
+      </ul>
+    </div>
+    <div class="card bad">
+      <h4>Формулировка, которая тихо всё портит</h4>
+      <ul>
+        <li>«native теперь и для релиза» — релизные сборки остаются на C и gcc; натив нужен для отладочного цикла и тестов.</li>
+        <li>«Быстрее gcc» без указания, что именно мерили: эмиттер, линковку или полную сборку.</li>
+        <li>«Готово» при зелёном только <code>hello</code>: первый <code>spawn</code> или первый <code>Result</code> обнулит доверие ко всей работе.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <p><b>Проверено 12.12.2026</b> по репозиторию: <code>backend.nim</code> — два стаба (<code>emitNative</code>, <code>linkNative</code>); <code>driver.nim</code> — cc только для <code>bkC</code>, цикл по <code>.c</code>, подбор рантайма сканированием текста; 64 опкода <code>HirOp</code>; 77 уникальных <code>cvn_*</code> в <code>cgen</code>; 38 файлов <code>runtime/*.c</code>; fiber — <code>CreateFiberEx</code>/<code>SwitchToFiber</code> и <code>ucontext</code>, panic — <code>setjmp/longjmp</code>; <code>CVN_THREADS_RUNTIME</code> исключает fiber-исполнитель; на машине gcc 11.1.0 MinGW-w64 x86_64, clang и cl отсутствуют. Решения от 12.12.2026: <code>ld</code> допустим, gcc при выпуске cvn допустим, натив — только для отладки программ и тестов.</p>
+  <p><b>Перепроверить до траты времени:</b> сколько длится цикл из 20 пересборок сегодня (прочерк в эталоне); линкуются ли текущие C-объекты через <code>ld</code> без cc; работает ли fiber из предкомпилированного варианта; реальные <code>sizeof</code>/<code>offsetof</code> против таблицы; какие опкоды и режимы реально покрыты тестами.</p>
+  <p>Отметки в чекбоксах не сохраняются: файл для печати и работы с экрана. <span class="mono">cvn 0.31.0 · план от 12.12.2026</span></p>
+</footer>
+
+</div>
+</body>
+</html>

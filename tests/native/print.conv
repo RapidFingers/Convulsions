@@ -1,0 +1,6 @@
+{.profile: system.}
+
+import core/io
+
+proc main(): !void =
+  try println("hi")

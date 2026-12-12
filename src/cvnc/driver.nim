@@ -626,6 +626,33 @@ proc build*(opts0: BuildOptions): string =
          "рантайм не найден: " & runtimeDir,
          "укажите --runtime-path=<dir>")
 
+  if opts.backend == bkNative:
+    # Нативный путь: эмиттер уже отдал COFF-объект; C-компилятор в сборке
+    # программы не участвует, линкует ld по профилю пачки рантайма.
+    var outPath = opts.outFile
+    if outPath.len == 0:
+      var stem = extractFilename(opts.entry)
+      if stem.toLowerAscii.endsWith(".conv"):
+        stem.setLen(stem.len - 5)
+      outPath = "build" / (stem & exeSuffix)
+    let outAbs = absolutePath(outPath)
+    let outDir = parentDir(outAbs)
+    if outDir.len > 0 and not dirExists(outDir):
+      createDir(outDir)
+    let tmp = createTempDir("cvn-native-", "")
+    try:
+      writeGenerated(tmp, generated)
+      progress.stage("линковка ld")
+      discard linkNative(opts, tmp / generated[0].name, outAbs, runtimeDir)
+      progress.stageDone("ld: " & outAbs)
+    finally:
+      if opts.keepTemp:
+        progress.info("временный каталог сохранён: " & tmp)
+      else:
+        removeDir(tmp)
+    progress.success("готово: " & outPath)
+    return outPath
+
   var cache = openCache(opts, cc.exe, cc.version, runtimeDir)
 
   progress.stage("подготовка")
@@ -810,3 +837,4 @@ proc runMain*(opts: BuildOptions; progArgs: seq[string]): int =
   result = p.waitForExit()
   p.close()
   progress.verbose("код возврата: " & $result)
+
