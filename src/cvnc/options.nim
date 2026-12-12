@@ -18,6 +18,11 @@ type
     rpText, ## --report-propagate: текст
     rpJson  ## --report-propagate=json: JSON для редактора/CI
 
+  ## --backend: способ генерации кода.
+  Backend* = enum
+    bkC,     ## C11 через внешний компилятор
+    bkNative ## нативный генератор (ещё не реализован)
+
   ## --library=NAME=DIR: именованный корень библиотеки на Convulsions.
   ## Импорт `NAME` ищет <root>/NAME.conv или <root>/init.conv,
   ## импорт `NAME/sub` — <root>/sub.conv.
@@ -37,7 +42,10 @@ type
     gui*: bool
     ## --extra-c: дополнительные C-файлы в линковку (мост/экспорт ABI).
     extraCs*: seq[string]
+    ## --cc: gcc | clang | auto | путь к GCC-совместимому компилятору.
     cc*: string
+    ## --backend: c (по умолчанию) или native.
+    backend*: Backend
     cflags*: string
     ldflags*: string
     release*: bool

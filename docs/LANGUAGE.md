@@ -48,7 +48,8 @@ cvn version
 
 Полезные флаги: `--debug` (по умолчанию), `--release`,
 `--leak-check=report|fail`, `--define=NAME`,
-`--target-os=OS`, `--cc`, `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
+`--target-os=OS`, `--cc=gcc|clang|msvc|auto|PATH`, `--backend=c|native`,
+`--cflags`, `--ldflags`, `--path`, `--runtime-path`,
 `--lib`, `--gui`, `--fiber-workers` (alias `--workers`), `--stack-size`,
 `--cache-dir`, `--no-cache`, `--cache-max-age`, `--cache-max-size`,
 `--dump-ast`, `--dump-hir`, `--keep-temp`, `--report-propagate[=text|json]`,

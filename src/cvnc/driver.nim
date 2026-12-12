@@ -5,8 +5,9 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import diag, options, modules, symbols, sema, lower, cgen, hir, ast, progress,
-       usage, cacheclean, threads, effects, isolation, pools, propreport
+import diag, options, toolchain, modules, symbols, sema, lower, cgen, hir, ast,
+       progress, usage, cacheclean, threads, effects, isolation, pools,
+       propreport
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 const libSuffix = when defined(windows): ".dll"
@@ -22,34 +23,6 @@ type
     hits: int
     misses: int
 
-proc probeCC(cand: string): tuple[ok: bool, version: string] =
-  progress.verbose("проверка cc: " & cand)
-  try:
-    let p = startProcess(cand, args = @["--version"],
-                         options = {poUsePath, poStdErrToStdOut})
-    result.version = p.outputStream.readAll()
-    result.ok = p.waitForExit() == 0
-    p.close()
-  except OSError:
-    result.ok = false
-  progress.verbose("cc " & cand & ": " & (if result.ok: "ok" else: "не найден"))
-
-proc findCC(explicit: string): tuple[path: string, version: string] =
-  var cands: seq[string]
-  if explicit.len > 0:
-    cands = @[explicit]
-  elif existsEnv("CC"):
-    cands = @[getEnv("CC")]
-  else:
-    cands = @["gcc", "clang", "cc"]
-  for c in cands:
-    let info = probeCC(c)
-    if info.ok:
-      progress.verbose("cc найден: " & c)
-      return (path: c, version: info.version)
-  fail("E-CC-NOT-FOUND", "", 0, 0, "C-компилятор не найден",
-       "укажите --cc=<cmd> или установите gcc в PATH")
-
 proc runCC(cc: string; args: seq[string]): tuple[code: int, output: string] =
   try:
     let p = startProcess(cc, args = args,
@@ -62,11 +35,6 @@ proc runCC(cc: string; args: seq[string]): tuple[code: int, output: string] =
 
 proc hashText(s: string): string =
   $secureHash(s)
-
-proc addFlags(args: var seq[string]; text: string) =
-  for f in text.splitWhitespace():
-    if f.len > 0:
-      args.add f
 
 # --- mbedtls: поиск библиотеки для core/fiber/tls ---------------------------------
 
@@ -173,11 +141,11 @@ proc closeCache(cache: var BuildCache) =
     except OSError:
       discard
 
-proc cacheObjectPath(cache: BuildCache; unitName, content,
+proc cacheObjectPath(cache: BuildCache; objSuffix, unitName, content,
                      depsHash: string): string =
   let key = hashText(cache.namespaceHash & "\0" & unitName & "\0" &
                      depsHash & "\0" & content)
-  cache.root / cache.namespaceHash / (key & ".o")
+  cache.root / cache.namespaceHash / (key & objSuffix)
 
 proc normPath(p: string): string =
   when defined(windows):
@@ -211,7 +179,7 @@ proc extractSourceBody(preprocessed, sourcePath: string): string =
       result.add line
       result.add "\n"
 
-proc preprocessRuntime(cache: var BuildCache; cc: string;
+proc preprocessRuntime(cache: var BuildCache; cc: CcDriver;
                        compileArgs: seq[string]; sourcePath, content,
                        tempDir: string): string =
   let key = hashText(cache.namespaceHash & "\0" & sourcePath & "\0" & content)
@@ -225,7 +193,7 @@ proc preprocessRuntime(cache: var BuildCache; cc: string;
     except OSError:
       discard
   let tmp = tempDir / (key & ".raw.i")
-  let r = runCC(cc, compileArgs & @["-E", "-w", "-o", tmp, sourcePath])
+  let r = runCC(cc.exe, cc.preprocessArgs(compileArgs, tmp, sourcePath))
   if r.code != 0:
     progress.verbose("preprocess failed: " & extractFilename(sourcePath))
     return content
@@ -273,12 +241,12 @@ proc unitDepsHash(content: string; headers: Table[string, string]): string =
     acc.add "\0"
   result = hashText(acc)
 
-proc compileUnit(cache: var BuildCache; cc: string; compileArgs: seq[string];
+proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
                  sourcePath, unitName, content, depsHash,
                  tempDir: string): string =
   let tag = hashText(unitName)[0 ..< 12]
   if cache.enabled:
-    let obj = cacheObjectPath(cache, unitName, content, depsHash)
+    let obj = cacheObjectPath(cache, cc.objSuffix, unitName, content, depsHash)
     var hit = false
     if fileExists(obj):
       try:
@@ -290,10 +258,10 @@ proc compileUnit(cache: var BuildCache; cc: string; compileArgs: seq[string];
       progress.verbose("cache hit: " & extractFilename(sourcePath))
       return obj
     createDir(parentDir(obj))
-    let tmpObj = tempDir / (tag & ".tmp.o")
-    let cargs = compileArgs & @["-c", sourcePath, "-o", tmpObj]
-    progress.verbose("команда cc: " & cc & " " & cargs.join(" "))
-    let r = runCC(cc, cargs)
+    let tmpObj = tempDir / (tag & ".tmp" & cc.objSuffix)
+    let cargs = cc.objectArgs(compileArgs, sourcePath, tmpObj)
+    progress.verbose("команда cc: " & cc.exe & " " & cargs.join(" "))
+    let r = runCC(cc.exe, cargs)
     if r.code != 0:
       let shown = if r.output.len > 4000: r.output[0 ..< 4000] else: r.output
       fail("E-CC-FAILED", sourcePath, 0, 0,
@@ -314,8 +282,8 @@ proc compileUnit(cache: var BuildCache; cc: string; compileArgs: seq[string];
     progress.verbose("compile: " & extractFilename(sourcePath))
     result = obj
   else:
-    let obj = tempDir / (tag & ".o")
-    let r = runCC(cc, compileArgs & @["-c", sourcePath, "-o", obj])
+    let obj = tempDir / (tag & cc.objSuffix)
+    let r = runCC(cc.exe, cc.objectArgs(compileArgs, sourcePath, obj))
     if r.code != 0:
       let shown = if r.output.len > 4000: r.output[0 ..< 4000] else: r.output
       fail("E-CC-FAILED", sourcePath, 0, 0,
@@ -338,61 +306,6 @@ proc writeGenerated(dir: string; files: seq[GeneratedFile]) =
   createDir(dir)
   for f in files:
     writeFile(dir / f.name, f.content)
-
-proc compileArgs(opts: BuildOptions; runtimeDir, genDir: string): seq[string] =
-  result = @["-std=c11", "-Wall", "-Wextra", "-Werror",
-             "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
-             "-ffunction-sections", "-fdata-sections",
-             "-I", absolutePath(runtimeDir), "-I", absolutePath(genDir)]
-  if opts.release:
-    result.add @["-O2", "-DNDEBUG"]
-  else:
-    result.add @["-O0", "-g3", "-fno-omit-frame-pointer",
-                 "-DCVN_DEBUG_ALLOC=1"]
-    if opts.leakCheck == lcFail:
-      result.add "-DCVN_DEBUG_LEAK_FAIL=1"
-  if opts.threads == tmThreads:
-    # Сборка threads не должна тянуть fiber-исполнитель даже через debug-проверки
-    # аллокаторов (см. runtime/cvnrt_alloc_internal.h). Имя не CVN_THREADS_OS:
-    # так называется enum-константа в cvnrt.h.
-    result.add "-DCVN_THREADS_RUNTIME=1"
-  if opts.lib:
-    when not defined(windows):
-      # Разделяемая библиотека: PIC обязателен, а наружу должны торчать только
-      # экспорты моста (--extra-c) — сгенерированные cvn_m_* остаются скрытыми.
-      result.add @["-fPIC", "-fvisibility=hidden"]
-  result.addFlags(opts.cflags)
-
-proc linkArgs(opts: BuildOptions; prog: Program; outAbs: string;
-              objects: seq[string]): seq[string] =
-  result = @["-o", outAbs]
-  if opts.lib:
-    result.add "-shared"
-  for obj in objects:
-    result.add obj
-  if opts.gui and effectiveTargetOs(opts) == "windows":
-    # MinGW: подсистема windows, точка входа WinMainCRTStartup; CRT даёт
-    # WinMain-обёртку, которая вызывает сгенерированный main.
-    result.add "-mwindows"
-  when defined(windows) or defined(linux):
-    result.add "-Wl,--gc-sections"
-  elif defined(macosx):
-    result.add "-Wl,-dead_strip"
-  when defined(windows):
-    result.add "-lws2_32"
-  else:
-    result.add "-pthread"
-  when defined(linux):
-    result.add "-ldl"
-    if opts.lib:
-      # ELF по умолчанию разрешает неразрешённые символы в .so; запрещаем,
-      # чтобы link-repair подтянул недостающие runtime-юниты.
-      result.add "-Wl,--no-undefined"
-  for m in prog.modules:
-    for lib in m.links:
-      if lib.len > 0:
-        result.add "-l" & lib
-  result.addFlags(opts.ldflags)
 
 proc cvnIdentifiers(text: string): seq[string] =
   var seen = initHashSet[string]()
@@ -486,6 +399,12 @@ proc build*(opts0: BuildOptions): string =
     fail("E-CLI", opts.entry, 0, 0,
          "--gui несовместим с --lib",
          "GUI-подсистема задаётся для исполняемого файла, а не для .dll/.so")
+  if opts.backend == bkNative:
+    fail("E-BACKEND-UNIMPLEMENTED", "", 0, 0,
+         "нативный бэкенд не реализован",
+         "доступен --backend=c; нативный генератор — отдельная задача")
+  let cc = resolveCc(opts.cc)
+  progress.verbose("cc: " & cc.name & " (" & cc.exe & ")")
   progress.header("сборка " & opts.entry)
   progress.verbose("entry: " & absolutePath(opts.entry))
   progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
@@ -705,9 +624,7 @@ proc build*(opts0: BuildOptions): string =
          "рантайм не найден: " & runtimeDir,
          "укажите --runtime-path=<dir>")
 
-  let ccInfo = findCC(opts.cc)
-  let cc = ccInfo.path
-  var cache = openCache(opts, cc, ccInfo.version, runtimeDir)
+  var cache = openCache(opts, cc.exe, cc.version, runtimeDir)
 
   progress.stage("подготовка")
   let tmp = createTempDir("cvn-", "")
@@ -757,7 +674,7 @@ proc build*(opts0: BuildOptions): string =
                          "результат: " & outAbs])
 
     progress.stage("компиляция C")
-    let cargs = compileArgs(opts, runtimeDir, genDir)
+    let cargs = cc.compileArgs(opts, runtimeDir, genDir)
     var objects: seq[string]
     for f in generated:
       if f.name.endsWith(".c"):
@@ -824,12 +741,17 @@ proc build*(opts0: BuildOptions): string =
 
     var linkOutput = ""
     var linked = false
+    var linkLibs: seq[string]
+    for m in prog.modules:
+      for lib in m.links:
+        if lib.len > 0:
+          linkLibs.add lib
     let maxAttempts = runtimeSources.len + 2
     for attempt in 0 ..< maxAttempts:
       let allObjects = objects & runtimeObjects
-      let largs = linkArgs(opts, prog, outAbs, allObjects)
-      progress.verbose("команда cc: " & cc & " " & largs.join(" "))
-      let r = runCC(cc, largs)
+      let largs = cc.linkArgs(opts, outAbs, allObjects, linkLibs)
+      progress.verbose("команда cc: " & cc.exe & " " & largs.join(" "))
+      let r = runCC(cc.exe, largs)
       if r.code == 0:
         linked = true
         break
@@ -856,7 +778,7 @@ proc build*(opts0: BuildOptions): string =
       fail("E-CC-FAILED", opts.entry, 0, 0,
            "cc завершился с кодом линковки", shown)
 
-    progress.stageDone(cc & ", объектов: " & $(objects.len + runtimeObjects.len) &
+    progress.stageDone(cc.exe & ", объектов: " & $(objects.len + runtimeObjects.len) &
                        ", кэш: " & $cache.hits & " hit / " &
                        $cache.misses & " miss")
     if cache.enabled and

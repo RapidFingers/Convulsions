@@ -671,7 +671,8 @@ cvn version
 Без `-o` результат уходит в `build/<имя>.exe` рядом с текущим каталогом
 (`--lib` — `build/<имя>.dll`/`.so`): корень дерева исходников остаётся чистым.
 Полезные флаги: `--emit-c=DIR`, `--emit-c-single=FILE`, `--lib`, `--gui`,
-`--extra-c=FILE`, `--cc`, `--cflags`, `--ldflags`, `--path` (повторяемый),
+`--extra-c=FILE`, `--cc=gcc|clang|msvc|auto|PATH`, `--backend=c|native`,
+`--cflags`, `--ldflags`, `--path` (повторяемый),
 `--library=NAME=DIR`, `--runtime-path`, `--define=NAME`,
 `--target-os=OS`, `--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias

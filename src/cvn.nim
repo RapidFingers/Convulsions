@@ -9,7 +9,8 @@ proc usage() =
   emit(stdout, kHeader,
        "cvn " & Version & " — Convulsions compiler (system profile, MVP)")
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
-  echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE] [--cc=CMD]
+  echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE]
+                         [--cc=gcc|clang|msvc|auto|PATH] [--backend=c|native]
                          [--lib] [--gui] [--extra-c=FILE]
                          [--cflags=FLAGS] [--ldflags=FLAGS]
                          [--path=DIR{;DIR}] [--library=NAME=DIR|DIR]
@@ -28,7 +29,13 @@ proc usage() =
             [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
   cvn version
 
-Only the system profile and the native (C11) backend are implemented.
+Only the system profile and the C11 backend are implemented.
+
+--cc выбирает C-компилятор: gcc, clang, auto или путь к GCC-совместимому
+компилятору. auto (по умолчанию) пробует gcc, затем clang, затем cc.
+Имя msvc зарезервировано: диалект ещё не реализован. --backend=c —
+единственный реализованный бэкенд; --backend=native отвечает ошибкой
+до генерации кода.
 
 Без -o результат собирается в build/ (build/<имя>.exe; --lib — build/<имя>.dll
 или .so) рядом с текущим каталогом, а не в корне дерева исходников.
@@ -135,6 +142,17 @@ proc parseLeakCheck(raw: string): LeakCheck =
          "неизвестный режим проверки утечек: '" & raw & "'",
          "допустимы report и fail")
 
+proc parseBackend(raw: string): Backend =
+  case raw
+  of "c":
+    bkC
+  of "native":
+    bkNative
+  else:
+    fail("E-CLI", "", 0, 0,
+         "неизвестный --backend: '" & raw & "'",
+         "допустимы c и native")
+
 proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
                                         progArgs: seq[string]] =
   if argv.len == 0:
@@ -178,6 +196,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.cc = a["--cc=".len .. ^1]
     elif a == "--cc":
       result.opts.cc = needValue(argv, i, a)
+    elif a.startsWith("--backend="):
+      result.opts.backend = parseBackend(a["--backend=".len .. ^1])
+    elif a == "--backend":
+      result.opts.backend = parseBackend(needValue(argv, i, a))
     elif a.startsWith("--cflags="):
       result.opts.cflags = a["--cflags=".len .. ^1]
     elif a == "--cflags":
