@@ -224,8 +224,8 @@
       </tr>
       <tr>
         <td>2. gcc и clang</td>
-        <td>частично</td>
-        <td>GCC-диалект перенесён без изменения флагов, clang зарегистрирован как имя и проба. Живой сборки clang не было: не установлен. Threads-пример и общий кэш не проверялись.</td>
+        <td class="pick">выполнено</td>
+        <td>Два драйвера на контракте, у каждого своя проба. gcc и clang 23.1.3 (WinLibs, GNU-таргет): hello и threads собраны и запускаются; общий <code>--cache-dir</code> не смешивает объекты. Расхождение диалектов: clang не знает <code>-Wno-discarded-qualifiers</code> и ругается на <code>g_loop_running</code> — оба исключения в драйвере clang.</td>
       </tr>
       <tr>
         <td>3. MSVC</td>
@@ -240,7 +240,7 @@
       <tr>
         <td>5. Приёмка</td>
         <td>частично</td>
-        <td>Документация и прогон обновлены, шесть команд пройдены руками, подвал дополнен. Коммита нет; negative-тестов на новые коды ошибок нет.</td>
+        <td>Документация и прогон обновлены, шесть команд пройдены руками, подвал дополнен. Коммит <code>0b95963</code> запушен; negative-тестов на новые коды ошибок нет.</td>
       </tr>
     </tbody>
   </table>
@@ -306,9 +306,9 @@
       </div>
       <div class="branch">
         <b>clang</b>
-        <span class="status">Зарегистрирован, не проверен</span>
+        <span class="status">Сделано 12.12</span>
         <p>Почти тот же CLI, другой фронтенд. Дешёвая проверка, что контракт не подогнан под один бинарник.</p>
-        <span class="done">Готово: hello и threads собираются, в логе — именно clang.</span>
+        <span class="done">Проверено: clang 23.1.3 — hello и threads собираются.</span>
       </div>
       <div class="branch">
         <b>msvc</b>
@@ -375,7 +375,7 @@
     <thead><tr><th>Компилятор</th><th>Что это на самом деле</th><th>Кому подходит</th><th>Что отсеять</th></tr></thead>
     <tbody>
       <tr><td>gcc</td><td>MinGW/MSYS2 под Windows, системный cc под Linux. Под него уже написаны все флаги и весь рантайм.</td><td>Основная машина разработки и CI.</td><td>Ничего: это базовая линия, регрессия здесь = стоп.</td></tr>
-      <tr><td>clang</td><td>Тот же флаговый язык, другой фронтенд и другие сообщения об ошибках.</td><td>Тем, кто хочет второй независимый взгляд на сгенерированный C.</td><td>Отдельные флаги для clang не завожу, пока он не разойдётся с gcc на практике.</td></tr>
+      <tr><td>clang</td><td>Тот же флаговый язык при MinGW-таргете; MSVC-сборка clang — это уже диалект фазы 3.</td><td>Тем, кто хочет второй независимый взгляд на сгенерированный C.</td><td>Разошёлся на практике: clang не знает <code>-Wno-discarded-qualifiers</code> и ругается на <code>g_loop_running</code>; оба исключения — в драйвере clang.</td></tr>
       <tr><td>msvc</td><td>Другой драйвер: <code>cl.exe</code> компилирует и линкует, объект задаётся <code>/Fo</code>, exe — <code>/Fe</code>; окружение приходит из vcvars, а не из PATH.</td><td>Только Windows, где MSVC и есть «системный» компилятор; чужие машины без MSYS2.</td><td>Не тяну в эту фазу mbedtls/TLS и чужие <code>.a</code>: MinGW-флаги <code>-Wl,-Bstatic</code> под MSVC не работают.</td></tr>
       <tr><td>native</td><td>Не компилятор: свой эмиттер машинного кода, без сторонних библиотек.</td><td>Отладке, где важна скорость сборки, а не оптимизация.</td><td>LLVM, Cranelift, любой внешний кодогенератор — это противоречит условию «без сторонних библиотек».</td></tr>
     </tbody>
@@ -439,7 +439,7 @@
     <span class="phase-no">Фаза 2</span>
     <h2>gcc и clang</h2>
     <span class="when">2–3 дня</span>
-    <span class="phase-state part">частично</span>
+    <span class="phase-state">выполнено 12.12</span>
   </div>
   <p class="goal">Цель фазы: два драйвера на одном контракте, оба дают рабочий бинарник, в логе видно, кто именно вызван.</p>
   <ul class="check">
@@ -456,10 +456,10 @@
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c2-3">
+      <input type="checkbox" id="c2-3" checked>
       <label for="c2-3">Добавляю clang: те же флаги, своя проба, своё имя в логе.
         <span class="why">Это дешёвая проверка контракта: если интерфейс подогнан под один бинарник, clang покажет это за час, а не MSVC за три дня.</span>
-        <span class="pnote">Сделана регистрация: имя, проба, GCC-диалект. Живой сборки не было — clang не установлен; галочка после первого успешного прогона.</span>
+        <span class="pnote">Проверено: clang 23.1.3 (WinLibs, GNU-таргет) собирает hello и threads, в логе — clang. Флаги разошлись: без <code>-Wno-discarded-qualifiers</code>, с <code>-Wno-unused-but-set-global</code>; оба исключения — в драйвере clang.</span>
       </label>
     </li>
     <li class="check">
@@ -469,15 +469,17 @@
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c2-5">
+      <input type="checkbox" id="c2-5" checked>
       <label for="c2-5">Собираю обоими <code>examples/hello.conv</code> и один threads-пример.
         <span class="why">Threads тянет <code>-pthread</code> и <code>-lws2_32</code> — это вторая, линковочная точка диалекта; hello её не проверяет.</span>
+        <span class="pnote">Проверено: gcc и clang 23.1.3 — hello печатает «hello, convulsions», threads — «os-threads-ok».</span>
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c2-6">
+      <input type="checkbox" id="c2-6" checked>
       <label for="c2-6">Собираю gcc и clang подряд в один <code>--cache-dir</code> и проверяю, что оба бинарника живы.
         <span class="why">Namespace уже включает путь и версию cc (<code>driver.nim:146</code>), но проверить смешение объектов дешевле сейчас, чем ловить «undefined symbol» через месяц.</span>
+        <span class="pnote">Проверено: gcc и clang в одном <code>--cache-dir</code>; повторная сборка gcc берёт кэш (12 hit), clang-бинарник запускается.</span>
       </label>
     </li>
   </ul>
@@ -615,9 +617,10 @@
       </label>
     </li>
     <li class="check">
-      <input type="checkbox" id="c5-4">
+      <input type="checkbox" id="c5-4" checked>
       <label for="c5-4">Коммичу механику выбора отдельно от MSVC-фиксов.
         <span class="why">Смешанный диф нельзя откатить по частям. Если MSVC окажется глубже, выбор компилятора всё равно должен остаться в истории.</span>
+        <span class="pnote">Сделано: коммит <code>0b95963</code> «Добавляю контракт C-тулчейна и выбор компилятора», запушен в <code>origin/master</code>.</span>
       </label>
     </li>
     <li class="check">
@@ -742,7 +745,7 @@
 </section>
 
 <footer>
-  <p><b>Ход работ 12.12.2026:</b> фаза 1 закрыта — <code>src/cvnc/toolchain.nim</code>, перенос пяти точек диалекта из <code>driver.nim</code>, выбор <code>--cc</code> до кодогенерации. <code>nimble test</code>: 1962 проверки до и после, xfail 0. Руками проверены <code>gcc</code>, путь к gcc, <code>auto</code>, отказы <code>msvc</code>/<code>native</code> и неизвестное имя. Не проверены: clang (не установлен), threads-пример, общий кэш двух компиляторов, MSVC.</p>
+  <p><b>Ход работ 12.12.2026:</b> фазы 1 и 2 закрыты — <code>src/cvnc/toolchain.nim</code>, пять точек диалекта, свои пробы и наборы флагов у gcc и clang. <code>nimble test</code>: 1962 проверки до и после, xfail 0. gcc и clang 23.1.3 (WinLibs, GNU-таргет): hello и threads собраны и запускаются, общий <code>--cache-dir</code> проверен. Руками проверены <code>gcc</code>, путь к gcc, <code>auto</code>, отказы <code>msvc</code>/<code>native</code> и неизвестное имя. Не проверены: MSVC (фаза 3) и harness под clang.</p>
   <p><b>Проверено 12.12.2026</b> по рабочему дереву <code>Langs/Convulsions</code>, версия <code>0.31.0</code> (<code>src/cvnc/options.nim</code>), последний коммит <code>0844f0e</code>. Факты в разделе «Земля» сверены с кодом; номера строк — на эту дату.</p>
   <p><b>Оставлено прочерком:</b> целевая версия релиза; наличие и версия MSVC на машине; формат решения по окружению <code>cl.exe</code>; объём перевода <code>tests/tester.nim</code> на выбранный cc; стоимость установки MSVC, если её не окажется.</p>
   <p><b>Перепроверить до первой траты времени:</b> что <code>nimble test</code> зелёный на текущем дереве; что <code>--cc</code> нигде не используется в CI вне репозитория; что версия <code>cl</code> знает <code>/std:c11</code>; что в <code>--cache-dir</code> нет мусора от старых прогонов.</p>

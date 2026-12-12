@@ -9,7 +9,8 @@ import options, progress, diag, threads
 
 type
   CcDialect* = enum
-    cdGcc ## gcc, clang, cc и совместимые: -std, -o, -Wl, -l
+    cdGcc   ## gcc, cc и совместимые: -std, -o, -Wl, -l
+    cdClang ## clang: тот же CLI, но свой список подавлений
 
   CcDriver* = object
     name*: string
@@ -17,24 +18,28 @@ type
     version*: string
     dialect*: CcDialect
     objSuffix*: string
+    probeArgs*: seq[string]
 
 const
   ## Имена, которые --cc понимает как профиль; всё остальное — путь.
   knownCcNames* = ["gcc", "clang"]
   msvcName* = "msvc"
 
+proc dialectFor(name: string): CcDialect =
+  if extractFilename(name).toLowerAscii.startsWith("clang"):
+    cdClang
+  else:
+    cdGcc
+
 proc makeDriver(name, exe: string; dialect = cdGcc): CcDriver =
-  CcDriver(name: name, exe: exe, dialect: dialect, objSuffix: ".o")
+  CcDriver(name: name, exe: exe, dialect: dialect, objSuffix: ".o",
+           probeArgs: @["--version"])
 
 proc probe*(d: var CcDriver): bool =
   ## Проверяет, что компилятор запускается и отвечает на свою пробу.
   progress.verbose("проверка cc: " & d.exe)
-  var args: seq[string]
-  case d.dialect
-  of cdGcc:
-    args = @["--version"]
   try:
-    let p = startProcess(d.exe, args = args,
+    let p = startProcess(d.exe, args = d.probeArgs,
                          options = {poUsePath, poStdErrToStdOut})
     d.version = p.outputStream.readAll()
     result = p.waitForExit() == 0
@@ -69,12 +74,13 @@ proc resolveCc*(spec: string): CcDriver =
     cands = @[want]
 
   for cand in cands:
-    var d = makeDriver(if named: want else: extractFilename(cand), cand)
+    var d = makeDriver(if named: want else: extractFilename(cand), cand,
+                       dialectFor(cand))
     if d.probe:
       progress.verbose("cc найден: " & cand)
       return d
   fail("E-CC-NOT-FOUND", "", 0, 0, "C-компилятор не найден",
-       "укажите --cc=gcc|clang|auto|<путь> или установите gcc в PATH")
+       "укажите --cc=gcc|clang|auto|<путь> или установите компилятор в PATH")
 
 proc addFlags(args: var seq[string]; text: string) =
   for f in text.splitWhitespace():
@@ -85,11 +91,19 @@ proc compileArgs*(d: CcDriver; opts: BuildOptions;
                   runtimeDir, genDir: string): seq[string] =
   ## Флаги одной единицы трансляции.
   case d.dialect
-  of cdGcc:
-    result = @["-std=c11", "-Wall", "-Wextra", "-Werror",
-               "-Wno-discarded-qualifiers", "-Wno-incompatible-pointer-types",
-               "-ffunction-sections", "-fdata-sections",
-               "-I", absolutePath(runtimeDir), "-I", absolutePath(genDir)]
+  of cdGcc, cdClang:
+    result = @["-std=c11", "-Wall", "-Wextra", "-Werror"]
+    if d.dialect == cdGcc:
+      # -Wno-discarded-qualifiers — предупреждение только gcc; clang на нём
+      # с -Werror падает (unknown warning option).
+      result.add "-Wno-discarded-qualifiers"
+    else:
+      # g_loop_running в рантайме читается только в POSIX-ветке; на Windows
+      # clang видит запись без чтения и валит сборку через -Werror.
+      result.add "-Wno-unused-but-set-global"
+    result.add @["-Wno-incompatible-pointer-types",
+                 "-ffunction-sections", "-fdata-sections",
+                 "-I", absolutePath(runtimeDir), "-I", absolutePath(genDir)]
     if opts.release:
       result.add @["-O2", "-DNDEBUG"]
     else:
@@ -113,21 +127,21 @@ proc objectArgs*(d: CcDriver; base: seq[string];
                  sourcePath, objPath: string): seq[string] =
   ## Компиляция одной единицы в объект: ключ выхода у каждого свой.
   case d.dialect
-  of cdGcc:
+  of cdGcc, cdClang:
     base & @["-c", sourcePath, "-o", objPath]
 
 proc preprocessArgs*(d: CcDriver; base: seq[string];
                      outFile, sourcePath: string): seq[string] =
   ## Препроцессинг в файл: по нему отбираются runtime-юниты.
   case d.dialect
-  of cdGcc:
+  of cdGcc, cdClang:
     base & @["-E", "-w", "-o", outFile, sourcePath]
 
 proc linkArgs*(d: CcDriver; opts: BuildOptions; outAbs: string;
                objects, libs: seq[string]): seq[string] =
   ## Линковка объектов в exe/dll.
   case d.dialect
-  of cdGcc:
+  of cdGcc, cdClang:
     result = @["-o", outAbs]
     if opts.lib:
       result.add "-shared"
