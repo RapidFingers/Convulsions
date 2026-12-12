@@ -681,6 +681,13 @@ cvn version
 `--verbose`, `--report-propagate[=text|json]`, `--strict-propagate`,
 `--no-warnings`.
 
+`--cc` выбирает C-компилятор: `gcc`, `clang`, `msvc`, `auto`
+(gcc → clang → cc → cl) или путь к компилятору. `msvc` требует Developer
+Command Prompt (`vcvarsall.bat`): Visual Studio драйвер сам не ищет. TLS
+(`core/fiber/tls`) под MSVC не поддерживается. `--backend=c` — единственный
+реализованный бэкенд; `--backend=native` отвечает `E-BACKEND-UNIMPLEMENTED`
+до C-фазы.
+
 Неявные точки выхода ошибки (`catch` без `else`, auto-try в
 `{.propagate.}`-функции) видны: предупреждение `W-CATCH-NO-ELSE` по умолчанию,
 отчёт `--report-propagate` (text/JSON) и строгий режим `--strict-propagate`

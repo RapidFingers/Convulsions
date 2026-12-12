@@ -239,8 +239,8 @@
       </tr>
       <tr>
         <td>5. Приёмка</td>
-        <td>частично</td>
-        <td>Документация и прогон обновлены, шесть команд пройдены руками, подвал дополнен. Коммит <code>0b95963</code> запушен; negative-тестов на новые коды ошибок нет.</td>
+        <td class="pick">выполнено</td>
+        <td>usage, README и LANGUAGE.md описывают gcc/clang/msvc и <code>--backend</code>. Шесть команд пройдены: gcc, clang 23.1.3, msvc 19.44, путь к gcc — exit 0; плохое имя и native — внятные ошибки. <code>nimble test</code> 1962. Коммиты <code>0b95963</code>…<code>5b4bf37</code>. Negative-тестов на новые коды ошибок нет.</td>
       </tr>
     </tbody>
   </table>
@@ -605,7 +605,7 @@
     <span class="phase-no">Фаза 5</span>
     <h2>Приёмка</h2>
     <span class="when">1–2 дня</span>
-    <span class="phase-state part">частично</span>
+    <span class="phase-state">выполнено 12.12</span>
   </div>
   <p class="goal">Цель фазы: набор команд, который можно повторить через месяц, и зелёный прогон не хуже базового.</p>
   <ul class="check">
@@ -613,32 +613,35 @@
       <input type="checkbox" id="c5-1" checked>
       <label for="c5-1">Обновляю <code>usage()</code>, README и <code>docs/LANGUAGE.md</code>: три имени, путь, <code>--backend</code>.
         <span class="why"><code>usage()</code> — единственная документация, которую читают из консоли. Если там нет <code>msvc</code>, его не найдут.</span>
+        <span class="pnote">Проверено: справка, README и LANGUAGE.md называют msvc, требование vcvars и отказ native.</span>
       </label>
     </li>
     <li class="check">
       <input type="checkbox" id="c5-2" checked>
       <label for="c5-2">Прогоняю <code>nimble test</code> и сверяю с базовым числом из фазы 1.
         <span class="why">Сравнение с числом, а не «вроде зелено»: перенос флагов любит тихо отключить один негативный тест.</span>
+        <span class="pnote">1962 проверки после всех фаз, xfail 0 — как в базовом прогоне.</span>
       </label>
     </li>
     <li class="check">
       <input type="checkbox" id="c5-3" checked>
       <label for="c5-3">Прохожу руками: <code>--cc=gcc</code>, <code>--cc=clang</code>, <code>--cc=msvc</code> (если есть), <code>--cc=&lt;путь&gt;</code>, <code>--cc=нет-такого</code>, <code>--backend=native</code>.
         <span class="why">Шесть команд — это весь контракт снаружи. Всё остальное проверяется ими или не проверяется вообще.</span>
-        <span class="pnote">Пройдено: <code>gcc</code> и путь к нему собирают hello; <code>auto</code> даёт кэш-хиты; <code>msvc</code> и <code>native</code> — внятные отказы; неизвестное имя — <code>E-CC-NOT-FOUND</code>. Не пройдено: <code>clang</code> — не установлен, команда даёт «не найден».</span>
+        <span class="pnote">Пройдено: gcc, clang 23.1.3, msvc 19.44 и путь к gcc — exit 0 и «hello, convulsions»; <code>--cc=нет-такого</code> и <code>--backend=native</code> — внятные ошибки.</span>
       </label>
     </li>
     <li class="check">
       <input type="checkbox" id="c5-4" checked>
       <label for="c5-4">Коммичу механику выбора отдельно от MSVC-фиксов.
         <span class="why">Смешанный диф нельзя откатить по частям. Если MSVC окажется глубже, выбор компилятора всё равно должен остаться в истории.</span>
-        <span class="pnote">Сделано: коммит <code>0b95963</code> «Добавляю контракт C-тулчейна и выбор компилятора», запушен в <code>origin/master</code>.</span>
+        <span class="pnote">Сделано: коммиты <code>0b95963</code>, <code>0e365f7</code>, <code>5886f58</code>, <code>5b4bf37</code> — механика и диалекты отдельными шагами.</span>
       </label>
     </li>
     <li class="check">
       <input type="checkbox" id="c5-5" checked>
       <label for="c5-5">Записываю в подвал плана дату, что проверено и что осталось прочерком.
         <span class="why">План без даты проверки через две недели врёт с уверенным лицом.</span>
+        <span class="pnote">Подвал обновлён 12.12.2026: что проверено и что осталось за пределами.</span>
       </label>
     </li>
   </ul>
@@ -757,7 +760,7 @@
 </section>
 
 <footer>
-  <p><b>Ход работ 12.12.2026:</b> фазы 1–4 закрыты — <code>toolchain.nim</code> с тремя диалектами, <code>backend.nim</code> с <code>emitFor</code> и заглушкой <code>native</code>. <code>nimble test</code>: 1962 проверки до и после, xfail 0. gcc, clang 23.1.3 (WinLibs, GNU-таргет) и MSVC 19.44: hello и threads собраны и запускаются; TLS под MSVC — явный отказ; <code>--backend=native</code> падает до C-фазы, не трогая cc и temp. Не проверены: harness под clang и MSVC, MSVC-сборка библиотек и остальных примеров, сам нативный кодогенератор.</p>
+  <p><b>Ход работ 12.12.2026:</b> фазы 1–5 закрыты — <code>toolchain.nim</code> с тремя диалектами, <code>backend.nim</code> с <code>emitFor</code> и заглушкой <code>native</code>, справка и README обновлены. <code>nimble test</code>: 1962 проверки до и после, xfail 0. Шесть команд приёмки: gcc, clang 23.1.3 (WinLibs, GNU-таргет), msvc 19.44, путь к gcc — exit 0 и «hello, convulsions»; плохое имя и <code>--backend=native</code> — внятные ошибки. Не проверены: harness под clang и MSVC, MSVC-сборка библиотек и остальных примеров, сам нативный кодогенератор.</p>
   <p><b>Проверено 12.12.2026</b> по рабочему дереву <code>Langs/Convulsions</code>, версия <code>0.31.0</code> (<code>src/cvnc/options.nim</code>), последний коммит <code>0844f0e</code>. Факты в разделе «Земля» сверены с кодом; номера строк — на эту дату.</p>
   <p><b>Оставлено прочерком:</b> целевая версия релиза; наличие и версия MSVC на машине; формат решения по окружению <code>cl.exe</code>; объём перевода <code>tests/tester.nim</code> на выбранный cc; стоимость установки MSVC, если её не окажется.</p>
   <p><b>Перепроверить до первой траты времени:</b> что <code>nimble test</code> зелёный на текущем дереве; что <code>--cc</code> нигде не используется в CI вне репозитория; что версия <code>cl</code> знает <code>/std:c11</code>; что в <code>--cache-dir</code> нет мусора от старых прогонов.</p>

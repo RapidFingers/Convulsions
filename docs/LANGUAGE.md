@@ -55,6 +55,10 @@ cvn version
 `--dump-ast`, `--dump-hir`, `--keep-temp`, `--report-propagate[=text|json]`,
 `--strict-propagate`, `--no-warnings`, `-q`/`--verbose`.
 
+`--cc` — `gcc`, `clang`, `msvc`, `auto` или путь к компилятору; `msvc` требует
+Developer Command Prompt (`vcvarsall.bat`). `--backend=c` — C11;
+`--backend=native` пока отвечает ошибкой до генерации кода.
+
 Диагностика неявной пропагации (Н8): `catch` без `else` в `!T`-функции даёт
 предупреждение `W-CATCH-NO-ELSE` (отключается `--no-warnings`);
 `--report-propagate` перечисляет все неявные точки выхода ошибки (text или

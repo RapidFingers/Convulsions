@@ -31,11 +31,10 @@ proc usage() =
 
 Only the system profile and the C11 backend are implemented.
 
---cc выбирает C-компилятор: gcc, clang, auto или путь к GCC-совместимому
-компилятору. auto (по умолчанию) пробует gcc, затем clang, затем cc.
-Имя msvc зарезервировано: диалект ещё не реализован. --backend=c —
-единственный реализованный бэкенд; --backend=native отвечает ошибкой
-до генерации кода.
+--cc выбирает C-компилятор: gcc, clang, msvc, auto или путь к компилятору.
+auto (по умолчанию) пробует gcc, затем clang, затем cc и cl. msvc требует
+окружения Developer Command Prompt (vcvarsall.bat). --backend=c — единственный
+реализованный бэкенд; --backend=native отвечает ошибкой до генерации кода.
 
 Без -o результат собирается в build/ (build/<имя>.exe; --lib — build/<имя>.dll
 или .so) рядом с текущим каталогом, а не в корне дерева исходников.
