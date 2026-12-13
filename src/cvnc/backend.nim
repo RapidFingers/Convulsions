@@ -39,13 +39,26 @@ type
     libDirs*: seq[string]
     libs*: seq[string]
 
+proc batchCandidates(opts: BuildOptions; runtimeDir: string): seq[string] =
+  ## Пачка ищется независимо от текущего каталога: рядом с рантаймом,
+  ## в дереве репозитория (build/native-rt) и рядом с компилятором.
+  let variant = threadsModeName(opts.threads)
+  result = @[
+    runtimeDir / "native-rt" / variant,
+    runtimeDir / ".." / "build" / "native-rt" / variant,
+    getAppDir() / ".." / "build" / "native-rt" / variant,
+    getAppDir() / "native-rt" / variant,
+    getCurrentDir() / "build" / "native-rt" / variant,
+    getCurrentDir() / ".." / "build" / "native-rt" / variant
+  ]
+
 proc batchDir(opts: BuildOptions; runtimeDir: string): string =
   let fromEnv = getEnv("CVN_NATIVE_RT")
   if fromEnv.len > 0:
-    return absolutePath(fromEnv)
-  let variant = threadsModeName(opts.threads)
-  for cand in [runtimeDir / "native-rt" / variant,
-               "build" / "native-rt" / variant]:
+    if dirExists(fromEnv):
+      return absolutePath(fromEnv)
+    return ""
+  for cand in batchCandidates(opts, runtimeDir):
     if dirExists(cand):
       return absolutePath(cand)
   ""
@@ -103,8 +116,12 @@ proc linkNative*(opts: BuildOptions; objPath, outAbs, runtimeDir: string): strin
   ## C-компилятор здесь не участвует: только ld и его профиль.
   let dir = batchDir(opts, runtimeDir)
   if dir.len == 0:
+    var tried: seq[string]
+    for c in batchCandidates(opts, runtimeDir):
+      tried.add absolutePath(c)
     fail("E-NATIVE-BATCH", opts.entry, 0, 0,
-         "не найдена предкомпилированная пачка рантайма",
+         "не найдена предкомпилированная пачка рантайма; искали: " &
+           tried.join(", "),
          "соберите её: pwsh tools/native/runtime-batch.ps1 " &
            "или задайте CVN_NATIVE_RT=<каталог варианта>")
   let envProfile = getEnv("CVN_LINK_PROFILE")

@@ -62,6 +62,11 @@ pwsh tools/native/ld-link-test.ps1
 
 Пачка ищется в `build/native-rt/<fiber|threads>` (или `CVN_NATIVE_RT`),
 профиль — `tools/native/link-profile.json` (или `CVN_LINK_PROFILE`).
+Поиск не зависит от текущего каталога: проверяются `runtime/native-rt`,
+`runtime/../build/native-rt`, `bin/../build/native-rt`, текущий и родительский
+каталоги. Поэтому `cvn build --backend=native examples/objects.conv` работает
+и из корня репозитория, и из `examples/`; если пачки нет, `E-NATIVE-BATCH`
+перечисляет проверенные пути.
 Из пачки линкуются только нужные юниты: замыкание считается по манифесту
 и таблицам символов COFF-объектов.
 
