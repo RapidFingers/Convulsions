@@ -167,6 +167,12 @@ int main(int argc, char **argv) {
   print_offsetof("cvn_pool_spec", "size", offsetof(cvn_pool_spec, size));
   print_sizeof("cvn_threads_mode", sizeof(cvn_threads_mode));
 
+  /* --- сокет -------------------------------------------------------- */
+  print_sizeof("cvn_socket", sizeof(cvn_socket));
+  print_offsetof("cvn_socket", "fd", offsetof(cvn_socket, fd));
+  print_offsetof("cvn_socket", "kind", offsetof(cvn_socket, kind));
+  print_offsetof("cvn_socket", "tls", offsetof(cvn_socket, tls));
+
   /* Что канарейка напечатать не может и почему — часть контракта. */
   emit("note opaque cvn_task incomplete-type-in-cvnrt-h");
 
