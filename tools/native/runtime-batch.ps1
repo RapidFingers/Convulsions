@@ -72,6 +72,7 @@ if (-not $Gcc) {
   throw 'gcc не найден в PATH: пачка собирается только на машине с MinGW-w64'
 }
 $GccDir = Split-Path -Parent $Gcc
+$Ar = Resolve-Executable -Name 'ar' -HintDir $GccDir
 
 $Nm = Resolve-Executable -Name 'nm' -HintDir $GccDir
 $NmSource = 'рядом с gcc'
@@ -275,6 +276,82 @@ function Get-ObjectSymbols {
     Symbols   = $symbols.ToArray()
     Auxiliary = $auxiliary.ToArray()
   }
+}
+
+# Объекты поддержки, которые ld обычно достаёт из .a: emulated TLS
+# (__emutls_get_address из libgcc_eh.a) и обёртка stdio
+# (__acrt_iob_func из libmsvcrt.a). Разбор .a в линкере — вне объёма,
+# поэтому нужные члены извлекаются в пачку один раз и попадают в манифест.
+function Add-SupportUnits {
+  param(
+    [Parameter(Mandatory = $true)]$Built,
+    [Parameter(Mandatory = $true)][string]$OutDir
+  )
+  $arExe = $Ar
+  if (-not $arExe) {
+    $probe = & $Gcc '-print-prog-name=ar' 2>$null
+    if ($probe) {
+      try { $probePath = [System.IO.Path]::GetFullPath([string]$probe) } catch { $probePath = $null }
+      if ($probePath -and (Test-Path -LiteralPath $probePath)) { $arExe = $probePath }
+    }
+  }
+  if (-not $arExe) { return $false }
+
+  $specs = New-Object System.Collections.Generic.List[object]
+  $libGcc = & $Gcc '-print-libgcc-file-name' 2>$null
+  if ($libGcc) {
+    $eh = Join-Path (Split-Path -Parent ([string]$libGcc)) 'libgcc_eh.a'
+    if (Test-Path -LiteralPath $eh) {
+      $specs.Add([pscustomobject]@{ Lib = $eh; Member = 'emutls.o' })
+    }
+  }
+  $nmPath = & $Gcc '-print-prog-name=nm' 2>$null
+  if ($nmPath) {
+    $mingwRoot = Split-Path -Parent (Split-Path -Parent ([string]$nmPath))
+    $msvcrt = Join-Path $mingwRoot 'lib\libmsvcrt.a'
+    if (Test-Path -LiteralPath $msvcrt) {
+      $specs.Add([pscustomobject]@{ Lib = $msvcrt; Pattern = '*acrt_iob_func.o' })
+    }
+  }
+  if ($specs.Count -eq 0) { return $false }
+
+  $manifest = $Built.Manifest
+  $added = New-Object System.Collections.Generic.List[string]
+  foreach ($spec in $specs) {
+    $member = $spec.Member
+    if (-not $member) {
+      $member = @(& $arExe 't' $spec.Lib | Where-Object { $_ -like $spec.Pattern } | Select-Object -First 1)
+      if ($member.Count -gt 0) { $member = $member[0] } else { $member = $null }
+    }
+    if (-not $member) { continue }
+    $objectName = [string]$member
+    $objectPath = Join-Path $OutDir $objectName
+    if (-not (Test-Path -LiteralPath $objectPath)) {
+      Push-Location -LiteralPath $OutDir
+      try {
+        & $arExe 'x' $spec.Lib $objectName 2>$null
+        if ($LASTEXITCODE -ne 0) {
+          throw ("ar не извлёк {0} из {1}" -f $objectName, $spec.Lib)
+        }
+      } finally {
+        Pop-Location
+      }
+    }
+    if ($manifest.units.Contains($objectName)) { continue }
+    $found = Get-ObjectSymbols -ObjectPath $objectPath
+    $manifest.units[$objectName] = @($found.Symbols)
+    foreach ($sym in $found.Symbols) {
+      $manifest.symbols[$sym] = [ordered]@{ unit = $objectName; object = $objectName }
+    }
+    $added.Add($objectName)
+  }
+  if ($added.Count -eq 0) { return $false }
+  $manifest.counts.units = $manifest.units.Count
+  $manifest.counts.symbols = $manifest.symbols.Count
+  $json = $manifest | ConvertTo-Json -Depth 8
+  [System.IO.File]::WriteAllText($Built.Path, $json + "`n", (New-Object System.Text.UTF8Encoding($false)))
+  Write-Output ("объекты поддержки: {0}" -f ($added -join ', '))
+  return $true
 }
 
 function Invoke-ManifestBuild {
@@ -544,6 +621,8 @@ foreach ($variantName in $Variants) {
     -ExcludedUnits $ctx.ExcludedUnits `
     -FiberSymbolsAbsent $(if ($variantName -eq 'threads') { $fiberOnly } else { @() })
 
+  if (Add-SupportUnits -Built $built -OutDir $ctx.OutDir) { }
+
   $counts = $built.Manifest.counts
   Write-Output ("манифест: {0}" -f $built.Path)
   Write-Output ("юнитов: {0}, символов: {1}, вспомогательных (не C-имена): {2}, fiber-only: {3}" -f `
@@ -566,3 +645,5 @@ foreach ($variantName in $Variants) {
   Write-Output ("  {0}: объектов {1}, символов {2}, fiber-only {3}" -f `
       $variantName, $counts.units, $counts.symbols, $counts.fiberOnlySymbols)
 }
+
+

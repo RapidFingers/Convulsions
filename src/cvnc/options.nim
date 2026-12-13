@@ -21,7 +21,12 @@ type
   ## --backend: способ генерации кода.
   Backend* = enum
     bkC,     ## C11 через внешний компилятор
-    bkNative ## нативный генератор (ещё не реализован)
+    bkNative ## нативный генератор
+
+  ## --linker: кто собирает native-объекты в exe.
+  LinkerKind* = enum
+    lkBuiltin, ## свой линкер (по умолчанию для --backend=native)
+    lkLd       ## внешний GNU ld по профилю (запасной путь)
 
   ## --library=NAME=DIR: именованный корень библиотеки на Convulsions.
   ## Импорт `NAME` ищет <root>/NAME.conv или <root>/init.conv,
@@ -46,6 +51,8 @@ type
     cc*: string
     ## --backend: c (по умолчанию) или native.
     backend*: Backend
+    ## --linker: ld (по умолчанию) или builtin.
+    linker*: LinkerKind
     cflags*: string
     ldflags*: string
     release*: bool

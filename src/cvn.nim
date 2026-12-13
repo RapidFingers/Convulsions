@@ -11,6 +11,7 @@ proc usage() =
   stdout.writeLine paint("Usage:", bold & brightCyan, stdout)
   echo """  cvn build <entry.conv> [-o <bin>] [--emit-c=DIR] [--emit-c-single=FILE]
                          [--cc=gcc|clang|msvc|auto|PATH] [--backend=c|native]
+                         [--linker=ld|builtin]
                          [--lib] [--gui] [--extra-c=FILE]
                          [--cflags=FLAGS] [--ldflags=FLAGS]
                          [--path=DIR{;DIR}] [--library=NAME=DIR|DIR]
@@ -152,6 +153,17 @@ proc parseBackend(raw: string): Backend =
          "неизвестный --backend: '" & raw & "'",
          "допустимы c и native")
 
+proc parseLinker(raw: string): LinkerKind =
+  case raw
+  of "ld":
+    lkLd
+  of "builtin":
+    lkBuiltin
+  else:
+    fail("E-CLI", "", 0, 0,
+         "неизвестный --linker: '" & raw & "'",
+         "допустимы ld и builtin")
+
 proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
                                         progArgs: seq[string]] =
   if argv.len == 0:
@@ -199,6 +211,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.backend = parseBackend(a["--backend=".len .. ^1])
     elif a == "--backend":
       result.opts.backend = parseBackend(needValue(argv, i, a))
+    elif a.startsWith("--linker="):
+      result.opts.linker = parseLinker(a["--linker=".len .. ^1])
+    elif a == "--linker":
+      result.opts.linker = parseLinker(needValue(argv, i, a))
     elif a.startsWith("--cflags="):
       result.opts.cflags = a["--cflags=".len .. ^1]
     elif a == "--cflags":

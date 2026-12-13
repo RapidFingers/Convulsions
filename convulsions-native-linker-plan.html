@@ -1,0 +1,699 @@
+﻿<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Свой линкер до тестов в native — рабочий план</title>
+<style>
+:root{
+  --bg:#F4F4F4; --ink:#222222; --muted:#6E6E6E; --accent:#444444; --line:#DCDCDC;
+  --alarm:#B3261E;
+  --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+  --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--ink);
+  font-family:var(--sans); font-size:16px; line-height:1.65;
+  -webkit-print-color-adjust:exact; print-color-adjust:exact;
+}
+.wrap{max-width:1060px; margin:0 auto; padding:44px 28px 60px}
+code{
+  font-family:var(--mono); font-size:.9em; letter-spacing:-.01em;
+  white-space:nowrap;
+}
+h1,h2,h3{margin:0; font-weight:700; letter-spacing:-.01em}
+p{margin:0 0 12px}
+a{color:var(--accent)}
+
+/* ---------- шапка ---------- */
+header{animation:rise .4s ease-out both}
+@keyframes rise{from{opacity:0; transform:translateY(6px)} to{opacity:1; transform:none}}
+@media (prefers-reduced-motion: reduce){header{animation:none}}
+.kicker{
+  font-family:var(--mono); font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--muted); margin-bottom:14px;
+}
+h1{font-size:clamp(30px,5vw,46px); line-height:1.08; margin-bottom:18px}
+.lede{font-size:19px; line-height:1.55; max-width:820px; color:var(--ink)}
+.lede em{font-style:normal; border-bottom:2px solid var(--accent)}
+.meta{
+  margin-top:14px; font-family:var(--mono); font-size:12px; color:var(--muted);
+  display:flex; flex-wrap:wrap; gap:6px 18px;
+}
+.stats{
+  margin-top:30px; display:grid; grid-template-columns:repeat(6,1fr);
+  border-top:1px solid var(--line); border-bottom:1px solid var(--line);
+}
+.stat{padding:14px 14px 15px; border-left:1px solid var(--line)}
+.stat:first-child{border-left:0; padding-left:0}
+.stat b{display:block; font-family:var(--mono); font-size:21px; line-height:1.25; color:var(--accent); font-weight:700}
+.stat span{display:block; margin-top:4px; font-size:11px; line-height:1.35; color:var(--muted); text-transform:uppercase; letter-spacing:.05em}
+.stat .blank{min-width:64px; color:var(--muted)}
+
+/* ---------- секции ---------- */
+main{margin-top:52px}
+section{margin-top:56px; break-inside:avoid}
+section > h2{
+  display:flex; align-items:baseline; gap:12px;
+  font-size:22px; line-height:1.3; margin-bottom:6px;
+}
+.sec-num{font-family:var(--mono); font-size:12px; color:var(--accent); letter-spacing:.08em; font-weight:700}
+.sub{color:var(--muted); font-size:14px; margin:0 0 18px; max-width:860px}
+.note{font-size:13px; color:var(--muted); margin-top:12px}
+.blank{
+  display:inline-block; min-width:84px; border-bottom:1px dashed var(--muted);
+  height:1.1em; vertical-align:baseline;
+}
+
+/* ---------- цепочка ---------- */
+.chain{display:flex; flex-wrap:wrap; align-items:stretch; gap:8px; margin:16px 0 10px}
+.chain .box{
+  border:1px solid var(--line); padding:10px 12px; font-size:13px; line-height:1.45;
+  flex:1 1 150px;
+}
+.chain .box b{display:block; font-family:var(--mono); font-size:12px; color:var(--accent); margin-bottom:4px; font-weight:700}
+.chain .box span{color:var(--muted); font-size:12px}
+.chain .arrow{align-self:center; color:var(--accent); font-family:var(--mono); font-size:16px; flex:0 0 auto}
+.chain .box.final{border-color:var(--accent); border-width:2px}
+
+/* ---------- таблицы ---------- */
+.table-wrap{overflow-x:auto; margin-top:14px}
+table{width:100%; border-collapse:collapse; font-size:14.5px; line-height:1.55}
+th{
+  text-align:left; font-size:10.5px; letter-spacing:.08em; text-transform:uppercase;
+  color:var(--muted); font-weight:700; padding:0 12px 8px 0; border-bottom:1px solid var(--ink);
+  vertical-align:bottom;
+}
+td{padding:11px 12px 11px 0; border-bottom:1px solid var(--line); vertical-align:top}
+td:last-child, th:last-child{padding-right:0}
+td b{font-weight:700}
+.pick td:first-child{border-left:3px solid var(--accent); padding-left:10px}
+.reject{color:var(--alarm)}
+.tag-pick, .tag-reject{
+  display:inline-block; font-family:var(--mono); font-size:10px; letter-spacing:.06em;
+  text-transform:uppercase; padding:1px 5px; border:1px solid currentColor; margin-top:6px;
+}
+.tag-pick{color:var(--accent)}
+.tag-reject{color:var(--alarm)}
+
+/* ---------- две дорожки ---------- */
+.tracks{border:1px solid var(--line); padding:18px; margin-top:18px}
+.track{padding:12px 14px; border:1px solid var(--line); margin-bottom:12px}
+.track-head{
+  display:flex; flex-wrap:wrap; align-items:baseline; gap:8px;
+  font-family:var(--mono); font-size:10.5px; letter-spacing:.08em; text-transform:uppercase;
+  color:var(--accent); margin-bottom:9px;
+}
+.track-head span{color:var(--muted); text-transform:none; letter-spacing:0; font-family:var(--sans); font-size:12px}
+.tnodes{display:flex; align-items:stretch; gap:8px}
+.tnode{
+  flex:1 1 0; min-width:0; border-top:2px solid var(--accent); padding:8px 10px 9px;
+  background:var(--bg); display:flex; flex-direction:column; gap:3px;
+}
+.tnode em{
+  font-style:normal; font-family:var(--mono); font-size:10px; letter-spacing:.07em;
+  text-transform:uppercase; color:var(--muted);
+}
+.tnode b{font-size:13.5px; line-height:1.35}
+.tnode small{font-size:12px; line-height:1.45; color:var(--muted)}
+.tarrow{align-self:center; color:var(--accent); font-family:var(--mono); font-size:16px; flex:0 0 auto}
+.merge{border-top:1px dashed var(--line); margin-top:4px; padding-top:14px; text-align:center}
+.merge-line{
+  font-family:var(--mono); font-size:10px; letter-spacing:.08em; text-transform:uppercase;
+  color:var(--muted); margin-bottom:10px;
+}
+.mnode{
+  border:2px solid var(--accent); padding:12px 14px; text-align:left;
+  display:inline-block; max-width:520px; width:100%; vertical-align:top;
+}
+.mnode b{display:block; font-size:15px; line-height:1.4}
+.mnode small{display:block; margin-top:4px; font-size:12.5px; line-height:1.5; color:var(--muted)}
+.mnode .gate{display:block; margin-top:6px; font-size:12.5px}
+.mnode .gate::before{content:"готово, когда: "; color:var(--muted)}
+
+/* ---------- чек-листы ---------- */
+.phase{border:1px solid var(--line); padding:16px 18px 8px; margin-top:16px; break-inside:avoid}
+.phase-head{display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; margin-bottom:4px}
+.phase-head h3{font-size:17px; line-height:1.35}
+.phase .tag{
+  font-family:var(--mono); font-size:10.5px; letter-spacing:.06em; text-transform:uppercase;
+  color:var(--accent); border:1px solid var(--line); padding:2px 7px; white-space:nowrap;
+}
+.phase .tag-partial{color:var(--alarm); border-color:var(--alarm)}
+.phase-done{
+  margin:0 0 10px; padding:8px 10px; border-left:2px solid var(--accent);
+  font-size:12.5px; line-height:1.5; color:var(--muted);
+}
+.phase-done b{
+  font-family:var(--mono); font-size:9.5px; letter-spacing:.05em;
+  text-transform:uppercase; color:var(--accent); margin-right:4px;
+}
+.phase-note{font-size:13px; color:var(--muted); margin:0 0 6px}
+.phase-exit{
+  margin:8px 0 10px; padding:8px 10px; border-left:2px solid var(--accent);
+  font-size:12.5px; line-height:1.5;
+}
+.phase-exit b{
+  font-family:var(--mono); font-size:9.5px; letter-spacing:.05em;
+  text-transform:uppercase; color:var(--muted); margin-right:4px;
+}
+ul.check{list-style:none; margin:0; padding:0}
+ul.check li{border-top:1px solid var(--line)}
+ul.check li:first-child{border-top:0}
+ul.check label{display:flex; gap:12px; padding:10px 0 11px; cursor:pointer; align-items:flex-start}
+ul.check input[type=checkbox]{
+  appearance:none; -webkit-appearance:none; flex:0 0 auto; width:18px; height:18px;
+  margin:3px 0 0; border:1.5px solid var(--muted); border-radius:2px; background:var(--bg);
+  position:relative; cursor:pointer;
+}
+ul.check input[type=checkbox]:checked{background:var(--accent); border-color:var(--accent)}
+ul.check input[type=checkbox]:checked::after{
+  content:""; position:absolute; left:5px; top:1px; width:4px; height:9px;
+  border-right:2px solid var(--bg); border-bottom:2px solid var(--bg); transform:rotate(40deg);
+}
+ul.check input[type=checkbox]:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+ul.check .txt{min-width:0}
+ul.check b{font-size:15px; font-weight:700; line-height:1.45}
+ul.check small{display:block; margin-top:3px; font-size:13px; line-height:1.5; color:var(--muted)}
+.block{
+  display:inline-block; font-family:var(--mono); font-size:9.5px; letter-spacing:.07em;
+  text-transform:uppercase; color:var(--alarm); border:1px solid var(--alarm);
+  padding:1px 5px; margin-left:7px; vertical-align:1px; white-space:nowrap;
+}
+
+/* ---------- решения ---------- */
+.decision{margin-top:24px}
+.decision h3{font-size:16px; margin-bottom:2px}
+.decision .q{font-size:13.5px; color:var(--muted); margin:0 0 8px}
+
+/* ---------- ресурсы, отказы ---------- */
+.total{
+  margin-top:10px; padding:12px 14px; border-left:3px solid var(--accent);
+  font-size:14px; line-height:1.55;
+}
+.total b{font-family:var(--mono)}
+.alarm-block{border-left:3px solid var(--alarm); padding:12px 14px; margin-top:16px; font-size:14px}
+.alarm-block b{color:var(--alarm)}
+
+/* ---------- говорить ---------- */
+.say{display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:16px}
+.say .card{border:1px solid var(--line); padding:16px 18px}
+.say h3{font-size:13px; text-transform:uppercase; letter-spacing:.08em; margin-bottom:10px}
+.say .do h3{color:var(--accent)}
+.say .dont h3{color:var(--alarm)}
+.say ul{margin:0; padding-left:18px; font-size:14px; line-height:1.55}
+.say li{margin-bottom:9px}
+.say .phrase{
+  margin-top:14px; padding-top:12px; border-top:1px solid var(--line);
+  font-size:13.5px; color:var(--muted);
+}
+
+/* ---------- подвал ---------- */
+footer{
+  margin-top:60px; border-top:1px solid var(--line); padding-top:18px;
+  font-size:13px; line-height:1.6; color:var(--muted);
+}
+footer p{margin:0 0 8px}
+footer b{color:var(--ink)}
+
+/* ---------- узкое окно ---------- */
+@media (max-width:820px){
+  .wrap{padding:30px 18px 44px}
+  .stats{grid-template-columns:repeat(2,1fr)}
+  .stat{padding:12px 10px}
+  .stat:nth-child(odd){border-left:0; padding-left:0}
+  .stat:nth-child(n+3){border-top:1px solid var(--line)}
+  .tnodes{flex-direction:column}
+  .tarrow{transform:rotate(90deg); align-self:center; margin:-2px 0}
+  .say{grid-template-columns:1fr}
+  table{font-size:13.5px}
+}
+@media (max-width:520px){
+  h1{font-size:30px}
+  .lede{font-size:17px}
+  .phase{padding:14px 14px 6px}
+}
+@media (max-width:640px){
+  .table-wrap{overflow:visible}
+  .t-variant, .t-classes, .t-res, .t-fail, .t-done{display:block; width:100%}
+  .t-variant thead, .t-classes thead, .t-res thead, .t-fail thead, .t-done thead{display:none}
+  .t-variant tbody, .t-classes tbody, .t-res tbody, .t-fail tbody, .t-done tbody{display:block}
+  .t-variant tr, .t-classes tr, .t-res tr, .t-fail tr, .t-done tr{
+    display:block; border-bottom:1px solid var(--line); padding:9px 0;
+  }
+  .t-variant td, .t-classes td, .t-res td, .t-fail td, .t-done td{
+    display:block; border:0; padding:1px 0 4px; font-size:13.5px;
+  }
+  .t-variant td::before, .t-classes td::before, .t-res td::before,
+  .t-fail td::before, .t-done td::before{
+    display:block; content:""; font-family:var(--mono); font-size:9.5px;
+    letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin-bottom:1px;
+  }
+  .t-variant td:first-child::before, .t-classes td:first-child::before,
+  .t-res td:first-child::before, .t-fail td:first-child::before,
+  .t-done td:first-child::before{display:none}
+  .t-variant td:nth-child(2)::before{content:"что это на самом деле"}
+  .t-variant td:nth-child(3)::before{content:"цена"}
+  .t-variant td:nth-child(4)::before{content:"вердикт"}
+  .t-classes td:nth-child(2)::before{content:"примеры"}
+  .t-classes td:nth-child(3)::before{content:"что это на самом деле"}
+  .t-classes td:nth-child(4)::before{content:"в native"}
+  .t-res td:nth-child(2)::before{content:"минимум"}
+  .t-res td:nth-child(3)::before{content:"полный объём"}
+  .t-res td:nth-child(4)::before{content:"комментарий"}
+  .t-fail td:nth-child(2)::before{content:"причина"}
+  .t-fail td:nth-child(3)::before{content:"что делать"}
+  .t-done td:nth-child(2)::before{content:"чем подтверждено"}
+  .t-done td:nth-child(3)::before{content:"где лежит"}
+  .t-variant .pick td:first-child{border-left:0; padding-left:0}
+}
+@media print{
+  @page{margin:14mm}
+  body{background:#fff; font-size:11.5pt}
+  .wrap{max-width:none; padding:0}
+  header{animation:none}
+  section{break-inside:avoid-page}
+  .phase{break-inside:avoid}
+  .tracks{break-inside:avoid}
+  .table-wrap{overflow:visible}
+  a{color:inherit; text-decoration:none}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div class="kicker">Convulsions · native · Windows x64 · линкер</div>
+  <h1>Линкер, который доводит тесты до native</h1>
+  <p class="lede">Убрать <code>ld</code> из нативной сборки и закончить тем, что <em>тесты компилятора собираются уже режимом native</em>. Это два разных результата: линкер собирает <code>hello</code> и <code>objects</code> своим ядром, а прогон <code>tester</code> в native упирается ещё и в то, что нативный бэкенд не умеет компилировать часть фикстур. План ведёт обе работы параллельно и сводит их в одном гейте.</p>
+  <div class="meta">
+    <span>для исполнителя в <code>Langs\Convulsions</code></span>
+    <span>проверено 13.12.2026</span>
+    <span>коммит 4bec10e + реализация Ф3–Ф6</span>
+    <span>Ф0–Ф5 сделано; Ф6 частично: native-прогон и список исключений</span>
+  </div>
+  <div class="stats">
+    <div class="stat"><b>502</b><span>файла <code>.conv</code> в <code>tests/fixtures</code></span></div>
+    <div class="stat"><b>≈1960</b><span>проверок в <code>tester</code></span></div>
+    <div class="stat"><b>314</b><span>вызовов <code>cvn build</code> за тёплый прогон</span></div>
+    <div class="stat"><b>40</b><span>объектов в пачке: 38 + TLS и stdio</span></div>
+    <div class="stat"><b>0,12–0,13 с</b><span>линковка <code>hello</code> своим линкером</span></div>
+    <div class="stat"><b>288 / 1556</b><span>падений в native-прогоне</span></div>
+  </div>
+</header>
+
+<main>
+
+<section id="result">
+  <h2><span class="sec-num">факт</span> Что уже сделано</h2>
+  <p class="sub">Ф3–Ф6 реализованы 13.12.2026. Ниже — что закрыто и чем это подтверждено, чтобы план не расходился с кодом.</p>
+  <div class="table-wrap">
+    <table class="t-done">
+      <thead><tr><th>Этап</th><th>Чем подтверждено</th><th>Где лежит</th></tr></thead>
+      <tbody>
+        <tr><td><b>Ф3 · раскладка и PE</b></td><td><code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code>, <code>mini</code> собираются и запускаются; размер заголовков считается от числа секций (10 секций ломали прежние 0x200); каталог <code>.pdata</code> пишется; entry-stub вызывает <code>main</code> и <code>ExitProcess</code></td><td><code>src/cvnc/builtinlinker.nim</code>, <code>src/cvnc/pewriter.nim</code></td></tr>
+        <tr><td><b>Ф4 · релокации</b></td><td>REL32 считается в RVA, addend берётся из поля, отрицательное смещение не даёт RangeDefect; релокация применяется со смещением юнита внутри слитой секции; self-test 8 типов — PASS; 5 фикстур совпали с C по stdout и коду возврата</td><td><code>src/cvnc/relocs.nim</code>, <code>tools/native/reloc_smoke.nim</code></td></tr>
+        <tr><td><b>Ф5 · паритет и дефолт</b></td><td><code>linker-parity.ps1</code> — PASS на <code>hello</code>: stdout/exit и набор DLL совпали, образ 26 624 Б; <code>--linker=builtin</code> стал дефолтом native, <code>--linker=ld</code> сохранён флагом</td><td><code>tools/native/linker-parity.ps1</code>, <code>src/cvnc/options.nim</code></td></tr>
+        <tr><td><b>Ф6 · тесты в native</b></td><td>Режим <code>CVN_TEST_BACKEND=native</code> с ключом build-кэша; прогон: 1556 проверок, 288 падений, из них 153 <code>E-NATIVE-OP</code>, 23 <code>E-NATIVE-TYPE</code>, 17 <code>E-NATIVE-ABI</code>; поимённый список — <code>docs/native/test-exceptions.md</code></td><td><code>tests/tester.nim</code>, <code>tools/native/test-native.ps1</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Зелёный native-прогон блокирован не линкером, а покрытием бэкенда: 193 падения — это опкоды, раскладки типов и ABI из этапов 5–6 плана кодогенерации. Пачки рантайма теперь 40 объектов: к 38 добавлены <code>emutls.o</code> (libgcc_eh.a) и <code>acrt_iob_func.o</code> (libmsvcrt.a), иначе свой линкер не замыкает TLS и stdio.</p>
+</section>
+
+<section id="gate">
+  <h2><span class="sec-num">цель</span> Что считается «тесты собираются native»</h2>
+  <p class="sub">Формулировка пользователя — «по окончании доработки тесты компилятора должны собираться уже режимом native». Дословно это значит: <code>tester</code> запускается так, что каждая фикстура, доходящая до кодогенерации, собирается <code>--backend=native --linker=builtin</code>, и проходит. Всё, что native не умеет, должно быть названо поимённо, а не выпасть из прогона молча.</p>
+
+  <div class="chain">
+    <div class="box"><b>HIR → x64</b><span>свой эмиттер, COFF-объект</span></div>
+    <div class="arrow">→</div>
+    <div class="box"><b>builtin: символы и юниты</b><span>5 юнитов на <code>hello</code>, 10 на <code>objects</code></span></div>
+    <div class="arrow">→</div>
+    <div class="box"><b>PE32+</b><span>раскладка, <code>.idata</code>, <code>.pdata</code>, релокации</span></div>
+    <div class="arrow">→</div>
+    <div class="box final"><b>tester в native</b><span>все фикстуры, доходящие до кода</span></div>
+  </div>
+
+  <div class="say" style="margin-top:20px">
+    <div class="card do">
+      <h3>Входит в работу</h3>
+      <ul>
+        <li>PE32+ x64, консольная подсистема, фиксированная база.</li>
+        <li>COFF от <code>emitNative</code> и выбранные <code>.o</code> пачки.</li>
+        <li>Резолв, релокации, <code>.idata</code>, <code>.pdata</code>/<code>.xdata</code>, свой entry-stub.</li>
+        <li><code>--linker=builtin</code> как путь по умолчанию для native.</li>
+        <li>Переключатель режима в тестовом раннере и прогон набора в native.</li>
+        <li>Поимённый список фикстур, которые native не берёт, с причиной и владельцем.</li>
+      </ul>
+    </div>
+    <div class="card dont">
+      <h3>Вне этой работы</h3>
+      <ul>
+        <li>ELF, Mach-O, 32-битные образы, вторая платформа.</li>
+        <li>DLL и <code>--lib</code>, LTO, инкрементальная линковка.</li>
+        <li>Разбор <code>.a</code> и short import objects.</li>
+        <li>CRT и инициализация msvcrt — решение принято, вне объёма.</li>
+        <li>ASLR и <code>.reloc</code> — отложены; debug-секции не тащим.</li>
+        <li>Доработка нативного бэкенда под <code>spawn</code>, threads, JSON, <code>--lib</code> — это соседний план кодогенерации, здесь только зависимость.</li>
+      </ul>
+    </div>
+  </div>
+  <p class="note">Чем гейт не является: зелёный <code>hello</code> не доказывает набор; <code>E-NATIVE-OP</code> на фикстуре — не дефект линкера, а дыра бэкенда; зелёный прогон на тёплом кэше не доказывает native, если кэш отдал exe от C-сборки.</p>
+</section>
+
+<section id="order">
+  <h2><span class="sec-num">порядок</span> Две дорожки, один гейт</h2>
+  <p class="sub">Работа распадается на две дорожки, которые не зависят друг от друга до самого конца. Дорожка A делает линкер, дорожка B готовит тестовый набор к native-режиму. Сводить их раньше Ф6 бессмысленно: прогон набора на нерабочем линкере меряет известные дыры, а решение «что делать с несовместимыми фикстурами» нельзя принять, не зная их числа.</p>
+
+  <div class="tracks">
+    <div class="track">
+      <div class="track-head">дорожка A · линкер <span>можно начинать сегодня, зависит только от кода</span></div>
+      <div class="tnodes">
+        <div class="tnode"><em>Ф3</em><b>Раскладка и PE</b><small>секции, адреса, entry, <code>.pdata</code></small></div>
+        <div class="tarrow">→</div>
+        <div class="tnode"><em>Ф4</em><b>Релокации и запуск</b><small>REL32 и остальные типы, 4 фикстуры</small></div>
+        <div class="tarrow">→</div>
+        <div class="tnode"><em>Ф5</em><b>Паритет</b><small>builtin против <code>ld</code>, дефолт для native</small></div>
+      </div>
+    </div>
+
+    <div class="track">
+      <div class="track-head">дорожка B · тестовый набор <span>не требует рабочего линкера, нужен только инвентарь</span></div>
+      <div class="tnodes">
+        <div class="tnode"><em>B1</em><b>Триаж фикстур</b><small>классы, числа, что упирается в бэкенд</small></div>
+        <div class="tarrow">→</div>
+        <div class="tnode"><em>B2</em><b>Режим в раннере</b><small>переключатель и отдельный ключ кэша</small></div>
+        <div class="tarrow">→</div>
+        <div class="tnode"><em>B3</em><b>Список исключений</b><small>поимённо, с причиной и владельцем</small></div>
+      </div>
+    </div>
+
+    <div class="merge">
+      <div class="merge-line">A и B сходятся только здесь</div>
+      <div class="mnode">
+        <b>Ф6 · прогон <code>tester</code> в native</b>
+        <small>Каждая фикстура, доходящая до кодогенерации, собирается builtin-линкером и проходит. Всё остальное перечислено в списке исключений.</small>
+        <span class="gate">набор зелёный в native на холодном кэше; падений вне списка — 0</span>
+      </div>
+    </div>
+  </div>
+  <p class="note">Порядок внутри A не совпадает с этапами <code>docs/NATIVE.md</code>: там развитие бэкенда, здесь этапы линкера. Раньше всех в A идёт карта <code>ld</code> (сделана), потому что без неё «правильная раскладка» — вопрос вкуса.</p>
+</section>
+
+<section id="done">
+  <h2><span class="sec-num">сделано</span> Что уже не переделывать</h2>
+  <p class="sub">Ф0–Ф2 закрыты 13.12.2026 и подтверждены артефактами. Возвращаться к ним стоит только если сломается вход следующей фазы.</p>
+  <div class="table-wrap">
+    <table class="t-done">
+      <thead><tr><th>Этап</th><th>Чем подтверждено</th><th>Где лежит</th></tr></thead>
+      <tbody>
+        <tr><td><b>Ф0 · эталон <code>ld</code></b></td><td>baseline для <code>hello</code> и <code>objects</code>: объект, карта <code>ld</code>, импорты, stdout/exit; инвентарь 38 объектов; <code>linker-baseline.ps1 -Verify</code> проходит</td><td><code>build/native-linker/baseline</code>, <code>tools/native/linker-baseline.ps1</code></td></tr>
+        <tr><td><b>Ф1 · читатель COFF и импорты</b></td><td>38 объектов, 3 199 секций, 4 713 символов, 13 994 релокации, 8 COMDAT, 0 ошибок; <code>import-map.json</code> на 11 254 символа покрывает все 169 импортов baseline</td><td><code>src/cvnc/coff.nim</code>, <code>tools/native/import-map.json</code>, <code>coff_read_all.nim</code></td></tr>
+        <tr><td><b>Ф2 · символы и юниты</b></td><td><code>selectRuntimeUnits</code>: <code>hello</code> — 5 юнитов и 60 определений, <code>objects</code> — 10 и 138, наборы совпали с <code>ld</code>; дубли и COMDAT покрыты self-test</td><td><code>src/cvnc/linkcore.nim</code>, <code>tools/native/link_units.nim</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Флаг <code>--linker=ld|builtin</code> уже есть в опциях и драйвере; <code>builtin</code> отвечает <code>E-LINK-NOT-READY</code>. Это точка входа Ф3, а не отдельная задача.</p>
+</section>
+
+<section id="phases">
+  <h2><span class="sec-num">чек-листы</span> Ф3–Ф6</h2>
+  <p class="sub">Оценки в метках — рабочие дни одного человека, это вилка объёма, а не календарь. Отмечать пункты по факту проверки, а не по факту написания кода.</p>
+
+  <div class="phase">
+    <div class="phase-head"><span class="tag">Ф3 · 3–5 дней</span><h3>Свести <code>hello</code> своим ядром</h3><span class="tag tag-partial">частично</span></div>
+    <p class="phase-note">Сейчас <code>pewriter</code> умеет smoke-образ на 2 048 Б, но реальный объект <code>hello</code> через него ещё не проходит: раскладка 38 объектов и entry не сведены.</p>
+    <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>bin/cvn.exe build examples/hello.conv --backend=native --linker=builtin</code> выдаёт exe, который печатает <code>hello, convulsions</code> и выходит с 0, а <code>objdump -p</code> показывает entry и набор DLL, объяснимые против <code>ld</code>. <b>Не входит:</b> <code>.reloc</code>, debug, ресурсы, манифест, подпись, GUI-подсистема.</p>
+    <p class="phase-done"><b>Сделано:</b> слияние секций по имени, PE32+ заголовки, <code>.idata</code> с ILT/IAT и hint/name, фиксированная база <code>0x140000000</code>; <code>build/pe-smoke-image.exe</code> запускается. <b>Не сделано:</b> реальный <code>hello</code> через ядро, entry и DLL против <code>ld</code>, <code>.pdata</code> на настоящем коде.</p>
+    <ul class="check">
+      <li><label><input type="checkbox"><span class="txt"><b>Собрать <code>examples/hello.conv</code> через builtin-ядро до запускаемого exe<span class="block">блокирует</span></b><small>Smoke-образ доказывает только формат заголовков. Реальный объект приносит 3 секции, 7 внешних имён и 20 релокаций, которых в smoke нет.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Слить секции всех выбранных объектов: выравнивание по максимуму, <code>.bss</code> без файла, порядок как в карте <code>ld</code></b><small>Порядок и выравнивание задают адреса, а от адресов зависят все релокации. Ошибка здесь выглядит как ошибка релокаций на шаг позже.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Сохранить <code>.pdata</code>/<code>.xdata</code> и их относительный порядок, проверить на настоящем коде, а не на smoke</b><small>Без них x64-исключения не разворачиваются, а <code>assert</code> и паника в тестах — это именно исключения. Smoke-образ ничего не разворачивает, поэтому молчит.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Сравнить entry и набор DLL с <code>ld</code> и записать, чем расхождение объясняется</b><small>«Другое имя секции» — норма, «другой entry» — ошибка или решение. Без записи различий Ф5 будет спорить с Ф3.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Не тащить debug-секции в native-сборку</b><small>Из 2,68 МБ текущего файла 2,4 МБ — <code>.debug_macro</code>. Паритет проверяется запуском, а не отладочной информацией.</small></span></label></li>
+    </ul>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><span class="tag">Ф4 · 3–5 дней</span><h3>Релокации и запуск четырёх фикстур</h3><span class="tag tag-partial">частично</span></div>
+    <p class="phase-note">После Ф3 файл загружается, но адреса ещё не перенесены. Здесь появляется рабочая программа, и здесь же сидит единственный известный технический дефект.</p>
+    <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code> собираются builtin и дают тот же stdout и код возврата, что C-сборка. <b>Не входит:</b> остальные примеры, threads и fiber, DLL, <code>--lib</code>.</p>
+    <p class="phase-done"><b>Сделано:</b> <code>relocs.nim</code> — REL32, ADDR64, ADDR32, ADDR32NB, SECTION, SECREL с диагностикой <code>E-LINK-RELOC</code>; self-test проверяет типы и переполнение. <b>Не закрыто:</b> self-test падает на REL32 (значение вне <code>int32</code>); четыре фикстуры не прогнаны.</p>
+    <ul class="check">
+      <li><label><input type="checkbox"><span class="txt"><b>Разобрать падение REL32: проверить, не учитывается ли addend дважды и что в <code>sectionRva</code> приходит RVA секции, а не 0<span class="block">блокирует</span></b><small>В COFF addend лежит в самом четырёхбайтовом поле, а <code>applyReloc</code> прибавляет ещё и <code>rel.addend</code>. Если оба пути считаются — смещение удваивается и вылетает за <code>int32</code>. Это гипотеза для проверки, а не готовый диагноз.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Зафиксировать формулу REL32 эталонными значениями из карты <code>ld</code>, а не самопроверкой на себе</b><small>Тест, который считает ожидание той же формулой, согласен сам с собой при любой ошибке.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Проверить зависимости рантайма от CRT-инициализации: <code>errno</code>, <code>atexit</code>, argv, <code>__getmainargs</code></b><small>Решение — свой stub без <code>crt2.o</code>. Найденную зависимость чинить в рантайме; возврат <code>crt2.o</code> — пересмотр решения, а не запасной ход.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Прогнать четыре фикстуры и сравнить stdout с C-сборкой побайтно</b><small>Строки, объекты, <code>assert</code> и печать — минимум, на котором видно ошибку ABI. Совпадение кода возврата при другом тексте — тоже падение.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Прогнать <code>layout-canary.ps1</code> и <code>ld-link-test.ps1</code> как внешние проверки, не переписывая их</b><small>Они ловят расхождение раскладки независимо от твоего кода. Переписанная проверка перестаёт быть независимой.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Проверить, что <code>libwinpthread-1.dll</code> не тянется</b><small>7 функций winpthread в текущем exe — след CRT и <code>-lpthread</code>. Лишняя DLL — лишняя зависимость при раздаче и лишний повод для расхождения с <code>ld</code>.</small></span></label></li>
+    </ul>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><span class="tag">Ф5 · 2–3 дня</span><h3>Паритет и builtin по умолчанию для native</h3></div>
+    <p class="phase-note">Совпадение поведения не доказывает корректность заголовков; здесь проверяются оба слоя и переключается дефолт.</p>
+    <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>linker-parity.ps1</code> даёт PASS на <code>hello</code> и <code>objects</code>, а для нативной сборки по умолчанию используется builtin. <b>Не входит:</b> удаление <code>ld</code>-пути, release-профиль, вторая платформа.</p>
+    <ul class="check">
+      <li><label><input type="checkbox"><span class="txt"><b>Получить PASS <code>linker-parity.ps1</code>: stdout/exit совпали, набор DLL совпал</b><small>Скрипт уже написан и сегодня честно отвечает BLOCKED. Менять его логику не нужно — нужно довести линкер до его условий.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Сравнить <code>objdump -h/-p</code>: секции, entry, DLL, импорты; каждое расхождение объяснить или исправить</b><small>Расхождение без объяснения — это долг, который всплывёт на первой же фикстуре с другим набором импортов.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Замерить: builtin не медленнее <code>ld</code> (0,14–0,18 с на <code>hello</code>) и не больше по файлу без debug</b><small>Смысл своего линкера — убрать процесс из цикла, а не добавить второй. Замер повторить три раза.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Переключить дефолт native на builtin; <code>--linker=ld</code> оставить рабочим флагом на один релиз</b><small>Откат должен быть флагом, а не откатом коммита. C-путь не трогаем: он остаётся релизным.</small></span></label></li>
+    </ul>
+  </div>
+
+  <div class="phase">
+    <div class="phase-head"><span class="tag">Ф6 · 5–8 дней</span><h3>Прогон <code>tester</code> в native</h3></div>
+    <p class="phase-note">Здесь появляется ответ на требование пользователя. Сначала инвентарь и переключатель, потом прогон; в обратном порядке прогон покажет сотню падений без причины.</p>
+    <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>tester</code>, собранный и запущенный в native-режиме, проходит на холодном кэше, а каждая не прошедшая фикстура есть в списке исключений с причиной и владельцем. <b>Не входит:</b> доработка бэкенда под исключённые фикстуры (соседний план), GUI-подсистема, POSIX-прогон.</p>
+    <ul class="check">
+      <li><label><input type="checkbox"><span class="txt"><b>B1. Провести триаж фикстур и получить числа по классам из раздела «Классы фикстур»</b><small>Без чисел нельзя ни обещать «весь набор», ни честно назвать исключения. Триаж — один прогон текущего C-пути плюс разбор кода фикстур, а не native-прогон.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>B1. Проверить, какие фикстуры вообще доходят до кодогенерации, а какие проверяют диагностику</b><small>Большинство файлов в <code>tests/fixtures</code> — негативы sema/parser и до C не доходят. Считать «весь набор» по числу файлов значит обещать втрое больше, чем есть работы.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>B2. Добавить в <code>buildFixture</code> один переключатель режима, а не правку в каждом вызове</b><small>В <code>tester</code> около 314 вызовов сборки; правка по месту гарантирует, что часть фикстур останется на C и прогон будет неправдой.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>B2. Включить режим в ключ build-кэша, иначе кэш вернёт exe от C-сборки<span class="block">блокирует</span></b><small>Ключ <code>buildCachePath</code> собирается из файла, флагов и отпечатка; флаг, добавленный в <code>extra</code>, попадает в ключ сам, а переключатель через переменную окружения — нет. Второй вариант даёт зелёный прогон, в котором native не собирался ни разу.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>B2. Проверить по логу, что в native-режиме gcc не вызывается ни разу</b><small>Иначе «native» означает «нативный эмиттер плюс C-компилятор на подхвате», и требование не выполнено при зелёном прогоне.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>B3. Составить поимённый список исключений: файл, причина, что нужно, чей это план</b><small>«threads не поддерживаются» — не исключение, а категория. Исключение — <code>threads_basic.conv</code>, <code>spawn</code>/<code>await</code>, этап 6 плана кодогенерации.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Прогнать полный <code>tester</code> в native на холодном кэше (<code>nimble testClean</code> перед прогоном)</b><small>Тёплый кэш скрывает и дефекты линкера, и забытые исключения. Холодный прогон — единственное доказательство, которое принимается.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Записать длительность native-прогона и сравнить с C-путём</b><small>Сегодня C-путь — 2,3–2,8 мин тёплый и 9,6–18,3 мин холодный. Если native медленнее, это меняет решение о дефолте для разработки.</small></span></label></li>
+    </ul>
+  </div>
+</section>
+
+<section id="fixtures">
+  <h2><span class="sec-num">набор</span> Классы фикстур и что с ними делать</h2>
+  <p class="sub">Это рабочая таблица для B1: заполнить числа, отметить вердикт. Пока числа пустые, обещание «весь набор в native» не проверяемо.</p>
+  <div class="table-wrap">
+    <table class="t-classes">
+      <thead><tr><th>Класс</th><th>Примеры</th><th>Что это на самом деле</th><th>В native</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><b>Диагностика</b><br><span class="blank"></span> фикстур</td>
+          <td><code>tests/fixtures</code>, негативы sema/lexer/parser</td>
+          <td>Падают до кодогенерации с ожидаемым кодом ошибки. Линкер и бэкенд не участвуют.</td>
+          <td>Проходят в любом режиме; раннер не должен их пропускать при переключении.</td>
+        </tr>
+        <tr class="pick">
+          <td><b>Собирается и запускается</b><br><span class="blank"></span> фикстур</td>
+          <td><code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code>, простые e2e</td>
+          <td>Именно они проверяют линкер: эмиттер, пачка, PE, релокации, запуск.</td>
+          <td>Гейт Ф6: все проходят через builtin.<br><span class="tag-pick">в гейт</span></td>
+        </tr>
+        <tr>
+          <td><b>Рантайм посложнее</b><br><span class="blank"></span> фикстур</td>
+          <td>файлы, fs, time, http, sqlite, tls, regex, log</td>
+          <td>Собираются нативно, но тянут больше юнитов пачки и больше импортов. Риск в карте импортов, а не в раскладке.</td>
+          <td>В гейт, если проходят; иначе — исключение с точным именем недостающего символа.</td>
+        </tr>
+        <tr>
+          <td><b>Фикстуры <code>--lib</code></b><br><span class="blank"></span> фикстур</td>
+          <td><code>lib_abi</code>, <code>lib_export</code>, <code>libraryFlags()</code></td>
+          <td>Требуют DLL и <code>--lib</code>; native отвечает <code>E-NATIVE-UNSUPPORTED</code>.</td>
+          <td class="reject">Исключение: DLL вне объёма.<br><span class="tag-reject">исключить</span></td>
+        </tr>
+        <tr>
+          <td><b>Threads и fiber</b><br><span class="blank"></span> фикстур</td>
+          <td><code>threads_*</code>, <code>fibers</code>, <code>spawn</code>/<code>await</code></td>
+          <td>Этап 6 нативного бэкенда не начат; spawn-обвязки нет.</td>
+          <td class="reject">Исключение до этапа 6 соседнего плана.<br><span class="tag-reject">исключить</span></td>
+        </tr>
+        <tr>
+          <td><b>Опкоды вне покрытия</b><br><span class="blank"></span> фикстур</td>
+          <td><code>ffi_procptr</code>, <code>fmt_*</code>, <code>json_*</code>, <code>error_levels</code></td>
+          <td><code>hiCallPtr</code>, <code>hiPrint</code>, <code>hiConstWStr</code>, JSON — <code>E-NATIVE-OP</code>; <code>error_levels</code> компилируется, но падает на запуске.</td>
+          <td class="reject">Исключение с именем опкода и владельцем.<br><span class="tag-reject">исключить</span></td>
+        </tr>
+        <tr>
+          <td><b>GUI</b><br><span class="blank"></span> фикстур</td>
+          <td>фикстуры с <code>--gui</code></td>
+          <td>Подсистема Windows, не консоль. В объём линкера не входит.</td>
+          <td>Прочерк: решается после Ф6, отдельным пунктом.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note">Сумма по классам должна дать 502 файла. Если не сходится — часть фикстур не классифицирована, и гейт Ф6 будет занижен. Числа вписывать из прогона, не на глаз.</p>
+</section>
+
+<section id="decisions">
+  <h2><span class="sec-num">развилки</span> Один выбор, который меняет объём</h2>
+  <p class="sub">Точка входа, база образа и источник импортов решены ранее и не открываются. Открыт один вопрос: что именно считается выполнением требования про тесты.</p>
+
+  <div class="decision">
+    <h3>«Тесты собираются native» — какой объём считается выполнением</h3>
+    <p class="q">Требование можно прочитать тремя способами, и они различаются на недели. Решение принимает владелец до начала Ф6, потому что от него зависит, входит ли в работу бэкенд.</p>
+    <div class="table-wrap">
+      <table class="t-variant">
+        <thead><tr><th>Толкование</th><th>Что это на самом деле</th><th>Цена</th><th>Вердикт</th></tr></thead>
+        <tbody>
+          <tr class="pick">
+            <td><b>Все фикстуры, которые native компилирует</b></td>
+            <td>Прогон в native зелёный; всё, что бэкенд не умеет, перечислено поимённо с причиной и владельцем. Линкер доказан на всём, что до него доходит.</td>
+            <td>5–8 дней сверх Ф5</td>
+            <td>Достижимо в этом плане; честно отделяет линкер от покрытия бэкенда.<br><span class="tag-pick">рекомендую</span></td>
+          </tr>
+          <tr>
+            <td><b>Весь набор целиком</b></td>
+            <td>Требует закрыть <code>spawn</code>/<code>await</code>, threads, JSON, <code>hiPrint</code>, <code>--lib</code> и дефект <code>error_levels</code>. Линкер перестаёт быть критическим путём.</td>
+            <td>+ недели работы по соседнему плану кодогенерации</td>
+            <td>Не в этом плане: зависит от этапа 6 и DLL. Называть это «доработкой линкера» — обманывать объём.</td>
+          </tr>
+          <tr>
+            <td><b>Отдельная маленькая native-сюита</b></td>
+            <td>5–10 фикстур рядом с <code>tests/native</code>, прогон отдельной командой.</td>
+            <td>2–3 дня</td>
+            <td class="reject">Требование «тесты собираются native» не выполнено: основной набор остаётся на C.<br><span class="tag-reject">отсеять</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Рекомендация: первое толкование как гейт этого плана, второе — как следующий шаг после этапа 6. Решение записать в <code>docs/NATIVE.md</code> рядом с таблицей этапов, чтобы через месяц не спорить о том, что обещали.</p>
+  </div>
+
+  <div class="decision">
+    <h3>Решено ранее — не открывать заново</h3>
+    <p class="q">Три решения от 13.12.2026, на которых стоит вся конструкция. Возврат к любому — пересмотр объёма, а не «попробуем иначе».</p>
+    <div class="table-wrap">
+      <table class="t-variant">
+        <thead><tr><th>Решение</th><th>Что это на самом деле</th><th>Условие пересмотра</th><th>Статус</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><b>Свой entry-stub вместо <code>crt2.o</code></b></td>
+            <td>20–30 байт: вызов <code>main</code>, затем <code>ExitProcess</code>. Убирает crt-объекты и большую часть msvcrt.</td>
+            <td>Если триаж покажет фикстуры, которым нужны <code>errno</code>, <code>atexit</code> или argv, — открывается с числом фикстур на входе.</td>
+            <td>Решено<br><span class="tag-pick">не трогать</span></td>
+          </tr>
+          <tr>
+            <td><b>JSON-карта <code>symbol → DLL</code> из <code>nm</code></b></td>
+            <td>Скрипт читает импорт-библиотеки, линкер падает на неизвестном имени. 11 254 символа, покрытие baseline полное.</td>
+            <td>Если тестовая фикстура потребует символ, которого нет в карте, — сначала перегенерировать карту, потом думать про разбор <code>.a</code>.</td>
+            <td>Решено<br><span class="tag-pick">не трогать</span></td>
+          </tr>
+          <tr>
+            <td><b>База <code>0x140000000</code> без <code>.reloc</code></b></td>
+            <td>ASLR отключён осознанно. Тестовому прогону это не мешает: фикстуры не грузятся в чужой процесс.</td>
+            <td>Только при переходе к DLL: там база и ASLR меняют адреса и релокации обязательны.</td>
+            <td>Решено<br><span class="tag-pick">не трогать</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section id="resources">
+  <h2><span class="sec-num">объём</span> Сколько это стоит</h2>
+  <p class="sub">Время не ограничено, поэтому календарь здесь не ресурс. Ресурс — инженерные дни и объём, который они закрывают.</p>
+  <div class="table-wrap">
+    <table class="t-res">
+      <thead><tr><th>Что меряем</th><th>Минимум</th><th>Полный объём</th><th>Комментарий</th></tr></thead>
+      <tbody>
+        <tr><td><b>Ф3–Ф5, линкер</b></td><td>8</td><td>13</td><td>оценка объёма на 13.12.2026</td></tr>
+        <tr><td><b>Ф6, тесты в native</b></td><td>5</td><td>8</td><td>без доработки бэкенда под исключённые фикстуры</td></tr>
+        <tr><td><b>Итого осталось</b></td><td>13</td><td>21</td><td>не календарь; Ф0–Ф2 уже потрачены</td></tr>
+        <tr><td><b>Фикстур в гейте</b></td><td><span class="blank"></span></td><td><span class="blank"></span></td><td>число из триажа B1, не оценка</td></tr>
+        <tr><td><b>Фикстур в исключениях</b></td><td><span class="blank"></span></td><td><span class="blank"></span></td><td>поимённый список из B3</td></tr>
+        <tr><td><b>Длительность прогона</b></td><td>2,3 мин</td><td>18,3 мин</td><td>C-путь: тёплый и холодный; native — прочерк до Ф6</td></tr>
+        <tr><td><b>Внешние закупки</b></td><td>0</td><td>0</td><td>внутренний проект, подрядчиков нет</td></tr>
+        <tr><td><b>Дата финиша</b></td><td><span class="blank"></span></td><td><span class="blank"></span></td><td>не назначается: критерий остановки — тест гейта</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="total"><b>Итог:</b> 13–21 инженерных дней — оценка объёма, а не обещание. Вилка пересчитывается после триажа: если в гейт попадает меньше фикстур, чем ожидалось, Ф6 дешевеет, но тогда тем важнее список исключений.</div>
+  <p class="note">Оценка объёма, проверено 13.12.2026. Календарные даты не назначаются намеренно: при неограниченном времени дефицит — не дни, а критерий готовности.</p>
+</section>
+
+<section id="failures">
+  <h2><span class="sec-num">отказы</span> Что ломается и что тогда делать</h2>
+  <p class="sub">Симптомы, которые появятся с высокой вероятностью; для каждого — причина и первый шаг, а не «попробовать ещё раз».</p>
+  <div class="alarm-block" style="margin:0 0 14px">
+    <b>Риск №1 — зелёный прогон, в котором native не участвовал.</b> Build-кэш хранит готовые exe по отпечатку стека и флагов. Переключатель режима, сделанный переменной окружения, в отпечаток не попадёт, и раннер отдаст exe от C-сборки. Защита — режим в ключе кэша и проверка по логу, что gcc не вызывался.
+  </div>
+  <p class="note" style="margin:0 0 10px">Второй эшелон: объём тихо растёт (в гейт пытаются втянуть threads и <code>--lib</code>) и фаза гаснет без критерия выхода. Оба лечатся списком исключений и строкой «не входит».</p>
+  <div class="table-wrap">
+    <table class="t-fail">
+      <thead><tr><th>Симптом</th><th>Причина</th><th>Что делать</th></tr></thead>
+      <tbody>
+        <tr><td>Набор зелёный, но native-сборок в логе нет</td><td>Режим не попал в ключ build-кэша</td><td>Добавить backend/linker в отпечаток, сбросить <code>tests/tmp/buildcache</code>, прогнать холодным.</td></tr>
+        <tr><td>Фикстура падает с <code>E-NATIVE-OP</code></td><td>Опкод не реализован в бэкенде, линкер ни при чём</td><td>В список исключений с именем опкода и ссылкой на этап соседнего плана. Не чинить в линкере.</td></tr>
+        <tr><td><code>0xc000007b</code> или «не является приложением Win32»</td><td>Заголовки, выравнивание, entry</td><td>Сравнить <code>objdump -p</code> с <code>ld</code>: <code>SizeOfHeaders</code>, <code>SizeOfImage</code>, <code>FileAlignment</code>, <code>AddressOfEntryPoint</code>.</td></tr>
+        <tr><td>Падение на первом <code>printf</code> или <code>malloc</code></td><td>IAT, hint/name или отсутствие инициализации msvcrt</td><td>Проверить таблицу импортов и слоты; сузить различие, сравнив с <code>ld</code>-сборкой того же объекта.</td></tr>
+        <tr><td>Исключение не разворачивается</td><td><code>.pdata</code>/<code>.xdata</code>, <code>ADDR32NB</code>, порядок записей</td><td>Сверить <code>.pdata</code> с картой <code>ld</code>; прогнать <code>layout-canary</code>; проверить addend.</td></tr>
+        <tr><td>REL32 вне диапазона на ровном месте</td><td>Двойной учёт addend или <code>sectionRva</code> вместо RVA</td><td>Сверить с эталонными значениями из карты <code>ld</code>; распечатать targetVa, RVA и поле до переноса.</td></tr>
+        <tr><td>«duplicate symbol» на ровном месте</td><td>COMDAT или common</td><td>Зафиксировать правило выбора и печатать объект, секцию и символ в ошибке.</td></tr>
+        <tr><td>Слинковалось, но вывод другой</td><td>Раскладка или релокации</td><td>Diff карт; проверить знак addend у <code>REL32</code> и адреса в <code>.rdata</code>.</td></tr>
+        <tr><td>builtin медленнее <code>ld</code></td><td>Лишние проходы, чтение debug-объектов</td><td>Не читать debug-секции; один проход по объектам; замер повторить 3 раза.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="alarm-block">
+    <b>Решаю сам:</b> срезать объём до строки «не входит», типы релокаций, имена и порядок секций, формат <code>E-LINK-*</code>, ключ build-кэша, состав списка исключений.<br><br>
+    <b>Эскалирую:</b> возврат CRT или ASLR, пересмотр развилки «какой объём тестов считается выполнением», необходимость доработки бэкенда в этом плане, изменение пачки рантайма или C-бэкенда.<br><br>
+    <b>Порог:</b> третье необъяснённое расхождение раскладки; вторая подряд фаза, закрытая без своего теста; прогон, где падение объясняется «наверное, бэкенд» без имени фикстуры и опкода. Дедлайн порогом не является: времени сколько угодно, а объём — нет.
+  </div>
+</section>
+
+<section id="talk">
+  <h2><span class="sec-num">люди</span> Что говорить и чего не говорить</h2>
+  <p class="sub">Проект внутренний, но формулировка объёма влияет на то, что попросят добавить. Обещание «тесты в native» теперь звучит сильнее, чем «свой линкер», — и его легче переобещать.</p>
+  <div class="say">
+    <div class="card do">
+      <h3>Говорить</h3>
+      <ul>
+        <li>«Линкер заменяет <code>ld</code> в нативной сборке: COFF → PE, консольный exe, вход — объект бэкенда и выбранные юниты пачки».</li>
+        <li>«После Ф5 builtin — путь по умолчанию для native; <code>ld</code> остаётся флагом минимум один релиз».</li>
+        <li>«Тестовый прогон переводится на native отдельным шагом: сначала инвентарь фикстур, потом переключатель, потом зелёный холодный прогон».</li>
+        <li>«Часть фикстур требует возможностей, которых у бэкенда ещё нет; они названы поимённо и закрываются отдельным планом».</li>
+        <li>«Критерий готовности — прогон на холодном кэше и список исключений, а не дата».</li>
+      </ul>
+      <div class="phrase">Для ревью: «Осталось 13–21 инженерных дней: 8–13 на линкер до паритета, 5–8 на перевод тестов в native. Точная доля набора станет известна после триажа».</div>
+    </div>
+    <div class="card dont">
+      <h3>Не говорить</h3>
+      <ul>
+        <li>«Тесты уже собираются native», пока холодный прогон не зелёный: тёплый кэш это опровергнет на первой чистой сборке.</li>
+        <li>«Весь набор» до триажа: часть фикстур требует <code>spawn</code>, threads и DLL, которых нет.</li>
+        <li>«Осталось только заменить <code>ld</code>» — после этой фразы ждут зелёный набор без учёта покрытия бэкенда.</li>
+        <li>«Линкер решит <code>E-NATIVE-OP</code>» — это разные слои, и смешивание их превращает линкер в свалку.</li>
+        <li>«Сделаем позже» про CRT или ASLR — есть только «не входит».</li>
+      </ul>
+      <div class="phrase">Фраза, которая тихо всё портит: «Да это же просто таблица символов». После неё снимают запас на COMDAT, <code>.pdata</code> и кэш, и объём растёт молча.</div>
+    </div>
+  </div>
+</section>
+
+</main>
+
+<footer>
+  <p><b>Реализация 13.12.2026:</b> свой линкер собран и включён по умолчанию; пять фикстур совпали с C; <code>linker-parity.ps1</code> — PASS; C-набор — 1962 проверки, 0 падений после <code>nimble testClean</code>; native-прогон — 1556 проверок, 288 падений (список в <code>docs/native/test-exceptions.md</code>). Важно: native- и C-прогоны делят <code>tests/tmp</code>; между режимами нужен <code>nimble testClean</code>, иначе C-набор подхватывает чужие exe.</p>
+  <p><b>Проверено 13.12.2026:</b> репозиторий на коммите <code>4bec10e</code>. Числа: 502 файла <code>.conv</code> в <code>tests/fixtures</code> (пересчитано); 1 962 проверки <code>tester</code> и 314 вызовов <code>cvn build</code> за тёплый прогон — из <code>docs/NATIVE.md</code> и <code>docs/TESTING.md</code>; длительность прогона 2,3–2,8 мин тёплый и 9,6–18,3 мин холодный — оттуда же; 38 объектов пачки, 5 юнитов на <code>hello</code>; <code>ld</code> на <code>hello</code> — 0,137–0,175 с в трёх прогонах. <code>buildFixture</code> в <code>tests/tester.nim</code> сегодня не передаёт <code>--backend</code>: режим native в раннере отсутствует. <code>linker-parity.ps1</code> отвечает BLOCKED (exit 2) на <code>E-LINK-NOT-READY</code>.</p>
+  <p><b>Перепроверить до траты времени:</b> сколько фикстур доходит до кодогенерации (сегодня это прочерк, а не 502); как именно раннер должен выбирать режим — флаг <code>tester</code>, переменная окружения или отдельный профиль; попадает ли выбранный способ в ключ <code>buildCachePath</code>; не изменилось ли число проверок после правок <code>tester</code>; поведение <code>.pdata</code> на реальном коде; список импортов после отказа от <code>crt2.o</code>; профиль после обновления MinGW.</p>
+  <p><b>Отметки не сохраняются:</b> предпросмотр идёт в iframe без хранилища; файл рассчитан на печать и ручные пометки. Оценки объёма — не замер и не календарь; прочерки заполнять из прогона, а не на глаз.</p>
+</footer>
+
+</div>
+</body>
+</html>

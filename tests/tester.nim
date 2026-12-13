@@ -213,11 +213,27 @@ proc statsInt(line, key: string): int64 =
 
 var autoRelease = false
 
+## Режим прогона: CVN_TEST_BACKEND=native собирает тесты нативным бэкендом
+## и своим линкером. Флаги подмешиваются в каждый build/run, поэтому ключ
+## build-кэша обязан их учитывать (см. buildCachePath).
+let testBackend = getEnv("CVN_TEST_BACKEND", "c")
+let testLinker = getEnv("CVN_TEST_LINKER", "builtin")
+
+proc testBackendArgs(): seq[string] =
+  if testBackend == "native":
+    @["--backend=native", "--linker=" & testLinker]
+  else:
+    @[]
+
 proc run(cmd: string; args: seq[string]): tuple[code: int, output: string] =
   var a = args
   if autoRelease and a.len > 0 and a[0] in ["build", "run"] and
      "--release" notin a and "--debug" notin a:
     a.insert("--release", 1)
+  if a.len > 0 and a[0] in ["build", "run"] and "--backend" notin a and
+     testBackend == "native" and cmd.extractFilename.startsWith("cvn"):
+    for f in testBackendArgs():
+      a.insert(f, 1)
   runRaw(cmd, a)
 
 proc expectCvnError(code: string; body: proc () {.closure.}) =
@@ -446,6 +462,11 @@ proc needsFreshBuild(extra: seq[string]): bool =
 proc buildCachePath(file, exeName: string; extra: seq[string]): string =
   var h = buildFingerprint() & "\0" & file & "\0" & exeName & "\0" &
           (if autoRelease: "rel" else: "dbg") & "\0"
+  # Режим прогона обязан входить в ключ: иначе тёплый кэш отдаст exe,
+  # собранный C-бэкендом, и native не будет проверен ни разу.
+  for a in testBackendArgs():
+    h.add(a)
+    h.add("\0")
   for a in extra:
     h.add(a)
     h.add("\0")

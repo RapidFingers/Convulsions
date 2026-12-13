@@ -1,11 +1,11 @@
-## Диспетчер бэкендов кодогенерации: C и нативный.
+﻿## Диспетчер бэкендов кодогенерации: C и нативный.
 ##
 ## Контракт не знает про флаги C и объектные файлы: бэкенд отдаёт Artifact,
 ## а линковку C по-прежнему делает driver (ей нужны cc, кэш и runCC).
 ## Нативная линковка — ld по зафиксированному профилю пачки рантайма.
 
 import std/[os, osproc, streams, strutils, json, algorithm, tables, sets, sequtils]
-import options, diag, sema, hir, cgen, native, threads, progress, coff
+import options, diag, sema, hir, cgen, native, threads, progress, linkcore
 
 type
   Artifact* = ref object
@@ -39,7 +39,7 @@ type
     libDirs*: seq[string]
     libs*: seq[string]
 
-proc batchCandidates(opts: BuildOptions; runtimeDir: string): seq[string] =
+proc batchCandidates*(opts: BuildOptions; runtimeDir: string): seq[string] =
   ## Пачка ищется независимо от текущего каталога: рядом с рантаймом,
   ## в дереве репозитория (build/native-rt) и рядом с компилятором.
   let variant = threadsModeName(opts.threads)
@@ -52,7 +52,7 @@ proc batchCandidates(opts: BuildOptions; runtimeDir: string): seq[string] =
     getCurrentDir() / ".." / "build" / "native-rt" / variant
   ]
 
-proc batchDir(opts: BuildOptions; runtimeDir: string): string =
+proc batchDir*(opts: BuildOptions; runtimeDir: string): string =
   let fromEnv = getEnv("CVN_NATIVE_RT")
   if fromEnv.len > 0:
     if dirExists(fromEnv):
@@ -146,37 +146,13 @@ proc linkNative*(opts: BuildOptions; objPath, outAbs, runtimeDir: string): strin
   var objects: seq[string]
   let manifestPath = dir / "manifest.json"
   if fileExists(manifestPath):
-    # Отбор юнитов по манифесту: тянем только те объекты, чьи символы нужны
-    # нашей программе и уже выбранным юнитам (транзитивное замыкание).
-    let manifest = parseJson(readFile(manifestPath))
-    var symMap = initTable[string, string]()
-    if manifest.hasKey("symbols") and manifest["symbols"].kind == JObject:
-      for name, info in manifest["symbols"]:
-        if info.kind == JObject and info.hasKey("object"):
-          symMap[name] = info["object"].getStr
-    var selected = initHashSet[string]()
-    var queue = undefinedSymbols(objPath)
-    var guard = 0
-    while queue.len > 0 and guard < 200000:
-      inc guard
-      let s = queue.pop()
-      if not s.startsWith("cvn_"):
-        continue
-      if not symMap.hasKey(s):
-        fail("E-NATIVE-SYMBOL", opts.entry, 0, 0,
-             "символ рантайма не найден в манифесте пачки: " & s,
-             "пересоберите пачку tools/native/runtime-batch.ps1")
-      let objName = symMap[s]
-      if objName in selected:
-        continue
-      selected.incl objName
-      let p = dir / objName
-      if not fileExists(p):
-        fail("E-NATIVE-BATCH", opts.entry, 0, 0,
-             "в манифесте есть объект, которого нет в пачке: " & p)
-      for u in undefinedSymbols(p):
-        queue.add u
-    for objName in selected:
+    # Отбор юнитов и сведение символов живут в linkcore; backend только
+    # превращает результат в аргументы ld.
+    let selection = selectRuntimeUnits(objPath, dir, manifestPath)
+    if selection.diagnostics.len > 0:
+      let d = selection.diagnostics[0]
+      fail(d.code, opts.entry, 0, 0, d.message, d.hint)
+    for objName in selection.selectedRuntime:
       objects.add dir / objName
     progress.verbose("пачка: объектов выбрано " & $objects.len & " из " &
                      $walkFiles(dir / "*.o").toSeq.len)
@@ -195,6 +171,11 @@ proc linkNative*(opts: BuildOptions; objPath, outAbs, runtimeDir: string): strin
     for part in f.splitWhitespace():
       args.add part
   args.add @["-o", outAbs]
+  let mapPath = getEnv("CVN_LD_MAP")
+  if mapPath.len > 0:
+    # Карта нужна фазе 0 (baseline) и отладке раскладки; в обычной сборке
+    # переменная не задана и поведение не меняется.
+    args.add("-Map=" & absolutePath(mapPath))
   for c in profile.crt:
     args.add resolvePath(c, base)
   for d in profile.libDirs:
@@ -225,5 +206,6 @@ proc linkNative*(opts: BuildOptions; objPath, outAbs, runtimeDir: string): strin
          "ld завершился с кодом " & $code, shown)
   progress.verbose("ld: " & output.strip)
   result = outAbs
+
 
 

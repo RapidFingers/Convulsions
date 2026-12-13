@@ -9,7 +9,8 @@
 param(
   [string]$Root = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path,
   [string]$Example = "examples/hello.conv",
-  [string]$Variant = "fiber"
+  [string]$Variant = "fiber",
+  [string]$Linker = "ld"
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,7 +38,11 @@ $nativeExe = Join-Path $outDir "$name-native.exe"
 $cExe = Join-Path $outDir "$name-c.exe"
 
 function Invoke-Build([string]$backend, [string]$out) {
-  & $cvn build $entry -o $out --backend=$backend --quiet
+  if ($backend -eq "native") {
+    & $cvn build $entry -o $out --backend=$backend --linker=$Linker --quiet
+  } else {
+    & $cvn build $entry -o $out --backend=$backend --quiet
+  }
   if ($LASTEXITCODE -ne 0) {
     Write-Error "build --backend=$backend failed ($LASTEXITCODE)"
   }

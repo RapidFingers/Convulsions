@@ -5,9 +5,9 @@ import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import diag, options, toolchain, backend, modules, symbols, sema, lower, cgen,
-       hir, ast, progress, usage, cacheclean, threads, effects, isolation,
-       pools, propreport
+import diag, options, toolchain, backend, builtinlinker, modules, symbols, sema,
+       lower, cgen, hir, ast, progress, usage, cacheclean, threads, effects,
+       isolation, pools, propreport
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 const libSuffix = when defined(windows): ".dll"
@@ -628,7 +628,7 @@ proc build*(opts0: BuildOptions): string =
 
   if opts.backend == bkNative:
     # Нативный путь: эмиттер уже отдал COFF-объект; C-компилятор в сборке
-    # программы не участвует, линкует ld по профилю пачки рантайма.
+    # программы не участвует. Линкует свой линкер или ld по профилю пачки.
     var outPath = opts.outFile
     if outPath.len == 0:
       var stem = extractFilename(opts.entry)
@@ -642,9 +642,17 @@ proc build*(opts0: BuildOptions): string =
     let tmp = createTempDir("cvn-native-", "")
     try:
       writeGenerated(tmp, generated)
-      progress.stage("линковка ld")
-      discard linkNative(opts, tmp / generated[0].name, outAbs, runtimeDir)
-      progress.stageDone("ld: " & outAbs)
+      if opts.linker == lkBuiltin:
+        progress.stage("линковка builtin")
+        try:
+          discard linkBuiltin(opts, tmp / generated[0].name, outAbs, runtimeDir)
+        except LinkBuildError as e:
+          fail(e.code, opts.entry, 0, 0, e.msg, e.hint)
+        progress.stageDone("builtin: " & outAbs)
+      else:
+        progress.stage("линковка ld")
+        discard linkNative(opts, tmp / generated[0].name, outAbs, runtimeDir)
+        progress.stageDone("ld: " & outAbs)
     finally:
       if opts.keepTemp:
         progress.info("временный каталог сохранён: " & tmp)
