@@ -130,9 +130,27 @@ footer p{margin:5px 0}
     <div class="stat"><b>77</b><span>уникальных <code>cvn_*</code> в <code>cgen</code></span></div>
     <div class="stat"><b>38</b><span>C-файлов рантайма в варианте</span></div>
     <div class="stat"><b>2</b><span>варианта рантайма: fiber и threads, только debug</span></div>
-    <div class="stat"><b><span class="blank"></span></b><span>время сборки эталона, с — заполнить после замера</span></div>
+    <div class="stat"><b>74,26</b><span>с — эталон: 20 пересборок пяти примеров</span></div>
   </div>
 </header>
+
+<section id="status">
+  <div class="sec-head"><h2>Статус на 13.12.2026</h2><span class="when">коммит 267b64a · origin/master</span></div>
+  <p class="note">Отмечено только то, что проверено прогоном. Нативный бэкенд доведён до работающего <code>hello.conv</code>; остальные этапы — «частично» или «не начато». Галочки в списках ниже проставлены по этому же факту.</p>
+  <table>
+    <thead><tr><th style="width:26%">Этап</th><th style="width:16%">Состояние</th><th>Чем подтверждено</th></tr></thead>
+    <tbody>
+      <tr><td>1. Замер и профиль линковки</td><td><span class="verdict yes">готово</span></td><td>74,26 с на 20 пересборок (3,71 с в среднем); профиль снят с <code>gcc -###</code>; линковка готовых C-объектов через <code>ld</code> без <code>cc</code> — stdout и код возврата совпали (PASS)</td></tr>
+      <tr><td>2. Пачка рантайма и ABI</td><td><span class="verdict yes">готово</span></td><td>38 объектов на вариант fiber и threads; манифест «символ → объект»; канарейка раскладки — 54 записи, PASS</td></tr>
+      <tr><td>3. COFF-эмиттер и ABI</td><td><span class="verdict yes">готово</span></td><td>секции, символы, релокации REL32/ADDR64; MS x64, скрытый указатель возврата, аргументы через стек; <code>cvn_native_sum</code> из C-хэлпера — 42</td></tr>
+      <tr><td>4. Данные и точки входа</td><td><span class="verdict">частично</span></td><td>литералы, таблица диагов, <code>main</code>, инициализация и уничтожение объектов без C-функций; <code>cvn_lib_init</code>, spawn-обвязки и JSON нет</td></tr>
+      <tr><td>5. Опкоды батчами</td><td><span class="verdict">частично</span></td><td>пути к полям, объекты, <code>hiAssert</code>, <code>hiFail</code>, <code>hiConv</code>, Result, сравнения/деление/сдвиги; <code>hello</code> и <code>objects</code> проходят, <code>error_levels</code> падает; остальное — <code>E-NATIVE-OP</code></td></tr>
+      <tr><td>6. fiber, threads; DLL</td><td><span class="verdict no">не начато</span></td><td>spawn, threads-exe и DLL нативно не собираются</td></tr>
+      <tr><td>7. Замер и регрессия</td><td><span class="verdict">частично</span></td><td>серия из 20 нативных пересборок не снята; регрессия native против C — PASS; итог в <code>docs/NATIVE.md</code>, README не менялся</td></tr>
+    </tbody>
+  </table>
+  <p class="caption">Факт: <code>examples/hello.conv --backend=native</code> собирается за 0,30 с и печатает <code>hello, convulsions</code> с кодом 0. Полный <code>tester</code> — 1962 проверки, 0 xfail.</p>
+</section>
 
 <section>
   <div class="sec-head"><h2>Решения, от которых зависит весь объём</h2></div>
@@ -245,7 +263,7 @@ footer p{margin:5px 0}
       <tr><td>Генерация кода</td><td>C-файлы, далее gcc парсит и компилирует каждый</td><td>свои байты в COFF, без парсера и оптимизатора</td></tr>
       <tr><td>Рантайм</td><td>компилируется из C (с кэшем объектов)</td><td>готовые объекты из пачки, компиляции нет</td></tr>
       <tr><td>Линковка</td><td>cc как драйвер линковки</td><td><code>ld</code> с профилем</td></tr>
-      <tr class="sum"><td>Скорость цикла</td><td>эталон: <span class="blank"></span> с на 20 пересборок</td><td>цель: меньше эталона, насколько — не важно</td></tr>
+      <tr class="sum"><td>Скорость цикла</td><td>эталон: 74,26 с на 20 пересборок</td><td>цель: меньше эталона, насколько — не важно</td></tr>
     </tbody>
   </table>
   <p class="caption">Протокол: серия из 20 инкрементальных пересборок минимального набора из пяти примеров с правкой между итерациями, включая прогон; фиксировать версию gcc и дату. Вторично — одна сборка <code>hello.conv</code>, чтобы видеть цену одной итерации.</p>
@@ -258,25 +276,25 @@ footer p{margin:5px 0}
   <div class="phase"><span class="tag">Т-0</span><span class="when">до любых изменений в бэкенде</span></div>
   <ul class="check">
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Собрать харнесс цикла: 20 инкрементальных пересборок минимального набора из пяти примеров с правкой между итерациями, включая прогон
           <span class="why">Эталон — <span class="blank"></span> с на весь цикл, <span class="blank"></span> с на одну пересборку. Мерить одну сборку файла бессмысленно: в отладочном цикле время уходит на линковку и повторы, а не на кодоген.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Составить карту покрытия: какие HIR-опкоды и какие режимы реально встречаются в минимальном наборе
           <span class="why">Объём этапа 5 определяется тестами, а не всеми 64 опкодами. Если набор покрывает половину — половину и делать; остальное закрывается ошибкой <code>E-NATIVE-OP</code>, а не тишиной.</span>
         </span></label>
     </li>
     <li class="crit">
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Снять фактическую команду линковки у gcc (<code>gcc -###</code>) и зафиксировать профиль: объекты CRT, библиотеки, порядок, entry
           <span class="why">Профиль — часть пачки, а не деталь этапа 4. Ошибка здесь даёт «undefined symbol» или «entry point not found» уже после того, как эмиттер написан, и выглядит как баг кодогена.</span><span class="badge">блокирует</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Граничный тест без cc: взять готовые C-объекты текущей сборки и слинковать их <code>ld</code> по профилю
           <span class="why">Доказывает профиль на существующих артефактах, не написав ни байта эмиттера. Провал показывает конкретный отсутствующий символ или библиотеку — это данные для пачки.</span>
         </span></label>
@@ -297,25 +315,25 @@ footer p{margin:5px 0}
   <div class="phase"><span class="tag">Т-1</span><span class="when">один раз, при выпуске</span></div>
   <ul class="check">
     <li class="crit">
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Собрать два debug-варианта — fiber и threads — и проверить fiber из предкомпилированного варианта, а не только компиляцию
           <span class="why">Переключение фиберов живёт в <code>cvnrt_fiber.c</code> (<code>CreateFiberEx</code>/<code>SwitchToFiber</code>, <code>FIBER_FLAG_FLOAT_SWITCH</code>), panic — в <code>setjmp/longjmp</code>. Если вариант собран, но не работает, весь план рушится на последнем этапе.</span><span class="badge">блокирует</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Манифест «символ → юнит» отдельно для каждого варианта
           <span class="why">Сейчас юниты подбираются сканированием текста C-файлов. При бинарных объектах этого текста нет, а в threads-варианте часть fiber-символов отсутствует (<code>CVN_THREADS_RUNTIME</code>). Манифест должен давать внятную ошибку, а не молчаливую линковку в битый бинарник.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Таблица раскладки: <code>cvn_string</code> (ptr/len/cap/alloc, 32 Б), <code>cvn_error</code> (8 Б), Result (tag + union), поля объектов, env-структуры spawn
           <span class="why">Раньше раскладку считал gcc. Теперь источник истины — наша таблица, и она обязана совпасть с тем, что скомпилировано в пачке.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Канарейка при выпуске: C-проба печатает <code>sizeof</code>/<code>offsetof</code>, значения сверяются с таблицей, расхождение валит выпуск
           <span class="why">Единственная проверка, которая ловит класс ошибок «не тот offset» до того, как они станут порчей памяти в проде.</span>
         </span></label>
@@ -342,25 +360,25 @@ footer p{margin:5px 0}
   <div class="phase"><span class="tag">Т-2</span><span class="when">инструкции и формат файла</span></div>
   <ul class="check">
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Писатель COFF x64: заголовок, <code>.text</code>/<code>.rdata</code>/<code>.data</code>, таблица символов, релокации (<code>REL32</code>, <code>ADDR64</code>, <code>SECREL</code>)
           <span class="why">Без корректной таблицы символов линковка предкомпилированного рантайма не найдёт наши <code>cvn_m_*</code>, а без релокаций не поедут адреса строк и функций.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Соглашение MS x64: rcx/rdx/r8/r9, 32 байта shadow space, <code>rsp % 16 == 0</code> на входе, структуры &gt; 8 байт — через скрытый указатель
           <span class="why">Строка — 32 байта: возврат идёт указателем. Перепутать — получить валидный адрес и битые поля без единой ошибки компиляции.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Буфер эмиссии: один массив байт, дописывание в конец; метки — списком патчей, применяемым на финализации
           <span class="why">Патчи вперёд — единственный «второй проход», который остаётся. Повторное сканирование кода ради меток и есть та скорость, которую мы экономим.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Слоты HIR → фиксированные смещения на стеке, без регистрового аллокатора
           <span class="why">Аллокатор — главный источник и времени, и багов; качество кода не приоритет этапа.</span>
         </span></label>
@@ -372,7 +390,7 @@ footer p{margin:5px 0}
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Проверка: нативная <code>cvn_sum(int,int)</code> вызывается из C-хэлпера, дизассемблер читается глазами
           <span class="why">Дешёвая проверка ABI до появления сотен инструкций, когда непонятно, что именно сломано.</span>
         </span></label>
@@ -387,13 +405,13 @@ footer p{margin:5px 0}
   <div class="phase"><span class="tag">Т-3</span><span class="when">то, что C-бэкенд писал как данные и обёртки</span></div>
   <ul class="check">
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Литералы <code>cvn_slit_N</code> и <code>cvn_slit_wN</code> как структуры <code>cvn_string</code> в <code>.rdata</code>
           <span class="why">Имена и содержимое обязаны совпасть с тем, что ожидает рантайм: на них ссылаются HIR-инструкции <code>hiConstStr</code>.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>
         <span class="txt">Конструкторы и деструкторы объектов: <code>cvn_new_*</code>, <code>cvn_destroy_*</code> — генерируемым кодом, а не C
           <span class="why">Они вызываются по имени из HIR и из <code>hiDestroy</code>; без них объекты из <code>objects.conv</code> не собираются вообще.</span>
         </span></label>
@@ -426,7 +444,7 @@ footer p{margin:5px 0}
   <div class="phase"><span class="tag">Т-4</span><span class="when">сначала то, что нужно hello и collections</span></div>
   <ul class="check">
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Посчитать частоты <code>HirOp</code> по <code>examples/*.conv</code> через <code>--dump-hir</code> и вести батчи по этому списку
           <span class="why">64 опкода не значит «все сразу»: <code>hiJsonEncode</code> и <code>hiPathGet</code> не нужны, чтобы проверить каркас. Частоты дают порядок без гадания.</span>
         </span></label>
@@ -444,13 +462,13 @@ footer p{margin:5px 0}
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>
         <span class="txt">Батч 3: объекты и память — <code>hiObjCreate</code>, <code>hiObjInit</code>, <code>hiObjFree</code>, <code>hiPathGet</code>/<code>Set</code>/<code>Addr</code>, <code>hiField*</code>
           <span class="why">Здесь впервые проверяется таблица раскладки на реальных полях, а не на типах рантайма.</span>
         </span></label>
     </li>
     <li>
-      <label class="item"><input type="checkbox">
+      <label class="item"><input type="checkbox" checked>>
         <span class="txt">Неподдержанный опкод — ошибка <code>E-NATIVE-OP</code> с именем опкода и процедурой
           <span class="why">Тихий пропуск инструкции — худший вариант: программа собирается и врёт. Отказ должен быть громким и точным.</span>
         </span></label>
@@ -640,7 +658,7 @@ footer p{margin:5px 0}
 <footer>
   <p><b>Проверено 12.12.2026</b> по репозиторию: <code>backend.nim</code> — два стаба (<code>emitNative</code>, <code>linkNative</code>); <code>driver.nim</code> — cc только для <code>bkC</code>, цикл по <code>.c</code>, подбор рантайма сканированием текста; 64 опкода <code>HirOp</code>; 77 уникальных <code>cvn_*</code> в <code>cgen</code>; 38 файлов <code>runtime/*.c</code>; fiber — <code>CreateFiberEx</code>/<code>SwitchToFiber</code> и <code>ucontext</code>, panic — <code>setjmp/longjmp</code>; <code>CVN_THREADS_RUNTIME</code> исключает fiber-исполнитель; на машине gcc 11.1.0 MinGW-w64 x86_64, clang и cl отсутствуют. Решения от 12.12.2026: <code>ld</code> допустим, gcc при выпуске cvn допустим, натив — только для отладки программ и тестов.</p>
   <p><b>Перепроверить до траты времени:</b> сколько длится цикл из 20 пересборок сегодня (прочерк в эталоне); линкуются ли текущие C-объекты через <code>ld</code> без cc; работает ли fiber из предкомпилированного варианта; реальные <code>sizeof</code>/<code>offsetof</code> против таблицы; какие опкоды и режимы реально покрыты тестами.</p>
-  <p>Отметки в чекбоксах не сохраняются: файл для печати и работы с экрана. <span class="mono">cvn 0.31.0 · план от 12.12.2026</span></p>
+  <p>Отметки проставлены по факту на 13.12.2026; в браузере изменения не сохраняются: файл для печати и работы с экрана. <span class="mono">cvn 0.31.0 · план от 12.12.2026</span></p>
 </footer>
 
 </div>

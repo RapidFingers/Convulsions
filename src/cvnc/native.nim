@@ -312,8 +312,6 @@ proc copyMem(e: var Emitter; dstDisp, srcDisp: int32; size: int) =
     inc done
 
 proc copyFromReg(e: var Emitter; dstDisp: int32; src: Reg; srcOff, size: int) =
-  ## Копия из памяти по указателю src в слот. Временный регистр — r11:
-  ## src может быть rax/rcx/rdx/r8/r9 (адрес литерала или параметр).
   var done = 0
   while done + 8 <= size:
     e.movRM(r11, src, int32(srcOff + done))
@@ -340,6 +338,135 @@ proc copyFromReg(e: var Emitter; dstDisp: int32; src: Reg; srcOff, size: int) =
     e.modrm(2, int(r11), int(rbp))
     e.code.put32 uint32(dstDisp + int32(done))
     inc done
+
+proc xorReg(e: var Emitter; r: Reg) =
+  e.rex(false, int(r), int(r))
+  e.code.add 0x31'u8
+  e.modrm(3, int(r), int(r))
+
+proc storeDwordAt(e: var Emitter; base: Reg; off: int32; reg: Reg) =
+  e.rex(false, int(reg), int(base))
+  e.code.add 0x89'u8
+  e.modrm(2, int(reg), int(base))
+  e.code.put32 uint32(off)
+
+proc addRegImm(e: var Emitter; reg: Reg; imm: int) =
+  if imm == 0: return
+  e.rex(true, 0, int(reg))
+  e.code.add 0x81'u8
+  e.modrm(3, 0, int(reg))
+  e.code.put32 uint32(imm)
+
+proc movMRSP(e: var Emitter; disp: int32; reg: Reg) =
+  ## [rsp+disp] = reg; SIB нужен, потому что rsp не кодируется в rm.
+  e.rex(true, int(reg), 0)
+  e.code.add 0x89'u8
+  e.modrm(2, int(reg), 4)
+  e.code.add 0x24'u8
+  e.code.put32 uint32(disp)
+
+proc loadAtReg(e: var Emitter; reg, base: Reg; off: int32; t: Type) =
+  let size = typeSize(t)
+  if size == 1:
+    e.rex(false, int(reg), int(base))
+    e.code.add 0x0F'u8
+    e.code.add 0xB6'u8
+    e.modrm(2, int(reg), int(base))
+    e.code.put32 uint32(off)
+  elif size == 2:
+    e.rex(false, int(reg), int(base))
+    e.code.add 0x0F'u8
+    e.code.add 0xB7'u8
+    e.modrm(2, int(reg), int(base))
+    e.code.put32 uint32(off)
+  elif size == 4:
+    e.rex(false, int(reg), int(base))
+    e.code.add 0x8B'u8
+    e.modrm(2, int(reg), int(base))
+    e.code.put32 uint32(off)
+  else:
+    e.movRM(reg, base, off)
+
+proc storeAtReg(e: var Emitter; base: Reg; off: int32; t: Type; reg: Reg) =
+  let size = typeSize(t)
+  if size == 1:
+    e.rex(false, int(reg), int(base))
+    e.code.add 0x88'u8
+    e.modrm(2, int(reg), int(base))
+    e.code.put32 uint32(off)
+  elif size == 2:
+    e.code.add 0x66'u8
+    e.rex(false, int(reg), int(base))
+    e.code.add 0x89'u8
+    e.modrm(2, int(reg), int(base))
+    e.code.put32 uint32(off)
+  elif size == 4:
+    e.rex(false, int(reg), int(base))
+    e.code.add 0x89'u8
+    e.modrm(2, int(reg), int(base))
+    e.code.put32 uint32(off)
+  else:
+    e.movMR(base, off, reg)
+
+proc copyToRegPtr(e: var Emitter; dstReg: Reg; dstOff, srcDisp: int32; size: int) =
+  ## [dstReg+dstOff] <- слот rbp; временный r11.
+  var done = 0
+  while done + 8 <= size:
+    e.movRM(r11, rbp, srcDisp + int32(done))
+    e.movMR(dstReg, dstOff + int32(done), r11)
+    done += 8
+  while done < size:
+    e.rex(false, int(r11), int(rbp))
+    e.code.add 0x0F'u8
+    e.code.add 0xB6'u8
+    e.modrm(2, int(r11), int(rbp))
+    e.code.put32 uint32(srcDisp + int32(done))
+    e.rex(false, int(r11), int(dstReg))
+    e.code.add 0x88'u8
+    e.modrm(2, int(r11), int(dstReg))
+    e.code.put32 uint32(dstOff + int32(done))
+    inc done
+
+proc copyRegToRegPtr(e: var Emitter; dstReg: Reg; dstOff: int32;
+                     srcReg: Reg; size: int) =
+  ## [dstReg+dstOff] <- [srcReg]; временный r11.
+  var done = 0
+  while done + 8 <= size:
+    e.movRM(r11, srcReg, int32(done))
+    e.movMR(dstReg, dstOff + int32(done), r11)
+    done += 8
+  while done < size:
+    e.rex(false, int(r11), int(srcReg))
+    e.code.add 0x0F'u8
+    e.code.add 0xB6'u8
+    e.modrm(2, int(r11), int(srcReg))
+    e.code.put32 uint32(done)
+    e.rex(false, int(r11), int(dstReg))
+    e.code.add 0x88'u8
+    e.modrm(2, int(r11), int(dstReg))
+    e.code.put32 uint32(dstOff + int32(done))
+    inc done
+
+proc zeroMemAt(e: var Emitter; base: Reg; off, size: int) =
+  e.xorEAX()
+  var done = 0
+  while done + 8 <= size:
+    e.movMR(base, int32(off + done), rax)
+    done += 8
+  while done < size:
+    e.rex(false, int(rax), int(base))
+    e.code.add 0x88'u8
+    e.modrm(2, int(rax), int(base))
+    e.code.put32 uint32(off + done)
+    inc done
+
+proc fieldType(t: Type; name: string): Type =
+  if t == nil or t.kind != tyObject:
+    return nil
+  for fld in t.fields:
+    if fld.name == name:
+      return fld.typ
+  nil
 
 # --- кадр процедуры --------------------------------------------------------
 
@@ -368,14 +495,14 @@ proc buildFrame(hp: HirProc; retType: Type): Frame =
   if isAggregate(retType):
     cursor += 8
     result.retPtrOff = cursor
-  result.scratchBase = alignTo(cursor, 16) + 256
+  result.scratchBase = alignTo(cursor, 16) + 4096
   result.frameSize = alignTo(result.scratchBase + 32, 16)
 
 proc scratchAddr(f: Frame; used: int): int32 =
   int32(-(f.scratchBase - used))
 
 proc ensureScratch(f: var Frame; size: int): int32 =
-  if f.scratchUsed + alignTo(size, 8) > 240:
+  if f.scratchUsed + alignTo(size, 8) > 4080:
     nativeFail("E-NATIVE-FRAME", "временная область вызова переполнена",
                "уменьшите число агрегатных аргументов или расширьте scratch")
   result = f.scratchAddr(f.scratchUsed)
@@ -395,7 +522,7 @@ proc emitCallInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   let hidden = isAggregate(retT)
   var physical = 0
   var copies = newSeq[int32](ins.args.len)
-  # 1. Копии агрегатных аргументов: регистры ещё свободны от значений.
+  # 1. Copies of aggregate args: registers still hold no values.
   for i, a in ins.args:
     let pt = paramTypeOf(callee, i)
     if isAggregate(pt):
@@ -403,19 +530,23 @@ proc emitCallInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
       let at = f.ensureScratch(size)
       e.copyMem(at, slotAddr(f, a), size)
       copies[i] = at
-  # 2. Буфер возврата и сами аргументы.
+  # 2. Hidden return buffer and the arguments themselves.
   var retAt: int32 = 0
   if hidden:
     retAt = f.ensureScratch(typeSize(retT))
     e.leaRM(argRegs[0], rbp, retAt)
     physical = 1
   for i, a in ins.args:
-    if physical >= 4:
-      nativeFail("E-NATIVE-ABI", "больше четырёх аргументов в вызове " &
-                 callee.cname, "MS x64 передаёт остальные через стек — " &
-                 "эта часть соглашения ещё не реализована")
     let pt = paramTypeOf(callee, i)
-    if isAggregate(pt):
+    if physical >= 4:
+      let slot = int32(32 + 8 * (physical - 4))
+      if isAggregate(pt):
+        e.leaRM(r10, rbp, copies[i])
+        e.movMRSP(slot, r10)
+      else:
+        e.loadScalar(rax, slotAddr(f, a), pt)
+        e.movMRSP(slot, rax)
+    elif isAggregate(pt):
       e.leaRM(argRegs[physical], rbp, copies[i])
     else:
       e.loadScalar(argRegs[physical], slotAddr(f, a), pt)
@@ -426,9 +557,109 @@ proc emitCallInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
       e.copyMem(slotAddr(f, ins.dst), retAt, typeSize(retT))
   elif retT.kind != tyVoid and ins.dst >= 0:
     e.storeScalar(slotAddr(f, ins.dst), retT, rax)
+proc newLabel(e: var Emitter): int =
+  e.labels.add 0
+  e.labels.len - 1
+
+proc internString(obj: var CoffObject; rdataSec: int; s: string;
+                  n: var int): string =
+  ## Строка C-уровня в .rdata со статическим символом (assert, тег объекта).
+  if s.len == 0:
+    return ""
+  let name = "cvn_nstr_" & $n
+  inc n
+  let at = obj.sections[rdataSec].data.len
+  for c in s:
+    obj.sections[rdataSec].data.add byte(c)
+  obj.sections[rdataSec].data.add 0'u8
+  obj.addSymbol CoffSymbol(name: name, section: rdataSec + 1, value: at,
+                           external: false)
+  name
+
+proc emitAddrPath(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
+                  reg: Reg) =
+  ## Адрес значения по пути полей: слот, затем статические смещения.
+  if ins.path.len == 0 and not ins.rootPtr:
+    e.leaRM(reg, rbp, slotAddr(f, ins.a))
+    return
+  var cur = hp.slotTypes[ins.a]
+  if ins.rootPtr:
+    e.movRM(reg, rbp, slotAddr(f, ins.a))
+    if cur != nil:
+      cur = cur.elem
+  else:
+    e.leaRM(reg, rbp, slotAddr(f, ins.a))
+  for name in ins.path:
+    if cur == nil or cur.kind != tyObject:
+      nativeFail("E-NATIVE-OP", "путь к полю по не-объекту",
+                 "проверьте типы HIR процесса #" & $hp.symId)
+    let off = fieldOffset(cur, name)
+    if off < 0:
+      nativeFail("E-NATIVE-OP", "поле не найдено: " & name,
+                 "проверьте раскладку объекта " & cur.cname)
+    e.addRegImm(reg, off)
+    cur = fieldType(cur, name)
+
+proc initAt(e: var Emitter; t: Type; base: Reg; off: int;
+            relocs: var seq[tuple[off: int, sym: string]]) =
+  ## Инициализация владеющих полей после обнуления: строки — cvn_str_empty.
+  if t == nil:
+    return
+  case t.kind
+  of tyString, tyWString:
+    e.leaRip(rax, (if t.kind == tyString: "cvn_str_empty"
+                   else: "cvn_wstr_empty"), relocs)
+    e.copyRegToRegPtr(base, int32(off), rax, 40)
+  of tyObject:
+    for fld in t.fields:
+      initAt(e, fld.typ, base, off + fieldOffset(t, fld.name), relocs)
+  of tyArray:
+    if t.arrayLen <= 64:
+      for i in 0 ..< t.arrayLen:
+        initAt(e, t.elem, base, off + i * typeSize(t.elem), relocs)
+    else:
+      nativeFail("E-NATIVE-OP", "массив владеющих значений больше 64 элементов",
+                 "этап 5: цикл обнуления в эмиттере")
+  else:
+    discard
+
+proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
+                 extra: seq[int]; t: Type;
+                 relocs: var seq[tuple[off: int, sym: string]]) =
+  ## Уничтожение по адресу: адрес пересчитывается перед каждым вызовом,
+  ## потому что r10 не переживает вызов рантайма.
+  if t == nil:
+    return
+  e.emitAddrPath(f, hp, ins, r10)
+  for o in extra:
+    e.addRegImm(r10, o)
+  case t.kind
+  of tyString:
+    e.leaRM(rcx, r10, 0)
+    e.callSym("cvn_str_destroy", relocs)
+  of tyWString:
+    e.leaRM(rcx, r10, 0)
+    e.callSym("cvn_wstr_destroy", relocs)
+  of tyObject:
+    for fld in t.fields:
+      destroyLeaf(e, f, hp, ins, extra & fieldOffset(t, fld.name), fld.typ, relocs)
+    e.emitAddrPath(f, hp, ins, r10)
+    for o in extra:
+      e.addRegImm(r10, o)
+    e.zeroMemAt(r10, 0, typeSize(t))
+  of tyArray:
+    if t.arrayLen <= 64:
+      for i in 0 ..< t.arrayLen:
+        destroyLeaf(e, f, hp, ins, extra & (i * typeSize(t.elem)), t.elem, relocs)
+    else:
+      nativeFail("E-NATIVE-OP", "массив владеющих значений больше 64 элементов",
+                 "этап 5: цикл деструкции в эмиттере")
+  else:
+    discard
 
 proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
-               prog: Program; relocs: var seq[tuple[off: int, sym: string]]) =
+               prog: Program; relocs: var seq[tuple[off: int, sym: string]];
+               obj: var CoffObject; rdataSec: int; nstr: var int) =
   let dstT = if ins.dst >= 0 and ins.dst < hp.slotTypes.len: hp.slotTypes[ins.dst] else: nil
   case ins.op
   of hiNop:
@@ -492,7 +723,15 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   of hiRet:
     let retT = prog.syms[hp.symId].typ.ret
     if isAggregate(retT):
-      e.movRM(rax, rbp, int32(-f.retPtrOff))
+      let slot = int32(-f.retPtrOff)
+      e.movRM(r9, rbp, slot)
+      if ins.a >= 0:
+        # `return value` для агрегата: копия в буфер вызывающего.
+        e.copyToRegPtr(r9, 0, slotAddr(f, ins.a),
+                       typeSize(hp.slotTypes[ins.a]))
+      e.movRR(rax, r9)
+    elif ins.a >= 0:
+      e.loadScalar(rax, slotAddr(f, ins.a), hp.slotTypes[ins.a])
     else:
       e.xorEAX()
     e.leaveInstr()
@@ -500,12 +739,15 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   of hiRetVal:
     let retT = prog.syms[hp.symId].typ.ret
     if isAggregate(retT):
-      let base = int32(-f.retPtrOff)
+      let slot = int32(-f.retPtrOff)
+      # В слоте лежит указатель на буфер возврата, а не сам буфер.
+      e.movRM(r9, rbp, slot)
       e.movEaxImm(0)
-      e.storeScalar(base, prog.syms[hp.symId].typ.ret.elem, rax)
-      e.movRM(rax, rbp, base)
-      e.copyMem(base + 8, slotAddr(f, ins.a), typeSize(hp.slotTypes[ins.a]))
-      e.movRM(rax, rbp, base)
+      # Тег — uint32; писать его размером элемента нельзя: хвост pad
+      # остался бы ненулевым и тег читался бы как ошибка.
+      e.storeDwordAt(r9, 0, rax)
+      e.copyToRegPtr(r9, 8, slotAddr(f, ins.a), typeSize(hp.slotTypes[ins.a]))
+      e.movRR(rax, r9)
     else:
       e.xorEAX()
     e.leaveInstr()
@@ -519,30 +761,214 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     if retT.kind == tyResult and retT.elem != nil and retT.elem.kind == tyVoid:
       e.movRM(rax, rbp, errAt)
     else:
-      let base = int32(-f.retPtrOff)
+      let slot = int32(-f.retPtrOff)
+      e.movRM(r9, rbp, slot)
       e.movEaxImm(1)
-      e.rex(false, 0, int(rbp))
-      e.code.add 0x89'u8
-      e.modrm(2, 0, int(rbp))
-      e.code.put32 uint32(base)
-      e.copyMem(base + 8, errAt, 8)
-      e.movRM(rax, rbp, base)
+      e.storeDwordAt(r9, 0, rax)
+      e.copyToRegPtr(r9, 8, errAt, 8)
+      e.movRR(rax, r9)
     e.leaveInstr()
     e.retInstr()
+  of hiPathGet:
+    let vt = dstT
+    e.emitAddrPath(f, hp, ins, r10)
+    if isAggregate(vt):
+      e.copyFromReg(slotAddr(f, ins.dst), r10, 0, typeSize(vt))
+    else:
+      e.loadAtReg(rax, r10, 0, vt)
+      e.storeScalar(slotAddr(f, ins.dst), vt, rax)
+  of hiPathSet:
+    let vt = hp.slotTypes[ins.b]
+    e.emitAddrPath(f, hp, ins, r10)
+    if isAggregate(vt):
+      e.copyToRegPtr(r10, 0, slotAddr(f, ins.b), typeSize(vt))
+    else:
+      e.loadScalar(rax, slotAddr(f, ins.b), vt)
+      e.storeAtReg(r10, 0, vt, rax)
+  of hiPathAddr:
+    if ins.path.len == 0 and not ins.rootPtr:
+      e.leaRM(rax, rbp, slotAddr(f, ins.a))
+    elif ins.path.len == 0 and ins.rootPtr:
+      e.movRM(rax, rbp, slotAddr(f, ins.a))
+    else:
+      e.emitAddrPath(f, hp, ins, r10)
+      e.movRR(rax, r10)
+    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiPathDestroy, hiDestroy:
     let t = if ins.op == hiDestroy: hp.slotTypes[ins.a] else: ins.typeRef
-    let target = destroyTargetName(t)
-    if target.len == 0:
+    if t == nil:
       discard
-    else:
-      if ins.op == hiDestroy or (ins.path.len == 0 and not ins.rootPtr):
-        e.leaRM(rcx, rbp, slotAddr(f, ins.a))
-      elif ins.path.len == 0 and ins.rootPtr:
+    elif t.kind in {tyString, tyWString}:
+      if ins.path.len == 0 and ins.rootPtr:
         e.loadScalar(rcx, slotAddr(f, ins.a), t)
       else:
-        nativeFail("E-NATIVE-OP", "hiPathDestroy по вложенному пути не поддержан",
-                   "этап 5: смещение поля в деструкторе")
-      e.callSym(target, relocs)
+        e.emitAddrPath(f, hp, ins, r10)
+        e.leaRM(rcx, r10, 0)
+      e.callSym(if t.kind == tyString: "cvn_str_destroy"
+                else: "cvn_wstr_destroy", relocs)
+    elif t.kind == tyObject:
+      if t.destructorCName.len > 0:
+        if ins.path.len == 0 and ins.rootPtr:
+          e.loadScalar(rcx, slotAddr(f, ins.a), t)
+        else:
+          e.emitAddrPath(f, hp, ins, r10)
+          e.leaRM(rcx, r10, 0)
+        e.callSym(t.destructorCName, relocs)
+      else:
+        destroyLeaf(e, f, hp, ins, @[], t, relocs)
+    else:
+      discard
+  of hiObjInit:
+    let t = ins.typeRef
+    e.leaRM(r10, rbp, slotAddr(f, ins.dst))
+    e.zeroMemAt(r10, 0, typeSize(t))
+    initAt(e, t, r10, 0, relocs)
+  of hiObjCreate:
+    let t = ins.typeRef
+    let retAt = f.ensureScratch(16)
+    let copyAt = f.ensureScratch(16)
+    e.copyMem(copyAt, slotAddr(f, ins.a), 16)
+    e.leaRM(rdx, rbp, copyAt)
+    e.movRI(r8, int64(typeSize(t)))
+    e.movRI(r9, int64(typeAlign(t)))
+    let tagSym = internString(obj, rdataSec, t.name, nstr)
+    let whereSym = internString(obj, rdataSec, ins.where, nstr)
+    if tagSym.len > 0: e.leaRip(rax, tagSym, relocs) else: e.xorEAX()
+    e.movMRSP(32, rax)
+    if whereSym.len > 0: e.leaRip(rax, whereSym, relocs) else: e.xorEAX()
+    e.movMRSP(40, rax)
+    e.leaRM(rcx, rbp, retAt)
+    e.callSym("cvn_alloc_tagged", relocs)
+    e.movRM(rax, rbp, retAt)
+    e.testEAX()
+    let skip = e.newLabel()
+    e.jccLabel(5, skip)
+    e.movRM(r10, rbp, retAt + 8)
+    if ins.b >= 0:
+      e.copyToRegPtr(r10, 0, slotAddr(f, ins.b), typeSize(t))
+    else:
+      e.zeroMemAt(r10, 0, typeSize(t))
+      initAt(e, t, r10, 0, relocs)
+    e.labels[skip] = e.code.len
+    e.copyMem(slotAddr(f, ins.dst), retAt, 16)
+  of hiObjFree:
+    let copyAt = f.ensureScratch(16)
+    e.copyMem(copyAt, slotAddr(f, ins.a), 16)
+    e.leaRM(rcx, rbp, copyAt)
+    e.loadScalar(rdx, slotAddr(f, ins.b), hp.slotTypes[ins.b])
+    e.movRI(r8, int64(typeSize(ins.typeRef)))
+    e.callSym("cvn_free_bytes", relocs)
+  of hiAssert:
+    e.loadScalar(rax, slotAddr(f, ins.a), hp.slotTypes[ins.a])
+    e.testEAX()
+    let skip = e.newLabel()
+    e.jccLabel(5, skip)
+    let w = internString(obj, rdataSec, ins.where, nstr)
+    let m = internString(obj, rdataSec, ins.text, nstr)
+    if w.len > 0: e.leaRip(rcx, w, relocs) else: e.xorReg(rcx)
+    if m.len > 0: e.leaRip(rdx, m, relocs) else: e.xorReg(rdx)
+    e.callSym("cvn_rt_assert_fail", relocs)
+    e.labels[skip] = e.code.len
+  of hiFail:
+    e.zeroMemAt(rbp, int(slotAddr(f, ins.dst)), typeSize(dstT))
+    e.loadScalar(rcx, slotAddr(f, ins.a), hp.slotTypes[ins.a])
+    e.movRI(rdx, ins.imm)
+    e.callSym("cvn_error_make_at", relocs)
+    if ins.typeRef != nil and ins.typeRef.kind == tyVoid:
+      e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+    else:
+      e.movMR(rbp, slotAddr(f, ins.dst) + 8, rax)
+      e.movEaxImm(1)
+      e.storeDwordAt(rbp, slotAddr(f, ins.dst), rax)
+  of hiConv:
+    let srcT = hp.slotTypes[ins.a]
+    let cvT = ins.convType
+    if cvT == nil:
+      discard
+    elif cvT.kind == tyBool:
+      e.loadScalar(rax, slotAddr(f, ins.a), srcT)
+      e.testEAX()
+      e.code.add 0x0F'u8
+      e.code.add 0x95'u8
+      e.code.add 0xC0'u8
+      e.rex(false, 0, int(rax))
+      e.code.add 0x0F'u8
+      e.code.add 0xB6'u8
+      e.code.add 0xC0'u8
+      e.storeScalar(slotAddr(f, ins.dst), cvT, rax)
+    elif cvT.kind in {tyInt, tyIntN, tyChar, tyRune, tyEnum, tyErrorCode}:
+      e.loadScalar(rax, slotAddr(f, ins.a), srcT)
+      e.storeScalar(slotAddr(f, ins.dst), cvT, rax)
+    else:
+      nativeFail("E-NATIVE-OP", "преобразование в " & typeName(cvT) &
+                 " не поддержано", "этап 5: hiConv")
+  of hiResultErrCode:
+    let st = hp.slotTypes[ins.a]
+    let srcOff = if st.kind == tyResult and st.elem != nil and
+                    st.elem.kind == tyVoid: slotAddr(f, ins.a)
+                 else: slotAddr(f, ins.a) + 8
+    e.rex(false, 0, int(rbp))
+    e.code.add 0x0F'u8
+    e.code.add 0xB7'u8
+    e.modrm(2, 0, int(rbp))
+    e.code.put32 uint32(srcOff)
+    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+  of hiCheckResultRegion:
+    let st = hp.slotTypes[ins.a]
+    let isVoid = st.kind == tyResult and st.elem != nil and
+                 st.elem.kind == tyVoid
+    if isVoid:
+      e.rex(false, 0, int(rbp))
+      e.code.add 0x0F'u8
+      e.code.add 0xB7'u8
+      e.modrm(2, 0, int(rbp))
+      e.code.put32 uint32(slotAddr(f, ins.a))
+    else:
+      e.rex(false, 0, int(rbp))
+      e.code.add 0x8B'u8
+      e.modrm(2, 0, int(rbp))
+      e.code.put32 uint32(slotAddr(f, ins.a))
+    e.testEAX()
+    let skip = e.newLabel()
+    e.jccLabel(4, skip)
+    if isVoid:
+      e.copyMem(slotAddr(f, ins.dst), slotAddr(f, ins.a), 8)
+    else:
+      e.copyMem(slotAddr(f, ins.dst), slotAddr(f, ins.a) + 8, 8)
+    e.jmpLabel(ins.label)
+    e.labels[skip] = e.code.len
+  of hiIsNull:
+    e.loadScalar(rax, slotAddr(f, ins.a), hp.slotTypes[ins.a])
+    e.rex(true, 0, int(rax))
+    e.code.add 0x85'u8
+    e.code.add 0xC0'u8
+    e.code.add 0x0F'u8
+    e.code.add 0x94'u8
+    e.code.add 0xC0'u8
+    e.rex(false, 0, int(rax))
+    e.code.add 0x0F'u8
+    e.code.add 0xB6'u8
+    e.code.add 0xC0'u8
+    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+  of hiStrPtr:
+    e.movRM(rax, rbp, slotAddr(f, ins.a))
+    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+  of hiPtrCast:
+    e.copyMem(slotAddr(f, ins.dst), slotAddr(f, ins.a), 8)
+  of hiPtrOffset:
+    let pt = hp.slotTypes[ins.a]
+    e.loadScalar(rax, slotAddr(f, ins.a), pt)
+    e.loadScalar(rdx, slotAddr(f, ins.b), hp.slotTypes[ins.b])
+    let elemSize = if pt != nil and pt.elem != nil: typeSize(pt.elem) else: 1
+    e.movRI(r11, int64(elemSize))
+    e.rex(true, int(rdx), int(r11))
+    e.code.add 0x0F'u8
+    e.code.add 0xAF'u8
+    e.modrm(3, int(rdx), int(r11))
+    e.rex(true, int(rdx), int(rax))
+    e.code.add 0x01'u8
+    e.modrm(3, int(rdx), int(rax))
+    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiConstWStr:
     nativeFail("E-NATIVE-OP", "hiConstWStr не поддержан нативным бэкендом",
                "этап 4: UTF-16-литералы")
@@ -590,6 +1016,55 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
       e.rex(true, int(rdx), int(rax)); e.code.add 0x09'u8; e.modrm(3, int(rdx), int(rax))
     of "^":
       e.rex(true, int(rdx), int(rax)); e.code.add 0x31'u8; e.modrm(3, int(rdx), int(rax))
+    of ">=", "<=", ">", "<":
+      e.rex(true, int(rdx), int(rax))
+      e.code.add 0x39'u8
+      e.modrm(3, int(rdx), int(rax))
+      let setcc = case ins.text
+        of ">=": 0x8D'u8
+        of "<=": 0x8E'u8
+        of ">": 0x8F'u8
+        else: 0x8C'u8
+      e.code.add 0x0F'u8
+      e.code.add setcc
+      e.code.add 0xC0'u8
+      e.rex(false, 0, int(rax))
+      e.code.add 0x0F'u8
+      e.code.add 0xB6'u8
+      e.code.add 0xC0'u8
+    of "/", "%":
+      e.movRR(rcx, rdx)
+      e.code.add 0x48'u8
+      e.code.add 0x99'u8
+      e.rex(true, 0, int(rcx))
+      e.code.add 0xF7'u8
+      e.code.add 0xF9'u8
+      if ins.text == "%":
+        e.movRR(rax, rdx)
+    of "<<", ">>":
+      e.movRR(rcx, rdx)
+      e.rex(true, 0, int(rax))
+      e.code.add 0xD3'u8
+      e.code.add(if ins.text == "<<": 0xE0'u8 else: 0xF8'u8)
+    of "and", "or":
+      e.rex(true, 0, int(rax))
+      e.code.add 0x85'u8
+      e.code.add 0xC0'u8
+      e.code.add 0x0F'u8
+      e.code.add 0x95'u8
+      e.code.add 0xC0'u8
+      e.rex(true, 0, int(rdx))
+      e.code.add 0x85'u8
+      e.code.add 0xD2'u8
+      e.code.add 0x0F'u8
+      e.code.add 0x95'u8
+      e.code.add 0xC2'u8
+      e.code.add(if ins.text == "and": 0x20'u8 else: 0x08'u8)
+      e.code.add 0xD0'u8
+      e.rex(false, 0, int(rax))
+      e.code.add 0x0F'u8
+      e.code.add 0xB6'u8
+      e.code.add 0xC0'u8
     of "==", "!=":
       e.rex(true, int(rdx), int(rax))
       e.code.add 0x39'u8
@@ -615,8 +1090,7 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     e.movRI(rax, int64(typeAlign(ins.typeRef)))
     e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiOffsetof:
-    var name = ""
-    if ins.path.len > 0: name = ins.path[^1]
+    let name = ins.text
     let off = fieldOffset(ins.typeRef, name)
     if off < 0:
       nativeFail("E-NATIVE-OP", "offsetof: поле '" & name & "' не найдено",
@@ -628,14 +1102,21 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiLoadPtr:
     let t = hp.slotTypes[ins.a]
-    e.loadScalar(rax, slotAddr(f, ins.a), t)
-    e.movRM(rax, rax, 0)
-    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+    e.loadScalar(r10, slotAddr(f, ins.a), t)
+    if isAggregate(dstT):
+      e.copyFromReg(slotAddr(f, ins.dst), r10, 0, typeSize(dstT))
+    else:
+      e.loadAtReg(rax, r10, 0, dstT)
+      e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiStorePtr:
     let ptrT = hp.slotTypes[ins.a]
-    e.loadScalar(rax, slotAddr(f, ins.a), ptrT)
-    e.loadScalar(rdx, slotAddr(f, ins.c), dstT)
-    e.movMR(rax, 0, rdx)
+    let valT = hp.slotTypes[ins.b]
+    e.loadScalar(r10, slotAddr(f, ins.a), ptrT)
+    if isAggregate(valT):
+      e.copyToRegPtr(r10, 0, slotAddr(f, ins.b), typeSize(valT))
+    else:
+      e.loadScalar(rax, slotAddr(f, ins.b), valT)
+      e.storeAtReg(r10, 0, valT, rax)
   of hiPrint:
     nativeFail("E-NATIVE-OP", "hiPrint не поддержан нативным бэкендом",
                "этап 5: печать частями")
@@ -645,7 +1126,7 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
                prog.syms[hp.symId].cname & ")",
                "этап 5: батчи опкодов; C-бэкенд остаётся рабочим путём")
 
-proc emitProc(textSec: int; obj: var CoffObject; hp: HirProc; prog: Program) =
+proc emitProc(textSec: int; obj: var CoffObject; hp: HirProc; prog: Program; rdataSec: int; nstr: var int) =
   let sym = prog.syms[hp.symId]
   let retT = sym.typ.ret
   var e = Emitter()
@@ -679,7 +1160,7 @@ proc emitProc(textSec: int; obj: var CoffObject; hp: HirProc; prog: Program) =
 
   var relocs: seq[tuple[off: int, sym: string]]
   for ins in hp.instrs:
-    e.emitInstr(f, hp, ins, prog, relocs)
+    e.emitInstr(f, hp, ins, prog, relocs, obj, rdataSec, nstr)
 
   # Финализация: патчи вперёд по меткам внутри процедуры.
   for fx in e.fixups:
@@ -845,8 +1326,9 @@ proc emitNativeObject*(prog: Program; hirs: seq[HirProc]): string =
   let textSec = obj.addSection(codeSection())
   let rdataSec = obj.addSection(rdataSection())
   let dataSec = obj.addSection(dataSection())
+  var nstr = 0
   for hp in hirs:
-    emitProc(textSec, obj, hp, prog)
+    emitProc(textSec, obj, hp, prog, rdataSec, nstr)
   obj.emitData(prog, -1, dataSec, rdataSec)
   let entrySym = entryProcCName(prog)
   if entrySym.len == 0:
@@ -854,5 +1336,8 @@ proc emitNativeObject*(prog: Program; hirs: seq[HirProc]): string =
                "точка входа генерируется для main")
   obj.emitEntry(textSec, entrySym, prog.errDiags.len)
   result = obj.build()
+
+
+
 
 

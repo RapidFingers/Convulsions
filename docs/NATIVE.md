@@ -4,28 +4,34 @@
 линковка `ld` по зафиксированному профилю, рантайм — предкомпилированная
 пачка. C-бэкенд остаётся рабочим путём и единственным для релиза.
 
-## Что уже работает
+## Что работает
+
+| Пример | Нативно | Сверка с C |
+|---|---|---|
+| `examples/hello.conv` | собирается, 0,30 с | stdout и код возврата совпали |
+| `examples/objects.conv` | собирается | `objects-ok`, код возврата 0 |
+| `tests/native/obj_min.conv` | собирается | значения, `shift` и `assert` совпали |
 
 ```
-bin/cvn.exe build examples/hello.conv --backend=native -o build/hello.exe
-build/hello.exe            # hello, convulsions, код возврата 0
+bin/cvn.exe build examples/objects.conv --backend=native -o build/objects.exe
+build/objects.exe          # objects-ok
 ```
 
-Проверено: `hello.conv` собирается нативно (0,30 с) и печатает тот же текст
-с тем же кодом возврата, что `--backend=c`. Мини-программа без вызовов
-рантайма и печать литерала тоже проходят.
+`error_levels.conv` собирается, но падает на запуске (access violation) —
+этот пример ещё не закрыт; `fibers.conv`, `threads.conv` и DLL требуют
+spawn-обвязки и этапа 6.
 
 ## Этапы плана
 
 | Этап | Состояние | Что есть |
 |---|---|---|
 | 1. Замер и профиль линковки | готов | `docs/native/measurement.md`, `tools/native/cycle-bench.ps1`, `tools/native/ld-link-test.ps1`, `tools/native/link-profile.json` |
-| 2. Пачка рантайма и ABI | готов | `tools/native/runtime-batch.ps1` (38 объектов на вариант), манифест «символ → объект», канарейка раскладки (54 записи, PASS), `docs/native/abi.md` |
-| 3. COFF-эмиттер и ABI | частично | `src/cvnc/coff.nim` (секции, символы, REL32/ADDR64/SECREL), соглашение MS x64, кадр, слоты без регистрового аллокатора |
-| 4. Данные и точки входа | частично | литералы `cvn_slit_*`, таблица диагов, `main` с `cvn_rt_init`/`cvn_rt_set_diag_table`/`cvn_rt_report_error`; `cvn_lib_init`, spawn-обвязка и JSON — нет |
-| 5. Опкоды батчами | частично | вызовы, mov, константы, литералы, Result (`hiCheckResult`/`ExtractOk`/`ExtractErr`/`RetErrFrom`), `hiRet`/`hiRetVal`, `hiPathDestroy`/`hiDestroy`, простые `hiBinary`/`hiUnary`, `sizeof`/`alignof`/`offsetof`, указатели; остальное — `E-NATIVE-OP` |
-| 6. Оба режима; DLL | не начат | fiber-примеры, spawn, threads-exe и DLL нативно не собираются |
-| 7. Замер и регрессия | частично | `tools/native/native-smoke.ps1` (native против C на одном примере); `tester` не изменён |
+| 2. Пачка рантайма и ABI | готов | по 38 объектов на вариант, манифест «символ → объект», канарейка раскладки (54 записи, PASS), `docs/native/abi.md` |
+| 3. COFF-эмиттер и ABI | готов (кроме probe кадра) | `src/cvnc/coff.nim` (писатель и читатель), MS x64, скрытый указатель возврата, аргументы через стек, кадр и слоты |
+| 4. Данные и точки входа | частично | литералы, таблица диагов, `main`, инициализация и уничтожение объектов без C-функций; `cvn_lib_init`, spawn-обвязка и JSON — нет |
+| 5. Опкоды батчами | частично | пути к полям, объекты (`hiObjInit`/`hiObjCreate`/`hiObjFree`), `hiAssert`, `hiFail`, `hiConv`, Result-опкоды, сравнения/деление/сдвиги, указатели; `hiCallPtr`, `hiPrint`, `hiConstWStr`, JSON, spawn — `E-NATIVE-OP` |
+| 6. fiber, threads; DLL | не начат | — |
+| 7. Замер и регрессия | частично | `tools/native/native-smoke.ps1` (native против C, hello и objects — PASS); полный `tester` — 1962 проверки, 0 xfail |
 
 ## Числа (этап 1, фактические)
 
@@ -36,21 +42,18 @@ build/hello.exe            # hello, convulsions, код возврата 0
 | Та же сборка с холодным кэшем | 14,68 с |
 | `hello.conv` нативно (эмиттер + `ld` + пачка) | **0,30 с** |
 
-Выигрыш даёт отсутствие компиляции C-объектов: в 0,56 с C-сборки сам cvn
-занимает доли секунды, остальное — gcc и линковка. Натив убирает gcc из
-цикла программы.
-
 ## Как запускать
 
 ```powershell
-# один раз: пачка рантайма (gcc разрешён только здесь, при выпуске) и профиль
+# один раз: пачка рантайма (gcc разрешён только здесь, при выпуске)
 pwsh tools/native/runtime-batch.ps1
 
 # сборка программы без C-компилятора
-bin/cvn.exe build examples/hello.conv --backend=native -o build/hello.exe
+bin/cvn.exe build examples/objects.conv --backend=native -o build/objects.exe
 
 # регрессия: native против C по stdout и коду возврата
 pwsh tools/native/native-smoke.ps1
+pwsh tools/native/native-smoke.ps1 -Example examples/objects.conv
 
 # канарейка раскладки и граничный тест линковки
 pwsh tools/native/layout-canary.ps1
@@ -59,28 +62,32 @@ pwsh tools/native/ld-link-test.ps1
 
 Пачка ищется в `build/native-rt/<fiber|threads>` (или `CVN_NATIVE_RT`),
 профиль — `tools/native/link-profile.json` (или `CVN_LINK_PROFILE`).
-Линкуются только те юниты пачки, чьи символы нужны программе: замыкание
-считается по манифесту и таблицам символов объектов.
+Из пачки линкуются только нужные юниты: замыкание считается по манифесту
+и таблицам символов COFF-объектов.
+
+## Раскладка и объекты
+
+`src/cvnc/native.nim` считает размеры и смещения сам: `cvn_string` — 40 Б,
+`cvn_allocator` — 16 Б, Result — 8 + значение. Импортированные типы без полей
+берутся из `KnownObjectLayout`; расхождение с `cvnrt.h` ловит канарейка.
+Инициализация (`hiObjInit`) и уничтожение (`hiPathDestroy`/`hiDestroy`)
+эмитятся кодом: строки — `cvn_str_empty`/`cvn_str_destroy`, объекты —
+рекурсивно по полям, пользовательский деструктор вызывается по `cname`.
 
 ## Границы и известные ограничения
 
-- **Нет оптимизаций**: качество кода хуже gcc, это осознанно.
-- **Нет регистрового аллокатора**: каждый слот HIR — фиксированное смещение
-  на стеке; кадр ограничен, глубокая рекурсия в fiber-стек может не влезть.
-- **`cvn_task_mark` не эмитится**: точки в коде для watchdog в нативной
-  сборке отсутствуют (диагностика fiber-задач беднее).
-- **Больше четырёх аргументов** в вызове — `E-NATIVE-ABI`: передача через
-  стек не реализована.
+- **`error_levels.conv` падает** нативно (access violation): Result-опкоды и
+  `try`/`catch`/`panic` ещё не доведены; C-бэкенд для него зелёный.
+- **Нет оптимизаций** и регистрового аллокатора: качество кода хуже gcc.
+- **`cvn_task_mark` не эмитится**: диагностика fiber-задач беднее.
 - **`hiCallPtr`, `hiPrint`, `hiConstWStr`, JSON, spawn/await** — `E-NATIVE-OP`.
-- **`--lib` (DLL)** нативно не поддерживается: отказ `E-NATIVE-UNSUPPORTED`.
-- **Релиз** остаётся на C-бэкенде и gcc.
-- Раскладка импортированных типов (`cvn_allocator` и др.) — таблица в
-  `src/cvnc/native.nim`; расхождение с `cvnrt.h` ловит канарейка при выпуске.
+- **`--lib` (DLL)** — `E-NATIVE-UNSUPPORTED`; релиз остаётся на C-бэкенде.
+- Кадр содержит 4 КиБ временной области; probe страниц не эмитится.
 
 ## Файлы
 
 - `src/cvnc/coff.nim` — писатель и читатель COFF-объектов.
-- `src/cvnc/native.nim` — HIR → x64: раскладка, кадр, инструкции, данные.
+- `src/cvnc/native.nim` — HIR → x64: раскладка, пути к полям, объекты, данные.
 - `src/cvnc/backend.nim` — диспетчер бэкендов и нативная линковка `ld`.
-- `src/cvnc/driver.nim` — ветка `--backend=native` (C-путь не менялся).
+- `src/cvnc/driver.nim` — ветка `--backend=native`.
 - `docs/native/measurement.md`, `docs/native/coverage.md`, `docs/native/abi.md`.

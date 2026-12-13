@@ -1,0 +1,19 @@
+{.profile: system.}
+
+type
+  Point* = object
+    x*, y*: int
+
+proc shift(p: Point, dx: int): !Point =
+  var q = p
+  q.x = q.x + dx
+  return q
+
+proc main(): !void =
+  var p = Point()
+  p.x = 1
+  p.y = 2
+  let q = try shift(p, 10)
+  assert(q.x == 11)
+  assert(q.y == 2)
+  assert(p.x == 1)
