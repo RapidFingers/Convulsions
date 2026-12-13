@@ -1,6 +1,6 @@
 # Тесты компилятора в native: состояние и исключения
 
-Снимок: 2026-12-13T13:13:38+03:00. Вариант пачки: `fiber`.
+Снимок: 2026-12-13T14:52:36+03:00. Вариант пачки: `fiber`.
 
 Команда:
 
@@ -8,12 +8,12 @@
 powershell -NoProfile -File tools/native/test-native.ps1
 ```
 
-Итог: 288 проверок провалено (всего 1556), xfail 0, xpass 0
+Итог: 291 проверок провалено (всего 1548), xfail 0, xpass 0
 
 | Причина | Падений | Что это значит |
 |---|---:|---|
 | `E-NATIVE-OP` | 153 | опкод HIR не реализован нативным бэкендом |
-| `без кода` | 90 | проверить вручную |
+| `без кода` | 93 | проверить вручную |
 | `E-NATIVE-TYPE` | 23 | нет раскладки импортированного типа в KnownObjectLayout |
 | `E-NATIVE-ABI` | 17 | расхождение ABI нативного кода с рантаймом |
 | `E-LINK-SYMBOL` | 3 | символ не разрешён: dynlib-фикстуры вне объёма |
@@ -177,7 +177,7 @@ powershell -NoProfile -File tools/native/test-native.ps1
 - docs: пример 9 собирается (error[E-NATIVE-OP]: опкод hiSpawn не поддержан нативным бэкендом (cvn_m_tests_tmp_doc_err_9_main) — опкод hiSpawn не поддержан нативным бэкендом (cvn_m_tests_tmp_doc_err_9_main
 - docs: пример 14 собирается (error[E-NATIVE-OP]: опкод hiCleanupFail не поддержан нативным бэкендом (cvn_m_tests_tmp_doc_err_14_start) — опкод hiCleanupFail не поддержан нативным бэкендом (cvn_m_tests_tmp_doc_err_14_start
 
-### `без кода` — 90
+### `без кода` — 93
 
 - progress: стадия 6
 - progress verbose: команда cc
@@ -207,15 +207,18 @@ powershell -NoProfile -File tools/native/test-native.ps1
 - runtime: args выбран
 - runtime: tls выбран
 - runtime: tls требует net
+- emit-c: main.c создан
+- emit-c: заголовок создан
+- emit-c: модульный C создан
 - file sync: exit code () (got -1073741819, want 0)
 - file sync: stdout (got , want file-sync-ok
 - file async solo: exit code (error[Io]: i/o error
 - file async solo: stdout (got error[Io]: i/o error
 - mime_basic.conv: exit code () (got -1073741819, want 0)
 - mime_basic.conv: stdout (got , want mime-basic-ok
-- enum_basic.conv: exit code () (got -1073740791, want 0)
+- enum_basic.conv: exit code () (got -1073741819, want 0)
 - enum_basic.conv: stdout (got , want enum-basic-ok
-- enum_module.conv: exit code () (got -1073740791, want 0)
+- enum_module.conv: exit code () (got -1073741819, want 0)
 - enum_module.conv: stdout (got , want enum-module-ok
 - case_control.conv: exit code () (got -1073741819, want 0)
 - case_control.conv: stdout (got , want control-default
@@ -239,7 +242,7 @@ powershell -NoProfile -File tools/native/test-native.ps1
 - lib_facade_ns.conv: exit code (panic: assertion failed: D:\Workspace\NewStartups\Langs\Convulsions\tests\fixtures\lib_facade_ns.conv:6
 - lib_from_alias.conv: exit code (panic: assertion failed: D:\Workspace\NewStartups\Langs\Convulsions\tests\fixtures\lib_from_alias.conv:9
 - lib_facades_alias.conv: exit code (panic: assertion failed: D:\Workspace\NewStartups\Langs\Convulsions\tests\fixtures\lib_facades_alias.conv:9
-- flow: exit code (got -1073740791, want 0)
+- flow: exit code (got -1073741819, want 0)
 - err_catch_continue.conv: exit code (got -1073741819, want 0)
 - err_catch_continue.conv: stdout (got , want catch-continue-ok
 - error_levels: запуск () (got -1073741819, want 0)

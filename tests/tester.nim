@@ -3133,16 +3133,22 @@ block:
                      "--emit-c=" & emitOs, "--debug", "--quiet"])
   checkEq b.code, 0, "threads mode: сборка (" & b.output & ")"
   if b.code == 0:
-    let mainC = readFile(emitOs / "main.c")
-    check "cvn_exec_run_mode" notin mainC, "threads mode: без исполнителя"
-    check "cvn_exec_run_pools" notin mainC, "threads mode: без пулов"
-    check "cvn_rt_init()" in mainC, "threads mode: cvn_rt_init"
-    check "cvn_error e = cvn_m_" in mainC, "threads mode: прямой вызов main"
-    var allC = ""
-    for f in walkFiles(emitOs / "*.c"):
-      allC.add readFile(f)
-    # В режиме threads нет watchdog/планировщика: метки — символ fiber-рантайма.
-    check "cvn_task_mark" notin allC, "threads mode: без watchdog-меток"
+    let mainPath = emitOs / "main.c"
+    if fileExists(mainPath):
+      let mainC = readFile(mainPath)
+      check "cvn_exec_run_mode" notin mainC, "threads mode: без исполнителя"
+      check "cvn_exec_run_pools" notin mainC, "threads mode: без пулов"
+      check "cvn_rt_init()" in mainC, "threads mode: cvn_rt_init"
+      check "cvn_error e = cvn_m_" in mainC, "threads mode: прямой вызов main"
+      var allC = ""
+      for f in walkFiles(emitOs / "*.c"):
+        allC.add readFile(f)
+      # В режиме threads нет watchdog/планировщика: метки — символ fiber-рантайма.
+      check "cvn_task_mark" notin allC, "threads mode: без watchdog-меток"
+    else:
+      # Native-бэкенд не эмитит C: проверки C-кодогенерации к нему неприменимы.
+      check testBackend == "native",
+            "threads mode: --emit-c не создал main.c"
 
   # Debug-сборка threads не должна подтягивать fiber-юнит.
   let noFiber = run(cvn, @["build", fixtures / "threads_os.conv",

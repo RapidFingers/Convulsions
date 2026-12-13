@@ -1,4 +1,4 @@
-# Нативный бэкенд cvn: статус, числа и границы
+﻿# Нативный бэкенд cvn: статус, числа и границы
 
 Свой кодоген без C-компилятора в цикле сборки программы: HIR → x64 в COFF,
 свой линкер COFF → PE32+ (по умолчанию) или `ld` по профилю (запасной флаг),
@@ -39,7 +39,7 @@ spawn-обвязки и этапа 6.
 | 4. Данные и точки входа | частично | литералы, таблица диагов, `main`, инициализация и уничтожение объектов без C-функций; `cvn_lib_init`, spawn-обвязка и JSON — нет |
 | 5. Опкоды батчами | частично | пути к полям, объекты (`hiObjInit`/`hiObjCreate`/`hiObjFree`), `hiAssert`, `hiFail`, `hiConv`, Result-опкоды, сравнения/деление/сдвиги, указатели; `hiCallPtr`, `hiPrint`, `hiConstWStr`, JSON, spawn — `E-NATIVE-OP` |
 | 6. fiber, threads; DLL | не начат | — |
-| 7. Замер и регрессия | частично | `tools/native/native-smoke.ps1` (native против C, hello и objects — PASS); `tester` в native-режиме — 1556 проверок, 288 падений, список в `docs/native/test-exceptions.md` |
+| 7. Замер и регрессия | частично | `tools/native/native-smoke.ps1` (native против C, hello и objects — PASS); `tester` в native-режиме — 1548 проверок, 291 падение, список в `docs/native/test-exceptions.md` |
 | 8. Свой линкер COFF → PE | готов | `src/cvnc/builtinlinker.nim`: раскладка, символы, импорты, REL32/ADDR64/ADDR32/ADDR32NB/SECTION/SECREL, `.idata`, `.pdata`, entry-stub; `--linker=ld` сохранён |
 
 ## Числа (этап 1, фактические)
@@ -105,7 +105,7 @@ pwsh tools/native/ld-link-test.ps1
 - **`cvn_task_mark` не эмитится**: диагностика fiber-задач беднее.
 - **`hiCallPtr`, `hiPrint`, `hiConstWStr`, JSON, spawn/await** — `E-NATIVE-OP`.
 - **`--lib` (DLL)** — `E-NATIVE-UNSUPPORTED`; релиз остаётся на C-бэкенде.
-- **Прогон набора в native не зелёный:** 1556 проверок, 288 падений. Из них
+- **Прогон набора в native не зелёный:** 1548 проверок, 291 падение. Из них
   153 `E-NATIVE-OP`, 23 `E-NATIVE-TYPE`, 17 `E-NATIVE-ABI`, 2
   `E-NATIVE-UNSUPPORTED`, 3 `E-LINK-SYMBOL` (dynlib-фикстуры) и 90 падений
   без кода — это проверки C-пути (сообщения `cc`, стадии progress, выбор

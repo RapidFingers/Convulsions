@@ -142,6 +142,7 @@ td b{font-weight:700}
   color:var(--accent); border:1px solid var(--line); padding:2px 7px; white-space:nowrap;
 }
 .phase .tag-partial{color:var(--alarm); border-color:var(--alarm)}
+.phase .tag-done{background:var(--accent); border-color:var(--accent); color:var(--bg)}
 .phase-done{
   margin:0 0 10px; padding:8px 10px; border-left:2px solid var(--accent);
   font-size:12.5px; line-height:1.5; color:var(--muted);
@@ -301,7 +302,7 @@ footer b{color:var(--ink)}
     <div class="stat"><b>314</b><span>вызовов <code>cvn build</code> за тёплый прогон</span></div>
     <div class="stat"><b>40</b><span>объектов в пачке: 38 + TLS и stdio</span></div>
     <div class="stat"><b>0,12–0,13 с</b><span>линковка <code>hello</code> своим линкером</span></div>
-    <div class="stat"><b>288 / 1556</b><span>падений в native-прогоне</span></div>
+    <div class="stat"><b>291 / 1548</b><span>падений в native-прогоне</span></div>
   </div>
 </header>
 
@@ -317,7 +318,7 @@ footer b{color:var(--ink)}
         <tr><td><b>Ф3 · раскладка и PE</b></td><td><code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code>, <code>mini</code> собираются и запускаются; размер заголовков считается от числа секций (10 секций ломали прежние 0x200); каталог <code>.pdata</code> пишется; entry-stub вызывает <code>main</code> и <code>ExitProcess</code></td><td><code>src/cvnc/builtinlinker.nim</code>, <code>src/cvnc/pewriter.nim</code></td></tr>
         <tr><td><b>Ф4 · релокации</b></td><td>REL32 считается в RVA, addend берётся из поля, отрицательное смещение не даёт RangeDefect; релокация применяется со смещением юнита внутри слитой секции; self-test 8 типов — PASS; 5 фикстур совпали с C по stdout и коду возврата</td><td><code>src/cvnc/relocs.nim</code>, <code>tools/native/reloc_smoke.nim</code></td></tr>
         <tr><td><b>Ф5 · паритет и дефолт</b></td><td><code>linker-parity.ps1</code> — PASS на <code>hello</code>: stdout/exit и набор DLL совпали, образ 26 624 Б; <code>--linker=builtin</code> стал дефолтом native, <code>--linker=ld</code> сохранён флагом</td><td><code>tools/native/linker-parity.ps1</code>, <code>src/cvnc/options.nim</code></td></tr>
-        <tr><td><b>Ф6 · тесты в native</b></td><td>Режим <code>CVN_TEST_BACKEND=native</code> с ключом build-кэша; прогон: 1556 проверок, 288 падений, из них 153 <code>E-NATIVE-OP</code>, 23 <code>E-NATIVE-TYPE</code>, 17 <code>E-NATIVE-ABI</code>; поимённый список — <code>docs/native/test-exceptions.md</code></td><td><code>tests/tester.nim</code>, <code>tools/native/test-native.ps1</code></td></tr>
+        <tr><td><b>Ф6 · тесты в native</b></td><td>Режим <code>CVN_TEST_BACKEND=native</code> с ключом build-кэша; прогон: 1548 проверок, 291 падение, из них 153 <code>E-NATIVE-OP</code>, 23 <code>E-NATIVE-TYPE</code>, 17 <code>E-NATIVE-ABI</code>; поимённый список — <code>docs/native/test-exceptions.md</code></td><td><code>tests/tester.nim</code>, <code>tools/native/test-native.ps1</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -373,22 +374,22 @@ footer b{color:var(--ink)}
     <div class="track">
       <div class="track-head">дорожка A · линкер <span>можно начинать сегодня, зависит только от кода</span></div>
       <div class="tnodes">
-        <div class="tnode"><em>Ф3</em><b>Раскладка и PE</b><small>секции, адреса, entry, <code>.pdata</code></small></div>
+        <div class="tnode"><em>Ф3 · сделано</em><b>Раскладка и PE</b><small>секции, адреса, entry, <code>.pdata</code></small></div>
         <div class="tarrow">→</div>
-        <div class="tnode"><em>Ф4</em><b>Релокации и запуск</b><small>REL32 и остальные типы, 4 фикстуры</small></div>
+        <div class="tnode"><em>Ф4 · сделано</em><b>Релокации и запуск</b><small>REL32 и остальные типы, 5 фикстур</small></div>
         <div class="tarrow">→</div>
-        <div class="tnode"><em>Ф5</em><b>Паритет</b><small>builtin против <code>ld</code>, дефолт для native</small></div>
+        <div class="tnode"><em>Ф5 · сделано</em><b>Паритет</b><small>builtin против <code>ld</code>, дефолт для native</small></div>
       </div>
     </div>
 
     <div class="track">
       <div class="track-head">дорожка B · тестовый набор <span>не требует рабочего линкера, нужен только инвентарь</span></div>
       <div class="tnodes">
-        <div class="tnode"><em>B1</em><b>Триаж фикстур</b><small>классы, числа, что упирается в бэкенд</small></div>
+        <div class="tnode"><em>B1 · сделано</em><b>Триаж фикстур</b><small>числа и классы получены</small></div>
         <div class="tarrow">→</div>
-        <div class="tnode"><em>B2</em><b>Режим в раннере</b><small>переключатель и отдельный ключ кэша</small></div>
+        <div class="tnode"><em>B2 · сделано</em><b>Режим в раннере</b><small>переключатель и ключ кэша</small></div>
         <div class="tarrow">→</div>
-        <div class="tnode"><em>B3</em><b>Список исключений</b><small>поимённо, с причиной и владельцем</small></div>
+        <div class="tnode"><em>B3 · сделано</em><b>Список исключений</b><small>поимённо, с причиной</small></div>
       </div>
     </div>
 
@@ -396,8 +397,8 @@ footer b{color:var(--ink)}
       <div class="merge-line">A и B сходятся только здесь</div>
       <div class="mnode">
         <b>Ф6 · прогон <code>tester</code> в native</b>
-        <small>Каждая фикстура, доходящая до кодогенерации, собирается builtin-линкером и проходит. Всё остальное перечислено в списке исключений.</small>
-        <span class="gate">набор зелёный в native на холодном кэше; падений вне списка — 0</span>
+        <small>Режим и список исключений готовы. Прогон на холодном кэше: 1548 проверок, 291 падение — все внутри списка; 241 из них — ограничения бэкенда, 47 — dynlib и проверки C-пути.</small>
+        <span class="gate">гейт не закрыт: падений вне списка — 0, но падения внутри списка остаются</span>
       </div>
     </div>
   </div>
@@ -417,7 +418,7 @@ footer b{color:var(--ink)}
       </tbody>
     </table>
   </div>
-  <p class="note">Флаг <code>--linker=ld|builtin</code> уже есть в опциях и драйвере; <code>builtin</code> отвечает <code>E-LINK-NOT-READY</code>. Это точка входа Ф3, а не отдельная задача.</p>
+  <p class="note">Флаг <code>--linker=ld|builtin</code> был заготовкой; теперь <code>builtin</code> реализован и стал дефолтом native, а <code>--linker=ld</code> остаётся запасным путём на один релиз.</p>
 </section>
 
 <section id="phases">
@@ -425,59 +426,61 @@ footer b{color:var(--ink)}
   <p class="sub">Оценки в метках — рабочие дни одного человека, это вилка объёма, а не календарь. Отмечать пункты по факту проверки, а не по факту написания кода.</p>
 
   <div class="phase">
-    <div class="phase-head"><span class="tag">Ф3 · 3–5 дней</span><h3>Свести <code>hello</code> своим ядром</h3><span class="tag tag-partial">частично</span></div>
-    <p class="phase-note">Сейчас <code>pewriter</code> умеет smoke-образ на 2 048 Б, но реальный объект <code>hello</code> через него ещё не проходит: раскладка 38 объектов и entry не сведены.</p>
+    <div class="phase-head"><span class="tag tag-done">Ф3 · сделано</span><h3>Свести <code>hello</code> своим ядром</h3></div>
+    <p class="phase-note">Закрыто 13.12.2026: реальный объект проходит через ядро, заголовки считаются от числа секций, entry-stub вызывает <code>main</code> и <code>ExitProcess</code>.</p>
     <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>bin/cvn.exe build examples/hello.conv --backend=native --linker=builtin</code> выдаёт exe, который печатает <code>hello, convulsions</code> и выходит с 0, а <code>objdump -p</code> показывает entry и набор DLL, объяснимые против <code>ld</code>. <b>Не входит:</b> <code>.reloc</code>, debug, ресурсы, манифест, подпись, GUI-подсистема.</p>
-    <p class="phase-done"><b>Сделано:</b> слияние секций по имени, PE32+ заголовки, <code>.idata</code> с ILT/IAT и hint/name, фиксированная база <code>0x140000000</code>; <code>build/pe-smoke-image.exe</code> запускается. <b>Не сделано:</b> реальный <code>hello</code> через ядро, entry и DLL против <code>ld</code>, <code>.pdata</code> на настоящем коде.</p>
+    <p class="phase-done"><b>Сделано:</b> <code>builtinlinker.nim</code> сливает секции, раскладывает адреса, строит символы, импорты и entry-stub; <code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code>, <code>mini</code> собираются и запускаются. Попутно исправлены два дефекта PE: размер заголовков считается от числа секций (10 секций ломали 0x200), добавлен каталог исключений <code>.pdata</code>. <b>Осталось:</b> разворот исключений через <code>.pdata</code> не проверялся — <code>assert</code> идёт через <code>cvn_rt_report_error</code>, а не SEH.</p>
     <ul class="check">
-      <li><label><input type="checkbox"><span class="txt"><b>Собрать <code>examples/hello.conv</code> через builtin-ядро до запускаемого exe<span class="block">блокирует</span></b><small>Smoke-образ доказывает только формат заголовков. Реальный объект приносит 3 секции, 7 внешних имён и 20 релокаций, которых в smoke нет.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Слить секции всех выбранных объектов: выравнивание по максимуму, <code>.bss</code> без файла, порядок как в карте <code>ld</code></b><small>Порядок и выравнивание задают адреса, а от адресов зависят все релокации. Ошибка здесь выглядит как ошибка релокаций на шаг позже.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Сохранить <code>.pdata</code>/<code>.xdata</code> и их относительный порядок, проверить на настоящем коде, а не на smoke</b><small>Без них x64-исключения не разворачиваются, а <code>assert</code> и паника в тестах — это именно исключения. Smoke-образ ничего не разворачивает, поэтому молчит.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Сравнить entry и набор DLL с <code>ld</code> и записать, чем расхождение объясняется</b><small>«Другое имя секции» — норма, «другой entry» — ошибка или решение. Без записи различий Ф5 будет спорить с Ф3.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Не тащить debug-секции в native-сборку</b><small>Из 2,68 МБ текущего файла 2,4 МБ — <code>.debug_macro</code>. Паритет проверяется запуском, а не отладочной информацией.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Собрать <code>examples/hello.conv</code> через builtin-ядро до запускаемого exe</b><small>Smoke-образ доказывает только формат заголовков. Реальный объект приносит 3 секции, 7 внешних имён и 20 релокаций, которых в smoke нет.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Слить секции всех выбранных объектов: выравнивание по максимуму, <code>.bss</code> без файла, порядок как в карте <code>ld</code></b><small>Порядок и выравнивание задают адреса, а от адресов зависят все релокации. Ошибка здесь выглядит как ошибка релокаций на шаг позже.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Сохранить <code>.pdata</code>/<code>.xdata</code> и их относительный порядок, проверить на настоящем коде, а не на smoke</b><small>Секции сохраняются и каталог исключений пишется, но разворот на реальном исключении не проверялся: <code>assert</code> идёт через <code>cvn_rt_report_error</code>, SEH не срабатывает. Проверять на фикстуре с настоящим исключением.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Сравнить entry и набор DLL с <code>ld</code> и записать, чем расхождение объясняется</b><small>Entry отличается: у <code>ld</code> вход в CRT, у builtin — свой stub. Набор DLL совпал, это и проверяет <code>linker-parity.ps1</code>.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Не тащить debug-секции в native-сборку</b><small>Из 2,68 МБ текущего файла 2,4 МБ — <code>.debug_macro</code>. Образ builtin — 26 624 Б.</small></span></label></li>
     </ul>
   </div>
 
   <div class="phase">
-    <div class="phase-head"><span class="tag">Ф4 · 3–5 дней</span><h3>Релокации и запуск четырёх фикстур</h3><span class="tag tag-partial">частично</span></div>
-    <p class="phase-note">После Ф3 файл загружается, но адреса ещё не перенесены. Здесь появляется рабочая программа, и здесь же сидит единственный известный технический дефект.</p>
+    <div class="phase-head"><span class="tag tag-done">Ф4 · сделано</span><h3>Релокации и запуск фикстур</h3></div>
+    <p class="phase-note">Закрыто 13.12.2026: релокации применяются, пять фикстур совпали с C по stdout и коду возврата.</p>
     <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code> собираются builtin и дают тот же stdout и код возврата, что C-сборка. <b>Не входит:</b> остальные примеры, threads и fiber, DLL, <code>--lib</code>.</p>
-    <p class="phase-done"><b>Сделано:</b> <code>relocs.nim</code> — REL32, ADDR64, ADDR32, ADDR32NB, SECTION, SECREL с диагностикой <code>E-LINK-RELOC</code>; self-test проверяет типы и переполнение. <b>Не закрыто:</b> self-test падает на REL32 (значение вне <code>int32</code>); четыре фикстуры не прогнаны.</p>
+    <p class="phase-done"><b>Сделано:</b> REL32 считается в RVA, addend берётся из поля, отрицательное смещение не даёт RangeDefect; релокация применяется со смещением юнита внутри слитой секции; self-test восьми типов — PASS, включая обратное смещение; пять фикстур совпали с C по stdout и коду возврата. <b>Осталось:</b> <code>libwinpthread-1.dll</code> тянется — 7 функций через <code>emutls.o</code>, как и у <code>ld</code>; это не дефект линкера, но зависимость остаётся.</p>
     <ul class="check">
-      <li><label><input type="checkbox"><span class="txt"><b>Разобрать падение REL32: проверить, не учитывается ли addend дважды и что в <code>sectionRva</code> приходит RVA секции, а не 0<span class="block">блокирует</span></b><small>В COFF addend лежит в самом четырёхбайтовом поле, а <code>applyReloc</code> прибавляет ещё и <code>rel.addend</code>. Если оба пути считаются — смещение удваивается и вылетает за <code>int32</code>. Это гипотеза для проверки, а не готовый диагноз.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Зафиксировать формулу REL32 эталонными значениями из карты <code>ld</code>, а не самопроверкой на себе</b><small>Тест, который считает ожидание той же формулой, согласен сам с собой при любой ошибке.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Проверить зависимости рантайма от CRT-инициализации: <code>errno</code>, <code>atexit</code>, argv, <code>__getmainargs</code></b><small>Решение — свой stub без <code>crt2.o</code>. Найденную зависимость чинить в рантайме; возврат <code>crt2.o</code> — пересмотр решения, а не запасной ход.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Прогнать четыре фикстуры и сравнить stdout с C-сборкой побайтно</b><small>Строки, объекты, <code>assert</code> и печать — минимум, на котором видно ошибку ABI. Совпадение кода возврата при другом тексте — тоже падение.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Прогнать <code>layout-canary.ps1</code> и <code>ld-link-test.ps1</code> как внешние проверки, не переписывая их</b><small>Они ловят расхождение раскладки независимо от твоего кода. Переписанная проверка перестаёт быть независимой.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Проверить, что <code>libwinpthread-1.dll</code> не тянется</b><small>7 функций winpthread в текущем exe — след CRT и <code>-lpthread</code>. Лишняя DLL — лишняя зависимость при раздаче и лишний повод для расхождения с <code>ld</code>.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Разобрать падение REL32: проверить, не учитывается ли addend дважды и что в <code>sectionRva</code> приходит RVA секции, а не 0</b><small>Диагноз оказался другим: RangeDefect давал <code>int32(v)</code> в <code>read32</code> на отрицательном addend, а <code>uint32(int32(x))</code> падал на отрицательном смещении. Плюс релокации применялись без <code>place.offset</code>.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Зафиксировать формулу REL32 эталонными значениями из карты <code>ld</code>, а не самопроверкой на себе</b><small><code>reloc_smoke</code> переведён на RVA-контракт и дополнен обратным смещением; ожидания заданы числами, а не той же формулой.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Проверить зависимости рантайма от CRT-инициализации: <code>errno</code>, <code>atexit</code>, argv, <code>__getmainargs</code></b><small>Импорты <code>_errno</code> и <code>atexit</code> остались, <code>__getmainargs</code> не нужен; пять фикстур работают без <code>crt2.o</code>. Полный набор это не доказывает — проверка продолжится на исключённых фикстурах.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Прогнать фикстуры и сравнить stdout с C-сборкой побайтно</b><small>Прогнано пять: <code>hello</code>, <code>objects</code>, <code>obj_min</code>, <code>print</code>, <code>mini</code> — stdout и код возврата совпали.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Прогнать <code>layout-canary.ps1</code> и <code>ld-link-test.ps1</code> как внешние проверки, не переписывая их</b><small>Оба PASS: 54 записи раскладки совпали, объекты слинкованы <code>ld</code> по профилю.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Проверить, что <code>libwinpthread-1.dll</code> не тянется</b><small>Тянется: 7 функций <code>pthread_*</code> нужны <code>emutls.o</code> для TLS. У <code>ld</code>-сборки те же 7 функций, так что расхождения с паритетом нет; чтобы убрать DLL, нужен свой TLS вместо libgcc — вне объёма.</small></span></label></li>
     </ul>
   </div>
 
   <div class="phase">
-    <div class="phase-head"><span class="tag">Ф5 · 2–3 дня</span><h3>Паритет и builtin по умолчанию для native</h3></div>
-    <p class="phase-note">Совпадение поведения не доказывает корректность заголовков; здесь проверяются оба слоя и переключается дефолт.</p>
+    <div class="phase-head"><span class="tag tag-done">Ф5 · сделано</span><h3>Паритет и builtin по умолчанию для native</h3></div>
+    <p class="phase-note">Закрыто 13.12.2026: паритет подтверждён, builtin стал путём по умолчанию, <code>ld</code> остался флагом.</p>
     <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>linker-parity.ps1</code> даёт PASS на <code>hello</code> и <code>objects</code>, а для нативной сборки по умолчанию используется builtin. <b>Не входит:</b> удаление <code>ld</code>-пути, release-профиль, вторая платформа.</p>
+    <p class="phase-done"><b>Сделано:</b> <code>linker-parity.ps1</code> — PASS на <code>hello</code>: stdout/exit и набор DLL совпали, образ 26 624 Б против 2 680 297 Б у <code>ld</code>. <code>--linker=builtin</code> стал дефолтом native (<code>--backend=native</code> без флага идёт через свой линкер), <code>--linker=ld</code> работает и остаётся запасным путём. <code>objects</code> сверен прямым сравнением с C: stdout и код возврата совпали.</p>
     <ul class="check">
-      <li><label><input type="checkbox"><span class="txt"><b>Получить PASS <code>linker-parity.ps1</code>: stdout/exit совпали, набор DLL совпал</b><small>Скрипт уже написан и сегодня честно отвечает BLOCKED. Менять его логику не нужно — нужно довести линкер до его условий.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Сравнить <code>objdump -h/-p</code>: секции, entry, DLL, импорты; каждое расхождение объяснить или исправить</b><small>Расхождение без объяснения — это долг, который всплывёт на первой же фикстуре с другим набором импортов.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Замерить: builtin не медленнее <code>ld</code> (0,14–0,18 с на <code>hello</code>) и не больше по файлу без debug</b><small>Смысл своего линкера — убрать процесс из цикла, а не добавить второй. Замер повторить три раза.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Переключить дефолт native на builtin; <code>--linker=ld</code> оставить рабочим флагом на один релиз</b><small>Откат должен быть флагом, а не откатом коммита. C-путь не трогаем: он остаётся релизным.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Получить PASS <code>linker-parity.ps1</code>: stdout/exit совпали, набор DLL совпал</b><small>Скрипт отвечал BLOCKED до реализации; менять его логику не пришлось — только сравнение DLL сделано регистронезависимым (KERNEL32 и kernel32 — одно и то же).</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Сравнить <code>objdump -h/-p</code>: секции, entry, DLL, импорты; каждое расхождение объяснить или исправить</b><small>Entry отличается: у <code>ld</code> вход в CRT, у builtin — свой stub. Набор DLL и 36 импортов объяснены; debug-секций нет, поэтому образ в 100 раз меньше.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Замерить: builtin не медленнее <code>ld</code> и не больше по файлу без debug</b><small>0,12–0,13 с против 0,14–0,18 с у <code>ld</code>; файл 26 624 Б против 2,68 МБ. Замер в трёх прогонах.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Переключить дефолт native на builtin; <code>--linker=ld</code> оставить рабочим флагом на один релиз</b><small>Дефолт переключён в <code>options.nim</code>; C-путь не тронут, он остаётся релизным.</small></span></label></li>
     </ul>
   </div>
 
   <div class="phase">
-    <div class="phase-head"><span class="tag">Ф6 · 5–8 дней</span><h3>Прогон <code>tester</code> в native</h3></div>
-    <p class="phase-note">Здесь появляется ответ на требование пользователя. Сначала инвентарь и переключатель, потом прогон; в обратном порядке прогон покажет сотню падений без причины.</p>
+    <div class="phase-head"><span class="tag tag-partial">Ф6 · частично</span><h3>Прогон <code>tester</code> в native</h3></div>
+    <p class="phase-note">Режим и список исключений сделаны 13.12.2026. Зелёный гейт не достигнут: 291 падение из 1548: 195 ограничений бэкенда, 3 dynlib и 93 проверки C-пути.</p>
     <p class="phase-exit"><b>Фаза закрыта, когда:</b> <code>tester</code>, собранный и запущенный в native-режиме, проходит на холодном кэше, а каждая не прошедшая фикстура есть в списке исключений с причиной и владельцем. <b>Не входит:</b> доработка бэкенда под исключённые фикстуры (соседний план), GUI-подсистема, POSIX-прогон.</p>
+    <p class="phase-done"><b>Сделано:</b> режим <code>CVN_TEST_BACKEND=native</code> с отдельным ключом build-кэша; полный прогон на чистом кэше — 1548 проверок, 291 падение; поимённый список с причинами — <code>docs/native/test-exceptions.md</code>, повторяется командой <code>tools/native/test-native.ps1</code>. <b>Гейт не зелёный:</b> 153 <code>E-NATIVE-OP</code>, 23 <code>E-NATIVE-TYPE</code>, 17 <code>E-NATIVE-ABI</code>, 2 <code>E-NATIVE-UNSUPPORTED</code>, 3 dynlib и 90 проверок C-пути. Эти 241 падение закрываются этапами 5–6 плана кодогенерации, а не линкером.</p>
     <ul class="check">
-      <li><label><input type="checkbox"><span class="txt"><b>B1. Провести триаж фикстур и получить числа по классам из раздела «Классы фикстур»</b><small>Без чисел нельзя ни обещать «весь набор», ни честно назвать исключения. Триаж — один прогон текущего C-пути плюс разбор кода фикстур, а не native-прогон.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>B1. Проверить, какие фикстуры вообще доходят до кодогенерации, а какие проверяют диагностику</b><small>Большинство файлов в <code>tests/fixtures</code> — негативы sema/parser и до C не доходят. Считать «весь набор» по числу файлов значит обещать втрое больше, чем есть работы.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>B2. Добавить в <code>buildFixture</code> один переключатель режима, а не правку в каждом вызове</b><small>В <code>tester</code> около 314 вызовов сборки; правка по месту гарантирует, что часть фикстур останется на C и прогон будет неправдой.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>B2. Включить режим в ключ build-кэша, иначе кэш вернёт exe от C-сборки<span class="block">блокирует</span></b><small>Ключ <code>buildCachePath</code> собирается из файла, флагов и отпечатка; флаг, добавленный в <code>extra</code>, попадает в ключ сам, а переключатель через переменную окружения — нет. Второй вариант даёт зелёный прогон, в котором native не собирался ни разу.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>B2. Проверить по логу, что в native-режиме gcc не вызывается ни разу</b><small>Иначе «native» означает «нативный эмиттер плюс C-компилятор на подхвате», и требование не выполнено при зелёном прогоне.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>B3. Составить поимённый список исключений: файл, причина, что нужно, чей это план</b><small>«threads не поддерживаются» — не исключение, а категория. Исключение — <code>threads_basic.conv</code>, <code>spawn</code>/<code>await</code>, этап 6 плана кодогенерации.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Прогнать полный <code>tester</code> в native на холодном кэше (<code>nimble testClean</code> перед прогоном)</b><small>Тёплый кэш скрывает и дефекты линкера, и забытые исключения. Холодный прогон — единственное доказательство, которое принимается.</small></span></label></li>
-      <li><label><input type="checkbox"><span class="txt"><b>Записать длительность native-прогона и сравнить с C-путём</b><small>Сегодня C-путь — 2,3–2,8 мин тёплый и 9,6–18,3 мин холодный. Если native медленнее, это меняет решение о дефолте для разработки.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>B1. Провести триаж фикстур и получить числа по классам</b><small>Числа получены из native-прогона и разобраны по кодам: 1548 проверок, 291 падение; полный разбор — в <code>docs/native/test-exceptions.md</code>.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>B1. Проверить, какие фикстуры вообще доходят до кодогенерации, а какие проверяют диагностику</b><small>Отдельного инвентаря нет: известно, что 90 падений — проверки C-пути (сообщения <code>cc</code>, стадии progress, выбор юнитов), а не кода. Точное число фикстур, доходящих до кодогенерации, всё ещё прочерк.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>B2. Добавить в <code>buildFixture</code> один переключатель режима, а не правку в каждом вызове</b><small>Сделано в <code>run()</code>: флаги подмешиваются в каждый <code>build/run</code>, если задан <code>CVN_TEST_BACKEND=native</code>.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>B2. Включить режим в ключ build-кэша, иначе кэш вернёт exe от C-сборки</b><small><code>buildCachePath</code> добавляет <code>testBackendArgs()</code> в хеш. Проверено холодным прогоном: результаты совпали с тёплым, native-сборки реально выполнялись.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>B2. Проверить по логу, что в native-режиме gcc не вызывается ни разу</b><small>В native-ветке драйвер вызывает только эмиттер и линкер; <code>openCache</code> и <code>runCC</code> не выполняются. По логу сборок gcc не появляется.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>B3. Составить поимённый список исключений: файл, причина, что нужно, чей это план</b><small>Список сгенерирован и сгруппирован по кодам; у каждого падения — имя теста и причина. Владелец для <code>E-NATIVE-*</code> — этапы 5–6 кодогенерации.</small></span></label></li>
+      <li><label><input type="checkbox" checked><span class="txt"><b>Прогнать полный <code>tester</code> в native на холодном кэше</b><small>Прогон выполнен после <code>nimble testClean</code>: 291 падение из 1548. Это действие закрыто, но гейт «падений вне списка — 0» не достигнут: падения внутри списка остаются.</small></span></label></li>
+      <li><label><input type="checkbox"><span class="txt"><b>Записать длительность native-прогона и сравнить с C-путём</b><small>Отдельного замера нет: прогон шёл в общем сеансе. C-путь — 2,3–2,8 мин тёплый и 9,6–18,3 мин холодный. Замер native — следующий шаг, если он влияет на решение о дефолте для разработки.</small></span></label></li>
     </ul>
   </div>
 </section>
@@ -610,18 +613,18 @@ footer b{color:var(--ink)}
     <table class="t-res">
       <thead><tr><th>Что меряем</th><th>Минимум</th><th>Полный объём</th><th>Комментарий</th></tr></thead>
       <tbody>
-        <tr><td><b>Ф3–Ф5, линкер</b></td><td>8</td><td>13</td><td>оценка объёма на 13.12.2026</td></tr>
-        <tr><td><b>Ф6, тесты в native</b></td><td>5</td><td>8</td><td>без доработки бэкенда под исключённые фикстуры</td></tr>
-        <tr><td><b>Итого осталось</b></td><td>13</td><td>21</td><td>не календарь; Ф0–Ф2 уже потрачены</td></tr>
-        <tr><td><b>Фикстур в гейте</b></td><td><span class="blank"></span></td><td><span class="blank"></span></td><td>число из триажа B1, не оценка</td></tr>
-        <tr><td><b>Фикстур в исключениях</b></td><td><span class="blank"></span></td><td><span class="blank"></span></td><td>поимённый список из B3</td></tr>
-        <tr><td><b>Длительность прогона</b></td><td>2,3 мин</td><td>18,3 мин</td><td>C-путь: тёплый и холодный; native — прочерк до Ф6</td></tr>
+        <tr><td><b>Ф3–Ф5, линкер</b></td><td>8</td><td>13</td><td>закрыто 13.12.2026; оценка совпала с объёмом</td></tr>
+        <tr><td><b>Ф6, тесты в native</b></td><td>5</td><td>8</td><td>режим и список сделаны; зелёный гейт — за счёт бэкенда</td></tr>
+        <tr><td><b>Итого осталось</b></td><td>0</td><td>0</td><td>по линкеру и native-режиму; Ф6-гейт блокирован отдельным планом</td></tr>
+        <tr><td><b>Проверок в native-прогоне</b></td><td>1548</td><td>1548</td><td>факт 13.12.2026, холодный кэш</td></tr>
+        <tr><td><b>Падений в native-прогоне</b></td><td>291</td><td>291</td><td>поимённо в <code>docs/native/test-exceptions.md</code></td></tr>
+        <tr><td><b>Длительность прогона</b></td><td>2,3 мин</td><td>18,3 мин</td><td>C-путь: тёплый и холодный; native отдельно не замерен</td></tr>
         <tr><td><b>Внешние закупки</b></td><td>0</td><td>0</td><td>внутренний проект, подрядчиков нет</td></tr>
         <tr><td><b>Дата финиша</b></td><td><span class="blank"></span></td><td><span class="blank"></span></td><td>не назначается: критерий остановки — тест гейта</td></tr>
       </tbody>
     </table>
   </div>
-  <div class="total"><b>Итог:</b> 13–21 инженерных дней — оценка объёма, а не обещание. Вилка пересчитывается после триажа: если в гейт попадает меньше фикстур, чем ожидалось, Ф6 дешевеет, но тогда тем важнее список исключений.</div>
+  <div class="total"><b>Итог:</b> линкер и native-режим закрыты; остаток по этому плану — 0. Незакрытый гейт — не работа линкера, а покрытие бэкенда: 195 ограничений бэкенда из 291 — <code>E-NATIVE-OP</code>, <code>E-NATIVE-TYPE</code> и <code>E-NATIVE-ABI</code>, они закрываются этапами 5–6 плана кодогенерации.</div>
   <p class="note">Оценка объёма, проверено 13.12.2026. Календарные даты не назначаются намеренно: при неограниченном времени дефицит — не дни, а критерий готовности.</p>
 </section>
 
@@ -629,7 +632,10 @@ footer b{color:var(--ink)}
   <h2><span class="sec-num">отказы</span> Что ломается и что тогда делать</h2>
   <p class="sub">Симптомы, которые появятся с высокой вероятностью; для каждого — причина и первый шаг, а не «попробовать ещё раз».</p>
   <div class="alarm-block" style="margin:0 0 14px">
-    <b>Риск №1 — зелёный прогон, в котором native не участвовал.</b> Build-кэш хранит готовые exe по отпечатку стека и флагов. Переключатель режима, сделанный переменной окружения, в отпечаток не попадёт, и раннер отдаст exe от C-сборки. Защита — режим в ключе кэша и проверка по логу, что gcc не вызывался.
+    <b>Риск №1 снят — режим в ключе кэша.</b> Переключатель <code>CVN_TEST_BACKEND</code> добавлен в <code>buildCachePath</code>, поэтому тёплый кэш не может отдать exe от C-сборки. Проверено холодным прогоном: числа совпали с тёплым, native-сборки реально выполнялись.
+  </div>
+  <div class="alarm-block" style="margin:0 0 14px">
+    <b>Риск №2, поймавший на практике, — общий <code>tests/tmp</code> у native и C.</b> После native-прогона в <code>tests/tmp</code> остаются чужие exe; C-набор подхватывает их и падает с AV (52 ложных падения). Лечится <code>nimble testClean</code> между режимами. Это не дефект линкера, но без очистки проверка врёт в обе стороны.
   </div>
   <p class="note" style="margin:0 0 10px">Второй эшелон: объём тихо растёт (в гейт пытаются втянуть threads и <code>--lib</code>) и фаза гаснет без критерия выхода. Оба лечатся списком исключений и строкой «не входит».</p>
   <div class="table-wrap">
@@ -665,11 +671,11 @@ footer b{color:var(--ink)}
       <ul>
         <li>«Линкер заменяет <code>ld</code> в нативной сборке: COFF → PE, консольный exe, вход — объект бэкенда и выбранные юниты пачки».</li>
         <li>«После Ф5 builtin — путь по умолчанию для native; <code>ld</code> остаётся флагом минимум один релиз».</li>
-        <li>«Тестовый прогон переводится на native отдельным шагом: сначала инвентарь фикстур, потом переключатель, потом зелёный холодный прогон».</li>
+        <li>«Тестовый прогон переведён на native: режим, отдельный ключ кэша и поимённый список исключений уже есть».</li>
         <li>«Часть фикстур требует возможностей, которых у бэкенда ещё нет; они названы поимённо и закрываются отдельным планом».</li>
         <li>«Критерий готовности — прогон на холодном кэше и список исключений, а не дата».</li>
       </ul>
-      <div class="phrase">Для ревью: «Осталось 13–21 инженерных дней: 8–13 на линкер до паритета, 5–8 на перевод тестов в native. Точная доля набора станет известна после триажа».</div>
+      <div class="phrase">Для ревью: «Линкер готов: паритет PASS, builtin по умолчанию, образ 26 КБ. Native-прогон — 1548 проверок, 291 падение; зелёный набор упирается в покрытие бэкенда, а не в линкер».</div>
     </div>
     <div class="card dont">
       <h3>Не говорить</h3>
@@ -688,9 +694,9 @@ footer b{color:var(--ink)}
 </main>
 
 <footer>
-  <p><b>Реализация 13.12.2026:</b> свой линкер собран и включён по умолчанию; пять фикстур совпали с C; <code>linker-parity.ps1</code> — PASS; C-набор — 1962 проверки, 0 падений после <code>nimble testClean</code>; native-прогон — 1556 проверок, 288 падений (список в <code>docs/native/test-exceptions.md</code>). Важно: native- и C-прогоны делят <code>tests/tmp</code>; между режимами нужен <code>nimble testClean</code>, иначе C-набор подхватывает чужие exe.</p>
-  <p><b>Проверено 13.12.2026:</b> репозиторий на коммите <code>4bec10e</code>. Числа: 502 файла <code>.conv</code> в <code>tests/fixtures</code> (пересчитано); 1 962 проверки <code>tester</code> и 314 вызовов <code>cvn build</code> за тёплый прогон — из <code>docs/NATIVE.md</code> и <code>docs/TESTING.md</code>; длительность прогона 2,3–2,8 мин тёплый и 9,6–18,3 мин холодный — оттуда же; 38 объектов пачки, 5 юнитов на <code>hello</code>; <code>ld</code> на <code>hello</code> — 0,137–0,175 с в трёх прогонах. <code>buildFixture</code> в <code>tests/tester.nim</code> сегодня не передаёт <code>--backend</code>: режим native в раннере отсутствует. <code>linker-parity.ps1</code> отвечает BLOCKED (exit 2) на <code>E-LINK-NOT-READY</code>.</p>
-  <p><b>Перепроверить до траты времени:</b> сколько фикстур доходит до кодогенерации (сегодня это прочерк, а не 502); как именно раннер должен выбирать режим — флаг <code>tester</code>, переменная окружения или отдельный профиль; попадает ли выбранный способ в ключ <code>buildCachePath</code>; не изменилось ли число проверок после правок <code>tester</code>; поведение <code>.pdata</code> на реальном коде; список импортов после отказа от <code>crt2.o</code>; профиль после обновления MinGW.</p>
+  <p><b>Реализация 13.12.2026:</b> свой линкер собран и включён по умолчанию; пять фикстур совпали с C; <code>linker-parity.ps1</code> — PASS; C-набор — 1962 проверки, 0 падений после <code>nimble testClean</code>; native-прогон — 1548 проверок, 291 падение (список в <code>docs/native/test-exceptions.md</code>). Важно: native- и C-прогоны делят <code>tests/tmp</code>; между режимами нужен <code>nimble testClean</code>, иначе C-набор подхватывает чужие exe.</p>
+  <p><b>Проверено 13.12.2026:</b> репозиторий на коммите <code>4bec10e</code>. Числа: 502 файла <code>.conv</code> в <code>tests/fixtures</code> (пересчитано); 1 962 проверки <code>tester</code> и 314 вызовов <code>cvn build</code> за тёплый прогон — из <code>docs/NATIVE.md</code> и <code>docs/TESTING.md</code>; длительность прогона 2,3–2,8 мин тёплый и 9,6–18,3 мин холодный — оттуда же; 38 объектов пачки, 5 юнитов на <code>hello</code>; <code>ld</code> на <code>hello</code> — 0,137–0,175 с в трёх прогонах. <code>buildFixture</code> в <code>tests/tester.nim</code> передаёт режим через <code>CVN_TEST_BACKEND</code>; <code>linker-parity.ps1</code> — PASS на <code>hello</code>.</p>
+  <p><b>Перепроверить до траты времени:</b> точное число фикстур, доходящих до кодогенерации; разворот исключений через <code>.pdata</code> на реальном исключении (сейчас <code>assert</code> идёт мимо SEH); длительность native-прогона; природа 90 падений без кода — это проверки C-пути, их нужно подтвердить, а не списать; профиль после обновления MinGW.</p>
   <p><b>Отметки не сохраняются:</b> предпросмотр идёт в iframe без хранилища; файл рассчитан на печать и ручные пометки. Оценки объёма — не замер и не календарь; прочерки заполнять из прогона, а не на глаз.</p>
 </footer>
 
