@@ -943,8 +943,8 @@ proc main(): !void {.propagate.} =
   try ensureDir(dataDir)
   let dbPath = try pathJoin(a, dataDir, "links.db")
   defer: dbPath.destroy()
+  # staticCopy уходит во владение App: освобождается только holder.destroy().
   let staticCopy = try concat(a, staticDir, "")
-  defer: staticCopy.destroy()
 
   var socks = try newSeq[Socket](a, ChatSlots)
   var gens = try newSeq[int](a, ChatSlots)
@@ -1017,8 +1017,7 @@ proc main(): !void {.propagate.} =
   logInfo("linkbox stopped")
   logFlush()
   logShutdown()
+  # App владеет копиями chatSocks/chatGen/chatState/chatQueue и staticDir:
+  # holder.destroy() освобождает их ровно один раз. Повторный destroy
+  # локальных значений освободил бы те же буферы второй раз.
   holder.destroy()
-  socks.destroy()
-  gens.destroy()
-  states.destroy()
-  queue.destroy()
