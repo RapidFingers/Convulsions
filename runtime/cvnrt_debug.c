@@ -72,6 +72,95 @@ typedef struct {
 
 _Static_assert(sizeof(dbg_hdr) == CVN_DBG_HDR, "debug header size");
 
+/* Реестр уничтоженных адресов: адрес -> тип и сайт destroy. Запись живёт от
+   destroy до free или до нового выделения по тому же адресу. Таблица
+   статическая и фиксированная: диагностика не растёт вместе с числом
+   операций и не становится сама источником утечки. */
+#define CVN_DBG_DESTROY_SLOTS 1024u
+#define CVN_DBG_REG_TOMBSTONE ((void *)(uintptr_t)1)
+
+typedef struct {
+  void *addr;
+  const char *type_name;
+  const char *destroy_where;
+} dbg_destroy_slot;
+
+static dbg_destroy_slot g_destroy_reg[CVN_DBG_DESTROY_SLOTS];
+static uint32_t g_destroy_reg_used = 0;
+static int64_t g_destroy_reg_evictions = 0;
+
+static uint32_t dbg_reg_hash(void *p) {
+  uintptr_t x = (uintptr_t)p >> 4;
+  x ^= x >> 16;
+  x *= (uintptr_t)0x9E3779B1u;
+  x ^= x >> 13;
+  return (uint32_t)(x % CVN_DBG_DESTROY_SLOTS);
+}
+
+/* Вызывать под dbg_lock: лок не рекурсивный. */
+static dbg_destroy_slot *dbg_reg_find_locked(void *p, uint32_t *insert_at) {
+  uint32_t h = dbg_reg_hash(p);
+  uint32_t first_tomb = UINT32_MAX;
+  uint32_t i;
+  for (i = 0; i < CVN_DBG_DESTROY_SLOTS; i++) {
+    uint32_t idx = (h + i) % CVN_DBG_DESTROY_SLOTS;
+    dbg_destroy_slot *slot = &g_destroy_reg[idx];
+    if (slot->addr == NULL) {
+      if (insert_at != NULL)
+        *insert_at = first_tomb != UINT32_MAX ? first_tomb : idx;
+      return NULL;
+    }
+    if (slot->addr == CVN_DBG_REG_TOMBSTONE) {
+      if (first_tomb == UINT32_MAX)
+        first_tomb = idx;
+      continue;
+    }
+    if (slot->addr == p) {
+      if (insert_at != NULL)
+        *insert_at = idx;
+      return slot;
+    }
+  }
+  if (insert_at != NULL)
+    *insert_at = first_tomb;
+  return NULL;
+}
+
+static void dbg_reg_clear_locked(void *p) {
+  uint32_t at = 0;
+  dbg_destroy_slot *slot = dbg_reg_find_locked(p, &at);
+  if (slot == NULL)
+    return;
+  slot->addr = CVN_DBG_REG_TOMBSTONE;
+  slot->type_name = NULL;
+  slot->destroy_where = NULL;
+  if (g_destroy_reg_used > 0)
+    g_destroy_reg_used--;
+}
+
+static void dbg_reg_insert_locked(void *p, const char *type_name,
+                                  const char *where) {
+  uint32_t at = UINT32_MAX;
+  dbg_destroy_slot *slot = dbg_reg_find_locked(p, &at);
+  if (slot == NULL) {
+    if (at == UINT32_MAX) {
+      /* Таблица заполнена: сбрасываем её целиком. Это только страховка от
+         неограниченного роста; обычный размер — число уничтоженных, но ещё
+         не освобождённых адресов, а не число операций. */
+      memset(g_destroy_reg, 0, sizeof g_destroy_reg);
+      g_destroy_reg_used = 0;
+      g_destroy_reg_evictions++;
+      at = dbg_reg_hash(p);
+    }
+    if (g_destroy_reg[at].addr != CVN_DBG_REG_TOMBSTONE)
+      g_destroy_reg_used++;
+    slot = &g_destroy_reg[at];
+  }
+  slot->addr = p;
+  slot->type_name = type_name;
+  slot->destroy_where = where;
+}
+
 static dbg_state *g_dbg_states = NULL;
 static dbg_state *g_global_dbg = NULL;
 static _Thread_local const char *tls_dbg_tag = NULL;
@@ -149,6 +238,9 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   h->owner = s;
   memset(user + size, CVN_DBG_TAIL_FILL, CVN_DBG_TAIL);
   dbg_lock();
+  /* Новое выделение по этому адресу начинает новую жизнь объекта: отметка
+     прошлого destroy к ней не относится. */
+  dbg_reg_clear_locked(user);
   node = dbg_take_freed(s, user);
   if (node == NULL) {
     node = (dbg_node *)malloc(sizeof *node);
@@ -182,6 +274,8 @@ static void dbg_free(void *st, void *p, size_t size) {
   if (!dbg_state_ok(s))
     cvn_alloc_fatal("debug free with wrong allocator");
   dbg_lock();
+  /* Освобождение закрывает жизнь объекта: отметка destroy больше не нужна. */
+  dbg_reg_clear_locked(p);
   for (cur = s->freed; cur != NULL; cur = cur->next) {
     if (cur->user == p) {
       const char *tag = cur->tag;
@@ -201,8 +295,31 @@ static void dbg_free(void *st, void *p, size_t size) {
     }
   }
   h = hdr_of(p);
-  if (h->magic != CVN_DBG_MAGIC || h->owner != s)
-    cvn_alloc_fatal("invalid free");
+  if (h->magic != CVN_DBG_MAGIC) {
+    /* Адреса нет ни в живых, ни в освобождённых: это не повтор, а чужой
+       указатель. Отдельный текст важен: «двойное освобождение» и «free не
+       того указателя» чинятся по-разному. */
+    dbg_unlock();
+    cvn_alloc_fatalf(
+        "free of untracked pointer (never allocated by this allocator)\n"
+        "  free at %s\n"
+        "  ptr=%p",
+        where != NULL ? where : "?", p);
+    return;
+  }
+  if (h->owner != s) {
+    const char *tag = h->node != NULL ? h->node->tag : "?";
+    const char *allocated = h->node != NULL ? h->node->where : "?";
+    int64_t n = h->size;
+    dbg_unlock();
+    cvn_alloc_fatalf(
+        "free with wrong allocator: block %s (%lld byte(s))\n"
+        "  allocated at %s\n"
+        "  free at %s\n"
+        "  ptr=%p",
+        tag, (long long)n, allocated, where != NULL ? where : "?", p);
+    return;
+  }
   if (h->size != (int64_t)size)
     cvn_alloc_fatalf("wrong size for %s at %s: expected %lld, got %lld",
                  h->node->tag, h->node->where, (long long)h->size,
@@ -355,8 +472,11 @@ void cvn_dbg_check_destroy(void *p, const char *type_name,
 }
 
 /* Контракт destroy: ровно один раз. В debug уничтоженный объект заполняется
-   отравой, а вход в destroy проверяет первые байты: совпали — объект уже
-   уничтожен. В release ни проверки, ни заполнения нет. */
+   отравой, а вход в destroy сверяет адрес с реестром уничтоженных: запись
+   хранит тип и место первого вызова. Отравa и реестр проверяются вместе:
+   адрес мог достаться новому объекту, тогда память уже не отравлена и это не
+   повторный destroy, а новая жизнь. В release ни проверки, ни заполнения
+   нет. */
 #define CVN_DBG_POISON 0xDDu
 
 static _Thread_local const char *tls_destroy_site = NULL;
@@ -372,19 +492,47 @@ static int dbg_all_poison(const unsigned char *b, int64_t n) {
 }
 
 void cvn_dbg_destroy_begin(void *p, int64_t size, const char *type_name) {
+  const char *tn = type_name != NULL ? type_name : "?";
+  const char *now = tls_destroy_site != NULL ? tls_destroy_site : "?";
+  dbg_destroy_slot *prev;
+  int poisonous;
   int64_t n;
   if (p == NULL || size <= 0)
     return;
   /* Только начало объекта: конструкторы обнуляют поля, но не обязаны
      затирать выравнивающие промежутки в конце структуры. */
   n = size < 8 ? size : 8;
-  if (dbg_all_poison((const unsigned char *)p, n))
+  poisonous = dbg_all_poison((const unsigned char *)p, n);
+  dbg_lock();
+  prev = dbg_reg_find_locked(p, NULL);
+  if (prev != NULL && poisonous &&
+      prev->type_name != NULL && strcmp(prev->type_name, tn) == 0) {
+    const char *first =
+        prev->destroy_where != NULL ? prev->destroy_where : "?";
+    dbg_unlock();
     cvn_alloc_fatalf(
         "destroy of %s twice\n"
-        "  destroy at %s\n"
+        "  first destroy at %s\n"
+        "  second destroy at %s\n"
         "  ptr=%p",
-        type_name != NULL ? type_name : "?",
-        tls_destroy_site != NULL ? tls_destroy_site : "?", p);
+        tn, first, now, p);
+    return;
+  }
+  if (prev == NULL && poisonous) {
+    /* Память отравлена, но записи нет: реестр был сброшен или destroy вызван
+       до появления отметки. Место первого вызова неизвестно. */
+    dbg_unlock();
+    cvn_alloc_fatalf(
+        "destroy of %s twice\n"
+        "  second destroy at %s\n"
+        "  ptr=%p",
+        tn, now, p);
+    return;
+  }
+  /* Новая жизнь по тому же адресу (другой тип или память перезаписана) —
+     заменяем отметку. */
+  dbg_reg_insert_locked(p, tn, now);
+  dbg_unlock();
 }
 
 void cvn_dbg_destroy_end(void *p, int64_t size, const char *type_name) {
@@ -470,6 +618,12 @@ static void dbg_atexit(void) {
       forced = 0;
   }
   dbg_lock();
+  if (g_destroy_reg_evictions > 0)
+    fprintf(stderr,
+            "[debug allocator] destroy registry: %lld eviction(s) "
+            "(%u slot(s) in use)\n",
+            (long long)g_destroy_reg_evictions,
+            (unsigned)g_destroy_reg_used);
   for (s = g_dbg_states; s != NULL; s = s->next_global) {
     if (dbg_state_ok(s) && dbg_report_state(s) > 0) {
       leaked = 1;

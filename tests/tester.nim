@@ -3767,7 +3767,8 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 3, "destroy-twice: код 3 (" & r.output & ")"
     check "destroy of Node twice" in r.output, "destroy-twice: тип"
-    check "destroy at" in r.output, "destroy-twice: сайт второго destroy"
+    check "first destroy at" in r.output, "destroy-twice: место первого destroy"
+    check "second destroy at" in r.output, "destroy-twice: место второго destroy"
 
 let allocPositives = [
   ("alloc_debug_check_false.conv", "alloc_dbg_check", "debug-check-ok\n"),
@@ -3789,6 +3790,10 @@ let allocNegatives = [
   ("alloc_zero_size.conv", "alloc_zero_size", 1, "error[Invalid]"),
   ("alloc_stack_lifo.conv", "alloc_stack_lifo", 3, "stack free out of order"),
   ("alloc_debug_double_free.conv", "alloc_double_free", 3, "double free"),
+  ("alloc_wrong_allocator.conv", "alloc_wrong_allocator", 3,
+   "free with wrong allocator"),
+  ("alloc_untracked_free.conv", "alloc_untracked_free", 3,
+   "free of untracked pointer"),
   ("alloc_debug_bad_size.conv", "alloc_bad_size", 3, "wrong size"),
   ("alloc_debug_redzone.conv", "alloc_redzone", 3, "redzone corrupted"),
   ("alloc_debug_leak.conv", "alloc_leak", 3, "leaked"),

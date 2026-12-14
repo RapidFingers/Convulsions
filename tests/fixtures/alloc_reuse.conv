@@ -1,0 +1,18 @@
+{.profile: system.}
+from core/mem import cAllocator
+from core/io import println
+
+type
+  Node* = object
+    id*: int
+    next*: ptr Node
+
+proc main(): !void =
+  let a = cAllocator()
+  var i = 0
+  while i < 100:
+    let p = try a.create(Node)
+    p.id = i
+    a.free(p)
+    i = i + 1
+  println("reuse-ok")

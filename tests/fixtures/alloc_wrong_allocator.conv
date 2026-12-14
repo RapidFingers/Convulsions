@@ -1,0 +1,13 @@
+{.profile: system.}
+from core/mem import cAllocator, initDebug
+
+type
+  Node* = object
+    id*: int
+
+proc main(): !void =
+  let d1 = initDebug(cAllocator())
+  let d2 = initDebug(cAllocator())
+  let p = try d1.create(Node)
+  p.id = 1
+  d2.free(p)

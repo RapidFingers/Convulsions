@@ -1,0 +1,9 @@
+{.profile: system.}
+from core/mem import cAllocator, initDebug, stackAllocator, allocBytes, freeBytes
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  let st = stackAllocator(d, 64)
+  let p = try allocBytes(st, 16)
+  let q = try allocBytes(st, 16)
+  freeBytes(d, q, 16)
