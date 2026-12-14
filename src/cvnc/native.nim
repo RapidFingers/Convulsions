@@ -25,6 +25,11 @@ type
 
 const
   argRegs = [rcx, rdx, r8, r9]
+  ## Тень под [rsp..rsp+32) на момент `call`: MS x64 требует её у каждого
+  ## вызова, а отдельного резерва под неё нет — это зазор между rsp и нижним
+  ## краем scratch-области кадра (buildFrame). Инвариант проверяется в
+  ## ensureScratch: frameSize - scratchBase >= SHADOW_SPACE.
+  SHADOW_SPACE = 32
 
 proc nativeFail(code, msg, hint: string) {.noreturn.} =
   fail(code, "", 0, 0, msg, hint)
@@ -69,7 +74,7 @@ proc typeSize*(t: Type): int =
   of tyErrorCode: 4
   of tyIntN: max(1, t.intBits div 8)
   of tyFloat: (if t.floatBits == 32: 4 else: 8)
-  of tyEnum: 4
+  of tyEnum: 8
   of tyDistinct: typeSize(t.elem)
   of tyResult:
     if t.elem != nil and t.elem.kind == tyVoid: 8
@@ -106,7 +111,7 @@ proc typeAlign*(t: Type): int =
   of tyErrorCode: 4
   of tyIntN: min(8, max(1, t.intBits div 8))
   of tyFloat: (if t.floatBits == 32: 4 else: 8)
-  of tyEnum: 4
+  of tyEnum: 8
   of tyDistinct: typeAlign(t.elem)
   of tyResult:
     if t.elem != nil and t.elem.kind == tyVoid: 4 else: 8
@@ -137,6 +142,38 @@ proc isUnsignedType(t: Type): bool =
   of tyPointer, tyPtr, tyTask, tyProc: true
   of tyDistinct: isUnsignedType(t.elem)
   else: false
+
+type
+  TypeClass* = enum
+    tcInt, tcUint, tcFloat, tcPtr, tcBool, tcOther
+
+proc classify(t: Type): TypeClass =
+  ## Категория операнда: единственное место, где решается, какой класс
+  ## инструкций эмитить. hiBinary/hiUnary/hiConv обязаны спрашивать здесь,
+  ## а не выводить класс из текста операции — иначе float молча уходит
+  ## в целочисленные инструкции.
+  if t == nil: return tcInt
+  case t.kind
+  of tyFloat: tcFloat
+  of tyBool: tcBool
+  of tyPtr, tyPointer, tyTask, tyProc, tyString, tyWString: tcPtr
+  of tyInt, tyIntN, tyChar, tyRune, tyEnum:
+    if isUnsignedType(t): tcUint else: tcInt
+  of tyDistinct: classify(t.elem)
+  else: tcOther
+
+proc guardFloatSignature(cname: string; params: seq[Type]; retT: Type) =
+  ## float в сигнатуре требует xmm-ABI, которой у бэкенда пока нет: отвечаем
+  ## громко, а не передаём биты в целочисленных регистрах (rcx/rdx) или
+  ## читаем возврат из rax, где лежит не значение.
+  if classify(retT) == tcFloat:
+    nativeFail("E-NATIVE-FLOAT", "float-возврат " & cname & " не поддержан",
+               "нативный бэкенд пока не передаёт float в xmm-регистрах")
+  for i, pt in params:
+    if classify(pt) == tcFloat:
+      nativeFail("E-NATIVE-FLOAT",
+                 "float-параметр #" & $(i + 1) & " (" & cname & ") не поддержан",
+                 "нативный бэкенд пока не передаёт float в xmm-регистрах")
 
 proc fieldOffset*(t: Type; name: string): int =
   var off = 0
@@ -254,6 +291,10 @@ proc pushReg(e: var Emitter; r: Reg) =
   if int(r) >= 8: e.code.add 0x41'u8
   e.code.add byte(0x50 + (int(r) and 7))
 
+proc popReg(e: var Emitter; r: Reg) =
+  if int(r) >= 8: e.code.add 0x41'u8
+  e.code.add byte(0x58 + (int(r) and 7))
+
 proc subRSP(e: var Emitter; n: int) =
   e.rex(true, 0, int(rsp))
   e.code.add 0x81'u8
@@ -264,23 +305,29 @@ proc movEaxImm(e: var Emitter; v: int32) =
   e.code.add 0xB8'u8
   e.code.put32 uint32(v)
 
+proc signedNarrow(t: Type): bool =
+  ## Знаковые узкие типы при загрузке в 64-битный регистр требуют movsx/movsxd:
+  ## movzx дал бы 0xFFFFFFFB вместо -5 и ломал форматирование/сравнения.
+  t != nil and t.kind == tyIntN and t.intSigned
+
 proc loadScalar(e: var Emitter; reg: Reg; disp: int32; t: Type) =
   let size = typeSize(t)
+  let sg = signedNarrow(t)
   if size == 1:
-    e.rex(false, int(reg), int(rbp))
+    e.rex(sg, int(reg), int(rbp))
     e.code.add 0x0F'u8
-    e.code.add 0xB6'u8
+    e.code.add(if sg: 0xBE'u8 else: 0xB6'u8)
     e.modrm(2, int(reg), int(rbp))
     e.code.put32 uint32(disp)
   elif size == 2:
-    e.rex(false, int(reg), int(rbp))
+    e.rex(sg, int(reg), int(rbp))
     e.code.add 0x0F'u8
-    e.code.add 0xB7'u8
+    e.code.add(if sg: 0xBF'u8 else: 0xB7'u8)
     e.modrm(2, int(reg), int(rbp))
     e.code.put32 uint32(disp)
   elif size == 4:
-    e.rex(false, int(reg), int(rbp))
-    e.code.add 0x8B'u8
+    e.rex(sg, int(reg), int(rbp))
+    e.code.add(if sg: 0x63'u8 else: 0x8B'u8)
     e.modrm(2, int(reg), int(rbp))
     e.code.put32 uint32(disp)
   else:
@@ -306,6 +353,113 @@ proc storeScalar(e: var Emitter; disp: int32; t: Type; reg: Reg) =
     e.code.put32 uint32(disp)
   else:
     e.movMR(rbp, disp, reg)
+
+# --- SSE: скалярные float в xmm0/xmm1 --------------------------------------
+
+proc sseLoad(e: var Emitter; xmm: int; disp: int32; size: int) =
+  e.code.add(if size == 4: 0xF3'u8 else: 0xF2'u8)
+  e.code.add 0x0F'u8
+  e.code.add 0x10'u8
+  e.modrm(2, xmm, int(rbp))
+  e.code.put32 uint32(disp)
+
+proc sseStore(e: var Emitter; disp: int32; size: int; xmm: int) =
+  e.code.add(if size == 4: 0xF3'u8 else: 0xF2'u8)
+  e.code.add 0x0F'u8
+  e.code.add 0x11'u8
+  e.modrm(2, xmm, int(rbp))
+  e.code.put32 uint32(disp)
+
+proc sseArith(e: var Emitter; opc: byte; size: int) =
+  ## xmm0 = xmm0 <op> xmm1 (opc: 58 add, 5C sub, 59 mul, 5E div).
+  e.code.add(if size == 4: 0xF3'u8 else: 0xF2'u8)
+  e.code.add 0x0F'u8
+  e.code.add opc
+  e.modrm(3, 0, 1)
+
+proc sseComis(e: var Emitter; size: int) =
+  ## Флаги по xmm0 относительно xmm1; PF=1 означает «неупорядочено» (NaN).
+  discard size
+  e.code.add 0x66'u8
+  e.code.add 0x0F'u8
+  e.code.add 0x2E'u8
+  e.modrm(3, 0, 1)
+
+proc setccReg(e: var Emitter; cc, rm: int) =
+  e.code.add 0x0F'u8
+  e.code.add byte(0x90 + cc)
+  e.modrm(3, 0, rm)
+
+proc movzxEAXAL(e: var Emitter) =
+  e.code.add 0x0F'u8
+  e.code.add 0xB6'u8
+  e.code.add 0xC0'u8
+
+proc emitFloatCompare(e: var Emitter; text: string; size: int) =
+  ## a в xmm0, b в xmm1; результат 0/1 в al.
+  ## ucomisd выставляет CF=1 и на NaN, поэтому "<" и "<=" дополнительно
+  ## требуют PF=0, "==" требует PF=0, а "!=" наоборот истинно при PF=1.
+  e.sseComis(size)
+  case text
+  of "==":
+    e.setccReg(4, 0)   # sete al
+    e.setccReg(0xB, 1) # setnp cl
+    e.code.add 0x20'u8; e.code.add 0xC8'u8 # and al, cl
+  of "!=":
+    e.setccReg(5, 0)   # setne al
+    e.setccReg(0xA, 1) # setp cl
+    e.code.add 0x08'u8; e.code.add 0xC8'u8 # or al, cl
+  of "<":
+    e.setccReg(2, 0); e.setccReg(0xB, 1)
+    e.code.add 0x20'u8; e.code.add 0xC8'u8
+  of "<=":
+    e.setccReg(6, 0); e.setccReg(0xB, 1)
+    e.code.add 0x20'u8; e.code.add 0xC8'u8
+  of ">":
+    e.setccReg(7, 0)   # seta: на NaN CF=1, поэтому ложно
+  of ">=":
+    e.setccReg(3, 0)   # setae
+  else:
+    nativeFail("E-NATIVE-FLOAT", "сравнение '" & text & "' не определено для float",
+               "нативный бэкенд: только ==, !=, <, <=, >, >=")
+
+proc cvtFloatToInt(e: var Emitter; size: int) =
+  ## rax = (int64)xmm0 с усечением к нулю.
+  e.code.add(if size == 4: 0xF3'u8 else: 0xF2'u8)
+  e.rex(true, int(rax), 0)
+  e.code.add 0x0F'u8
+  e.code.add 0x2C'u8
+  e.modrm(3, int(rax), 0)
+
+proc cvtIntToFloat(e: var Emitter; size: int) =
+  ## xmm0 = (float|double)rax, источник — знаковый int64.
+  e.code.add(if size == 4: 0xF3'u8 else: 0xF2'u8)
+  e.rex(true, 0, int(rax))
+  e.code.add 0x0F'u8
+  e.code.add 0x2A'u8
+  e.modrm(3, 0, int(rax))
+
+proc cvtFloatWidth(e: var Emitter; fromSize: int) =
+  ## float32 <-> float64 по 0F 5A (cvtss2sd / cvtsd2ss).
+  e.code.add(if fromSize == 4: 0xF3'u8 else: 0xF2'u8)
+  e.code.add 0x0F'u8
+  e.code.add 0x5A'u8
+  e.code.add 0xC0'u8
+
+proc movqXmmFromRax(e: var Emitter; xmm: int) =
+  e.code.add 0x66'u8
+  e.rex(true, xmm, int(rax))
+  e.code.add 0x0F'u8
+  e.code.add 0x6E'u8
+  e.modrm(3, xmm, int(rax))
+
+proc xorSignMask(e: var Emitter; size: int) =
+  ## xmm0 ^= xmm1: смена знакового бита вместо дополнения до двух.
+  if size == 4:
+    e.code.add 0x0F'u8; e.code.add 0x57'u8            # xorps
+  else:
+    e.code.add 0x66'u8; e.code.add 0x0F'u8; e.code.add 0x57'u8 # xorpd
+  e.modrm(3, 0, 1)
 
 proc copyMem(e: var Emitter; dstDisp, srcDisp: int32; size: int) =
   ## Копия фиксированной длины через rax; адреса — rbp-относительные.
@@ -398,21 +552,22 @@ proc addRSP(e: var Emitter; n: int) =
 
 proc loadAtReg(e: var Emitter; reg, base: Reg; off: int32; t: Type) =
   let size = typeSize(t)
+  let sg = signedNarrow(t)
   if size == 1:
-    e.rex(false, int(reg), int(base))
+    e.rex(sg, int(reg), int(base))
     e.code.add 0x0F'u8
-    e.code.add 0xB6'u8
+    e.code.add(if sg: 0xBE'u8 else: 0xB6'u8)
     e.modrm(2, int(reg), int(base))
     e.code.put32 uint32(off)
   elif size == 2:
-    e.rex(false, int(reg), int(base))
+    e.rex(sg, int(reg), int(base))
     e.code.add 0x0F'u8
-    e.code.add 0xB7'u8
+    e.code.add(if sg: 0xBF'u8 else: 0xB7'u8)
     e.modrm(2, int(reg), int(base))
     e.code.put32 uint32(off)
   elif size == 4:
-    e.rex(false, int(reg), int(base))
-    e.code.add 0x8B'u8
+    e.rex(sg, int(reg), int(base))
+    e.code.add(if sg: 0x63'u8 else: 0x8B'u8)
     e.modrm(2, int(reg), int(base))
     e.code.put32 uint32(off)
   else:
@@ -527,7 +682,10 @@ proc buildFrame(hp: HirProc; retType: Type): Frame =
     cursor += 8
     result.retPtrOff = cursor
   result.scratchBase = alignTo(cursor, 16) + 4096
-  result.frameSize = alignTo(result.scratchBase + 32, 16)
+  # frameSize - scratchBase — это и есть shadow space под [rsp..rsp+32):
+  # scratch-область начинается сразу за ней, поэтому вызовы кладут тень в
+  # низ кадра, а стековые аргументы — в верх зазора.
+  result.frameSize = alignTo(result.scratchBase + SHADOW_SPACE, 16)
 
 proc scratchAddr(f: Frame; used: int): int32 =
   int32(-(f.scratchBase - used))
@@ -536,6 +694,11 @@ proc ensureScratch(f: var Frame; size: int): int32 =
   if f.scratchUsed + alignTo(size, 8) > 4080:
     nativeFail("E-NATIVE-FRAME", "временная область вызова переполнена",
                "уменьшите число агрегатных аргументов или расширьте scratch")
+  # Контракт кадра: между rsp и нижним краем scratch обязан оставаться
+  # shadow space. Если раскладка когда-нибудь съест зазор, вызовы начнут
+  # портить scratch предыдущей инструкции — лучше упасть здесь.
+  doAssert f.frameSize - f.scratchBase >= SHADOW_SPACE,
+    "shadow space съеден раскладкой кадра"
   result = f.scratchAddr(f.scratchUsed)
   f.scratchUsed += alignTo(size, 8)
 
@@ -568,6 +731,7 @@ proc emitCallInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
                    prog: Program; relocs: var seq[tuple[off: int, sym: string]]) =
   let callee = prog.syms[ins.symId]
   let retT = callee.typ.ret
+  guardFloatSignature(callee.cname, callee.typ.params, retT)
   let hidden = isAggregate(retT)
   var physical = 0
   var copies = newSeq[int32](ins.args.len)
@@ -626,6 +790,8 @@ proc emitCallPtrInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   ## Косвенный вызов: цель в r11 (подготовка аргументов его не трогает).
   let ft = ins.typeRef
   let retT = if ft != nil: ft.ret else: nil
+  if ft != nil:
+    guardFloatSignature("косвенный вызов", ft.params, retT)
   let hidden = isAggregate(retT)
   var physical = 0
   var copies = newSeq[int32](ins.args.len)
@@ -706,6 +872,9 @@ proc emitUnwind(obj: var CoffObject; xdataSec, pdataSec, textSec: int;
   var body = newSeq[byte]()
   body.add 0x01'u8                       # Version=1, Flags=0
   body.add byte(cAlloc and 0xFF)         # SizeOfProlog
+  # Слотов пять (3 ALLOC_LARGE + SET_FPREG + PUSH_NONVOL), и CountOfCodes
+  # считает только реальные коды: паддинг до кратности 4 байтам идёт следом
+  # и в счёт не входит — так же эмитит gcc/mingw, чьи кадры линкуются рядом.
   body.add 5'u8                          # CountOfCodes (3 кода + 2 слота размера)
   body.add 0x05'u8                       # FrameRegister=rbp, FrameOffset=0
   # UWOP_ALLOC_LARGE, OpInfo=1: размер в байтах в следующих двух слотах.
@@ -740,6 +909,7 @@ proc emitSpawnThunk(textSec, xdataSec, pdataSec: int; obj: var CoffObject; prog:
   let callee = prog.syms[calleeId]
   let retT = callee.typ.ret
   let argTypes = callee.typ.params
+  guardFloatSignature("спавн " & callee.cname, argTypes, retT)
   let lay = spawnEnvLayout(argTypes)
   let retSize = typeSize(retT)
   var physical = if isAggregate(retT): 1 else: 0
@@ -756,6 +926,12 @@ proc emitSpawnThunk(textSec, xdataSec, pdataSec: int; obj: var CoffObject; prog:
   let cPush = e.code.len
   e.movRR(rbp, rsp)
   let cSetFp = e.code.len
+  # Кадр туннеля может перевалить страницу (env-копия + стековые аргументы +
+  # локаль результата) — проба стека обязана быть до sub rsp, иначе первое
+  # касание дна кадра уйдёт в guard page.
+  if frameSize >= 4096:
+    e.movRI(rax, int64(frameSize))
+    e.callSym("___chkstk_ms", relocs)
   e.subRSP(frameSize)
   let cAlloc = e.code.len
   e.movRR(r10, rcx)
@@ -894,6 +1070,45 @@ proc initAt(e: var Emitter; t: Type; base: Reg; off: int;
   else:
     discard
 
+# --- деструкторы элементов Seq ---------------------------------------------
+# cvn_seq_destroy_ptr принимает деструктор элемента; для object-элементов
+# готового символа нет, поэтому генерируем его сами (иначе таблицы теряют
+# владеемые строки: clearAll освобождает, а сгенерированный destroy — нет).
+
+var pendingElemDestroy: seq[Type]
+
+proc needsOwnedDestroy(t: Type): bool =
+  if t == nil: return false
+  case t.kind
+  of tyString, tyWString: true
+  of tyObject:
+    if t.destructorCName.len > 0: return true
+    if t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"): return true
+    # Opaque-типы рантайма (описатели JSON и т.п.) здесь не раскладываются:
+    # C-путь для них деструктор тоже не генерирует, а обход «полей» портит
+    # чужую память и даёт destroy of string twice.
+    if t.opaque: return false
+    for fld in t.fields:
+      if needsOwnedDestroy(fld.typ): return true
+    false
+  of tyArray: needsOwnedDestroy(t.elem)
+  else: false
+
+proc isOptionOwned(t: Type): bool =
+  ## Option[T]: значение уничтожается только при has — как в
+  ## сгенерированном cvn_destroy_Option (cgen проверяет p->has).
+  t != nil and t.kind == tyObject and t.name.startsWith("Option[") and
+    t.ownerModule.endsWith("core/option")
+
+proc elemDestroySym(t: Type): string = "cvn_ed_" & cSanitize(t.cname)
+
+proc registerElemDestroy(t: Type): string =
+  result = elemDestroySym(t)
+  for x in pendingElemDestroy:
+    if elemDestroySym(x) == result:
+      return
+  pendingElemDestroy.add t
+
 proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
                  extra: seq[int]; t: Type;
                  relocs: var seq[tuple[off: int, sym: string]]) =
@@ -912,6 +1127,27 @@ proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
     e.leaRM(rcx, r10, 0)
     e.callSym("cvn_wstr_destroy", relocs)
   of tyObject:
+    if isOptionOwned(t):
+      # Option[T]: значение уничтожается только при has — как в cvn_destroy_Option.
+      e.emitAddrPath(f, hp, ins, r10)
+      for o in extra:
+        e.addRegImm(r10, o)
+      e.rex(false, 0, int(r10))
+      e.code.add 0x0F'u8
+      e.code.add 0xB6'u8
+      e.modrm(2, 0, int(r10))
+      e.code.put32 uint32(fieldOffset(t, "has"))
+      e.code.add 0x85'u8
+      e.code.add 0xC0'u8
+      let skipL = e.newLabel()
+      e.jccLabel(4, skipL)
+      destroyLeaf(e, f, hp, ins, extra & fieldOffset(t, "value"), t.typeArgs[0], relocs)
+      e.labels[skipL] = e.code.len
+      e.emitAddrPath(f, hp, ins, r10)
+      for o in extra:
+        e.addRegImm(r10, o)
+      e.zeroMemAt(r10, 0, typeSize(t))
+      return
     if t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
       let et = t.typeArgs[0]
       var es = typeSize(et)
@@ -923,9 +1159,18 @@ proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
         e.leaRip(r8, "cvn_str_destroy", relocs)
       elif et.kind == tyWString:
         e.leaRip(r8, "cvn_wstr_destroy", relocs)
+      elif needsOwnedDestroy(et):
+        e.leaRip(r8, registerElemDestroy(et), relocs)
       else:
         e.xorReg(r8)
       e.callSym("cvn_seq_destroy_ptr", relocs)
+      # Заголовок Seq после уничтожения обнуляется: повторный destroy того же
+      # значения должен быть no-op, иначе элементы освобождённого буфера
+      # уничтожаются дважды (debug-аллокатор ловит destroy of string twice).
+      e.emitAddrPath(f, hp, ins, r10)
+      for o in extra:
+        e.addRegImm(r10, o)
+      e.zeroMemAt(r10, 0, typeSize(t))
       return
     for fld in t.fields:
       destroyLeaf(e, f, hp, ins, extra & fieldOffset(t, fld.name), fld.typ, relocs)
@@ -942,6 +1187,88 @@ proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
                  "этап 5: цикл деструкции в эмиттере")
   else:
     discard
+
+proc emitDestroyAt(e: var Emitter; base: Reg; off: int; t: Type;
+                   relocs: var seq[tuple[off: int, sym: string]]) =
+  ## Тело сгенерированного деструктора элемента Seq: значение лежит по [base+off].
+  if t == nil: return
+  case t.kind
+  of tyString:
+    e.leaRM(rcx, base, int32(off))
+    e.callSym("cvn_str_destroy", relocs)
+  of tyWString:
+    e.leaRM(rcx, base, int32(off))
+    e.callSym("cvn_wstr_destroy", relocs)
+  of tyObject:
+    if t.destructorCName.len > 0:
+      e.leaRM(rcx, base, int32(off))
+      e.callSym(t.destructorCName, relocs)
+    elif isOptionOwned(t):
+      e.rex(false, 0, int(base))
+      e.code.add 0x0F'u8
+      e.code.add 0xB6'u8
+      e.modrm(2, 0, int(base))
+      e.code.put32 uint32(off + fieldOffset(t, "has"))
+      e.code.add 0x85'u8
+      e.code.add 0xC0'u8
+      let skipL = e.newLabel()
+      e.jccLabel(4, skipL)
+      emitDestroyAt(e, base, off + fieldOffset(t, "value"), t.typeArgs[0], relocs)
+      e.labels[skipL] = e.code.len
+      e.zeroMemAt(base, off, typeSize(t))
+    elif t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+      let et = t.typeArgs[0]
+      var es = typeSize(et)
+      if es <= 0: es = 1
+      e.leaRM(rcx, base, int32(off))
+      e.movRI(rdx, int64(es))
+      if et.kind == tyString:
+        e.leaRip(r8, "cvn_str_destroy", relocs)
+      elif et.kind == tyWString:
+        e.leaRip(r8, "cvn_wstr_destroy", relocs)
+      elif needsOwnedDestroy(et):
+        e.leaRip(r8, registerElemDestroy(et), relocs)
+      else:
+        e.xorReg(r8)
+      e.callSym("cvn_seq_destroy_ptr", relocs)
+    elif not t.opaque:
+      for fld in t.fields:
+        emitDestroyAt(e, base, off + fieldOffset(t, fld.name), fld.typ, relocs)
+      # Как и destroyLeaf: после уничтожения полей объект обнуляется, иначе
+      # повторный destroy того же значения в debug-режиме ловится как
+      # «destroy of string twice».
+      e.zeroMemAt(base, off, typeSize(t))
+  of tyArray:
+    if t.arrayLen <= 64:
+      for i in 0 ..< t.arrayLen:
+        emitDestroyAt(e, base, off + i * typeSize(t.elem), t.elem, relocs)
+    else:
+      nativeFail("E-NATIVE-OP", "массив владеющих значений больше 64 элементов",
+                 "этап 5: цикл деструкции в эмиттере")
+  else:
+    discard
+
+proc emitElemDestroyHelper(textSec: int; obj: var CoffObject; t: Type) =
+  var e = Emitter()
+  var relocs: seq[tuple[off: int, sym: string]]
+  e.pushReg(rbp)
+  e.movRR(rbp, rsp)
+  e.pushReg(rbx)
+  e.subRSP(40)
+  e.movRR(rbx, rcx)
+  e.emitDestroyAt(rbx, 0, t, relocs)
+  e.addRSP(40)
+  e.popReg(rbx)
+  e.leaveInstr()
+  e.retInstr()
+  let base = obj.sections[textSec].data.len
+  for b in e.code:
+    obj.sections[textSec].data.add b
+  for r in relocs:
+    obj.addReloc(textSec, CoffReloc(offset: base + r.off, target: r.sym,
+                                    kind: crkRel32))
+  obj.addSymbol CoffSymbol(name: elemDestroySym(t), section: textSec + 1,
+                           value: base, function: true, external: true)
 
 proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
                prog: Program; relocs: var seq[tuple[off: int, sym: string]];
@@ -1171,8 +1498,7 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
         else:
           e.emitAddrPath(f, hp, ins, r10)
           e.leaRM(rcx, r10, 0)
-        e.callSym(t.destructorCName, relocs)
-      elif t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+        e.callSym(t.destructorCName, relocs)      elif t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
         let et = t.typeArgs[0]
         var es = typeSize(et)
         if es <= 0:
@@ -1189,9 +1515,15 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
           e.leaRip(r8, "cvn_str_destroy", relocs)
         elif et.kind == tyWString:
           e.leaRip(r8, "cvn_wstr_destroy", relocs)
+        elif needsOwnedDestroy(et):
+          e.leaRip(r8, registerElemDestroy(et), relocs)
         else:
           e.xorReg(r8)
         e.callSym("cvn_seq_destroy_ptr", relocs)
+        # Заголовок Seq обнуляется: повторный destroy — no-op, а не обход
+        # уже освобождённых элементов (иначе destroy of string twice).
+        e.emitAddrPath(f, hp, ins, r10)
+        e.zeroMemAt(r10, 0, typeSize(t))
       else:
         destroyLeaf(e, f, hp, ins, @[], t, relocs)
     else:
@@ -1261,9 +1593,14 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   of hiConv:
     let srcT = hp.slotTypes[ins.a]
     let cvT = ins.convType
+    let srcCls = classify(srcT)
+    let dstCls = classify(cvT)
     if cvT == nil:
       discard
     elif cvT.kind == tyBool:
+      if srcCls == tcFloat:
+        nativeFail("E-NATIVE-FLOAT", "float → bool не поддержано",
+                   "приведите float к int и сравните явно")
       e.loadScalar(rax, slotAddr(f, ins.a), srcT)
       e.testEAX()
       e.code.add 0x0F'u8
@@ -1274,6 +1611,25 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
       e.code.add 0xB6'u8
       e.code.add 0xC0'u8
       e.storeScalar(slotAddr(f, ins.dst), cvT, rax)
+    elif srcCls == tcFloat and dstCls == tcFloat:
+      # float32 <-> float64: значение, а не биты.
+      if typeSize(srcT) == typeSize(cvT):
+        e.copyMem(slotAddr(f, ins.dst), slotAddr(f, ins.a), typeSize(cvT))
+      else:
+        e.sseLoad(0, slotAddr(f, ins.a), typeSize(srcT))
+        e.cvtFloatWidth(typeSize(srcT))
+        e.sseStore(slotAddr(f, ins.dst), typeSize(cvT), 0)
+    elif srcCls == tcFloat and dstCls in {tcInt, tcUint}:
+      e.sseLoad(0, slotAddr(f, ins.a), typeSize(srcT))
+      e.cvtFloatToInt(typeSize(srcT))
+      e.storeScalar(slotAddr(f, ins.dst), cvT, rax)
+    elif dstCls == tcFloat and srcCls in {tcInt, tcUint}:
+      if srcCls == tcUint and typeSize(srcT) == 8:
+        nativeFail("E-NATIVE-FLOAT", "uint64 → float не поддержано",
+                   "cvtsi2sd трактует источник как знаковый int64")
+      e.loadScalar(rax, slotAddr(f, ins.a), srcT)
+      e.cvtIntToFloat(typeSize(cvT))
+      e.sseStore(slotAddr(f, ins.dst), typeSize(cvT), 0)
     elif cvT.kind in {tyInt, tyIntN, tyChar, tyRune, tyEnum, tyErrorCode}:
       e.loadScalar(rax, slotAddr(f, ins.a), srcT)
       e.storeScalar(slotAddr(f, ins.dst), cvT, rax)
@@ -1352,127 +1708,163 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
                "этап 4: UTF-16-литералы")
   of hiUnary:
     let t = hp.slotTypes[ins.a]
-    e.loadScalar(rax, slotAddr(f, ins.a), t)
-    case ins.imm
-    of 2:
-      e.rex(true, 0, int(rax))
-      e.code.add 0xF7'u8
-      e.code.add 0xD8'u8
-    of 3:
-      discard
-    of 1:
-      e.testEAX()
-      e.code.add 0x0F'u8
-      e.code.add 0x94'u8
-      e.code.add 0xC0'u8
-      e.rex(false, 0, int(rax))
-      e.code.add 0x0F'u8
-      e.code.add 0xB6'u8
-      e.code.add 0xC0'u8
+    if classify(t) == tcFloat:
+      let size = typeSize(t)
+      if ins.imm != 2:
+        nativeFail("E-NATIVE-FLOAT", "унарная операция #" & $ins.imm &
+                   " не определена для float",
+                   "нативный бэкенд: только смена знака")
+      # Меняем знаковый бит, а не дополняем до двух: -x для IEEE-754 — это
+      # xor со знаком, а neg rax даёт другое число.
+      e.sseLoad(0, slotAddr(f, ins.a), size)
+      e.movRI(rax, if size == 4: 0x80000000'i64 else: low(int64))
+      e.movqXmmFromRax(1)
+      e.xorSignMask(size)
+      e.sseStore(slotAddr(f, ins.dst), size, 0)
     else:
-      nativeFail("E-NATIVE-OP", "унарная операция #" & $ins.imm &
-                 " не поддержана", "этап 5: батч hiUnary")
-    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+      e.loadScalar(rax, slotAddr(f, ins.a), t)
+      case ins.imm
+      of 2:
+        e.rex(true, 0, int(rax))
+        e.code.add 0xF7'u8
+        e.code.add 0xD8'u8
+      of 3:
+        discard
+      of 1:
+        e.testEAX()
+        e.code.add 0x0F'u8
+        e.code.add 0x94'u8
+        e.code.add 0xC0'u8
+        e.rex(false, 0, int(rax))
+        e.code.add 0x0F'u8
+        e.code.add 0xB6'u8
+        e.code.add 0xC0'u8
+      else:
+        nativeFail("E-NATIVE-OP", "унарная операция #" & $ins.imm &
+                   " не поддержана", "этап 5: батч hiUnary")
+      e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiBinary:
     let t = hp.slotTypes[ins.a]
-    e.loadScalar(rax, slotAddr(f, ins.a), t)
-    e.loadScalar(rdx, slotAddr(f, ins.b), t)
-    case ins.text
-    of "+":
-      e.rex(true, int(rdx), int(rax)); e.code.add 0x01'u8; e.modrm(3, int(rdx), int(rax))
-    of "-":
-      e.rex(true, int(rdx), int(rax)); e.code.add 0x29'u8; e.modrm(3, int(rdx), int(rax))
-    of "*":
-      # imul r/m64: dst в reg-поле, поэтому произведение уже в rax — второй
-      # mov его затирал и возвращал множитель.
-      e.rex(true, int(rdx), int(rax)); e.code.add 0x0F'u8; e.code.add 0xAF'u8
-      e.modrm(3, int(rax), int(rdx))
-    of "&":
-      e.rex(true, int(rdx), int(rax)); e.code.add 0x21'u8; e.modrm(3, int(rdx), int(rax))
-    of "|":
-      e.rex(true, int(rdx), int(rax)); e.code.add 0x09'u8; e.modrm(3, int(rdx), int(rax))
-    of "^":
-      e.rex(true, int(rdx), int(rax)); e.code.add 0x31'u8; e.modrm(3, int(rdx), int(rax))
-    of ">=", "<=", ">", "<":
-      e.rex(true, int(rdx), int(rax))
-      e.code.add 0x39'u8
-      e.modrm(3, int(rdx), int(rax))
-      let setcc =
-        if isUnsignedType(t):
-          case ins.text
-          of ">=": 0x93'u8   # setae
-          of "<=": 0x96'u8   # setbe
-          of ">": 0x97'u8    # seta
-          else: 0x92'u8      # setb
-        else:
-          case ins.text
-          of ">=": 0x9D'u8
-          of "<=": 0x9E'u8
-          of ">": 0x9F'u8
-          else: 0x9C'u8
-      e.code.add 0x0F'u8
-      e.code.add setcc
-      e.code.add 0xC0'u8
-      e.rex(false, 0, int(rax))
-      e.code.add 0x0F'u8
-      e.code.add 0xB6'u8
-      e.code.add 0xC0'u8
-    of "/", "%":
-      e.movRR(rcx, rdx)
-      if isUnsignedType(t):
-        e.xorReg(rdx)      # div: rdx:rax беззнаковое
+    if classify(t) == tcFloat:
+      let size = typeSize(t)
+      e.sseLoad(0, slotAddr(f, ins.a), size)
+      case ins.text
+      of "+", "-", "*", "/":
+        e.sseLoad(1, slotAddr(f, ins.b), size)
+        e.sseArith(case ins.text
+                   of "+": 0x58'u8
+                   of "-": 0x5C'u8
+                   of "*": 0x59'u8
+                   else: 0x5E'u8, size)
+        e.sseStore(slotAddr(f, ins.dst), size, 0)
+      of ">=", "<=", ">", "<", "==", "!=":
+        e.sseLoad(1, slotAddr(f, ins.b), size)
+        e.emitFloatCompare(ins.text, size)
+        e.movzxEAXAL()
+        e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
       else:
-        e.code.add 0x48'u8
-        e.code.add 0x99'u8 # cqo
-      e.rex(true, 0, int(rcx))
-      e.code.add 0xF7'u8
-      e.code.add(if isUnsignedType(t): 0xF1'u8 else: 0xF9'u8)
-      if ins.text == "%":
-        e.movRR(rax, rdx)
-    of "<<", ">>":
-      e.movRR(rcx, rdx)
-      e.rex(true, 0, int(rax))
-      e.code.add 0xD3'u8
-      if ins.text == "<<":
-        e.code.add 0xE0'u8            # shl
-      elif isUnsignedType(t):
-        e.code.add 0xE8'u8            # shr — логический
-      else:
-        e.code.add 0xF8'u8            # sar
-    of "and", "or":
-      e.rex(true, 0, int(rax))
-      e.code.add 0x85'u8
-      e.code.add 0xC0'u8
-      e.code.add 0x0F'u8
-      e.code.add 0x95'u8
-      e.code.add 0xC0'u8
-      e.rex(true, 0, int(rdx))
-      e.code.add 0x85'u8
-      e.code.add 0xD2'u8
-      e.code.add 0x0F'u8
-      e.code.add 0x95'u8
-      e.code.add 0xC2'u8
-      e.code.add(if ins.text == "and": 0x20'u8 else: 0x08'u8)
-      e.code.add 0xD0'u8
-      e.rex(false, 0, int(rax))
-      e.code.add 0x0F'u8
-      e.code.add 0xB6'u8
-      e.code.add 0xC0'u8
-    of "==", "!=":
-      e.rex(true, int(rdx), int(rax))
-      e.code.add 0x39'u8
-      e.modrm(3, int(rdx), int(rax))
-      e.code.add 0x0F'u8
-      e.code.add(if ins.text == "==": 0x94'u8 else: 0x95'u8)
-      e.code.add 0xC0'u8
-      e.rex(false, 0, int(rax))
-      e.code.add 0x0F'u8
-      e.code.add 0xB6'u8
-      e.code.add 0xC0'u8
+        nativeFail("E-NATIVE-FLOAT", "операция '" & ins.text &
+                   "' не определена для " & typeName(t),
+                   "нативный бэкенд: + - * / и сравнения")
     else:
-      nativeFail("E-NATIVE-OP", "бинарная операция '" & ins.text &
-                 "' не поддержана", "этап 5: батч hiBinary")
-    e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
+      e.loadScalar(rax, slotAddr(f, ins.a), t)
+      e.loadScalar(rdx, slotAddr(f, ins.b), t)
+      case ins.text
+      of "+":
+        e.rex(true, int(rdx), int(rax)); e.code.add 0x01'u8; e.modrm(3, int(rdx), int(rax))
+      of "-":
+        e.rex(true, int(rdx), int(rax)); e.code.add 0x29'u8; e.modrm(3, int(rdx), int(rax))
+      of "*":
+        # imul r/m64: dst в reg-поле, поэтому произведение уже в rax — второй
+        # mov его затирал и возвращал множитель.
+        e.rex(true, int(rdx), int(rax)); e.code.add 0x0F'u8; e.code.add 0xAF'u8
+        e.modrm(3, int(rax), int(rdx))
+      of "&":
+        e.rex(true, int(rdx), int(rax)); e.code.add 0x21'u8; e.modrm(3, int(rdx), int(rax))
+      of "|":
+        e.rex(true, int(rdx), int(rax)); e.code.add 0x09'u8; e.modrm(3, int(rdx), int(rax))
+      of "^":
+        e.rex(true, int(rdx), int(rax)); e.code.add 0x31'u8; e.modrm(3, int(rdx), int(rax))
+      of ">=", "<=", ">", "<":
+        e.rex(true, int(rdx), int(rax))
+        e.code.add 0x39'u8
+        e.modrm(3, int(rdx), int(rax))
+        let setcc =
+          if isUnsignedType(t):
+            case ins.text
+            of ">=": 0x93'u8   # setae
+            of "<=": 0x96'u8   # setbe
+            of ">": 0x97'u8    # seta
+            else: 0x92'u8      # setb
+          else:
+            case ins.text
+            of ">=": 0x9D'u8
+            of "<=": 0x9E'u8
+            of ">": 0x9F'u8
+            else: 0x9C'u8
+        e.code.add 0x0F'u8
+        e.code.add setcc
+        e.code.add 0xC0'u8
+        e.rex(false, 0, int(rax))
+        e.code.add 0x0F'u8
+        e.code.add 0xB6'u8
+        e.code.add 0xC0'u8
+      of "/", "%":
+        e.movRR(rcx, rdx)
+        if isUnsignedType(t):
+          e.xorReg(rdx)      # div: rdx:rax беззнаковое
+        else:
+          e.code.add 0x48'u8
+          e.code.add 0x99'u8 # cqo
+        e.rex(true, 0, int(rcx))
+        e.code.add 0xF7'u8
+        e.code.add(if isUnsignedType(t): 0xF1'u8 else: 0xF9'u8)
+        if ins.text == "%":
+          e.movRR(rax, rdx)
+      of "<<", ">>":
+        e.movRR(rcx, rdx)
+        e.rex(true, 0, int(rax))
+        e.code.add 0xD3'u8
+        if ins.text == "<<":
+          e.code.add 0xE0'u8            # shl
+        elif isUnsignedType(t):
+          e.code.add 0xE8'u8            # shr — логический
+        else:
+          e.code.add 0xF8'u8            # sar
+      of "and", "or":
+        e.rex(true, 0, int(rax))
+        e.code.add 0x85'u8
+        e.code.add 0xC0'u8
+        e.code.add 0x0F'u8
+        e.code.add 0x95'u8
+        e.code.add 0xC0'u8
+        e.rex(true, 0, int(rdx))
+        e.code.add 0x85'u8
+        e.code.add 0xD2'u8
+        e.code.add 0x0F'u8
+        e.code.add 0x95'u8
+        e.code.add 0xC2'u8
+        e.code.add(if ins.text == "and": 0x20'u8 else: 0x08'u8)
+        e.code.add 0xD0'u8
+        e.rex(false, 0, int(rax))
+        e.code.add 0x0F'u8
+        e.code.add 0xB6'u8
+        e.code.add 0xC0'u8
+      of "==", "!=":
+        e.rex(true, int(rdx), int(rax))
+        e.code.add 0x39'u8
+        e.modrm(3, int(rdx), int(rax))
+        e.code.add 0x0F'u8
+        e.code.add(if ins.text == "==": 0x94'u8 else: 0x95'u8)
+        e.code.add 0xC0'u8
+        e.rex(false, 0, int(rax))
+        e.code.add 0x0F'u8
+        e.code.add 0xB6'u8
+        e.code.add 0xC0'u8
+      else:
+        nativeFail("E-NATIVE-OP", "бинарная операция '" & ins.text &
+                   "' не поддержана", "этап 5: батч hiBinary")
+      e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
   of hiStrLen:
     e.movRM(rax, rbp, slotAddr(f, ins.a) + 8)
     e.storeScalar(slotAddr(f, ins.dst), dstT, rax)
@@ -1563,9 +1955,9 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
       e.movRI(rax, cast[int64](ins.fimm))
     e.storeScalar(slotAddr(f, ins.dst), ft, rax)
   of hiConstWide:
-    e.movRI(rax, int64(ins.wideLow))
+    e.movRI(rax, cast[int64](ins.wideLow))
     e.movMR(rbp, slotAddr(f, ins.dst), rax)
-    e.movRI(rax, int64(ins.wideHigh))
+    e.movRI(rax, cast[int64](ins.wideHigh))
     e.movMR(rbp, slotAddr(f, ins.dst) + 8, rax)
   of hiStrEqual, hiWStrEqual:
     e.leaRM(rcx, rbp, slotAddr(f, ins.a))
@@ -1639,6 +2031,7 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
 proc emitProc(textSec, xdataSec, pdataSec: int; obj: var CoffObject; hp: HirProc; prog: Program; rdataSec: int; nstr: var int) =
   let sym = prog.syms[hp.symId]
   let retT = sym.typ.ret
+  guardFloatSignature(sym.cname, hp.slotTypes[0 ..< hp.paramCount], retT)
   var e = Emitter()
   e.labels = newSeq[int](max(1, hp.labelCount))
   var f = buildFrame(hp, retT)
@@ -1844,16 +2237,21 @@ proc emitWmemcpy(obj: var CoffObject; textSec: int) =
   obj.addSymbol CoffSymbol(name: "wmemcpy", section: textSec + 1,
                            value: base, function: true, external: true)
 
-proc emitEntry(obj: var CoffObject; textSec: int; entrySym: string;
-               diagCount: int; usesArgs: bool; usesFiber: bool) =
+proc emitEntry(obj: var CoffObject; textSec, rdataSec: int; entrySym: string;
+               prog: Program; diagCount: int; usesArgs: bool; usesFiber: bool;
+               nstr: var int) =
   var e = Emitter()
   var relocs: seq[tuple[off: int, sym: string]]
   e.pushReg(rbp)
   e.movRR(rbp, rsp)
   e.subRSP(32)
-  # CRT зовёт main(argc, argv): rcx/rdx уже на месте. core/args требует
-  # cvn_rt_init_args, иначе cvn_args_count() пуст и разбор аргументов мёртв.
+  # Аргументы командной строки не приходят из регистров: на Windows их читает
+  # сам рантайм (GetCommandLineW внутри cvn_rt_init_args). Нули в rcx/rdx —
+  # явный контракт на случай fallback-пути: пустой список лучше мусора
+  # загрузчика, который раньше попадал в argc/argv.
   if usesArgs:
+    e.xorReg(rcx)
+    e.xorReg(rdx)
     e.callSym("cvn_rt_init_args", relocs)
   else:
     e.callSym("cvn_rt_init", relocs)
@@ -1862,15 +2260,55 @@ proc emitEntry(obj: var CoffObject; textSec: int; entrySym: string;
   e.movRR(rdx, rax)
   e.callSym("cvn_rt_set_diag_table", relocs)
   if usesFiber:
-    # cvn_exec_run_mode(CVN_THREADS_FIBER, main, 0, 256): поднимает executor,
-    # воркеры и инициализирует сеть — без этого listen/spawn не работают.
-    e.leaRip(rdx, entrySym, relocs)
-    e.movEaxImm(0)
-    e.movRR(rcx, rax)
-    e.movRR(r8, rax)
-    e.movEaxImm(256)
-    e.movRR(r9, rax)
-    e.callSym("cvn_exec_run_mode", relocs)
+    let fiberWorkers = if prog.opts.fiberWorkers > 0: prog.opts.fiberWorkers else: 0
+    let stackKb = if prog.opts.stackKb > 0: prog.opts.stackKb else: 256
+    # Домены-пулы (этап 7): таблица cvn_pool_spec {name*, int32 size} в .rdata.
+    # Без неё задачи с pool id упираются в fatal("unknown pool id") — ровно то,
+    # что делает C-путь через cvn_exec_run_pools.
+    var poolSpecsSym = ""
+    if prog.poolNames.len > 1:
+      var nameSyms = newSeq[string](prog.poolNames.len)
+      for i, name in prog.poolNames:
+        nameSyms[i] = internString(obj, rdataSec, name, nstr)
+      obj.sections[rdataSec].data.alignBytes(8)
+      let at = obj.sections[rdataSec].data.len
+      for i in 0 ..< prog.poolNames.len:
+        let size = if i < prog.poolSizes.len: prog.poolSizes[i] else: 1
+        let rowAt = at + i * 16
+        obj.sections[rdataSec].data.put64 0'u64
+        obj.sections[rdataSec].data.put32 uint32(size)
+        obj.sections[rdataSec].data.put32 0'u32
+        if nameSyms[i].len > 0:
+          obj.addReloc(rdataSec, CoffReloc(offset: rowAt, target: nameSyms[i],
+                                           kind: crkAddr64))
+      poolSpecsSym = "cvn_pool_specs"
+      obj.addSymbol CoffSymbol(name: poolSpecsSym, section: rdataSec + 1,
+                               value: at, external: false)
+    if poolSpecsSym.len > 0:
+      e.subRSP(48)
+      e.movEaxImm(0)
+      e.movRR(rcx, rax)                       # CVN_THREADS_FIBER
+      e.leaRip(rdx, entrySym, relocs)
+      e.movEaxImm(int32(fiberWorkers))
+      e.movRR(r8, rax)
+      e.movEaxImm(int32(stackKb))
+      e.movRR(r9, rax)
+      e.leaRip(r10, poolSpecsSym, relocs)
+      e.movMRSP(32, r10)
+      e.movEaxImm(int32(prog.poolNames.len))
+      e.movRR(r10, rax)
+      e.movMRSP(40, r10)
+      e.callSym("cvn_exec_run_pools", relocs)
+      e.addRSP(48)
+    else:
+      e.leaRip(rdx, entrySym, relocs)
+      e.movEaxImm(0)
+      e.movRR(rcx, rax)
+      e.movEaxImm(int32(fiberWorkers))
+      e.movRR(r8, rax)
+      e.movEaxImm(int32(stackKb))
+      e.movRR(r9, rax)
+      e.callSym("cvn_exec_run_mode", relocs)
   else:
     e.callSym(entrySym, relocs)
   e.testAX()
@@ -2005,6 +2443,7 @@ proc emitNativeObject*(prog: Program; hirs: seq[HirProc]): string =
     nativeFail("E-NATIVE-UNSUPPORTED", "нативный бэкенд пока не собирает DLL",
                "режим --lib остаётся на C-бэкенде")
   var obj = CoffObject()
+  pendingElemDestroy = @[]
   let textSec = obj.addSection(codeSection())
   let rdataSec = obj.addSection(rdataSection())
   let dataSec = obj.addSection(dataSection())
@@ -2031,6 +2470,12 @@ proc emitNativeObject*(prog: Program; hirs: seq[HirProc]): string =
                "точка входа генерируется для main")
   obj.emitChkstk(textSec)
   obj.emitWmemcpy(textSec)
+  # Деструкторы элементов Seq, которых потребовали destroy-пути: генерируются
+  # после процедур, но до точки входа — ссылки уже разрешаются релокациями.
+  var ei = 0
+  while ei < pendingElemDestroy.len:
+    emitElemDestroyHelper(textSec, obj, pendingElemDestroy[ei])
+    inc ei
   var usesArgs = false
   for m in prog.modules:
     if m.path == "core/args":
@@ -2043,7 +2488,8 @@ proc emitNativeObject*(prog: Program; hirs: seq[HirProc]): string =
     for ins in hp.instrs:
       if ins.op in {hiSpawn, hiAwait}:
         usesFiber = true
-  obj.emitEntry(textSec, entrySym, prog.errDiags.len, usesArgs, usesFiber)
+  obj.emitEntry(textSec, rdataSec, entrySym, prog, prog.errDiags.len, usesArgs,
+                usesFiber, nstr)
   result = obj.build()
 
 

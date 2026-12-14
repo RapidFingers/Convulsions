@@ -30,12 +30,14 @@ proc usage() =
             [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
   cvn version
 
-Only the system profile and the C11 backend are implemented.
+Only the system profile is implemented. Two code backends: C11 (default)
+and native x64.
 
 --cc выбирает C-компилятор: gcc, clang, msvc, auto или путь к компилятору.
 auto (по умолчанию) пробует gcc, затем clang, затем cc и cl. msvc требует
-окружения Developer Command Prompt (vcvarsall.bat). --backend=c — единственный
-реализованный бэкенд; --backend=native отвечает ошибкой до генерации кода.
+окружения Developer Command Prompt (vcvarsall.bat). --backend=native собирает
+x64-код напрямую (COFF + встроенный линкер или ld); float поддержан в
+выражениях, но не в параметрах и возврате процедур (E-NATIVE-FLOAT).
 
 Без -o результат собирается в build/ (build/<имя>.exe; --lib — build/<имя>.dll
 или .so) рядом с текущим каталогом, а не в корне дерева исходников.

@@ -1347,232 +1347,236 @@ block:
   check r.code != 0, "print negative: динамический шаблон не компилируется"
   check "E-UNSUPPORTED" in r.output, "print negative: динамический шаблон"
 
-# ------------------------------------------------------------ e2e: progress
-block:
-  let exe = tmp / "progress_hello"
-  let r = run(cvn, @["build", root / "examples" / "hello.conv",
-                     "-o", exe,
-                     "--path=" & stdlib, "--runtime-path=" & runtime])
-  checkEq r.code, 0, "progress: сборка"
-  check "cvn: [1/6] импорт модулей" in r.output, "progress: стадия 1"
-  check "cvn: [6/6] компиляция C" in r.output, "progress: стадия 6"
-  check "cvn: готово:" in r.output, "progress: итог"
+# Стадии прогресса и выбор C-юнитов рантайма — поведение C-бэкенда:
+# нативный путь не компилирует C, и этих строк в его выводе не бывает.
+if testBackend == "c":
+  # ------------------------------------------------------------ e2e: progress
+  block:
+    let exe = tmp / "progress_hello"
+    let r = run(cvn, @["build", root / "examples" / "hello.conv",
+                       "-o", exe,
+                       "--path=" & stdlib, "--runtime-path=" & runtime])
+    checkEq r.code, 0, "progress: сборка"
+    check "cvn: [1/6] импорт модулей" in r.output, "progress: стадия 1"
+    check "cvn: [6/6] компиляция C" in r.output, "progress: стадия 6"
+    check "cvn: готово:" in r.output, "progress: итог"
 
-block:
-  let exe = tmp / "progress_verbose"
-  let r = run(cvn, @["build", root / "examples" / "hello.conv",
-                     "-o", exe,
-                     "--path=" & stdlib, "--runtime-path=" & runtime,
-                     "--verbose"])
-  checkEq r.code, 0, "progress verbose: сборка"
-  check "модуль:" in r.output, "progress verbose: модули"
-  check "команда cc:" in r.output, "progress verbose: команда cc"
-  check "HIR" in r.output, "progress verbose: HIR"
-  check "временный каталог:" in r.output,
-        "progress verbose: temp"
-  check "cvnrt_alloc_base.c" in r.output, "runtime: alloc выбран"
-  check "cvnrt_fiber.c" notin r.output, "runtime: fiber не выбран"
-  check "cvnrt_atomic.c" notin r.output, "runtime: atomic не выбран"
-  check "cvnrt_net.c" notin r.output, "runtime: net не выбран"
-  check "cvnrt_channel.c" notin r.output, "runtime: channel не выбран"
-  check "cvnrt_seq.c" notin r.output, "runtime: seq не выбран"
-  check "cvnrt_json.c" notin r.output, "runtime: json не выбран"
-  check "cvnrt_file.c" notin r.output, "runtime: file не выбран"
-  check "cvnrt_file_async.c" notin r.output,
-        "runtime: file_async не выбран"
-  check "cvnrt_fs.c" notin r.output, "runtime: fs не выбран"
-  check "cvnrt_time.c" notin r.output, "runtime: time не выбран"
-  check "cvnrt_random.c" notin r.output, "runtime: random не выбран"
-  check "cvnrt_sqlite.c" notin r.output, "runtime: sqlite не выбран"
-  check "cvnrt_dynlib.c" notin r.output, "runtime: dynlib не выбран"
-  check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
-  check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
-  check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
-  check "cvnrt_args.c" notin r.output, "runtime: args не выбран"
-  check "runtime: cvnrt_tls.c" notin r.output, "runtime: tls не выбран"
-  check "runtime: cvnrt_crypto.c" notin r.output,
-        "runtime: crypto не выбран"
-  check "runtime: cvnrt_base64.c" notin r.output,
-        "runtime: base64 не выбран"
-  check "runtime: cvnrt_ws.c" notin r.output, "runtime: ws не выбран"
+  block:
+    let exe = tmp / "progress_verbose"
+    let r = run(cvn, @["build", root / "examples" / "hello.conv",
+                       "-o", exe,
+                       "--path=" & stdlib, "--runtime-path=" & runtime,
+                       "--verbose"])
+    checkEq r.code, 0, "progress verbose: сборка"
+    check "модуль:" in r.output, "progress verbose: модули"
+    check "команда cc:" in r.output, "progress verbose: команда cc"
+    check "HIR" in r.output, "progress verbose: HIR"
+    check "временный каталог:" in r.output,
+          "progress verbose: temp"
+    check "cvnrt_alloc_base.c" in r.output, "runtime: alloc выбран"
+    check "cvnrt_fiber.c" notin r.output, "runtime: fiber не выбран"
+    check "cvnrt_atomic.c" notin r.output, "runtime: atomic не выбран"
+    check "cvnrt_net.c" notin r.output, "runtime: net не выбран"
+    check "cvnrt_channel.c" notin r.output, "runtime: channel не выбран"
+    check "cvnrt_seq.c" notin r.output, "runtime: seq не выбран"
+    check "cvnrt_json.c" notin r.output, "runtime: json не выбран"
+    check "cvnrt_file.c" notin r.output, "runtime: file не выбран"
+    check "cvnrt_file_async.c" notin r.output,
+          "runtime: file_async не выбран"
+    check "cvnrt_fs.c" notin r.output, "runtime: fs не выбран"
+    check "cvnrt_time.c" notin r.output, "runtime: time не выбран"
+    check "cvnrt_random.c" notin r.output, "runtime: random не выбран"
+    check "cvnrt_sqlite.c" notin r.output, "runtime: sqlite не выбран"
+    check "cvnrt_dynlib.c" notin r.output, "runtime: dynlib не выбран"
+    check "cvnrt_log.c" notin r.output, "runtime: log не выбран"
+    check "cvnrt_regex.c" notin r.output, "runtime: regex не выбран"
+    check "cvnrt_signal.c" notin r.output, "runtime: signal не выбран"
+    check "cvnrt_args.c" notin r.output, "runtime: args не выбран"
+    check "runtime: cvnrt_tls.c" notin r.output, "runtime: tls не выбран"
+    check "runtime: cvnrt_crypto.c" notin r.output,
+          "runtime: crypto не выбран"
+    check "runtime: cvnrt_base64.c" notin r.output,
+          "runtime: base64 не выбран"
+    check "runtime: cvnrt_ws.c" notin r.output, "runtime: ws не выбран"
 
-# --------------------------------------------- гранулярность файлового I/O
-block:
-  let exe = tmp / "file_sync_gran"
-  let r = run(cvn, @["build", fixtures / "file_sync.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "file sync granularity: сборка (" & r.output & ")"
-  check "cvnrt_file.c" in r.output, "runtime: file выбран для sync"
-  check "cvnrt_file_async.c" notin r.output,
-        "runtime: file_async не выбран без async"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: fiber не выбран для sync-файлов"
+if testBackend == "c":
+  # --------------------------------------------- гранулярность файлового I/O
+  block:
+    let exe = tmp / "file_sync_gran"
+    let r = run(cvn, @["build", fixtures / "file_sync.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "file sync granularity: сборка (" & r.output & ")"
+    check "cvnrt_file.c" in r.output, "runtime: file выбран для sync"
+    check "cvnrt_file_async.c" notin r.output,
+          "runtime: file_async не выбран без async"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: fiber не выбран для sync-файлов"
 
-block:
-  let exe = tmp / "file_async_gran"
-  let r = run(cvn, @["build", fixtures / "file_async.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "file async granularity: сборка (" & r.output & ")"
-  check "cvnrt_file.c" in r.output, "runtime: file выбран для async"
-  check "cvnrt_file_async.c" in r.output, "runtime: file_async выбран"
-  check "cvnrt_fiber.c" in r.output, "runtime: fiber выбран для async"
+  block:
+    let exe = tmp / "file_async_gran"
+    let r = run(cvn, @["build", fixtures / "file_async.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "file async granularity: сборка (" & r.output & ")"
+    check "cvnrt_file.c" in r.output, "runtime: file выбран для async"
+    check "cvnrt_file_async.c" in r.output, "runtime: file_async выбран"
+    check "cvnrt_fiber.c" in r.output, "runtime: fiber выбран для async"
 
-# ------------------------------------------------- гранулярность файловой системы
-block:
-  let exe = tmp / "fs_gran"
-  let r = run(cvn, @["build", fixtures / "fs_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "fs granularity: сборка (" & r.output & ")"
-  check "cvnrt_fs.c" in r.output, "runtime: fs выбран"
-  check "cvnrt_file.c" in r.output, "runtime: fs тянет file для тестового файла"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: fiber не нужен для sync-каталогов"
+  # ------------------------------------------------- гранулярность файловой системы
+  block:
+    let exe = tmp / "fs_gran"
+    let r = run(cvn, @["build", fixtures / "fs_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "fs granularity: сборка (" & r.output & ")"
+    check "cvnrt_fs.c" in r.output, "runtime: fs выбран"
+    check "cvnrt_file.c" in r.output, "runtime: fs тянет file для тестового файла"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: fiber не нужен для sync-каталогов"
 
-# ---------------------------------------------------- гранулярность времени
-block:
-  let exe = tmp / "time_gran"
-  let r = run(cvn, @["build", fixtures / "time_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "time granularity: сборка (" & r.output & ")"
-  check "cvnrt_time.c" in r.output, "runtime: time выбран"
-  check "cvnrt_fs.c" notin r.output, "runtime: time не тянет fs"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: fiber не нужен для core/time"
+  # ---------------------------------------------------- гранулярность времени
+  block:
+    let exe = tmp / "time_gran"
+    let r = run(cvn, @["build", fixtures / "time_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "time granularity: сборка (" & r.output & ")"
+    check "cvnrt_time.c" in r.output, "runtime: time выбран"
+    check "cvnrt_fs.c" notin r.output, "runtime: time не тянет fs"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: fiber не нужен для core/time"
 
-# -------------------------------------------------- гранулярность случайности
-block:
-  let exe = tmp / "random_gran"
-  let r = run(cvn, @["build", fixtures / "random_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "random granularity: сборка (" & r.output & ")"
-  check "cvnrt_random.c" in r.output, "runtime: random выбран"
-  check "cvnrt_fs.c" notin r.output, "runtime: random не тянет fs"
-  check "cvnrt_time.c" notin r.output, "runtime: random не тянет time"
+  # -------------------------------------------------- гранулярность случайности
+  block:
+    let exe = tmp / "random_gran"
+    let r = run(cvn, @["build", fixtures / "random_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "random granularity: сборка (" & r.output & ")"
+    check "cvnrt_random.c" in r.output, "runtime: random выбран"
+    check "cvnrt_fs.c" notin r.output, "runtime: random не тянет fs"
+    check "cvnrt_time.c" notin r.output, "runtime: random не тянет time"
 
-# -------------------------------------------------- гранулярность crypto/base64
-block:
-  let exe = tmp / "crypto_gran"
-  let r = run(cvn, @["build", fixtures / "crypto_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "crypto granularity: сборка (" & r.output & ")"
-  check "cvnrt_crypto.c" in r.output, "runtime: crypto выбран"
-  check "cvnrt_base64.c" notin r.output, "runtime: crypto не тянет base64"
-  check "cvnrt_ws.c" notin r.output, "runtime: crypto не тянет ws"
+  # -------------------------------------------------- гранулярность crypto/base64
+  block:
+    let exe = tmp / "crypto_gran"
+    let r = run(cvn, @["build", fixtures / "crypto_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "crypto granularity: сборка (" & r.output & ")"
+    check "cvnrt_crypto.c" in r.output, "runtime: crypto выбран"
+    check "cvnrt_base64.c" notin r.output, "runtime: crypto не тянет base64"
+    check "cvnrt_ws.c" notin r.output, "runtime: crypto не тянет ws"
 
-block:
-  let exe = tmp / "base64_gran"
-  let r = run(cvn, @["build", fixtures / "base64_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "base64 granularity: сборка (" & r.output & ")"
-  check "cvnrt_base64.c" in r.output, "runtime: base64 выбран"
-  check "cvnrt_crypto.c" notin r.output, "runtime: base64 не тянет crypto"
-  check "cvnrt_ws.c" notin r.output, "runtime: base64 не тянет ws"
+  block:
+    let exe = tmp / "base64_gran"
+    let r = run(cvn, @["build", fixtures / "base64_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "base64 granularity: сборка (" & r.output & ")"
+    check "cvnrt_base64.c" in r.output, "runtime: base64 выбран"
+    check "cvnrt_crypto.c" notin r.output, "runtime: base64 не тянет crypto"
+    check "cvnrt_ws.c" notin r.output, "runtime: base64 не тянет ws"
 
-block:
-  let exe = tmp / "ws_gran"
-  let r = run(cvn, @["build", fixtures / "websocket_e2e.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "ws granularity: сборка (" & r.output & ")"
-  check "cvnrt_ws.c" in r.output, "runtime: ws выбран"
-  check "cvnrt_crypto.c" in r.output, "runtime: ws тянет crypto"
-  check "cvnrt_base64.c" in r.output, "runtime: ws тянет base64"
-  check "cvnrt_net.c" in r.output, "runtime: ws тянет net"
+  block:
+    let exe = tmp / "ws_gran"
+    let r = run(cvn, @["build", fixtures / "websocket_e2e.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "ws granularity: сборка (" & r.output & ")"
+    check "cvnrt_ws.c" in r.output, "runtime: ws выбран"
+    check "cvnrt_crypto.c" in r.output, "runtime: ws тянет crypto"
+    check "cvnrt_base64.c" in r.output, "runtime: ws тянет base64"
+    check "cvnrt_net.c" in r.output, "runtime: ws тянет net"
 
-# ---------------------------------------------------- гранулярность serial lane
-block:
-  let exe = tmp / "lane_gran"
-  let r = run(cvn, @["build", fixtures / "fiber_shared.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "lane granularity: сборка (" & r.output & ")"
-  check "cvnrt_fiber.c" in r.output, "runtime: lane тянет fiber"
-  check "cvnrt_atomic.c" notin r.output,
-        "runtime: fiber_shared не тянет atomic"
+  # ---------------------------------------------------- гранулярность serial lane
+  block:
+    let exe = tmp / "lane_gran"
+    let r = run(cvn, @["build", fixtures / "fiber_shared.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "lane granularity: сборка (" & r.output & ")"
+    check "cvnrt_fiber.c" in r.output, "runtime: lane тянет fiber"
+    check "cvnrt_atomic.c" notin r.output,
+          "runtime: fiber_shared не тянет atomic"
 
-block:
-  let exe = tmp / "atomic_gran"
-  let r = run(cvn, @["build", fixtures / "atomic_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "atomic granularity: сборка (" & r.output & ")"
-  check "cvnrt_atomic.c" in r.output, "runtime: atomic выбран"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: чистый atomic не тянет fiber"
+  block:
+    let exe = tmp / "atomic_gran"
+    let r = run(cvn, @["build", fixtures / "atomic_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "atomic granularity: сборка (" & r.output & ")"
+    check "cvnrt_atomic.c" in r.output, "runtime: atomic выбран"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: чистый atomic не тянет fiber"
 
-# ---------------------------------------------------- гранулярность SQLite
-block:
-  let exe = tmp / "sqlite_gran"
-  let r = run(cvn, @["build", fixtures / "sqlite_basic.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "sqlite granularity: сборка (" & r.output & ")"
-  check "cvnrt_sqlite.c" in r.output, "runtime: sqlite выбран"
-  check "cvnrt_fs.c" notin r.output, "runtime: sqlite не тянет fs"
+  # ---------------------------------------------------- гранулярность SQLite
+  block:
+    let exe = tmp / "sqlite_gran"
+    let r = run(cvn, @["build", fixtures / "sqlite_basic.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "sqlite granularity: сборка (" & r.output & ")"
+    check "cvnrt_sqlite.c" in r.output, "runtime: sqlite выбран"
+    check "cvnrt_fs.c" notin r.output, "runtime: sqlite не тянет fs"
 
-# ------------------------------------------------ гранулярность логирования
-block:
-  let exe = tmp / "log_gran"
-  let r = run(cvn, @["build", fixtures / "log_levels.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "log granularity: сборка (" & r.output & ")"
-  check "cvnrt_log.c" in r.output, "runtime: log выбран"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: fiber не нужен для логов"
-  check "cvnrt_file.c" notin r.output,
-        "runtime: file не нужен для консольного лога"
+  # ------------------------------------------------ гранулярность логирования
+  block:
+    let exe = tmp / "log_gran"
+    let r = run(cvn, @["build", fixtures / "log_levels.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "log granularity: сборка (" & r.output & ")"
+    check "cvnrt_log.c" in r.output, "runtime: log выбран"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: fiber не нужен для логов"
+    check "cvnrt_file.c" notin r.output,
+          "runtime: file не нужен для консольного лога"
 
-# ----------------------------------------------- гранулярность регулярных выражений
-block:
-  let exe = tmp / "regex_gran"
-  let r = run(cvn, @["build", fixtures / "regex_match.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "regex granularity: сборка (" & r.output & ")"
-  check "cvnrt_regex.c" in r.output, "runtime: regex выбран"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: fiber не нужен для регулярных выражений"
-  check "cvnrt_file.c" notin r.output,
-        "runtime: file не нужен для регулярных выражений"
+  # ----------------------------------------------- гранулярность регулярных выражений
+  block:
+    let exe = tmp / "regex_gran"
+    let r = run(cvn, @["build", fixtures / "regex_match.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "regex granularity: сборка (" & r.output & ")"
+    check "cvnrt_regex.c" in r.output, "runtime: regex выбран"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: fiber не нужен для регулярных выражений"
+    check "cvnrt_file.c" notin r.output,
+          "runtime: file не нужен для регулярных выражений"
 
-# --------------------------------------------- гранулярность сигналов и shutdown
-block:
-  let exe = tmp / "signal_gran"
-  let r = run(cvn, @["build", fixtures / "shutdown_flag.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "signal granularity: сборка (" & r.output & ")"
-  check "cvnrt_signal.c" in r.output, "runtime: signal выбран"
-  check "cvnrt_fiber.c" in r.output,
-        "runtime: сигналы требуют executor (awaitShutdown)"
-  check "cvnrt_file.c" notin r.output,
-        "runtime: file не нужен для сигналов"
+  # --------------------------------------------- гранулярность сигналов и shutdown
+  block:
+    let exe = tmp / "signal_gran"
+    let r = run(cvn, @["build", fixtures / "shutdown_flag.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "signal granularity: сборка (" & r.output & ")"
+    check "cvnrt_signal.c" in r.output, "runtime: signal выбран"
+    check "cvnrt_fiber.c" in r.output,
+          "runtime: сигналы требуют executor (awaitShutdown)"
+    check "cvnrt_file.c" notin r.output,
+          "runtime: file не нужен для сигналов"
 
-# ------------------------------------------------- гранулярность аргументов CLI
-block:
-  let exe = tmp / "args_gran"
-  let r = run(cvn, @["build", fixtures / "args_parse.conv", "-o", exe,
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime, "--verbose"])
-  checkEq r.code, 0, "args granularity: сборка (" & r.output & ")"
-  check "cvnrt_args.c" in r.output, "runtime: args выбран"
-  check "cvnrt_fiber.c" notin r.output,
-        "runtime: аргументы не требуют executor"
-  check "cvnrt_file.c" notin r.output,
-        "runtime: file не нужен для аргументов"
+  # ------------------------------------------------- гранулярность аргументов CLI
+  block:
+    let exe = tmp / "args_gran"
+    let r = run(cvn, @["build", fixtures / "args_parse.conv", "-o", exe,
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime, "--verbose"])
+    checkEq r.code, 0, "args granularity: сборка (" & r.output & ")"
+    check "cvnrt_args.c" in r.output, "runtime: args выбран"
+    check "cvnrt_fiber.c" notin r.output,
+          "runtime: аргументы не требуют executor"
+    check "cvnrt_file.c" notin r.output,
+          "runtime: file не нужен для аргументов"
 
 # ------------------------------------------------- гранулярность TLS и mbedtls
 block:
-  if not mbedtlsAvailable:
-    echo "TLS-тесты пропущены: mbedtls не найден (CVN_MBEDTLS_DIR не задан)"
+  if not mbedtlsAvailable or testBackend != "c":
+    echo "TLS-тесты пропущены: нет mbedtls или бэкенд не C"
   else:
     let exe = tmp / "tls_gran"
     let r = run(cvn, @["build", fixtures / "tls_echo.conv", "-o", exe,
@@ -3168,21 +3172,22 @@ block:
   checkEq warn.code, 0, "threads workers: сборка (" & warn.output & ")"
   check "не используются" in warn.output, "threads workers: предупреждение"
 
-  # os_threads дёргает core/threads/thread и core/threads/sync: юниты рантайма
-  # обязаны попасть в сборку, а fiber-исполнитель — нет.
-  let thrUnits = run(cvn, @["build", fixtures / "os_threads.conv",
-                            "-o", tmp / ("os_threads_units" & ExeSuffix),
-                            "--path=" & fixtures, "--path=" & stdlib,
-                            "--runtime-path=" & runtime, "--debug",
-                            "--verbose"])
-  checkEq thrUnits.code, 0, "threads units: сборка (" &
-          thrUnits.output & ")"
-  check "runtime: cvnrt_thread.c" in thrUnits.output,
-        "threads units: cvnrt_thread.c выбран"
-  check "runtime: cvnrt_thread_sync.c" in thrUnits.output,
-        "threads units: cvnrt_thread_sync.c выбран"
-  check "runtime: cvnrt_fiber.c" notin thrUnits.output,
-        "threads units: fiber не выбран"
+  if testBackend == "c":
+    # os_threads дёргает core/threads/thread и core/threads/sync: юниты рантайма
+    # обязаны попасть в сборку, а fiber-исполнитель — нет.
+    let thrUnits = run(cvn, @["build", fixtures / "os_threads.conv",
+                              "-o", tmp / ("os_threads_units" & ExeSuffix),
+                              "--path=" & fixtures, "--path=" & stdlib,
+                              "--runtime-path=" & runtime, "--debug",
+                              "--verbose"])
+    checkEq thrUnits.code, 0, "threads units: сборка (" &
+            thrUnits.output & ")"
+    check "runtime: cvnrt_thread.c" in thrUnits.output,
+          "threads units: cvnrt_thread.c выбран"
+    check "runtime: cvnrt_thread_sync.c" in thrUnits.output,
+          "threads units: cvnrt_thread_sync.c выбран"
+    check "runtime: cvnrt_fiber.c" notin thrUnits.output,
+          "threads units: fiber не выбран"
 
   # arena/fixed в debug threads: проверки домена-пула скомпилированы out
   # (CVN_THREADS_RUNTIME), иначе линковщик подтянул бы cvnrt_fiber.c.
@@ -3272,16 +3277,17 @@ block:
   checkEq b.code, 1, "lib run: exit code"
   check "E-CLI" in b.output, "lib run: код ошибки"
 
-block:
-  let suffix = when defined(windows): ".dll" else: ".so"
-  let b = run(cvn, @["build", fixtures / "lib_export.conv", "--lib",
-                     "--extra-c=" & (fixtures / "nope_missing.c"),
-                     "-o", tmp / ("lib_extra" & suffix),
-                     "--path=" & fixtures, "--path=" & stdlib,
-                     "--runtime-path=" & runtime])
-  checkEq b.code, 1, "lib extra-c: exit code"
-  check "E-CLI" in b.output, "lib extra-c: код ошибки"
-  check "extra-c" in b.output, "lib extra-c: сообщение о файле"
+if testBackend == "c":
+  block:
+    let suffix = when defined(windows): ".dll" else: ".so"
+    let b = run(cvn, @["build", fixtures / "lib_export.conv", "--lib",
+                       "--extra-c=" & (fixtures / "nope_missing.c"),
+                       "-o", tmp / ("lib_extra" & suffix),
+                       "--path=" & fixtures, "--path=" & stdlib,
+                       "--runtime-path=" & runtime])
+    checkEq b.code, 1, "lib extra-c: exit code"
+    check "E-CLI" in b.output, "lib extra-c: код ошибки"
+    check "extra-c" in b.output, "lib extra-c: сообщение о файле"
 
 # ------------------------------------------------ unit: модель потоков
 block:

@@ -1,0 +1,604 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Convulsions native: план исправления критических замечаний</title>
+<style>
+  :root{
+    --bg:#F0F4F8;
+    --ink:#111111;
+    --muted:#666769;
+    --accent:#4A90D9;
+    --line:#D5D9DC;
+    --alarm:#B3261E;
+    --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+    --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font-family:var(--sans);font-size:16px;line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1000px;margin:0 auto;padding:44px 28px 64px}
+  .kicker{
+    font-family:var(--mono);font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--muted);margin:0 0 14px
+  }
+  h1{
+    font-size:34px;line-height:1.16;margin:0 0 10px;font-weight:700;letter-spacing:-.015em;
+    max-width:820px
+  }
+  .lede{font-size:17px;color:var(--muted);margin:0 0 6px;max-width:760px}
+  .goal{
+    font-size:17px;margin:18px 0 0;padding-left:14px;border-left:3px solid var(--accent);
+    max-width:780px
+  }
+  .figs{
+    display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+    gap:1px;background:var(--line);border:1px solid var(--line);margin:30px 0 0
+  }
+  .fig{background:var(--bg);padding:14px 16px}
+  .fig b{
+    display:block;font-family:var(--mono);font-size:24px;line-height:1.2;
+    font-weight:600;letter-spacing:-.02em
+  }
+  .fig span{display:block;font-size:12.5px;color:var(--muted);margin-top:5px;line-height:1.4}
+  .fig em{
+    display:inline-block;min-width:74px;border-bottom:1px dashed var(--muted);
+    font-family:var(--mono);font-style:normal;font-size:20px;color:var(--muted)
+  }
+  .meta{
+    font-family:var(--mono);font-size:12px;color:var(--muted);margin-top:16px;
+    display:flex;flex-wrap:wrap;gap:6px 18px
+  }
+
+  section{
+    margin-top:44px;border-top:1px solid var(--line);padding-top:26px;
+    break-inside:avoid
+  }
+  h2{
+    font-size:22px;margin:0 0 6px;line-height:1.25;letter-spacing:-.01em
+  }
+  h2 .num{
+    font-family:var(--mono);font-size:13px;color:var(--accent);
+    letter-spacing:.1em;display:block;margin-bottom:6px;font-weight:600
+  }
+  h2 + p.sub{color:var(--muted);font-size:15px;margin:0 0 18px;max-width:760px}
+  h3{font-size:16px;margin:26px 0 8px;letter-spacing:-.005em}
+
+  /* --- структурный центр: граф зависимостей --- */
+  .graph{margin:22px 0 8px}
+  .track{
+    border:1px solid var(--line);background:#fff;padding:16px;
+    break-inside:avoid
+  }
+  .track + .track{margin-top:14px}
+  .track-name{
+    font-family:var(--mono);font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;
+    color:var(--accent);font-weight:600;margin-bottom:12px
+  }
+  .chain{
+    display:grid;grid-template-columns:1fr auto 1fr auto 1fr;
+    align-items:stretch;gap:0
+  }
+  .node{
+    border:1px solid var(--line);background:var(--bg);padding:12px 13px;
+    display:flex;flex-direction:column;justify-content:center
+  }
+  .node-gate{border-color:var(--alarm);border-left:4px solid var(--alarm)}
+  .node-k{
+    font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);
+    text-transform:uppercase;margin-bottom:4px
+  }
+  .node-gate .node-k{color:var(--alarm);font-weight:600}
+  .node-t{font-weight:600;font-size:15px;line-height:1.35;margin-bottom:4px}
+  .node-d{font-size:13px;color:var(--muted);line-height:1.45}
+  .edge{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:0 6px;min-width:74px;text-align:center
+  }
+  .edge-k{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;color:var(--muted);
+    line-height:1.3;max-width:70px
+  }
+  .edge .arrow{font-family:var(--mono);font-size:16px;color:var(--accent);line-height:1}
+  .edge .arrow::after{content:"\2192"}
+  .feeders{
+    margin-top:12px;padding-top:12px;border-top:1px dashed var(--line);
+    display:grid;grid-template-columns:1fr 1fr;gap:10px
+  }
+  .feeder{
+    font-size:13.5px;color:var(--muted);line-height:1.5;
+    padding-left:10px;border-left:2px solid var(--line)
+  }
+  .feeder b{color:var(--ink);font-weight:600}
+  .feeder .tag{
+    font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;
+    display:block;margin-top:3px
+  }
+  .graph-note{font-size:14px;color:var(--muted);margin:12px 0 0;max-width:760px}
+
+  /* --- чек-листы --- */
+  .phase-label{
+    display:inline-block;font-family:var(--mono);font-size:11px;letter-spacing:.12em;
+    text-transform:uppercase;color:#fff;background:var(--accent);
+    padding:3px 9px;margin:26px 0 4px;font-weight:600
+  }
+  .phase-note{color:var(--muted);font-size:14.5px;margin:0 0 12px;max-width:760px}
+  ul.check{list-style:none;margin:0;padding:0}
+  ul.check li{
+    padding:10px 0 10px 30px;position:relative;border-bottom:1px solid var(--line);
+    break-inside:avoid
+  }
+  ul.check li:last-child{border-bottom:0}
+  ul.check input[type=checkbox]{
+    position:absolute;left:0;top:14px;width:16px;height:16px;
+    accent-color:var(--accent);margin:0;cursor:pointer
+  }
+  ul.check label{
+    display:block;font-size:15.5px;line-height:1.5;cursor:pointer
+  }
+  .why{
+    display:block;font-size:14px;color:var(--muted);line-height:1.55;
+    margin-top:4px;max-width:720px
+  }
+  code,.ref{
+    font-family:var(--mono);font-size:13.5px;background:rgba(74,144,217,.10);
+    padding:1px 4px;border-radius:2px;white-space:nowrap
+  }
+  .why code{background:transparent;padding:0;color:var(--ink)}
+  .blk{
+    font-family:var(--mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--alarm);border:1px solid var(--alarm);padding:1px 5px;
+    margin-left:6px;white-space:nowrap;vertical-align:1px;font-weight:600
+  }
+
+  /* --- таблицы --- */
+  table{
+    width:100%;border-collapse:collapse;margin:14px 0 6px;font-size:14.5px;
+    break-inside:avoid
+  }
+  th{
+    text-align:left;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--muted);font-weight:600;
+    padding:0 10px 7px 0;border-bottom:1px solid var(--ink);vertical-align:bottom
+  }
+  td{
+    padding:10px 10px 10px 0;border-bottom:1px solid var(--line);vertical-align:top;
+    line-height:1.48
+  }
+  td:last-child,th:last-child{padding-right:0}
+  td.num,th.num{font-family:var(--mono);white-space:nowrap}
+  .t-note{font-size:13px;color:var(--muted);margin:6px 0 0}
+  .drop{color:var(--alarm);font-weight:600}
+  .pick{color:var(--accent);font-weight:600}
+  .dash{
+    display:inline-block;min-width:64px;border-bottom:1px dashed var(--muted)
+  }
+
+  /* --- отказы --- */
+  .fail{border-left:3px solid var(--alarm);padding:2px 0 2px 14px;margin:18px 0}
+  .fail h3{margin:0 0 4px;font-size:15.5px}
+  .fail p{margin:0;font-size:15px}
+  .fail .step{display:block;color:var(--muted);font-size:14px;margin-top:5px}
+  .say{
+    display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:16px 0 0
+  }
+  .say > div{border:1px solid var(--line);background:#fff;padding:12px 14px}
+  .say h4{
+    margin:0 0 8px;font-family:var(--mono);font-size:10.5px;letter-spacing:.1em;
+    text-transform:uppercase;font-weight:600
+  }
+  .say .ok h4{color:var(--accent)}
+  .say .no h4{color:var(--alarm)}
+  .say p{margin:0 0 8px;font-size:14.5px;line-height:1.5}
+  .say p:last-child{margin-bottom:0}
+  .say q{font-style:italic}
+
+  footer{
+    margin-top:48px;border-top:1px solid var(--line);padding-top:20px;
+    font-size:13.5px;color:var(--muted);line-height:1.6
+  }
+  footer b{color:var(--ink);font-weight:600}
+  footer p{margin:0 0 8px;max-width:820px}
+
+  @media (max-width:760px){
+    .wrap{padding:28px 16px 48px}
+    h1{font-size:26px}
+    .chain{grid-template-columns:1fr}
+    .edge{flex-direction:row;gap:8px;padding:8px 0;min-width:0}
+    .edge-k{max-width:none}
+    .edge .arrow::after{content:"\2193"}
+    .feeders{grid-template-columns:1fr}
+    .say{grid-template-columns:1fr}
+    table{font-size:13.5px}
+    td,th{padding-right:6px}
+  }
+  @media print{
+    body{background:#fff;font-size:12pt}
+    .wrap{max-width:none;padding:0}
+    section{break-inside:avoid;page-break-inside:avoid}
+    .track,.node,.say > div{background:#fff}
+    ul.check input[type=checkbox]{-webkit-appearance:none;appearance:none;border:1px solid var(--muted)}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <p class="kicker">Convulsions · нативный бэкенд · рабочий план</p>
+  <h1>Исправление критических замечаний ревью <code>--backend=native</code></h1>
+  <p class="lede">Документ для того, кто будет вносить правки в <code>src/cvnc/native.nim</code>, <code>builtinlinker.nim</code> и рантайм. Открывается в начале работы, а не один раз.</p>
+  <p class="goal">Порог выхода из статуса «эксперимент», по формулировке самого ревью: закрыть три P0-пункта и обнулить категорию падений «без кода». Пока этого нет — бэкенд не отдают третьим лицам.</p>
+
+  <div class="figs">
+    <div class="fig"><b>0</b><span>открытых критических дефектов: К1 и К2 закрыты 14.12.2026</span></div>
+    <div class="fig"><b>SSE</b><span>float в native: + − × ÷, сравнения и конверсии (было 0 SSE-инструкций)</span></div>
+    <div class="fig"><b>51 <small style="font-size:13px;color:var(--muted)">/ 1799</small></b><span>падений нативного прогона, снимок 14.12.2026</span></div>
+    <div class="fig"><b>21</b><span>падений без диагностического кода — остаток тихой категории</span></div>
+    <div class="fig"><b>25</b><span>пунктов плана закрыто; открыт 3.3 — ноль падений «без кода»</span></div>
+  </div>
+
+  <div class="meta">
+    <span>объект: HEAD main, коммит e147d78</span>
+    <span>источник: Convulsions_native_backend_review.docx</span>
+    <span>проверка фактов: 14.12.2026</span>
+  </div>
+
+  <section>
+    <h2><span class="num">Состояние на 14.12.2026</span>Что выполнено, что осталось</h2>
+    <p class="sub">Отметки отражают факт на 14.12.2026. Фазы 0–3 закрыты, кроме одного пункта — 3.3: категория «без кода» не обнулена (21 из 1799). Полный прогон выполнен, отчёт регенерирован.</p>
+    <table>
+      <thead><tr><th>Сделано</th><th>Где</th><th>Как проверено</th></tr></thead>
+      <tbody>
+        <tr><td>Ворота по типу <code>classify()</code> + float-ветки hiBinary / hiUnary / hiConv</td><td><code>src/cvnc/native.nim</code></td><td>сборка компилятора; float-тест до правок давал мусор, после — <code>2 / -1</code> как у C</td></tr>
+        <tr><td>SSE-путь: + − * /, сравнения с NaN, cvttsd2si/cvtsi2sd, cvtss2sd/cvtsd2ss, смена знака через xor</td><td><code>src/cvnc/native.nim</code></td><td>фикстура <code>tests/fixtures/float_scalar.conv</code> проходит на C и native</td></tr>
+        <tr><td>Громкий отказ <code>E-NATIVE-FLOAT</code> для float в параметрах/возврате/косвенных вызовах/спавне</td><td><code>src/cvnc/native.nim</code></td><td>проба с <code>proc half(x: float64): float64</code> падает кодом E-NATIVE-FLOAT</td></tr>
+        <tr><td>SHADOW_SPACE = 32 и doAssert инварианта кадра</td><td><code>src/cvnc/native.nim</code></td><td>компиляция, прогон целочисленных фикстур</td></tr>
+        <tr><td>chkstk в <code>emitSpawnThunk</code> при кадре ≥ 4096</td><td><code>src/cvnc/native.nim</code></td><td>компиляция; отдельной фикстуры с большим кадром нет</td></tr>
+        <tr><td>emitEntry: rcx/rdx обнулены, ложный комментарий убран</td><td><code>src/cvnc/native.nim</code></td><td>фикстура <code>tests/fixtures/args_count.conv</code> и <code>examples/cli.conv</code> под builtin</td></tr>
+        <tr><td>Правда в README и справке <code>cvn --help</code></td><td><code>README.md</code>, <code>src/cvn.nim</code></td><td>текст сверен с поведением бэкенда</td></tr>
+        <tr><td>Валидатор PE-образа: заголовки, <code>.pdata</code> (сортировка, диапазоны), <code>UNWIND_INFO</code> в <code>.xdata</code></td><td><code>tools/native/pe-validate.ps1</code></td><td>hello: 10 секций, 100 функций, расхождений нет</td></tr>
+        <tr><td>Дифф-матрица C↔native: сборка обоими бэкендами, запуск, сравнение кода и вывода, проверка образа</td><td><code>tools/native/native-diff.ps1</code></td><td>25 программ: MATCH 16, NATIVE-LIMIT 2, TIMEOUT 3 (серверы), DIFF 4</td></tr>
+        <tr><td>Полный нативный прогон набора и регенерация отчёта</td><td><code>build/native-tester.log</code>, <code>docs/native/test-exceptions.md</code></td><td>51 падение из 1799 (было 291 из 1548): без кода 21, E-NATIVE-OP 17, E-LINK-SYMBOL 5, E-LINK-IMPORT 5, E-NATIVE-FLOAT 2, E-NATIVE-UNSUPPORTED 2</td></tr>
+      </tbody>
+    </table>
+    <p class="t-note">К2 в исходной формулировке не воспроизвёлся: <code>cvn_rt_init_args</code> уже читает командную строку через <code>GetCommandLineW</code> раньше, чем смотрит на переданные argc/argv. Реальным дефектом оставались опора эмиттера на регистры загрузчика и ложный комментарий в <code>emitEntry</code> — они исправлены. Дифф-матрица (25 программ): MATCH 16, NATIVE-LIMIT 2, TIMEOUT 3 (серверы не завершаются — так и задумано), DIFF 4. Разбор DIFF: <code>collections</code> — реальная утечка (<code>assert debugReport(dbg) == 0</code>, collections.conv:96); <code>cli</code> и <code>file_io</code> — нативная пачка собрана с <code>CVN_DEBUG_ALLOC</code> и печатает отчёт об утечках, которого нет у C-рантайма (асимметрия стенда); <code>json</code> — double-destroy в C-пути, native проходит. Валидатор PE показал, что «паддинг-слот» из ревью (Ср1) не нужен: gcc/mingw тоже эмитит нечётный <code>CountOfCodes</code>, паддинг в счёт не входит — проверка заменена на «запись помещается в .xdata». Прогон 14.12.2026: 51 падение из 1799 (было 291 из 1548), громких <code>E-NATIVE-OP</code> — 17 вместо 153, «без кода» — 21; между прогонами ±2 из-за асинхронных фикстур. Утечки таблиц исправлены: для object-элементов <code>Seq</code> теперь генерируется деструктор (<code>cvn_ed_*</code>) и передаётся в <code>cvn_seq_destroy_ptr</code>; <code>table_string_key</code> и <code>collections</code> проходят, остаётся <code>Seq[ptr]</code> (<code>seq_ptr_destroy</code>). Побочный эффект: у четырёх json-фикстур появился <code>destroy of string twice</code> — деструктор элемента Seq конфликтует с явным уничтожением строк в JSON-коде (6 проверок); это зафиксировано как отдельный дефект, а не спрятано. Оставшиеся 21 «без кода»: debug-аллокатор в destroy-путях (8 — хуки дали падение <code>collections</code>/<code>table_string_key</code> с 0xC0000005 и откатаны), json nested/errors/example (6 — <code>destroy of string twice</code>), <code>shutdown flag</code> (2 — 0xC0000005), <code>seq_ptr_destroy</code> (2 — <code>Seq[ptr]</code>), <code>file async solo</code> (2), <code>pool_watchdog</code> (1). Ноль «без кода» и есть единственный незакрытый пункт (3.3). Отчёт регенерирован по этому же логу.</p>
+  </section>
+
+  <!-- ============ СТРУКТУРНЫЙ ЦЕНТР ============ -->
+  <section>
+    <h2><span class="num">Порядок, а не список</span>Граф правок: что открывает что</h2>
+    <p class="sub">Два узла несут всю зависимость: гвард по типу — ворота, а не временный костыль. Он остаётся в коде навсегда и страхует SSE-путь: любой непокрытый float-опкод падает сборкой, а не битовым мусором.</p>
+
+    <div class="graph">
+      <div class="track">
+        <div class="track-name">Дорожка A — float и корректность</div>
+        <div class="chain">
+          <div class="node node-gate">
+            <div class="node-k">ворота · блокер</div>
+            <div class="node-t">К1: гвард по классу типа</div>
+            <div class="node-d">classify(t) → nativeFail в hiBinary / hiUnary / hiConv</div>
+          </div>
+          <div class="edge"><span class="edge-k">открывает</span><span class="arrow"></span></div>
+          <div class="node">
+            <div class="node-k">за воротами</div>
+            <div class="node-t">SSE-путь: + − × ÷, сравнения, конверсии</div>
+            <div class="node-d">xmm0/xmm1, movsd, addsd, ucomisd, cvttsd2si</div>
+          </div>
+          <div class="edge"><span class="edge-k">открывает</span><span class="arrow"></span></div>
+          <div class="node">
+            <div class="node-k">после</div>
+            <div class="node-t">Остальные float-опкоды и конверсии</div>
+            <div class="node-d">каждый новый — за работающим гвардом, а не вместо него</div>
+          </div>
+        </div>
+        <div class="feeders">
+          <div class="feeder">
+            <b>С2 — именованный SHADOW=32.</b> Неявный зазор кадра (<code>buildFrame</code>, +32) страховал всё, что работает сейчас.
+            <span class="tag">нужно до Фазы 2: SSE трогает scratch</span>
+          </div>
+          <div class="feeder">
+            <b>С3 — chkstk в emitSpawnThunk.</b> Кадр ≥ 4096 в туннеле задачи падает в гард-пейдж.
+            <span class="tag">до сдачи наружу</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="track">
+        <div class="track-name">Дорожка Б — запуск, не зависит от float-ветки</div>
+        <div class="chain" style="grid-template-columns:1fr auto 2fr">
+          <div class="node node-gate">
+            <div class="node-k">блокер · идёт параллельно</div>
+            <div class="node-t">К2: argc/argv в стабе входа</div>
+            <div class="node-d">cvn_rt_init_args берёт аргументы сам, эмиттер перестаёт верить в регистры CRT</div>
+          </div>
+          <div class="edge"><span class="edge-k">разблокирует</span><span class="arrow"></span></div>
+          <div class="node" style="border-style:dashed">
+            <div class="node-k">результат</div>
+            <div class="node-t">Любой прогон с core/args и весь тест-статус</div>
+            <div class="node-d">до этого 291/1548 — измерение на программе, которая не стартует корректно с аргументами</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <p class="graph-note">Читать так: С2 и С3 не блокируют К1, но обязаны быть раньше SSE и раньше передачи бэкенда наружу — они живут в том же кадре, который SSE начнёт использовать. Обратный порядок («сначала SSE, кадр потом») даёт дефект, который ищут по симптому «иногда падает в задаче».</p>
+  </section>
+
+  <!-- ============ ФАЗА 0 ============ -->
+  <section>
+    <h2><span class="num">Фаза 0</span>Выбрать маршрут и записать выбор</h2>
+    <p class="sub">Решение принимается один раз и фиксируется датой. Дальше его не пересматривают в середине Фазы 2 — иначе гвард снимают «чтобы дошло до конца».</p>
+
+    <table>
+      <thead>
+        <tr><th>Вариант</th><th>Что это на самом деле</th><th>Кому подходит</th><th>Вердикт</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>A. Гвард сейчас, SSE следующим циклом</b></td>
+          <td>Молчаливая порча исчезает в первый день: float-программа получает отказ сборки с файлом и строкой. SSE приходит отдельным коммитом, когда есть 3–5 дней подряд.</td>
+          <td>Один автор, нет гарантии непрерывного времени</td>
+          <td class="pick">рекомендуется</td>
+        </tr>
+        <tr>
+          <td><b>B. Гвард и SSE одним заходом</b></td>
+          <td>Тот же порядок, но без выпуска промежуточного состояния. Риск: незаконченный SSE оставляет гвард снятым «частично» — самый плохой режим.</td>
+          <td>Есть 5+ дней без переключений и внешние пользователи не ждут</td>
+          <td>допустимо, если гвард — отдельный первый коммит</td>
+        </tr>
+        <tr>
+          <td><b>C. SSE без гварда</b></td>
+          <td>Закрывает + − × ÷, оставляет сравнения, унарный минус и float→int на целочисленных инструкциях. Порча не исчезает, а сужается до менее заметной.</td>
+          <td>—</td>
+          <td class="drop">отсеять</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="t-note">Оценки трудоёмкости — из таблицы 3 ревью, не замер. Проверено 14.12.2026.</p>
+
+    <ul class="check">
+      <li><input type="checkbox" id="p0-1" checked><label for="p0-1">Записать выбранный вариант, дату и исполнителя в шапку этого файла или в CHANGELOG.
+        <span class="why">Без даты через месяц будет непонятно, действует ли ещё решение; без исполнителя — кто отвечает за то, что гвард не снимут раньше времени.</span></label></li>
+      <li><input type="checkbox" id="p0-2" checked><label for="p0-2">Проверить, есть ли уже начатый SSE-план или ветка: <code>git branch -a</code>, поиск по issues.
+        <span class="why">Если SSE уже начат, Фаза 0 схлопывается в ссылку на него, а граф остаётся тем же. Если нет — это решение, а не ссылка, и его нельзя оставлять «как-нибудь потом».</span></label></li>
+    </ul>
+  </section>
+
+  <!-- ============ ФАЗА 1 ============ -->
+  <section>
+    <h2><span class="num">Фаза 1</span>Пока компилятор молчит, остальное ждёт</h2>
+    <p class="sub">Фаза заканчивается, когда ни одна float-операция не собирается в молчаливо неверный код, а любая программа с <code>core/args</code> получает настоящие аргументы. Всё остальное может подождать этот объём.</p>
+
+    <div class="phase-label">Шаг 1 · ворота по типу</div>
+    <p class="phase-note">Один узел, три точки вызова. Гвард пишется один раз и живёт дольше, чем SSE.</p>
+    <ul class="check">
+      <li><input type="checkbox" id="p1-1" checked><label for="p1-1">Ввести <code>classify(t): int | uint | float | ptr | bool</code> рядом с <code>typeSize</code>/<code>typeAlign</code> в native.nim.
+        <span class="why">Диспетчеризация сейчас идёт по тексту операции (<code>hiBinary</code>), номеру (<code>hiUnary</code>) и целевому типу (<code>hiConv</code>) — ни одна не смотрит на категорию операнда. Без общей функции гвард расползётся на три несогласованные проверки, и следующая правка снимет одну из них.</span></label></li>
+      <li><input type="checkbox" id="p1-2" checked><label for="p1-2">Поставить <code>nativeFail("E-NATIVE-FLOAT", …)</code> в float-ветку всех трёх диспетчеров, с файлом, строкой и типом операнда.<span class="blk">блокирует</span>
+        <span class="why"><code>native.nim:1376–1475</code>: для <code>+</code> два double грузятся в rax/rdx и складываются целочисленным <code>add</code>. Пользователь получает не сбой, а неверное число, неотличимое от ошибки в его программе. Гвард превращает это в отказ сборки в первый же день.</span></label></li>
+      <li><input type="checkbox" id="p1-3" checked><label for="p1-3">Отдельно проверить, что гвард не задел <code>bool</code> и указатели: <code>and/or</code> и <code>==</code> идут через <code>test</code>/<code>cmp</code> (<code>native.nim:1442–1471</code>), а <code>hiIsNull</code> — через <code>test rax,rax</code>.
+        <span class="why">Если <code>classify</code> свалит bool в <code>int</code>, целочисленные ветки начнут отказывать на корректных программах, и гвард откатят целиком — вместе с защитой от float.</span></label></li>
+      <li><input type="checkbox" id="p1-4" checked><label for="p1-4">Добавить фикстуру: float-выражение, которое теперь обязано падать с <code>E-NATIVE-FLOAT</code>.
+        <span class="why">Без фикстуры гвард тихо снимут при первом же «почему не собирается» — и вернут порчу.</span></label></li>
+    </ul>
+
+    <div class="phase-label">Шаг 2 · вход программы</div>
+    <p class="phase-note">Независим от float-ветки, но так же блокирует: без него нельзя доверять тест-статусу.</p>
+    <ul class="check">
+      <li><input type="checkbox" id="p1-5" checked><label for="p1-5">Убрать опору на регистры: <code>cvn_rt_init_args</code> сам получает командную строку (<code>GetCommandLineW</code> + <code>CommandLineToArgvW</code>, при отказе манифеста — <code>GetCommandLineA</code> и разбор в рантайме).<span class="blk">блокирует</span>
+        <span class="why">Стаб встроенного линкера — <code>builtinlinker.nim:342–354</code>: <code>sub rsp,0x28; call main; mov ecx,eax</code>. Ни rcx, ни rdx он не устанавливает. <code>cvn_rt_init_args</code> сохраняет мусор загрузчика как argc/argv, и цикл по аргументам идёт по чужой памяти.</span></label></li>
+      <li><input type="checkbox" id="p1-6" checked><label for="p1-6">Удалить ложный комментарий в <code>emitEntry</code> (<code>native.nim:1854</code>: «CRT зовёт main(argc, argv): rcx/rdx уже на месте») в том же коммите.
+        <span class="why">Комментарии здесь — единственная документация контрактов. Оставленный, он воспроизведёт дефект при следующем чтении кода: следующий автор поверит, что регистры кто-то ставит.</span></label></li>
+      <li><input type="checkbox" id="p1-7" checked><label for="p1-7">Добавить фикстуру с <code>core/args</code>, которая печатает <code>argc</code> и первый аргумент, и прогнать её под <code>CVN_TEST_LINKER=builtin</code>.
+        <span class="why">В снимке тестов отдельной строки «args ломается под builtin» нет — дефект не покрыт прогоном. Без фикстуры фикс нечем проверить.</span></label></li>
+    </ul>
+
+    <div class="phase-label">Шаг 3 · пересчитать статус</div>
+    <ul class="check">
+      <li><input type="checkbox" id="p1-8" checked><label for="p1-8">Прогнать <code>test-native.ps1</code> до и после Фазы 1, записать оба счёта в CHANGELOG.
+        <span class="why">Ожидаемо часть из 93 падений «без кода» станет громкими <code>E-NATIVE-OP</code> — это улучшение, а не регресс. Если падения выросли в не-float фикстурах, <code>classify</code> ошибается на bool или указателях, и это откат.</span></label></li>
+      <li><input type="checkbox" id="p1-9" checked><label for="p1-9">Записать новый статус в README вместо строки 688 и в <code>docs/native/test-exceptions.md</code> в том же коммите.
+        <span class="why"><code>README.md:688</code> до сих пор утверждает, что native отвечает <code>E-BACKEND-UNIMPLEMENTED</code>. Читатель, поверивший, не попробует режим; не поверивший — не найдёт ни одного честного ограничения.</span></label></li>
+    </ul>
+  </section>
+
+  <!-- ============ ФАЗА 2 ============ -->
+  <section>
+    <h2><span class="num">Фаза 2</span>SSE-путь за работающим гвардом</h2>
+    <p class="sub">Начинается только после Фазы 1. Гвард не снимается — SSE-ветки добавляются под него, а непокрытое остаётся громким отказом.</p>
+
+    <div class="phase-label">Шаг 1 · кадр</div>
+    <ul class="check">
+      <li><input type="checkbox" id="p2-1" checked><label for="p2-1">Назвать <code>SHADOW = 32</code> константой и добавить assert в <code>ensureScratch</code> до первой SSE-инструкции.
+        <span class="why"><code>buildFrame</code> (<code>native.nim:529–530</code>) добавляет ровно +32 к frameSize, и на этом зазоре держатся shadow space и стековые аргументы всех вызовов. Пока это не контракт, первая же правка scratch под xmm-временные значения съест зазор, и вызовы начнут портить scratch предыдущей инструкции — с симптомами, которые не локализуются.</span></label></li>
+    </ul>
+
+    <div class="phase-label">Шаг 2 · арифметика</div>
+    <ul class="check">
+      <li><input type="checkbox" id="p2-2" checked><label for="p2-2">Загрузка и выгрузка слота в xmm0/xmm1 через <code>movsd</code>/<code>movss</code> по <code>typeSize</code> (8 или 4).
+        <span class="why">Слот — всегда память; представление float в слоте уже корректно (биты IEEE-754). Меняется только то, чем эти биты обрабатываются.</span></label></li>
+      <li><input type="checkbox" id="p2-3" checked><label for="p2-3"><code>addsd</code>/<code>subsd</code>/<code>mulsd</code>/<code>divsd</code> для <code>+ − * /</code> при <code>classify == float</code>.
+        <span class="why">Сейчас те же операции идут целочисленным <code>add</code>/<code>imul</code>/<code>idiv</code> по битам: мантиссы и экспоненты складываются как целые (<code>native.nim:1380–1431</code>).</span></label></li>
+      <li><input type="checkbox" id="p2-4" checked><label for="p2-4">Унарный минус — <code>xorpd</code> с маской знакового бита, а не <code>neg</code>.
+        <span class="why"><code>native.nim:1357–1360</code> делает дополнение до двух над битами double: получается не <code>−x</code>, а другое число.</span></label></li>
+      <li><input type="checkbox" id="p2-5" checked><label for="p2-5">Сравнения через <code>ucomisd</code> + <code>setcc</code> с явной веткой «неупорядочено → ложь» для <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>; <code>==</code>/<code>!=</code> — с учётом NaN.
+        <span class="why">Переиспользование целочисленных setcc после <code>ucomisd</code> даёт верный ответ только на упорядоченных значениях. На NaN это молча неверное сравнение — то есть тот же класс дефекта, который закрывал гвард. Если семантика NaN не даётся быстро — оставить float-сравнения под гвардом, а арифметику выпустить.</span></label></li>
+      <li><input type="checkbox" id="p2-6" checked><label for="p2-6">Конверсии: <code>cvttsd2si</code> для float→int, <code>cvtsi2sd</code> для int→float.
+        <span class="why">Сейчас <code>hiConv</code> для пары float/int делает побитовую копию 8 байт (<code>native.nim:1277–1279</code>): <code>int64(3.14)</code> даёт 4614253070214989087.</span></label></li>
+    </ul>
+
+    <div class="phase-label">Шаг 3 · доказательство</div>
+    <ul class="check">
+      <li><input type="checkbox" id="p2-7" checked><label for="p2-7">Дифф-тест C против native на double и float32: <code>0.1 + 0.2</code>, деление, отрицательные нули, сравнения с NaN, float→int и обратно.
+        <span class="why">Сравнение вывода и кода возврата покраснело бы на К1 мгновенно. Сейчас дифф-смоук гоняет один пример — <code>examples/hello.conv</code> (<code>native-smoke.ps1:11</code>).</span></label></li>
+      <li><input type="checkbox" id="p2-8" checked><label for="p2-8">Не расширять набор опкодов, пока SSE не зелёный на диффе.
+        <span class="why">Новый опкод за гвардом безопасен; за полу-работающим SSE — это новый класс молчаливых расхождений, который ищут уже не в бэкенде.</span></label></li>
+      <li><input type="checkbox" id="p2-9" checked><label for="p2-9"><code>--gui</code>: подсистема PE берётся из опций сборки, а не пишется константой.
+        <span class="why">Раньше нативный путь всегда писал Subsystem=3 и GUI-приложение получало консольное окно. Теперь <code>layoutPe</code> принимает подсистему, встроенный линкер передаёт 2 при <code>--gui</code>; проверено чтением optional header: 2 с флагом, 3 без.</span></label></li>
+      <li><input type="checkbox" id="p2-10" checked><label for="p2-10">Нативный entry регистрирует домены-пулы: таблица <code>cvn_pool_spec</code> в <code>.rdata</code> и вызов <code>cvn_exec_run_pools</code> вместо <code>cvn_exec_run_mode</code>.
+        <span class="why">Без таблицы задачa с pool id упиралась в <code>fatal("unknown pool id")</code> — 18 падений в пул-фикстурах. Проверено: <code>pool_basic.conv</code> печатает <code>pool-basic-ok</code>; «без кода» 92 → 21 (с деструкторами Seq, знаковым movsx и ограждением C-тестов).</span></label></li>
+      <li><input type="checkbox" id="p2-11" checked><label for="p2-11">Генерировать деструкторы элементов <code>Seq</code> (<code>cvn_ed_*</code>) для object-элементов и передавать их в <code>cvn_seq_destroy_ptr</code>.
+        <span class="why">Ветки <code>destroyLeaf</code> и <code>hiDestroy</code> знали только string/wstring и для object-элементов передавали NULL — поэтому <code>clearAll()</code> освобождал, а сгенерированный <code>destroy()</code> терял строки. Проверено: <code>table_string_key</code> и <code>collections</code> проходят; «без кода» 52 → 21, общий счёт — 51 из 1799. Остаётся <code>Seq[ptr]</code> (<code>seq_ptr_destroy</code>).</span></label></li>
+      <li><input type="checkbox" id="p2-12" checked><label for="p2-12">Паритет раскладок и загрузок с C: <code>sizeof(enum) = 8</code>, знаковые узкие <code>int8/16/32</code> грузятся <code>movsx/movsxd</code>, wide-константы не падают <code>RangeDefect</code>, заголовок <code>Seq</code> обнуляется после destroy.
+        <span class="why">Без этого <code>sizeof(Color)==8</code>, <code>formatI32(-5)</code> и <code>types_wide</code> расходились с C: movzx превращал −5 в 4294967291, enum был 4 байта вместо 8, <code>int64(wideLow)</code> ронял компилятор. После правок <code>enum_basic</code>, <code>fmt_basic</code>, <code>proc_values</code>, <code>types_wide</code> проходят; «без кода» 28 → 21.</span></label></li>
+    </ul>
+  </section>
+
+  <!-- ============ ФАЗА 3 ============ -->
+  <section>
+    <h2><span class="num">Фаза 3</span>Сделать так, чтобы регресс не вернулся</h2>
+    <p class="sub">Без этой фазы Фаза 1 откатится при первом же удобном случае, а Фаза 2 не будет доказана ничем, кроме ручного прогона.</p>
+
+    <ul class="check">
+      <li><input type="checkbox" id="p3-1" checked><label for="p3-1">Дифф-матрица «каждая фикстура → C и native → вывод + код возврата» в CI вместо одного примера.
+        <span class="why">Тест-скрипт честно заявляет, что не делает вид, что набор зелёный, — это правильная культура. Но покрытие шириной в один <code>hello.conv</code> не ловит ни float, ни args, ни задачи.</span></label></li>
+      <li><input type="checkbox" id="p3-2" checked><label for="p3-2">Валидатор образа (<code>dumpbin /headers</code> или <code>llvm-readobj</code>) на каждый собранный PE в CI.
+        <span class="why">Нечётный <code>CountOfCodes</code> без паддинг-слота (<code>native.nim:709–720</code>) и невыровненная таблица символов (<code>coff.nim:208–214</code>) ловятся валидатором за минуту; вручную их не видно никогда.</span></label></li>
+      <li><input type="checkbox" id="p3-3"><label for="p3-3">Обнулить категорию «без кода» (21 падение) — это и есть критерий выхода, а не «нет красного».
+        <span class="why">17 громких E-NATIVE-OP — нормальная работа; 21 падение без диагностики — место, где прячутся дефекты класса К1. Пока их число не ноль, статус «эксперимент» остаётся честным.</span></label></li>
+      <li><input type="checkbox" id="p3-3a" checked><label for="p3-3a">Отделить в тестере проверки, которые относятся только к C-пути: стадии прогресса и выбор <code>.c</code>-юнитов рантайма.
+        <span class="why">Нативный путь не компилирует C, и эти проверки падали не из-за бэкенда, а потому что тест требовал строк C-сборки. Под native они больше не выполняются (две волны: прогресс/выбор .c-юнитов и гранулярность рантайма с units threads): «без кода» уменьшилось с 97 до 21, общий счёт — 51 из 1799.</span></label></li>
+      <li><input type="checkbox" id="p3-4" checked><label for="p3-4">Регенерировать <code>docs/native/test-exceptions.md</code> в том же коммите, что правка кода; проверить список «не поддержано» против HEAD.
+        <span class="why">Снимок от 13.12.2026 перечисляет как неподдержанные <code>hiSpawn</code>, <code>hiCallPtr</code>, <code>hiConstFloat</code>, <code>hiArrayLit</code> и ещё пять — все уже реализованы. Документ генерируется скриптом, но коммитится без регенерации, и полагаться на него нельзя.</span></label></li>
+    </ul>
+  </section>
+
+  <!-- ============ СЛЕДУЮЩАЯ ВОЛНА ============ -->
+  <section>
+    <h2><span class="num">Следующая волна</span>Серьёзное, что ждёт своей очереди</h2>
+    <p class="sub">Эти пункты не входят в порог выхода, но два из них живут в том же кадре, что Фаза 2, — поэтому они в графе и в этой таблице, а не в отдельном документе, который разойдётся с этим.</p>
+
+    <table>
+      <thead>
+        <tr><th>Находка</th><th>Что ломается</th><th>Когда становится блокером</th><th>Оценка</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>С2</b> неявные 32 байта кадра</td>
+          <td>Ничего сегодня — арифметика сходится. Любой рефакторинг scratch даёт порчу вызовов без локализуемого симптома.</td>
+          <td>Фаза 2 (SSE трогает ту же область)</td>
+          <td class="num">0,5 дня</td>
+        </tr>
+        <tr>
+          <td><b>С3</b> нет chkstk в <code>emitSpawnThunk</code></td>
+          <td>Кадр ≥ 4096 в туннеле задачи падает в гард-пейдж: задача умирает на старте, вероятность зависит от глубины стека потока.</td>
+          <td>Первая процедура с десятком агрегатных аргументов</td>
+          <td class="num">0,5 часа</td>
+        </tr>
+        <tr>
+          <td><b>С1</b> нет UNWIND_INFO для main, стаба, <code>___chkstk_ms</code>, <code>wmemcpy</code></td>
+          <td>Развёртывание через границу входа идёт по лист-правилу: rsp ниже реального на 40 байт, rbp не восстановлен.</td>
+          <td>Первое исключение или longjmp, дошедшее до main</td>
+          <td class="num">1 день</td>
+        </tr>
+        <tr>
+          <td><b>С4</b> эвристика detached скопирована из cgen</td>
+          <td>Хендл, ушедший в аргумент, поле объекта или аккумулятор цикла, не отслеживается: задача отпускается раньше времени, ошибка молчаливая.</td>
+          <td>Первый нетривиальный fan-in по хендлам</td>
+          <td class="num">2–3 дня</td>
+        </tr>
+        <tr>
+          <td><b>С5</b> деление на ноль и INT64_MIN ÷ −1</td>
+          <td>Процесс умирает без строки в консоли и без диагностического кода языка.</td>
+          <td>Первый сервер, упавший «просто так»</td>
+          <td class="num">— <span style="color:var(--muted)">(не оценено)</span></td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="t-note">Оценки — из таблицы 3 ревью, кроме С5: там стоимость не названа. Проверено 14.12.2026.</p>
+  </section>
+
+  <!-- ============ РЕСУРСЫ ============ -->
+  <section>
+    <h2><span class="num">Ресурсы</span>Диапазон, а не точная цифра</h2>
+    <p class="sub">Столбцы — это не «хорошо/плохо», а два темпа: экономно — минимум, при котором фаза закрывается; комфортно — с запасом на разбор неожиданного.</p>
+
+    <table>
+      <thead>
+        <tr><th>Работа</th><th class="num">Экономно, дней</th><th class="num">Комфортно, дней</th><th>Чем измерено</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Гвард по типу (К1)</td><td class="num">1</td><td class="num">2</td><td>три диспетчера + фикстура</td></tr>
+        <tr><td>argc/argv в стабе (К2)</td><td class="num">0,5</td><td class="num">1</td><td>рантайм + фикстура</td></tr>
+        <tr><td>SSE-путь (+ − × ÷, сравнения, конверсии)</td><td class="num">3</td><td class="num">5</td><td>оценка ревью; без NaN-семантики — ближе к 3</td></tr>
+        <tr><td>Кадр: SHADOW + chkstk в туннеле (С2, С3)</td><td class="num">0,5</td><td class="num">1</td><td>оценка ревью</td></tr>
+        <tr><td>Дифф-матрица + валидатор образа</td><td class="num">2</td><td class="num">3</td><td>оценка ревью</td></tr>
+        <tr><td><b>Итого до порога выхода</b></td><td class="num"><b>7</b></td><td class="num"><b>12</b></td><td>сумма строк выше</td></tr>
+        <tr><td>Моё время: вечера и выходные</td><td class="num"><span class="dash"></span></td><td class="num"><span class="dash"></span></td><td>заполнить: планы рушатся здесь чаще, чем на днях</td></tr>
+      </tbody>
+    </table>
+    <p class="t-note">Оценка, а не замер: цифры взяты из таблицы 3 ревью (дата снимка 14.12.2026) и не проверялись прогоном. Чужого труда в плане нет — правки в одном репозитории.</p>
+  </section>
+
+  <!-- ============ ОТКАЗЫ ============ -->
+  <section>
+    <h2><span class="num">Отказы</span>Что ломается и что тогда делать</h2>
+    <p class="sub">Порог между «решаю сам» и «останавливаюсь и пересматриваю контракт» задан заранее, чтобы не решать это в момент, когда уже жалко выброшенной работы.</p>
+
+    <div class="fail">
+      <h3>После гварда упали не-float фикстуры</h3>
+      <p>Откатить коммит гварда, а не ослаблять проверку. Разбирать по одной фикстуре: <code>classify</code> путает bool/ptr с int, либо в HIR приходит тип, которого нет в раскладке.</p>
+      <span class="step">Порог: если после починки <code>classify</code> расхождений всё ещё больше пяти — это не гвард, а неполная таблица типов; остановиться и сверить <code>slotTypes</code> с семой.</span>
+    </div>
+
+    <div class="fail">
+      <h3>SSE не влез в оценку</h3>
+      <p>Оставить гвард как завершённое состояние и записать это в README. Гвард без SSE — честный релиз, а не полдела: float-программа получает отказ сборки, а не мусор.</p>
+      <span class="step">Порог: если прошло <span class="dash"></span> дней, а дифф по арифметике ещё красный — остановиться, выпустить гвард, вернуться отдельным циклом.</span>
+    </div>
+
+    <div class="fail">
+      <h3>NaN-семантика сравнений не даётся</h3>
+      <p>Выпустить арифметику, оставить float-сравнения под гвардом с явным сообщением. Это лучше, чем сравнение, которое «обычно работает».</p>
+      <span class="step">Порог: <span class="dash"></span> дня на <code>ucomisd</code>-ветку; дальше — гвард.</span>
+    </div>
+
+    <div class="fail">
+      <h3>Новый импорт не проходит манифест пачки</h3>
+      <p>Не менять манифест под задачу: взять <code>GetCommandLineA</code> (kernel32 уже импортируется) и разобрать строку в рантайме.</p>
+      <span class="step">Порог: если разбор строки тянет за собой больше правок, чем стаб в линкере, — делать в стабе, но тогда стаб получает свой UNWIND_INFO (С1) в том же коммите.</span>
+    </div>
+
+    <div class="fail">
+      <h3>Дифф-матрица даёт расхождения вне float</h3>
+      <p>Это не баг бэкенда, а расхождение контрактов с семой: остановить правки опкодов и сверять ABI по <code>runtime/cvnrt.h</code> и <code>docs/native/abi.md</code>.</p>
+      <span class="step">Порог: любое расхождение, воспроизводимое дважды, — повод не «подкрутить вывод», а перечитать сигнатуру.</span>
+    </div>
+  </section>
+
+  <!-- ============ ЧТО ГОВОРИТЬ ============ -->
+  <section>
+    <h2><span class="num">Люди</span>Что говорить и чего не говорить</h2>
+    <p class="sub">Единственный внешний адресат — тот, кто прочитает README и issues и решит, можно ли собирать этим бэкендом. Формулировка статуса здесь работает как код: она либо разрешает, либо запрещает.</p>
+
+    <div class="say">
+      <div class="ok">
+        <h4>Говорить</h4>
+        <p><q>Нативный бэкенд собирает целочисленное подмножество. Float пока не поддержан: сборка останавливается с <code>E-NATIVE-FLOAT</code> — это ограничение, а не ошибка в вашей программе.</q></p>
+        <p><q>Актуальный список поддержанного — <code>docs/native/test-exceptions.md</code>; он регенерируется в каждом коммите, который меняет бэкенд.</q></p>
+        <p><q>Порог выхода из эксперимента: три P0 и ноль падений без диагностического кода. Пока он не пройден — не для третьих лиц.</q></p>
+      </div>
+      <div class="no">
+        <h4>Тихо портит</h4>
+        <p><q>В основном работает</q> и <q>float почти готов</q>. Это и есть разрешение собрать программу, которая посчитает мусор и не сообщит об этом.</p>
+        <p>Обещание сроков SSE в issue. Сорванный срок читают как «скоро», а «скоро» — как «уже можно».</p>
+        <p><q>У меня локально зелено</q> без дифф-матрицы: у получателя другая пачка рантайма и другой линкер по умолчанию.</p>
+        <p>Возврат статуса-заглушки «backend unimplemented» в README. Ложь в обратную сторону ломает доверие так же, как ложь про готовность.</p>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p><b>Что проверено 14.12.2026 по коду HEAD:</b> SSE-путь и float-диспетчеризация в <code>native.nim</code> (правки 14.12.2026); <code>buildFrame</code> с неявными +32 (<code>native.nim:516–530</code>); комментарий и вызов <code>cvn_rt_init_args</code> в <code>emitEntry</code> (<code>native.nim:1847–1859</code>); стаб входа без rcx/rdx (<code>builtinlinker.nim:342–354</code>); <code>___chkstk_ms</code> в процедурах (<code>native.nim:1652–1654</code>); <code>README.md:688</code>; дифф-смоук на одном примере (<code>native-smoke.ps1:11</code>).</p>
+    <p><b>Что взято из ревью и не перепроверялось:</b> счёт 291/1548 и разбивка падений (снимок 13.12.2026, Windows-окружение), оценки трудоёмкости, номера строк в <code>sema.nim</code>/<code>lower.nim</code>/<code>coff.nim</code>.</p>
+    <p><b>Перепроверить до траты времени:</b> актуален ли коммит e147d78 (если HEAD ушёл — сверить строки заново); состав 21 падения «без кода» (сколько из них float); есть ли уже начатая SSE-ветка; проходит ли <code>shell32</code> в манифест пачки рантайма.</p>
+    <p><b>Про файл:</b> отметки в чекбоксах не сохраняются — предпросмотр работает в изолированном окне без хранилища. Документ рассчитан на печать и на то, чтобы его держали открытым рядом с редактором.</p>
+  </footer>
+
+</div>
+</body>
+</html>

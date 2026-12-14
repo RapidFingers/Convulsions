@@ -1,4 +1,4 @@
-﻿## PE32+ writer: слияние секций, выравнивание, заголовки и .idata.
+## PE32+ writer: слияние секций, выравнивание, заголовки и .idata.
 ##
 ## Фаза 3: фиксированная база 0x140000000, без .reloc и debug. Модуль не
 ## знает про COFF-объекты и релокации — он принимает уже подготовленные
@@ -35,6 +35,8 @@ type
     ## по FileAlignment. Фиксированные 0x200 ломаются, когда секций больше 6.
     headersSize*: uint32
     imageBase*: uint64
+    ## Подсистема PE: 3 — console, 2 — windows (--gui).
+    subsystem*: int
 
 const
   SectionAlignment* = 0x1000'u32
@@ -138,8 +140,9 @@ proc buildIdata(imports: seq[PeImport]; baseRva: uint32):
   (data, uint32(dirSize), baseRva + uint32(iatOff), uint32(slots * 8))
 
 proc layoutPe*(source: seq[PeSection]; imports: seq[PeImport];
-               imageBase = DefaultImageBase): PeImage =
+               imageBase = DefaultImageBase; subsystem = 3): PeImage =
   result.imageBase = imageBase
+  result.subsystem = subsystem
   result.sections = mergeSections(source)
   if imports.len > 0:
     var idata = PeSection(
@@ -242,7 +245,7 @@ proc writePe*(img: PeImage; entryRva: uint32): seq[byte] =
   outBuf.put32 uint32(sizeOfImage)
   outBuf.put32 img.headersSize
   outBuf.put32 0'u32
-  outBuf.put16 3'u16
+  outBuf.put16 uint16(if img.subsystem != 0: img.subsystem else: 3)
   outBuf.put16 0x0000'u16
   outBuf.put64 0x200000'u64
   outBuf.put64 0x1000'u64

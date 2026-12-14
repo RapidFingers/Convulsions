@@ -1,0 +1,11 @@
+{.profile: system.}
+import core/mem
+import core/io
+import core/args
+
+# Регресс К2: argc/argv читает сам рантайм (GetCommandLineW), а не регистры
+# загрузчика. При запуске без аргументов счёт обязан быть ровно 0.
+proc main(): !void =
+  let a = cAllocator()
+  defer: a.destroy()
+  assert(rawArgsCount() == 0)

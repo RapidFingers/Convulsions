@@ -314,7 +314,7 @@ proc linkBuiltin*(opts: BuildOptions; objPath, outAbs, runtimeDir: string): stri
     merged[textIdx].virtualSize = merged[textIdx].data.len
 
   # --- образ: RVA, .idata ---------------------------------------------------
-  var img = layoutPe(merged, imports)
+  var img = layoutPe(merged, imports, subsystem = (if opts.gui: 2 else: 3))
   let textRva = int(img.sections[textIdx].rva)
 
   # Заглушки: jmp qword ptr [rip+disp32] на слот IAT.

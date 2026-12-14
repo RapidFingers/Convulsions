@@ -684,9 +684,14 @@ cvn version
 `--cc` выбирает C-компилятор: `gcc`, `clang`, `msvc`, `auto`
 (gcc → clang → cc → cl) или путь к компилятору. `msvc` требует Developer
 Command Prompt (`vcvarsall.bat`): Visual Studio драйвер сам не ищет. TLS
-(`core/fiber/tls`) под MSVC не поддерживается. `--backend=c` — единственный
-реализованный бэкенд; `--backend=native` отвечает `E-BACKEND-UNIMPLEMENTED`
-до C-фазы.
+(`core/fiber/tls`) под MSVC не поддерживается. `--backend=c` — путь по
+умолчанию; `--backend=native` собирает x64-машинный код напрямую в COFF и
+линкует его сам (`--linker=builtin`, по умолчанию) либо через `ld`. Нативный
+бэкенд покрывает целочисленное подмножество языка и скалярные `float32`/
+`float64` в выражениях (SSE: арифметика, сравнения, конверсии); float в
+параметрах и возврате процедур пока не поддержан и останавливает сборку
+кодом `E-NATIVE-FLOAT`. Актуальный список ограничений —
+[docs/native/test-exceptions.md](docs/native/test-exceptions.md).
 
 Неявные точки выхода ошибки (`catch` без `else`, auto-try в
 `{.propagate.}`-функции) видны: предупреждение `W-CATCH-NO-ELSE` по умолчанию,
