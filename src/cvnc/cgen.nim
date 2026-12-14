@@ -329,8 +329,22 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "    " & localName(ins.dst) & ".alloc = cvn_null_allocator(); }\n"
   of hiDestroy:
     let dt = destroyTarget(hp.slotTypes[ins.a])
+    let dw = if ins.where.len > 0: cStringLit(ins.where) else: "NULL"
+    let dsz = "(int64_t)sizeof(" & cType(hp.slotTypes[ins.a]) & ")"
+    let dtn = cStringLit(hp.slotTypes[ins.a].name)
+    acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+    acc.add "  cvn_dbg_check_destroy((void *)&" & localName(ins.a) &
+            ", " & dtn & ", " & dw & ");\n"
+    acc.add "  cvn_dbg_destroy_site(" & dw & ");\n"
+    acc.add "  cvn_dbg_destroy_begin((void *)&" & localName(ins.a) & ", " &
+            dsz & ", " & dtn & ");\n"
+    acc.add "#endif\n"
     acc.add "  " & (if dt.len > 0: dt else: "cvn_str_destroy") & "(&" &
             localName(ins.a) & ");\n"
+    acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+    acc.add "  cvn_dbg_destroy_end((void *)&" & localName(ins.a) & ", " &
+            dsz & ", " & dtn & ");\n"
+    acc.add "#endif\n"
   of hiCheckResult:
     let st = hp.slotTypes[ins.a]
     if st.elem.kind == tyVoid:
@@ -463,13 +477,29 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiPathDestroy:
     let target = destroyTarget(ins.typeRef)
     if target.len > 0:
+      var targetAddr: string
       if ins.path.len == 0 and ins.rootPtr:
-        acc.add "  " & target & "(" & localName(ins.a) & ");\n"
+        targetAddr = localName(ins.a)
       elif ins.path.len == 0:
-        acc.add "  " & target & "(&" & localName(ins.a) & ");\n"
+        targetAddr = "&" & localName(ins.a)
       else:
-        acc.add "  " & target & "(&" &
-                pathText(localName(ins.a), ins.path, ins.rootPtr) & ");\n"
+        targetAddr = "&" &
+                     pathText(localName(ins.a), ins.path, ins.rootPtr)
+      let dw = if ins.where.len > 0: cStringLit(ins.where) else: "NULL"
+      let dsz = "(int64_t)sizeof(" & cType(ins.typeRef) & ")"
+      let dtn = cStringLit(ins.typeRef.name)
+      acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+      acc.add "  cvn_dbg_check_destroy((void *)(" & targetAddr & "), " &
+              dtn & ", " & dw & ");\n"
+      acc.add "  cvn_dbg_destroy_site(" & dw & ");\n"
+      acc.add "  cvn_dbg_destroy_begin((void *)(" & targetAddr & "), " &
+              dsz & ", " & dtn & ");\n"
+      acc.add "#endif\n"
+      acc.add "  " & target & "(" & targetAddr & ");\n"
+      acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+      acc.add "  cvn_dbg_destroy_end((void *)(" & targetAddr & "), " &
+              dsz & ", " & dtn & ");\n"
+      acc.add "#endif\n"
   of hiLoadPtr:
     acc.add "  " & localName(ins.dst) & " = *" & localName(ins.a) & ";\n"
   of hiStorePtr:
@@ -493,9 +523,10 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       acc.add "cvn_new_" & ins.typeRef.cname & "();\n"
     acc.add "  }\n"
   of hiObjFree:
-    acc.add "  cvn_free_bytes(" & localName(ins.a) & ", " &
+    let fw = if ins.where.len > 0: cStringLit(ins.where) else: "NULL"
+    acc.add "  cvn_free_tagged(" & localName(ins.a) & ", " &
             localName(ins.b) & ", (int64_t)sizeof(" &
-            cType(ins.typeRef) & "));\n"
+            cType(ins.typeRef) & "), " & fw & ");\n"
   of hiSpawn:
     # Параллельность решается на уровне сайта (см. isolation.nim): тело задачи
     # безопасно и регионы аргументов доказанно не пересекаются. Доверенная
@@ -1031,7 +1062,22 @@ proc emitTypes(prog: Program): string =
       return
     let tgt = destroyTarget(t)
     if tgt.len > 0:
-      acc.add "  " & tgt & "(&" & access & ");\n"
+      if t.destructorCName.len > 0:
+        # Пользовательский деструктор не проходит через cvn_destroy_<T>,
+        # поэтому проверку и отравление ставим на месте вызова.
+        let gsz = "(int64_t)sizeof(" & cType(t) & ")"
+        let gtn = cStringLit(t.name)
+        acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+        acc.add "  cvn_dbg_destroy_begin((void *)&" & access & ", " & gsz &
+                ", " & gtn & ");\n"
+        acc.add "#endif\n"
+        acc.add "  " & tgt & "(&" & access & ");\n"
+        acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+        acc.add "  cvn_dbg_destroy_end((void *)&" & access & ", " & gsz &
+                ", " & gtn & ");\n"
+        acc.add "#endif\n"
+      else:
+        acc.add "  " & tgt & "(&" & access & ");\n"
     elif t.kind == tyArray and needsDestroy(t.elem, depth + 1):
       let iv = "__d" & $depth
       acc.add "  for (int64_t " & iv & " = 0; " & iv & " < " &
@@ -1042,6 +1088,11 @@ proc emitTypes(prog: Program): string =
   for t in destroyTypesOf(prog):
     let dn = "cvn_destroy_" & cSanitize(t.cname)
     acc.add "void " & dn & "(" & cType(t) & " *p) {\n"
+    acc.add "  (void)p;\n"
+    acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+    acc.add "  cvn_dbg_destroy_begin((void *)p, (int64_t)sizeof *p, " &
+            cStringLit(t.name) & ");\n"
+    acc.add "#endif\n"
     if isSeqType(t):
       let et = t.typeArgs[0]
       if et.kind == tyPtr and et.elem.kind == tyObject and not et.elem.opaque:
@@ -1072,7 +1123,10 @@ proc emitTypes(prog: Program): string =
     else:
       for f in t.fields:
         destroyField("p->" & fieldC(f.name), f.typ, 0)
-    acc.add "  memset(p, 0, sizeof *p);\n"
+    acc.add "#ifdef CVN_DEBUG_ALLOC\n"
+    acc.add "  cvn_dbg_destroy_end((void *)p, (int64_t)sizeof *p, " &
+            cStringLit(t.name) & ");\n"
+    acc.add "#endif\n"
     acc.add "}\n\n"
   result = acc
 

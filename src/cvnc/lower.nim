@@ -993,6 +993,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.a = a
       ins.b = p
       ins.typeRef = n.typeRef
+      ins.where = l.curFile & ":" & $n.line
       l.emit(ins)
       return -1
     if callee.builtin == "destroy":
@@ -1004,6 +1005,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         ins.rootPtr = true
         ins.path = @[]
         ins.typeRef = n.typeRef
+        ins.where = l.curFile & ":" & $n.line
         l.emit(ins)
         return -1
       let r = l.lowerPath(n.args[0])
@@ -1012,6 +1014,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.rootPtr = r.rootPtr
       ins.path = r.path
       ins.typeRef = n.typeRef
+      ins.where = l.curFile & ":" & $n.line
       l.emit(ins)
       return -1
     if callee.builtin == "assert":

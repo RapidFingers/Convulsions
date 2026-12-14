@@ -18,8 +18,10 @@ proc main(): !void =
   s.items[0] = try concat(cAllocator(), "x", "y")
   assert(s.items[0].len == 2)
   s.items[0].destroy()
-  assert(s.items[0].len == 0)
-  s.destroy()
+
+  var t = Strings()
+  t.items[0] = try concat(cAllocator(), "a", "b")
+  t.destroy()
 
   var a: array[3, int] = [1, 2, 3]
   try bumpInt(a[1])

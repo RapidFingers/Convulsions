@@ -1,0 +1,14 @@
+{.profile: system.}
+from core/mem import cAllocator
+
+type
+  Node* = object
+    id*: int
+    name*: string
+
+proc main(): !void =
+  let a = cAllocator()
+  var n = Node(id: 1)
+  defer: a.destroy()
+  n.destroy()
+  n.destroy()

@@ -44,6 +44,7 @@ typedef struct dbg_node {
   void *user;
   const char *tag;
   const char *where;
+  const char *free_where;
   int64_t size;
 } dbg_node;
 
@@ -75,6 +76,7 @@ static dbg_state *g_dbg_states = NULL;
 static dbg_state *g_global_dbg = NULL;
 static _Thread_local const char *tls_dbg_tag = NULL;
 static _Thread_local const char *tls_dbg_where = NULL;
+static _Thread_local const char *tls_dbg_free_where = NULL;
 #ifdef CVN_DEBUG_ALLOC
 static cvn_allocator g_global_alloc;
 static int g_global_dbg_active = 0;
@@ -159,6 +161,7 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   node->user = user;
   node->tag = tls_dbg_tag != NULL ? tls_dbg_tag : "bytes";
   node->where = tls_dbg_where != NULL ? tls_dbg_where : "?";
+  node->free_where = NULL;
   node->size = (int64_t)size;
   node->next = s->live;
   s->live = node;
@@ -168,19 +171,35 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
 }
 
 static void dbg_free(void *st, void *p, size_t size) {
+  const char *where = tls_dbg_free_where;
   dbg_state *s = (dbg_state *)st;
   dbg_hdr *h;
   dbg_node *cur;
   int64_t i;
+  tls_dbg_free_where = NULL;
   if (p == NULL)
     return;
   if (!dbg_state_ok(s))
     cvn_alloc_fatal("debug free with wrong allocator");
   dbg_lock();
-  for (cur = s->freed; cur != NULL; cur = cur->next)
-    if (cur->user == p)
-      cvn_alloc_fatalf("double free of %s (%lld byte(s)) allocated at %s",
-                   cur->tag, (long long)cur->size, cur->where);
+  for (cur = s->freed; cur != NULL; cur = cur->next) {
+    if (cur->user == p) {
+      const char *tag = cur->tag;
+      const char *allocated = cur->where;
+      const char *first = cur->free_where != NULL ? cur->free_where : "?";
+      int64_t n = cur->size;
+      dbg_unlock();
+      cvn_alloc_fatalf(
+          "double free of %s (%lld byte(s))\n"
+          "  allocated at %s\n"
+          "  first freed at %s\n"
+          "  second free at %s\n"
+          "  ptr=%p",
+          tag, (long long)n, allocated, first,
+          where != NULL ? where : "?", p);
+      return;
+    }
+  }
   h = hdr_of(p);
   if (h->magic != CVN_DBG_MAGIC || h->owner != s)
     cvn_alloc_fatal("invalid free");
@@ -194,6 +213,7 @@ static void dbg_free(void *st, void *p, size_t size) {
                    h->node->where);
   dbg_unlink(s, h->node);
   h->magic = CVN_DBG_DEAD;
+  h->node->free_where = where;
   h->node->next = s->freed;
   s->freed = h->node;
   {
@@ -226,6 +246,13 @@ static void debug_tag_state(void *st, const char *tag, const char *where) {
   (void)st;
   tls_dbg_tag = tag;
   tls_dbg_where = where;
+}
+
+void cvn_debug_free_site(cvn_allocator a, const char *where) {
+  dbg_state *s = (dbg_state *)a.state;
+  if (!dbg_state_ok(s))
+    return;
+  tls_dbg_free_where = where;
 }
 
 static const cvn_allocator_vtable debug_vtable = {
@@ -286,6 +313,85 @@ bool cvn_debug_check(cvn_allocator a) {
   }
   dbg_unlock();
   return ok;
+}
+
+void cvn_dbg_check_destroy(void *p, const char *type_name,
+                          const char *where) {
+  dbg_state *s;
+  dbg_node *cur;
+  if (p == NULL)
+    return;
+  dbg_lock();
+  for (s = g_dbg_states; s != NULL; s = s->next_global) {
+    if (!dbg_state_ok(s))
+      continue;
+    for (cur = s->freed; cur != NULL; cur = cur->next) {
+      if (cur->user == p) {
+        const char *tag = type_name != NULL ? type_name : cur->tag;
+        const char *allocated = cur->where;
+        const char *freed_at =
+            cur->free_where != NULL ? cur->free_where : "?";
+        int64_t n = cur->size;
+        dbg_unlock();
+        cvn_alloc_fatalf(
+            "destroy of %s after free (%lld byte(s))\n"
+            "  allocated at %s\n"
+            "  freed at %s\n"
+            "  destroy at %s\n"
+            "  ptr=%p",
+            tag, (long long)n, allocated, freed_at,
+            where != NULL ? where : "?", p);
+        return;
+      }
+    }
+    for (cur = s->live; cur != NULL; cur = cur->next) {
+      if (cur->user == p) {
+        dbg_unlock();
+        return;
+      }
+    }
+  }
+  dbg_unlock();
+}
+
+/* Контракт destroy: ровно один раз. В debug уничтоженный объект заполняется
+   отравой, а вход в destroy проверяет первые байты: совпали — объект уже
+   уничтожен. В release ни проверки, ни заполнения нет. */
+#define CVN_DBG_POISON 0xDDu
+
+static _Thread_local const char *tls_destroy_site = NULL;
+
+void cvn_dbg_destroy_site(const char *where) { tls_destroy_site = where; }
+
+static int dbg_all_poison(const unsigned char *b, int64_t n) {
+  int64_t i;
+  for (i = 0; i < n; i++)
+    if (b[i] != CVN_DBG_POISON)
+      return 0;
+  return 1;
+}
+
+void cvn_dbg_destroy_begin(void *p, int64_t size, const char *type_name) {
+  int64_t n;
+  if (p == NULL || size <= 0)
+    return;
+  /* Только начало объекта: конструкторы обнуляют поля, но не обязаны
+     затирать выравнивающие промежутки в конце структуры. */
+  n = size < 8 ? size : 8;
+  if (dbg_all_poison((const unsigned char *)p, n))
+    cvn_alloc_fatalf(
+        "destroy of %s twice\n"
+        "  destroy at %s\n"
+        "  ptr=%p",
+        type_name != NULL ? type_name : "?",
+        tls_destroy_site != NULL ? tls_destroy_site : "?", p);
+}
+
+void cvn_dbg_destroy_end(void *p, int64_t size, const char *type_name) {
+  (void)type_name;
+  if (p == NULL || size <= 0)
+    return;
+  memset(p, CVN_DBG_POISON, (size_t)size);
 }
 
 static int64_t dbg_report_state(dbg_state *s) {

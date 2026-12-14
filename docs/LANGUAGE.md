@@ -497,8 +497,13 @@ let n = readInto(c, buf.slice()) catch:
   освобождают старые пары; `destroy()` освобождает бакеты, слоты и данные.
 - `Slice[T]` и `ptr T` невладеющие; `.destroy()` для них запрещён. Для
   выделения `ptr T` используйте `a.free(p)`, для полей — `p[].destroy()`.
+- Контракт `destroy()`: ровно один раз на значение. Повторный `destroy()` —
+  ошибка программиста: в отладочной сборке процесс завершается кодом 3 и
+  печатает место второго вызова, в release — неопределённое поведение.
+  После `destroy()` значение не используется, память объекта не обнуляется.
 - `{.destructor.}` на `proc f(x: var T)` регистрирует custom destructor;
-  он должен обнулять/помечать объект, чтобы повторный `destroy()` был безопасен.
+  он освобождает ресурсы и не обязан обнулять объект — повторный `destroy()`
+  по контракту запрещён.
 - `defer`/`errdefer` — LIFO. Для `a.create` объявляйте `defer: a.free(p)`,
   затем `defer: p[].destroy()` — при выходе LIFO сначала разрушит поля.
 - `arena/fixed` игнорируют индивидуальный `free`; `stack` требует LIFO
@@ -1457,8 +1462,9 @@ proc main(): !void =
   `error.Invalid`, текст — `libraryError(a)`.
 - `librarySymbol(lib, name)` — `!pointer`; отсутствие символа или закрытый
   handle — `error.Invalid`.
-- `Library` владеющий: `lib.destroy()` (`libraryDestroy`) закрывает handle,
-  повторный destroy безопасен; копировать `Library` нельзя.
+- `Library` владеющий: `lib.destroy()` (`libraryDestroy`) закрывает handle
+  ровно один раз; повторный destroy — ошибка (в debug — код 3). Копировать
+  `Library` нельзя.
 - `libraryError(a)` копирует в allocator последнее сообщение загрузчика
   текущего потока (`!string`).
 

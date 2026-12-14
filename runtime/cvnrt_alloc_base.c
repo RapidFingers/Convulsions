@@ -31,7 +31,7 @@ void cvn_alloc_fatal(const char *msg) {
 }
 
 void cvn_alloc_fatalf(const char *fmt, ...) {
-  char buf[512];
+  char buf[1024];
   va_list ap;
   va_start(ap, fmt);
   vsnprintf(buf, sizeof buf, fmt, ap);
@@ -261,6 +261,15 @@ void cvn_free_bytes(cvn_allocator a, void *p, int64_t n) {
     return;
   if (a.vtable == NULL || a.vtable->free == NULL)
     return;
+  a.vtable->free(a.state, p, (size_t)n);
+}
+
+void cvn_free_tagged(cvn_allocator a, void *p, int64_t n, const char *where) {
+  if (p == NULL || n < 0)
+    return;
+  if (a.vtable == NULL || a.vtable->free == NULL)
+    return;
+  cvn_debug_free_site(a, where);
   a.vtable->free(a.state, p, (size_t)n);
 }
 

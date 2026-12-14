@@ -70,6 +70,9 @@ void cvn_seq_destroy_ptr(void *seqp, int64_t elemSize,
   cvn_string *s = (cvn_string *)seqp;
   if (s == NULL)
     return;
+#ifdef CVN_DEBUG_ALLOC
+  cvn_dbg_destroy_begin((void *)s, (int64_t)sizeof *s, "Seq");
+#endif
   if (elemDestroy != NULL && s->ptr != NULL && elemSize > 0) {
     int64_t i;
     for (i = s->len - 1; i >= 0; i--)
@@ -77,7 +80,7 @@ void cvn_seq_destroy_ptr(void *seqp, int64_t elemSize,
   }
   if (s->ptr != NULL && elemSize > 0)
     cvn_seq_free(s->alloc, s->ptr, s->cap * elemSize);
-  s->ptr = NULL;
-  s->len = 0;
-  s->cap = 0;
+#ifdef CVN_DEBUG_ALLOC
+  cvn_dbg_destroy_end((void *)s, (int64_t)sizeof *s, "Seq");
+#endif
 }

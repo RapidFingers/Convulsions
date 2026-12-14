@@ -3736,6 +3736,39 @@ block:
     check "leaked 1 block" in r.output, "alloc: отчёт об утечке"
     check "Node" in r.output, "alloc: тип в отчёте"
 
+# ------------------------------------------------ e2e: аварии debug-аллокатора
+block:
+  let b = buildFixture("alloc_double_free.conv", "alloc_double_free",
+                       @["--debug"])
+  checkEq b.code, 0, "alloc-double-free: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 3, "alloc-double-free: код 3 (" & r.output & ")"
+    check "double free of Node" in r.output, "alloc-double-free: тип"
+    check "first freed at" in r.output, "alloc-double-free: первый сайт"
+    check "second free at" in r.output, "alloc-double-free: второй сайт"
+
+block:
+  let b = buildFixture("alloc_destroy_after_free.conv",
+                       "alloc_destroy_after_free", @["--debug"])
+  checkEq b.code, 0, "alloc-destroy-after-free: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 3, "alloc-destroy-after-free: код 3 (" & r.output & ")"
+    check "destroy of Node after free" in r.output,
+          "alloc-destroy-after-free: тип"
+    check "freed at" in r.output, "alloc-destroy-after-free: сайт free"
+    check "destroy at" in r.output, "alloc-destroy-after-free: сайт destroy"
+
+block:
+  let b = buildFixture("destroy_twice.conv", "destroy_twice", @["--debug"])
+  checkEq b.code, 0, "destroy-twice: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 3, "destroy-twice: код 3 (" & r.output & ")"
+    check "destroy of Node twice" in r.output, "destroy-twice: тип"
+    check "destroy at" in r.output, "destroy-twice: сайт второго destroy"
+
 let allocPositives = [
   ("alloc_debug_check_false.conv", "alloc_dbg_check", "debug-check-ok\n"),
   ("alloc_arena_debug.conv", "alloc_arena_dbg", "arena-debug-ok\n"),

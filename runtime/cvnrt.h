@@ -195,6 +195,24 @@ cvn_result_ptr    cvn_realloc_bytes(cvn_allocator a, void *p, int64_t oldn,
 cvn_result_ptr    cvn_realloc_aligned(cvn_allocator a, void *p, int64_t oldn,
                                       int64_t newn, int64_t align);
 void              cvn_free_bytes(cvn_allocator a, void *p, int64_t n);
+/* free с сайтом вызова: debug-аллокатор печатает его в отчёте о повторном
+ * освобождении. Для остальных аллокаторов where игнорируется. */
+void              cvn_free_tagged(cvn_allocator a, void *p, int64_t n,
+                                  const char *where);
+/* Проверка destroy по адресу, который уже вернулся аллокатору. Вызывается
+ * только из debug-сборки (см. сгенерированный C); на не-debug указателях
+ * (стек, статика) ничего не делает. */
+void              cvn_dbg_check_destroy(void *p, const char *type_name,
+                                        const char *where);
+/* Контракт destroy: ровно один раз. В debug объект после уничтожения
+ * заполняется отравой, а вход в destroy проверяет её и завершает процесс
+ * кодом 3. В release проверок и заполнения нет: объект после destroy
+ * не используется. */
+void              cvn_dbg_destroy_site(const char *where);
+void              cvn_dbg_destroy_begin(void *p, int64_t size,
+                                        const char *type_name);
+void              cvn_dbg_destroy_end(void *p, int64_t size,
+                                      const char *type_name);
 
 void              cvn_fixed_reset(cvn_allocator a);
 void              cvn_fixed_destroy(cvn_allocator a);

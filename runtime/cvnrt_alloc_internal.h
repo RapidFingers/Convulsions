@@ -56,4 +56,8 @@ static inline void cvn_alloc_pool_check(int owner, const char *name) {
 cvn_allocator cvn_debug_global_allocator(void);
 #endif
 
+/* Сайт вызова free: debug-аллокатор запоминает его в узле и печатает при
+   повторном освобождении. Для остальных аллокаторов — no-op. */
+void cvn_debug_free_site(cvn_allocator a, const char *where);
+
 #endif

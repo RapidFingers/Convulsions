@@ -345,10 +345,15 @@ invalid:
 void cvn_wstr_destroy(cvn_wstring *s) {
   if (s == NULL)
     return;
+#ifdef CVN_DEBUG_ALLOC
+  cvn_dbg_destroy_begin((void *)s, (int64_t)sizeof *s, "wstring");
+#endif
   if (s->ptr != NULL && s->alloc.vtable != NULL &&
       s->alloc.vtable->free != NULL)
     s->alloc.vtable->free(s->alloc.state, s->ptr, (size_t)s->cap);
-  memset(s, 0, sizeof *s);
+#ifdef CVN_DEBUG_ALLOC
+  cvn_dbg_destroy_end((void *)s, (int64_t)sizeof *s, "wstring");
+#endif
 }
 
 bool cvn_wstr_equal(cvn_wstring x, cvn_wstring y) {

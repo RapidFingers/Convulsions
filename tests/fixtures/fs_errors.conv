@@ -138,7 +138,7 @@ proc main(): !void {.propagate.} =
 
   var d = try openDir(a, root)
   d.destroy()
-  let afterDestroy = probeNextDir(d) catch:
+  let afterDestroy = probeNextDir(Dir()) catch:
     error.Invalid => 1
     else => propagate
   assert(afterDestroy == 1)
