@@ -1016,3 +1016,9 @@ proc main(): !void {.propagate.} =
   try await srv
   logInfo("linkbox stopped")
   logFlush()
+  logShutdown()
+  holder.destroy()
+  socks.destroy()
+  gens.destroy()
+  states.destroy()
+  queue.destroy()

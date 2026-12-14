@@ -912,6 +912,21 @@ proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
     e.leaRM(rcx, r10, 0)
     e.callSym("cvn_wstr_destroy", relocs)
   of tyObject:
+    if t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+      let et = t.typeArgs[0]
+      var es = typeSize(et)
+      if es <= 0:
+        es = 1
+      e.leaRM(rcx, r10, 0)
+      e.movRI(rdx, int64(es))
+      if et.kind == tyString:
+        e.leaRip(r8, "cvn_str_destroy", relocs)
+      elif et.kind == tyWString:
+        e.leaRip(r8, "cvn_wstr_destroy", relocs)
+      else:
+        e.xorReg(r8)
+      e.callSym("cvn_seq_destroy_ptr", relocs)
+      return
     for fld in t.fields:
       destroyLeaf(e, f, hp, ins, extra & fieldOffset(t, fld.name), fld.typ, relocs)
     e.emitAddrPath(f, hp, ins, r10)
@@ -1157,6 +1172,26 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
           e.emitAddrPath(f, hp, ins, r10)
           e.leaRM(rcx, r10, 0)
         e.callSym(t.destructorCName, relocs)
+      elif t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+        let et = t.typeArgs[0]
+        var es = typeSize(et)
+        if es <= 0:
+          es = 1
+        if ins.path.len == 0 and ins.rootPtr:
+          e.loadScalar(rcx, slotAddr(f, ins.a), t)
+        elif ins.path.len == 0:
+          e.leaRM(rcx, rbp, slotAddr(f, ins.a))
+        else:
+          e.emitAddrPath(f, hp, ins, r10)
+          e.leaRM(rcx, r10, 0)
+        e.movRI(rdx, int64(es))
+        if et.kind == tyString:
+          e.leaRip(r8, "cvn_str_destroy", relocs)
+        elif et.kind == tyWString:
+          e.leaRip(r8, "cvn_wstr_destroy", relocs)
+        else:
+          e.xorReg(r8)
+        e.callSym("cvn_seq_destroy_ptr", relocs)
       else:
         destroyLeaf(e, f, hp, ins, @[], t, relocs)
     else:

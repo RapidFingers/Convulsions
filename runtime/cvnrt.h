@@ -296,6 +296,7 @@ cvn_result_ptr    cvn_seq_realloc(cvn_allocator a, void *p,
                                   int64_t old_bytes, int64_t new_bytes,
                                   int64_t align);
 void              cvn_seq_free(cvn_allocator a, void *p, int64_t bytes);
+void              cvn_seq_destroy_ptr(void *seqp, int64_t elemSize, void (*elemDestroy)(void *));
 void             *cvn_null_ptr(void);
 int       cvn_worker_id(void);
 cvn_error cvn_error_make(int32_t code);

@@ -62,3 +62,22 @@ void cvn_seq_free(cvn_allocator a, void *p, int64_t bytes) {
 void *cvn_null_ptr(void) {
   return NULL;
 }
+
+/* Освобождение Seq по указателю: элементы (если задан деструктор) и буфер.
+   Раскладка Seq совпадает с cvn_string: ptr, len, cap, alloc. */
+void cvn_seq_destroy_ptr(void *seqp, int64_t elemSize,
+                         void (*elemDestroy)(void *)) {
+  cvn_string *s = (cvn_string *)seqp;
+  if (s == NULL)
+    return;
+  if (elemDestroy != NULL && s->ptr != NULL && elemSize > 0) {
+    int64_t i;
+    for (i = s->len - 1; i >= 0; i--)
+      elemDestroy((char *)s->ptr + i * elemSize);
+  }
+  if (s->ptr != NULL && elemSize > 0)
+    cvn_seq_free(s->alloc, s->ptr, s->cap * elemSize);
+  s->ptr = NULL;
+  s->len = 0;
+  s->cap = 0;
+}
