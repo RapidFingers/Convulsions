@@ -415,17 +415,17 @@ footer.foot code{font-size:.9em}
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p3-4">
+          <input type="checkbox" id="p3-4" checked>
           <label class="item" for="p3-4">
             <span class="lead">Снять «один ждущий на fd» и пересмотреть epoll-путь: мульти-ждущие, шардирование loop-потока или io_uring</span>
-            <span class="why"><code>fd_arm:1211-1212</code> возвращает −2 и второй ждёт получает фиктивный <code>CVN_IO_ERR</code>. <code>EPOLLONESHOT</code> + <code>epoll_ctl</code> на каждую парковку, один loop-поток на все таймеры и команды — второй сериализатор. Минимум — шардирование epoll с <code>SO_REUSEPORT</code>; io_uring — если профиль подтверждает syscall-налог.</span>
+            <span class="why"><code>fd_arm:1211-1212</code> возвращает −2 и второй ждёт получает фиктивный <code>CVN_IO_ERR</code>. <code>EPOLLONESHOT</code> + <code>epoll_ctl</code> на каждую парковку, один loop-поток на все таймеры и команды — второй сериализатор. Минимум — шардирование epoll с <code>SO_REUSEPORT</code>; io_uring — если профиль подтверждает syscall-налог.<br><b>Сделано 2026-12-15:</b> в POSIX <code>cvn_fdentry</code> хранит список ждущих <code>waiters</code> (через <code>cvn_task.fd_next</code>); <code>fd_arm</code> добавляет второго и последующих ждущих без <code>CVN_IO_ERR</code>, при расширении маски событий делает <code>EPOLL_CTL_MOD</code>, <code>fd_dispatch</code>/<code>fd_notify_close</code> будят всех. <code>test_fdwait</code> проверяет двух ждущих одного fd на готовность (на Windows AFD-путь остаётся с прежним ограничением). Шардирование loop/io_uring не делалось — выбран вариант мульти-ждущих. POSIX 16/16, strace epoll_ctl 18 на 17 взведений, Windows <code>test_fdwait 16 4</code> — <code>afd=1</code>, <code>c-fdwait-ok</code>.</span>
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p3-5">
+          <input type="checkbox" id="p3-5" checked>
           <label class="item" for="p3-5">
             <span class="lead">Таймеры: <code>event_wait_timeout</code> отменяет свою запись; гранулярность µs; не держать мёртвые узлы</span>
-            <span class="why">Одно бинарное дерево с <code>realloc</code> и <code>now_ms()</code> — субмиллисекундных таймеров нет; проснувшаяся раньше срока фибра оставляет мёртвый узел до его истечения (при массовых idle-таймаутах куча раздувается). Плюс <code>timeout = 1000</code> в <code>loop_thread_proc:1341</code>: idle-loop просыпается раз в секунду, а не «0 CPU».</span>
+            <span class="why">Одно бинарное дерево с <code>realloc</code> и <code>now_ms()</code> — субмиллисекундных таймеров нет; проснувшаяся раньше срока фибра оставляет мёртвый узел до его истечения (при массовых idle-таймаутах куча раздувается). Плюс <code>timeout = 1000</code> в <code>loop_thread_proc:1341</code>: idle-loop просыпается раз в секунду, а не «0 CPU».<br><b>Сделано 2026-12-15:</b> добавлены <code>now_us()</code> и микросекундные deadline'ы; <code>event_wait_timeout</code> получил поколение <code>timer_seq</code> и при раннем пробуждении по событию шлёт <code>CVN_LOOP_TIMER_CANCEL</code>, удаляя узел из кучи и отпуская ссылку задачи (<code>timer_cancel</code>); при отсутствии таймеров loop ждёт <code>INFINITE</code>/<code>-1</code> вместо 1000 мс. Системное ожидание epoll/IOCP по-прежнему принимает миллисекунды и округляет срок вверх (≤1 мс запаздывания), тогда как дедлайны и проверка истечения — в µs. Новый <code>tests/rt/test_timer_cancel.c</code> проверяет отмену через <code>cvn_task_live_count()</code>; POSIX 16/16 и Windows MinGW <code>test_timer_cancel</code>/<code>test_timer_batch</code> зелёные.</span>
           </label>
         </li>
         <li>

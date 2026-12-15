@@ -168,6 +168,8 @@ struct cvn_task {
   CVN_ALIGNAS(64) cvn_task *waiters;
   cvn_task *wait_next;
   cvn_task *wait_prev; /* двусвязный список событий для O(1) снятия по таймауту */
+  cvn_task *fd_next;   /* список ждущих одного POSIX fd (владелец — loop) */
+  uint64_t timer_seq;  /* поколение таймера event_wait_timeout для отмены */
   CVN_ALIGNAS(64) cvn_fiber *fiber;
   /* Windows: узел AFD-опроса встроен в задачу. Ожидание fd у задачи всегда
      одно, поэтому узел переиспользуется без аллокаций. */
@@ -762,7 +764,8 @@ enum {
   CVN_LOOP_TIMER = 1,
   CVN_LOOP_FD = 2,
   CVN_LOOP_STOP = 3,
-  CVN_LOOP_FD_CLOSE = 4
+  CVN_LOOP_FD_CLOSE = 4,
+  CVN_LOOP_TIMER_CANCEL = 5
 };
 
 typedef struct cvn_loop_cmd {
@@ -770,12 +773,14 @@ typedef struct cvn_loop_cmd {
   int fd;
   uint32_t events;
   int64_t deadline;
+  uint64_t seq;
   cvn_task *task;
   struct cvn_loop_cmd *next;
 } cvn_loop_cmd;
 
 typedef struct {
   int64_t deadline;
+  uint64_t seq;
   cvn_task *task;
 } cvn_timer;
 
@@ -800,8 +805,8 @@ static int g_wake_is_eventfd = 0;
    вместо пары ADD/DEL на каждую парковку. */
 typedef struct cvn_fdentry {
   int fd;
-  uint32_t events; /* заявленные события последнего ожидания */
-  cvn_task *task;  /* ожидающая задача либо NULL */
+  uint32_t events; /* объединённые события всех текущих ожиданий */
+  cvn_task *waiters; /* список ждущих задач (POSIX: мульти-ожидание) */
   int registered;  /* fd уже известен epoll'у (нужен MOD, а не ADD) */
   struct cvn_fdentry *next;
 } cvn_fdentry;
@@ -841,6 +846,24 @@ static int64_t now_ms(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+#endif
+}
+
+/* Микросекундные метки для таймеров: событие/сон с deadline в µs не обязаны
+   ждать следующей миллисекунды. */
+static int64_t now_us(void) {
+#ifdef _WIN32
+  LARGE_INTEGER freq;
+  LARGE_INTEGER ctr;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&ctr);
+  return (int64_t)((ctr.QuadPart / freq.QuadPart) * 1000000LL +
+                   ((ctr.QuadPart % freq.QuadPart) * 1000000LL) /
+                       freq.QuadPart);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000);
 #endif
 }
 
@@ -920,7 +943,7 @@ static void cmd_free_list_locked(cvn_loop_cmd *list) {
    разбудит его. Правило держится на том, что drain и sleep разделены вызовом
    epoll_wait/IOCP-ожидания. */
 static void loop_post(int kind, cvn_task *task, int fd, uint32_t events,
-                      int64_t deadline) {
+                      int64_t deadline, uint64_t seq) {
   cvn_loop_cmd *cmd;
   int wake_loop;
   loop_lock_enter();
@@ -934,6 +957,7 @@ static void loop_post(int kind, cvn_task *task, int fd, uint32_t events,
   cmd->fd = fd;
   cmd->events = events;
   cmd->deadline = deadline;
+  cmd->seq = seq;
   cmd->next = NULL;
   wake_loop = (g_cmd_head == NULL);
   if (g_cmd_tail != NULL)
@@ -969,7 +993,7 @@ static void (*g_loop_poll_hook)(void) = NULL;
 
 void cvn_loop_set_poll_hook(void (*fn)(void)) { g_loop_poll_hook = fn; }
 
-static void timer_push(int64_t deadline, cvn_task *t) {
+static void timer_push(int64_t deadline, cvn_task *t, uint64_t seq) {
   int i;
   if (g_timer_count == g_timer_cap) {
     g_timer_cap = g_timer_cap == 0 ? 16 : g_timer_cap * 2;
@@ -988,6 +1012,7 @@ static void timer_push(int64_t deadline, cvn_task *t) {
   }
   g_timers[i].deadline = deadline;
   g_timers[i].task = t;
+  g_timers[i].seq = seq;
 }
 
 static cvn_timer timer_pop(void) {
@@ -1013,6 +1038,56 @@ static cvn_timer timer_pop(void) {
     g_timers[i] = last;
   }
   return top;
+}
+
+/* Отмена раннего таймера event_wait_timeout: удаляем узел из кучи и отпускаем
+   ссылку, которую держал таймер. Совпадение по seq не задевает новый таймер
+   той же задачи. Вызывается только из потока loop'а. */
+static void timer_cancel(cvn_task *t, uint64_t seq) {
+  int i;
+  if (t == NULL || g_timer_count == 0)
+    return;
+  for (i = 0; i < g_timer_count; i++) {
+    if (g_timers[i].task == t && g_timers[i].seq == seq)
+      break;
+  }
+  if (i == g_timer_count)
+    return;
+  {
+    cvn_timer removed = g_timers[i];
+    cvn_timer last = g_timers[--g_timer_count];
+    if (i < g_timer_count) {
+      int pos = i;
+      if (pos > 0 && last.deadline < g_timers[(pos - 1) / 2].deadline) {
+        while (pos > 0) {
+          int p = (pos - 1) / 2;
+          if (g_timers[p].deadline <= last.deadline)
+            break;
+          g_timers[pos] = g_timers[p];
+          pos = p;
+        }
+        g_timers[pos] = last;
+      } else {
+        int n = g_timer_count;
+        for (;;) {
+          int l = pos * 2 + 1;
+          int r = l + 1;
+          int m;
+          if (l >= n)
+            break;
+          m = l;
+          if (r < n && g_timers[r].deadline < g_timers[l].deadline)
+            m = r;
+          if (g_timers[m].deadline >= last.deadline)
+            break;
+          g_timers[pos] = g_timers[m];
+          pos = m;
+        }
+        g_timers[pos] = last;
+      }
+    }
+    task_release_ref(removed.task);
+  }
 }
 
 /* Пробуждение припаркованной задачи. Единственная реализация для await,
@@ -1168,7 +1243,9 @@ static void loop_process_cmds(cvn_loop_cmd *head, int *stopping) {
     cvn_loop_cmd *next = cmd->next;
     cmd->next = NULL;
     if (cmd->kind == CVN_LOOP_TIMER) {
-      timer_push(cmd->deadline, cmd->task);
+      timer_push(cmd->deadline, cmd->task, cmd->seq);
+    } else if (cmd->kind == CVN_LOOP_TIMER_CANCEL) {
+      timer_cancel(cmd->task, cmd->seq);
     } else if (cmd->kind == CVN_LOOP_STOP) {
       *stopping = 1;
     }
@@ -1184,7 +1261,7 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
   for (;;) {
     cvn_loop_cmd *cmds;
     int stopping = 0;
-    int timeout = 1000;
+    DWORD timeout = INFINITE;
     DWORD bytes = 0;
     ULONG_PTR key = 0;
     LPOVERLAPPED pov = NULL;
@@ -1200,11 +1277,16 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
       break;
 
     if (g_timer_count > 0) {
-      int64_t d = g_timers[0].deadline - now_ms();
-      timeout = d <= 0 ? 0 : (int)(d > 1000 ? 1000 : d);
+      int64_t d = g_timers[0].deadline - now_us();
+      if (d <= 0) {
+        timeout = 0;
+      } else {
+        int64_t ms = (d + 999) / 1000;
+        timeout = (DWORD)(ms > 2147483647LL ? 2147483647LL : ms);
+      }
     }
 
-    ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, (DWORD)timeout);
+    ok = GetQueuedCompletionStatus(g_iocp, &bytes, &key, &pov, timeout);
     if (pov != NULL) {
       if (key == CVN_IOCP_AFD) {
         void *owner = NULL;
@@ -1223,7 +1305,7 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
     }
 
     {
-      int64_t now = now_ms();
+      int64_t now = now_us();
       while (g_timer_count > 0 && g_timers[0].deadline <= now) {
         cvn_timer t = timer_pop();
         wake_add(t.task, 0, 1);
@@ -1429,8 +1511,33 @@ static int fd_arm(int fd, uint32_t events, cvn_task *t) {
   e = fd_map_acquire(fd);
   if (e == NULL)
     return -1;
-  if (e->task != NULL)
-    return -2; /* второй ждущий на том же fd — fail-closed, не вечный сон */
+  if (e->waiters != NULL) {
+    /* На один fd уже ждут: добавляем в список; epoll_ctl нужен только если
+       новый ждущий расширяет маску событий (повторный MOD не делаем). */
+    uint32_t combined = e->events | events;
+    if (combined != e->events) {
+      memset(&ev, 0, sizeof ev);
+      if (combined & CVN_IO_READ)
+        ev.events |= EPOLLIN;
+      if (combined & CVN_IO_WRITE)
+        ev.events |= EPOLLOUT;
+      ev.events |= EPOLLONESHOT;
+      ev.data.fd = fd;
+      cvn_stats_inc(CVN_ST_FD_REGS);
+      rc = epoll_ctl(g_epoll_fd, EPOLL_CTL_MOD, fd, &ev);
+      if (rc != 0)
+        return -1;
+      e->events = combined;
+    }
+    t->fd_next = NULL;
+    {
+      cvn_task **pp = &e->waiters;
+      while (*pp != NULL)
+        pp = &(*pp)->fd_next;
+      *pp = t;
+    }
+    return 0;
+  }
   memset(&ev, 0, sizeof ev);
   if (events & CVN_IO_READ)
     ev.events |= EPOLLIN;
@@ -1456,33 +1563,45 @@ static int fd_arm(int fd, uint32_t events, cvn_task *t) {
   }
   e->registered = 1;
   e->events = events;
-  e->task = t;
+  t->fd_next = NULL;
+  e->waiters = t;
   return 0;
 }
 
-/* Готовность fd: событие из epoll'а. ONESHOT уже разоружил fd — снимаем только
-   ожидающего и кладём пробуждение в батч. Неизвестный fd — застарелое событие
-   (DEL не нужен, см. fd_notify_close), игнорируем. */
+/* Готовность fd: событие из epoll'а. ONESHOT уже разоружил fd — будим всех
+   ждущих этого fd. Неизвестный fd — застарелое событие (DEL не нужен, см.
+   fd_notify_close), игнорируем. */
 static void fd_dispatch(int fd, uint32_t events) {
   cvn_fdentry *e = fd_map_find(fd);
   cvn_task *t;
-  if (e == NULL || e->task == NULL)
+  if (e == NULL || e->waiters == NULL)
     return;
-  t = e->task;
-  e->task = NULL;
-  wake_add(t, events, 0);
+  t = e->waiters;
+  e->waiters = NULL;
+  while (t != NULL) {
+    cvn_task *next = t->fd_next;
+    t->fd_next = NULL;
+    wake_add(t, events, 0);
+    t = next;
+  }
 }
 
-/* Закрытие: разбудить ожидающего и снять запись. DEL не нужен: close(2) сам
-   снимает регистрацию, а при переиспользовании номера fd взведение уйдёт в
-   MOD/ADD self-heal. Это убирает и гонку «DEL по уже переиспользованному fd». */
+/* Закрытие: разбудить всех ожидающих и снять запись. DEL не нужен: close(2)
+   сам снимает регистрацию, а при переиспользовании номера fd взведение уйдёт
+   в MOD/ADD self-heal. Это убирает и гонку «DEL по уже переиспользованному
+   fd». */
 static void fd_notify_close(int fd) {
   cvn_fdentry *e = fd_map_find(fd);
+  cvn_task *t;
   if (e == NULL)
     return;
-  if (e->task != NULL) {
-    wake_add(e->task, CVN_IO_ERR, 0);
-    e->task = NULL;
+  t = e->waiters;
+  e->waiters = NULL;
+  while (t != NULL) {
+    cvn_task *next = t->fd_next;
+    t->fd_next = NULL;
+    wake_add(t, CVN_IO_ERR, 0);
+    t = next;
   }
   fd_map_remove(fd);
 }
@@ -1531,7 +1650,9 @@ static void loop_process_cmds(cvn_loop_cmd *head, int *stopping) {
     cvn_loop_cmd *next = cmd->next;
     cmd->next = NULL;
     if (cmd->kind == CVN_LOOP_TIMER) {
-      timer_push(cmd->deadline, cmd->task);
+      timer_push(cmd->deadline, cmd->task, cmd->seq);
+    } else if (cmd->kind == CVN_LOOP_TIMER_CANCEL) {
+      timer_cancel(cmd->task, cmd->seq);
     } else if (cmd->kind == CVN_LOOP_FD) {
       int rc = fd_arm(cmd->fd, cmd->events, cmd->task);
       if (rc != 0) {
@@ -1559,7 +1680,7 @@ static void *loop_thread_proc(void *p) {
   for (;;) {
     cvn_loop_cmd *cmds;
     int stopping = 0;
-    int timeout = 1000;
+    int timeout = -1;
     int n;
     int i;
 
@@ -1573,8 +1694,13 @@ static void *loop_thread_proc(void *p) {
       break;
 
     if (g_timer_count > 0) {
-      int64_t d = g_timers[0].deadline - now_ms();
-      timeout = d <= 0 ? 0 : (int)(d > 1000 ? 1000 : d);
+      int64_t d = g_timers[0].deadline - now_us();
+      if (d <= 0) {
+        timeout = 0;
+      } else {
+        int64_t ms = (d + 999) / 1000;
+        timeout = (int)(ms > 2147483647LL ? 2147483647LL : ms);
+      }
     }
     /* Разбор команд мог накопить пробуждения (ошибки взведения, закрытия). */
     wake_flush();
@@ -1602,7 +1728,7 @@ static void *loop_thread_proc(void *p) {
 
     /* Истёкшие таймеры — в тот же батч и под тот же захват g_lock. */
     {
-      int64_t now = now_ms();
+      int64_t now = now_us();
       while (g_timer_count > 0 && g_timers[0].deadline <= now) {
         cvn_timer t = timer_pop();
         wake_add(t.task, 0, 1);
@@ -1646,7 +1772,7 @@ static void loop_start_thread(void) {
 
 static void loop_shutdown(void) {
   cvn_loop_cmd *left;
-  loop_post(CVN_LOOP_STOP, NULL, 0, 0, 0);
+  loop_post(CVN_LOOP_STOP, NULL, 0, 0, 0, 0);
   atomic_store_explicit(&g_loop_stop, 1, memory_order_release);
   pthread_join(g_loop_thread, NULL);
   g_loop_running = 0;
@@ -2367,32 +2493,38 @@ bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
   e->waiters = cur;
   /* Ссылку отпустит таймер: он переживает парковку. */
   task_ref(cur);
-  lock_leave();
-  event_leave(e);
-  /* Узел команды — из пула loop'а: аллокации на парковку нет. */
-  loop_post(CVN_LOOP_TIMER, cur, 0, 0, now_ms() + ms);
-  switch_to_sched();
-  /* Проснулись: либо событие, либо таймаут. Снимаем себя из списка за O(1)
-     по wait_prev/wait_next, если event_set ещё не забрал нас целиком. */
-  event_enter(e);
   {
-    cvn_task *prev = cur->wait_prev;
-    cvn_task *next = cur->wait_next;
-    if (prev != NULL) {
-      prev->wait_next = next;
-      if (next != NULL)
-        next->wait_prev = prev;
-    } else if (e->waiters == cur) {
-      e->waiters = next;
-      if (next != NULL)
-        next->wait_prev = NULL;
+    uint64_t seq = ++cur->timer_seq;
+    lock_leave();
+    event_leave(e);
+    /* Узел команды — из пула loop'а: аллокации на парковку нет. */
+    loop_post(CVN_LOOP_TIMER, cur, 0, 0, now_us() + ms * 1000LL, seq);
+    switch_to_sched();
+    event_enter(e);
+    {
+      cvn_task *prev = cur->wait_prev;
+      cvn_task *next = cur->wait_next;
+      if (prev != NULL) {
+        prev->wait_next = next;
+        if (next != NULL)
+          next->wait_prev = prev;
+      } else if (e->waiters == cur) {
+        e->waiters = next;
+        if (next != NULL)
+          next->wait_prev = NULL;
+      }
+      cur->wait_next = NULL;
+      cur->wait_prev = NULL;
     }
-    cur->wait_next = NULL;
-    cur->wait_prev = NULL;
+    ok = e->set != 0;
+    event_leave(e);
+    if (ok) {
+      /* Проснулись по событию раньше таймаута: снимаем узел из кучи loop'а
+         и отпускаем ссылку таймера. seq не заденет следующий таймер задачи. */
+      loop_post(CVN_LOOP_TIMER_CANCEL, cur, 0, 0, 0, seq);
+    }
+    return ok;
   }
-  ok = e->set != 0;
-  event_leave(e);
-  return ok;
 }
 
 void cvn_sleep_ms(int64_t ms) {
@@ -2411,7 +2543,7 @@ void cvn_sleep_ms(int64_t ms) {
      указывал бы на неё. */
   task_ref(t);
   lock_leave();
-  loop_post(CVN_LOOP_TIMER, t, 0, 0, now_ms() + ms);
+  loop_post(CVN_LOOP_TIMER, t, 0, 0, now_us() + ms * 1000LL, 0);
   switch_to_sched();
 }
 
@@ -2499,7 +2631,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   t->io_events = 0;
   task_park_begin(t);
   lock_leave();
-  loop_post(CVN_LOOP_FD, t, fd, events, 0);
+  loop_post(CVN_LOOP_FD, t, fd, events, 0, 0);
   switch_to_sched();
   lock_enter();
   {
@@ -2515,7 +2647,7 @@ void cvn_task_notify_fd_close(int fd) {
 #ifndef _WIN32
   if (fd < 0 || !g_loop_running)
     return;
-  loop_post(CVN_LOOP_FD_CLOSE, NULL, fd, 0, 0);
+  loop_post(CVN_LOOP_FD_CLOSE, NULL, fd, 0, 0, 0);
 #else
   /* AFD: отменяем опрос — завершение придёт как CANCELLED и разбудит задачу
      с ошибкой. На legacy-пути отменять нечего. */

@@ -91,6 +91,19 @@ static void fd_reader(void *p) {
   }
 }
 
+#ifndef _WIN32
+/* Ждёт готовность fd и не читает данные: проверяет мульти-ожидание одного fd. */
+static void fd_wait_only(void *p) {
+  fd_env *e = (fd_env *)p;
+  int ev = cvn_task_wait_fd(e->fd, CVN_IO_READ);
+  e->results[e->index] = (ev & CVN_IO_READ) ? 1 : -1;
+  {
+    int r = e->results[e->index];
+    cvn_task_finish_current(&r, (int64_t)sizeof r);
+  }
+}
+#endif
+
 static void delayed_writer(void *p) {
   writer_env *e = (writer_env *)p;
   char c = 'x';
@@ -260,9 +273,8 @@ static int test_many_fds(int n, int ready_first) {
   return ok ? 0 : -1;
 }
 
-/* Второй ждущий на тот же fd обязан получить ошибку, а не уснуть навсегда.
-   На Windows свойство обеспечивает AFD-путь; на legacy WSAPoll его нет,
-   поэтому тест вызывается только при cvn_afd_available(). */
+#ifdef _WIN32
+/* Windows: второй ждущий на тот же fd получает ошибку (AFD-путь). */
 static void test_double_wait(void) {
   int a = -1;
   int b = -1;
@@ -296,6 +308,42 @@ static void test_double_wait(void) {
   CHECK(results[1] == -1, "double-wait: второй ждущий получил ошибку");
   close_pair(a, b);
 }
+#else
+/* POSIX: несколько фибер могут ждать готовности одного fd; готовность будит
+   всех, без фиктивного CVN_IO_ERR второму. */
+static void test_multi_wait(void) {
+  int a = -1;
+  int b = -1;
+  int results[2] = {-100, -100};
+  fd_env envs[2];
+  cvn_task *t1;
+  cvn_task *t2;
+  char c = 'x';
+  if (make_pair(&a, &b) != 0) {
+    failures++;
+    return;
+  }
+  envs[0].fd = a;
+  envs[0].peer = b;
+  envs[0].index = 0;
+  envs[0].results = results;
+  envs[1] = envs[0];
+  envs[1].index = 1;
+
+  t1 = cvn_task_spawn(fd_wait_only, &envs[0], (int64_t)sizeof envs[0],
+                      (int64_t)sizeof(int));
+  cvn_sleep_ms(20);
+  t2 = cvn_task_spawn(fd_wait_only, &envs[1], (int64_t)sizeof envs[1],
+                      (int64_t)sizeof(int));
+  cvn_sleep_ms(20);
+  (void)send(TEST_FD(b), &c, 1, 0);
+  (void)cvn_task_await(t1);
+  (void)cvn_task_await(t2);
+  CHECK(results[0] == 1, "multi-wait: первый ждущий получил готовность");
+  CHECK(results[1] == 1, "multi-wait: второй ждущий получил готовность");
+  close_pair(a, b);
+}
+#endif
 
 /* Закрытие fd из другой фибры будит ожидающего. На Windows работает через
    AFD (отмена опроса), на POSIX — через notify/close; при отсутствии AFD тест
@@ -345,7 +393,8 @@ static cvn_error run_tests(void) {
   }
   printf("afd=%d\n", cvn_afd_available());
 #else
-  test_double_wait();
+  if (n >= 16)
+    test_multi_wait();
   test_close_wakes();
 #endif
   printf("fds=%d\n", n);

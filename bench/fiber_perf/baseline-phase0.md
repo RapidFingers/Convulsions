@@ -135,3 +135,19 @@
 - Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; `test_idle 4` печатает `idle_cpu_ms=0`; `test_steal 4` — `steal_pack_stolen=6`. Windows MinGW `test_idle 4` — `idle_cpu_ms=0`, `c-idle-ok`; `test_steal 4` — `c-steal-ok`.
 - Замеры после p3-3: `fiber_spawn` k=8 w=12 — 2 µs/оп (47 мс на 20 000, без регресса); k=1 w=1/12 — 16/15 мс на 20 000 (≈1.25–1.33 млн оп/с); `fiber_park` w=1/12 — 0.8/1.55 µs/оп.
 - p3-3 отмечен выполненным в `fiber-perf-plan.html`.
+
+## Продолжение 2026-12-15: Фаза 3 (p3-5)
+
+- `runtime/cvnrt_fiber.c`: добавлен `now_us()`; таймеры и `cvn_sleep_ms`/`cvn_event_wait_timeout` используют микросекундные дедлайны, проверка истечения — по `now_us()`. Системное ожидание epoll/IOCP принимает миллисекунды и округляет срок вверх (≤1 мс запаздывания).
+- У `cvn_task` появилось поколение `timer_seq`; `event_wait_timeout` при раннем пробуждении по событию шлёт `CVN_LOOP_TIMER_CANCEL`; `timer_cancel` удаляет узел из кучи и отпускает ссылку задачи, не задевая новый таймер той же задачи по `seq`.
+- В обоих loop-потоках (Windows/POSIX) при отсутствии таймеров ожидание стало `INFINITE`/`-1`; прежний периодический 1000 мс таймаут убран.
+- Добавлен `tests/rt/test_timer_cancel.c` (в `run_posix.sh`): раннее событие на 5 с и обычный таймаут 2 мс; проверяется возврат к `cvn_task_live_count() == 1` после `await`/`release`, то есть отсутствие мёртвого узла-держателя ссылки.
+- Проверки: `sh tests/rt/run_posix.sh` — 16/16 зелёные (`test_idle 4` — `idle_cpu_ms=0`, `test_timer_batch 64 4` — `c-timer-batch-ok`, `test_timer_cancel` — `c-timer-cancel-ok`); Windows MinGW `test_timer_cancel`, `test_timer_batch 64 4`, `test_idle 4` пройдены.
+- p3-5 отмечен выполненным в `fiber-perf-plan.html` с оговоркой про округление системного ожидания до мс.
+
+## Продолжение 2026-12-15: Фаза 3 (p3-4)
+
+- POSIX epoll-путь: `cvn_fdentry.task` заменён на список `waiters` (связь через `cvn_task.fd_next`); `fd_arm` добавляет второго/последующих ждущих того же fd, не возвращая `-2` и не будя второго фиктивным `CVN_IO_ERR`; при расширении маски событий делает `EPOLL_CTL_MOD`, а `fd_dispatch` и `fd_notify_close` будят всех ждущих.
+- `tests/rt/test_fdwait.c`: на POSIX сценарий `test_double_wait` заменён на `test_multi_wait` (две фиберы ждут один fd, отправка байта будит обе); Windows AFD-путь сохраняет прежнюю проверку конфликта и проходит отдельно.
+- Проверки: `sh tests/rt/run_posix.sh` — 16/16 зелёные; `test_fdwait 256 4` — `c-fdwait-ok`; strace-гейт `test_fdwait 8 4` — `epoll_ctl: 18 на 17 взведений` (в пределах wake-fd). Windows MinGW `test_fdwait 16 4` — `afd=1`, `c-fdwait-ok`.
+- Шардирование epoll-loop и io_uring не реализованы — p3-4 закрыт выбранным минимумом (мульти-ждущие на POSIX); p3-4 отмечен в `fiber-perf-plan.html`.
