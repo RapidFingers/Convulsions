@@ -114,6 +114,16 @@ proc defaultHttpConfig*(): HttpConfig =
 proc copyString(a: Allocator, s: string): !string =
   return substring(a, s, 0, s.len)
 
+# Массовое добавление байтов в Seq[byte] одним memCopy вместо побайтового add.
+proc appendBytesTo(w: var Seq[byte], b: Slice[byte]): !void {.propagate.} =
+  if b.len <= 0:
+    return
+  let old = w.len
+  try w.reserve(old + b.len)
+  w.len = old + b.len
+  let dst = w.subSlice(old, b.len)
+  memCopy(dst.data, b.data, b.len)
+
 proc newResponse*(a: Allocator, status: int): !Response =
   let headers = try newSeq[Header](a, 0)
   let strings = try newSeq[string](a, 0)
@@ -142,12 +152,10 @@ proc setBodyBytes*(res: var Response, body: Slice[byte]): !void =
     try fail[void](error.Invalid)
   res.bodyBuf.clear()
   try res.bodyBuf.reserve(body.len)
-  var i = 0
-  while i < body.len:
-    let b = body.at(i)
-    try res.bodyBuf.add(b)
-    i = i + 1
+  res.bodyBuf.len = body.len
   let sl = res.bodyBuf.asSlice()
+  if body.len > 0:
+    memCopy(sl.data, body.data, body.len)
   res.body = sl
 
 proc setBody*(res: var Response, body: string): !void =
@@ -170,12 +178,10 @@ proc setContentType*(res: var Response, contentType: string): !void =
   let b = contentType.bytes()
   res.contentTypeBuf.clear()
   try res.contentTypeBuf.reserve(b.len)
-  var i = 0
-  while i < b.len:
-    let ch = b.at(i)
-    try res.contentTypeBuf.add(ch)
-    i = i + 1
+  res.contentTypeBuf.len = b.len
   let sl = res.contentTypeBuf.asSlice()
+  if b.len > 0:
+    memCopy(sl.data, b.data, b.len)
   res.contentType = sl
 
 proc sameString(a: Slice[byte], b: string): bool =
@@ -680,11 +686,7 @@ proc emitError(c: var HttpConn, status: int): !void {.propagate.} =
   try rawAppend(c.wire, "\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ")
   try rawInt(c.wire, body.len)
   try rawAppend(c.wire, "\r\n\r\n")
-  var i = 0
-  while i < body.len:
-    let ch = body.at(i)
-    try c.wire.add(ch)
-    i = i + 1
+  try appendBytesTo(c.wire, body)
   try write(c.sock, c.wire.asSlice())
 
 proc readRequest*(c: var HttpConn): !Request {.propagate.} =
@@ -762,12 +764,7 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
   return r
 
 proc appendString(w: var Seq[byte], s: string): !void {.propagate.} =
-  let b = s.bytes()
-  var i = 0
-  while i < b.len:
-    let ch = b.at(i)
-    try w.add(ch)
-    i = i + 1
+  try appendBytesTo(w, s.bytes())
 
 proc appendInt(w: var Seq[byte], n0: int): !void {.propagate.} =
   var n = n0
@@ -975,11 +972,7 @@ proc writeResponse*(c: var HttpConn, req: Request,
   try appendString(c.wire, "\r\nServer: convulsions/0.19\r\n")
   if res.contentType.len > 0:
     try appendString(c.wire, "Content-Type: ")
-    var i = 0
-    while i < res.contentType.len:
-      let ch = res.contentType.at(i)
-      try c.wire.add(ch)
-      i = i + 1
+    try appendBytesTo(c.wire, res.contentType)
     try appendString(c.wire, "\r\n")
   let bodyless = res.status == 204 or res.status == 304
   if not bodyless:
@@ -994,25 +987,16 @@ proc writeResponse*(c: var HttpConn, req: Request,
   var i = 0
   while i < res.headers.len:
     let h = res.headers.get(i)
-    var j = 0
-    while j < h.name.len:
-      let ch = h.name.at(j)
-      try c.wire.add(ch)
-      j = j + 1
+    try appendBytesTo(c.wire, h.name)
     try appendString(c.wire, ": ")
-    j = 0
-    while j < h.value.len:
-      let ch = h.value.at(j)
-      try c.wire.add(ch)
-      j = j + 1
+    try appendBytesTo(c.wire, h.value)
     try appendString(c.wire, "\r\n")
     i = i + 1
   try appendString(c.wire, "\r\n")
   let suppress = bodyless or methodIs(req, "HEAD")
-  if suppress or res.body.len == 0:
-    try write(c.sock, c.wire.asSlice())
-  else:
-    try write2(c.sock, c.wire.asSlice(), res.body)
+  if not suppress and res.body.len > 0:
+    try appendBytesTo(c.wire, res.body)
+  try write(c.sock, c.wire.asSlice())
 
 proc writeError*(c: var HttpConn, status: int, close: bool): !void {.propagate.} =
   let body = statusBody(status).bytes()

@@ -43,7 +43,7 @@ typedef int cvn_fd_t;
 #endif
 
 #define CVN_NET_MAX_READ (16 * 1024 * 1024)
-#define CVN_NET_BACKLOG 64
+#define CVN_NET_BACKLOG 1024
 
 static cvn_error net_err(int32_t code) {
   return cvn_error_make(code);

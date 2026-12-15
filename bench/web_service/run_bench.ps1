@@ -1,0 +1,258 @@
+<#
+.SYNOPSIS
+    Сравнение производительности веб-сервиса на Convulsions и на Go.
+
+.DESCRIPTION
+    Собирает оба сервера (bench/web_service/convulsions/web_service.conv,
+    bench/web_service/go/main.go), общий нагрузчик (loadgen/main.go) и
+    прогоняет матрицу conns x repeats для каждого эндпоинта. Пишет результаты
+    в results.tsv / results.json / results.md.
+
+.EXAMPLE
+    pwsh -File run_bench.ps1
+    pwsh -File run_bench.ps1 -Conns 1,64,256 -Msgs 200 -Repeats 3
+#>
+param(
+  [object]$Conns = @(1, 64, 256),
+  [int]$Msgs = 200,
+  [int]$Repeats = 3,
+  [string]$Paths = '/ping,/json',
+  [int]$PortConv = 18081,
+  [int]$PortGo = 18082,
+  [int]$Workers = 0,
+  [int]$Domains = 4,
+  [switch]$SkipBuild
+)
+
+if ($Workers -le 0) { $Workers = [Environment]::ProcessorCount }
+
+$ErrorActionPreference = 'Stop'
+$Inv = [System.Globalization.CultureInfo]::InvariantCulture
+
+function ConvertTo-IntList($value, [int[]]$default) {
+  if ($null -eq $value) { return $default }
+  if ($value -is [array]) { return @($value | ForEach-Object { [int]$_ }) }
+  $parts = ([string]$value).Split([char[]]@(',', ';', ' ', "`t"),
+    [StringSplitOptions]::RemoveEmptyEntries)
+  if ($parts.Count -eq 0) { return $default }
+  return @($parts | ForEach-Object { [int]$_ })
+}
+$Conns = ConvertTo-IntList $Conns @(1, 64, 256)
+$PathList = @($Paths.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' })
+
+$Here = $PSScriptRoot
+$RepoRoot = (Resolve-Path (Join-Path $Here '..\..')).Path
+$BuildDir = Join-Path $Here 'build'
+$CvnExe = Join-Path $RepoRoot 'bin\cvn.exe'
+$GoExe = 'C:\golang\bin\go.exe'
+$ConvExe = Join-Path $BuildDir 'web_service_conv.exe'
+$GoSrvExe = Join-Path $BuildDir 'web_service_go.exe'
+$LoadExe = Join-Path $BuildDir 'loadgen.exe'
+
+New-Item -ItemType Directory -Force $BuildDir | Out-Null
+
+if (-not $SkipBuild) {
+  Write-Host '== сборка ==' -ForegroundColor Cyan
+  & $CvnExe build (Join-Path $Here 'convulsions\web_service.conv') `
+      -o (Join-Path $BuildDir 'web_service_conv') --release --quiet `
+      --fiber-workers=$Workers
+  if ($LASTEXITCODE -ne 0) { throw 'сборка Convulsions-сервера провалилась' }
+  & $GoExe build -o $GoSrvExe (Join-Path $Here 'go\main.go')
+  if ($LASTEXITCODE -ne 0) { throw 'сборка Go-сервера провалилась' }
+  & $GoExe build -o $LoadExe (Join-Path $Here 'loadgen\main.go')
+  if ($LASTEXITCODE -ne 0) { throw 'сборка нагрузчика провалилась' }
+}
+
+function Get-Median([double[]]$values) {
+  if ($values.Count -eq 0) { return [double]::NaN }
+  $sorted = @($values | Sort-Object)
+  $mid = [int][math]::Floor($sorted.Count / 2)
+  if ($sorted.Count % 2 -eq 1) { return [double]$sorted[$mid] }
+  return ([double]$sorted[$mid - 1] + [double]$sorted[$mid]) / 2.0
+}
+function Format-Inv([double]$v, [string]$fmt = 'N1') {
+  return $v.ToString($fmt, $Inv)
+}
+
+function Invoke-ServerRun([string]$exe, [int]$port, [string]$path, [int]$conns, [int]$rep) {
+  $out = Join-Path $BuildDir ("srv_{0}_{1}_{2}.out" -f (Split-Path $exe -Leaf), $path.Trim('/'), $rep)
+  $err = $out -replace '\.out$', '.err'
+  Remove-Item $out, $err -ErrorAction SilentlyContinue
+  $env:BENCH_PORT = "$port"
+  $p = Start-Process -FilePath $exe -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -NoNewWindow
+  Remove-Item Env:BENCH_PORT -ErrorAction SilentlyContinue
+
+  $ready = $false
+  $deadline = (Get-Date).AddSeconds(20)
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds 50
+    if (Test-Path $out) {
+      $text = Get-Content -LiteralPath $out -Raw -ErrorAction SilentlyContinue
+      if ($text -match 'ready=1') { $ready = $true; break }
+    }
+    if ($p.HasExited) { break }
+  }
+  if (-not $ready) {
+    try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+    throw "сервер $exe не поднялся (см. $err)"
+  }
+
+  $lines = & $LoadExe -url "http://127.0.0.1:$port$path" -c $conns -n $Msgs 2>&1
+  $code = $LASTEXITCODE
+  try { if (-not $p.HasExited) { $p.Kill() } } catch {}
+  $p.WaitForExit(5000) | Out-Null
+
+  $kv = @{}
+  foreach ($line in @($lines)) {
+    $s = ([string]$line).Trim()
+    $i = $s.IndexOf('=')
+    if ($i -gt 0) { $kv[$s.Substring(0, $i)] = $s.Substring($i + 1) }
+  }
+  return [pscustomobject]@{
+    path     = $path
+    conns    = $conns
+    repeat   = $rep
+    exitCode = $code
+    msgs     = if ($kv.ContainsKey('msgs')) { [int64]$kv['msgs'] } else { [int64]0 }
+    errors   = if ($kv.ContainsKey('errors')) { [int64]$kv['errors'] } else { [int64]-1 }
+    qps      = if ($kv.ContainsKey('qps')) { [double]$kv['qps'] } else { [double]0 }
+    p50      = if ($kv.ContainsKey('p50_us')) { [int64]$kv['p50_us'] } else { [int64]-1 }
+    p99      = if ($kv.ContainsKey('p99_us')) { [int64]$kv['p99_us'] } else { [int64]-1 }
+    max      = if ($kv.ContainsKey('max_us')) { [int64]$kv['max_us'] } else { [int64]-1 }
+    ok       = if ($kv.ContainsKey('ok')) { $kv['ok'] } else { '' }
+  }
+}
+
+$rows = New-Object System.Collections.Generic.List[object]
+$env:BENCH_DOMAINS = "$Domains"
+
+foreach ($path in $PathList) {
+  foreach ($c in $Conns) {
+    for ($rep = 1; $rep -le $Repeats; $rep++) {
+      Write-Host ("  {0} conns={1} rep={2}: conv..." -f $path, $c, $rep) -ForegroundColor DarkGray
+      $rc = Invoke-ServerRun $ConvExe $PortConv $path $c $rep
+      $rc | Add-Member -NotePropertyName impl -NotePropertyValue 'convulsions'
+      $rows.Add($rc)
+      Write-Host ("  {0} conns={1} rep={2}: go..." -f $path, $c, $rep) -ForegroundColor DarkGray
+      $rg = Invoke-ServerRun $GoSrvExe $PortGo $path $c $rep
+      $rg | Add-Member -NotePropertyName impl -NotePropertyValue 'go'
+      $rows.Add($rg)
+    }
+  }
+}
+Remove-Item Env:BENCH_DOMAINS -ErrorAction SilentlyContinue
+
+$summary = New-Object System.Collections.Generic.List[object]
+foreach ($path in $PathList) {
+  foreach ($c in $Conns) {
+    foreach ($impl in @('convulsions', 'go')) {
+      $g = @($rows | Where-Object { $_.path -eq $path -and $_.conns -eq $c -and $_.impl -eq $impl })
+      if ($g.Count -eq 0) { continue }
+      $summary.Add([pscustomobject]@{
+        path      = $path
+        conns     = $c
+        impl      = $impl
+        repeats   = $g.Count
+        qpsMedian = [math]::Round((Get-Median @($g | ForEach-Object { $_.qps })), 3)
+        p50Median = [math]::Round((Get-Median @($g | ForEach-Object { [double]$_.p50 })), 0)
+        p99Median = [math]::Round((Get-Median @($g | ForEach-Object { [double]$_.p99 })), 0)
+        errors    = ($g | Measure-Object -Property errors -Sum).Sum
+      })
+    }
+  }
+}
+
+$checksOk = (@($rows | Where-Object { $_.exitCode -ne 0 -or $_.errors -ne 0 -or $_.ok -ne '1' }).Count -eq 0)
+
+# --- сырые прогоны -----------------------------------------------------------
+$tsv = New-Object System.Collections.Generic.List[string]
+$tsv.Add("impl`tpath`tconns`trepeat`tmsgs`terrors`tqps`tp50_us`tp99_us`tmax_us`tok")
+foreach ($r in $rows) {
+  $q = $r.qps.ToString('F3', $Inv)
+  $tsv.Add("$($r.impl)`t$($r.path)`t$($r.conns)`t$($r.repeat)`t$($r.msgs)`t$($r.errors)`t$q`t$($r.p50)`t$($r.p99)`t$($r.max)`t$($r.ok)")
+}
+$tsv | Set-Content -LiteralPath (Join-Path $Here 'results.tsv') -Encoding UTF8
+
+$cpuInfo = Get-CimInstance Win32_Processor | Select-Object -First 1
+$envInfo = [ordered]@{
+  os          = (Get-CimInstance Win32_OperatingSystem).Caption
+  cpu         = ($cpuInfo.Name -replace '\s+', ' ').Trim()
+  physicalCores = [int]$cpuInfo.NumberOfCores
+  logicalCores = [Environment]::ProcessorCount
+  workers     = $Workers
+  convDomains = $Domains
+  convVersion = (& $CvnExe version) -join ' '
+  goVersion   = (& $GoExe version) -join ' '
+  gccVersion  = ((& gcc --version) | Select-Object -First 1)
+  date        = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss zzz', $Inv)
+}
+$paramsInfo = [ordered]@{
+  endpoints   = $PathList
+  conns       = $Conns
+  msgsPerConn = $Msgs
+  repeats     = $Repeats
+  convWorkers = $Workers
+  convDomains = $Domains
+  loadgen     = 'bench/web_service/loadgen/main.go (Go net/http, keep-alive, 1 conn = 1 keep-alive client)'
+}
+
+[ordered]@{
+  tool        = 'web_service'
+  platform    = 'windows'
+  environment = $envInfo
+  parameters  = $paramsInfo
+  runs        = $rows
+  summary     = $summary
+  ok          = $checksOk
+} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $Here 'results.json') -Encoding UTF8
+
+# --- отчёт -------------------------------------------------------------------
+$md = New-Object System.Collections.Generic.List[string]
+$md.Add('# Сравнение производительности: веб-сервис на Convulsions vs Go')
+$md.Add('')
+$md.Add("Сгенерировано: $($envInfo.date)")
+$md.Add('')
+$md.Add('## Условия замера')
+$md.Add('')
+$md.Add('Одинаковые эндпоинты (`/ping` — text/plain `pong`, `/json` — `{"message":"pong"}`),')
+$md.Add('одинаковый нагрузчик (`loadgen`, Go net/http, keep-alive, 1 соединение = 1 keep-alive клиент),')
+$md.Add("по $Repeats повтора, медианы. Число одновременных соединений: $($Conns -join ', ').")
+$md.Add("Запросов на соединение: $Msgs. Конкурентные сервисы не запускаются одновременно.")
+$md.Add('')
+$md.Add('| Параметр | Значение |')
+$md.Add('|---|---|')
+foreach ($key in $envInfo.Keys) { $md.Add("| $key | $($envInfo[$key]) |") }
+$md.Add('')
+$md.Add('## Медианы')
+$md.Add('')
+$md.Add('| Эндпоинт | Соединений | Реализация | qps | p50, µs | p99, µs | ошибок |')
+$md.Add('|---|---:|---|---:|---:|---:|---:|')
+foreach ($s in $summary) {
+  $md.Add("| $($s.path) | $($s.conns) | $($s.impl) | $(Format-Inv $s.qpsMedian 'N1') | $(Format-Inv $s.p50Median 'N0') | $(Format-Inv $s.p99Median 'N0') | $($s.errors) |")
+}
+$md.Add('')
+$md.Add('## Отношение qps (Convulsions / Go)')
+$md.Add('')
+$md.Add('| Эндпоинт | Соединений | qps Convulsions | qps Go | Convulsions/Go |')
+$md.Add('|---|---:|---:|---:|---:|')
+foreach ($path in $PathList) {
+  foreach ($c in $Conns) {
+    $cv = $summary | Where-Object { $_.path -eq $path -and $_.conns -eq $c -and $_.impl -eq 'convulsions' } | Select-Object -First 1
+    $go = $summary | Where-Object { $_.path -eq $path -and $_.conns -eq $c -and $_.impl -eq 'go' } | Select-Object -First 1
+    if ($null -eq $cv -or $null -eq $go) { continue }
+    $ratio = if ($go.qpsMedian -gt 0) { $cv.qpsMedian / $go.qpsMedian } else { 0 }
+    $md.Add("| $path | $c | $(Format-Inv $cv.qpsMedian 'N1') | $(Format-Inv $go.qpsMedian 'N1') | $(Format-Inv $ratio 'N2') |")
+  }
+}
+$md.Add('')
+$md.Add('## Проверки')
+$md.Add('')
+$md.Add("- [$(if ($checksOk) { 'x' } else { ' ' })] все прогоны без ошибок и ok=1 ($($rows.Count) прогонов)")
+$md.Add('')
+$md.Add('Сырые прогоны: `results.tsv`, `results.json`.')
+$md | Set-Content -LiteralPath (Join-Path $Here 'results.md') -Encoding UTF8
+
+Write-Host ''
+Write-Host "results: $(Join-Path $Here 'results.md')" -ForegroundColor Cyan
+if (-not $checksOk) { exit 1 }
+exit 0

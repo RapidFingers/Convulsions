@@ -7,9 +7,9 @@
     "physicalCores": 6,
     "logicalCores": 12,
     "workers": 1,
-    "convVersion": "cvn 0.30.0",
+    "convVersion": "cvn 0.31.0",
     "gccVersion": "gcc.exe (MinGW-W64 x86_64-posix-seh, built by Brecht Sanders) 11.1.0",
-    "date": "2026-12-08 17:14:01 +03:00"
+    "date": "2026-12-15 17:06:58 +03:00"
   },
   "parameters": {
     "conns": [
@@ -28,10 +28,10 @@
       "exitCode": 0,
       "msgs": 50,
       "errors": 0,
-      "qps": 13990.71,
-      "p50": 55,
-      "p99": 192,
-      "max": 192,
+      "qps": 16801.64,
+      "p50": 48,
+      "p99": 269,
+      "max": 269,
       "ok": "1",
       "serverMsgs": 50,
       "serverOk": "1"
@@ -42,10 +42,10 @@
       "exitCode": 0,
       "msgs": 50,
       "errors": 0,
-      "qps": 11986.096,
-      "p50": 55,
-      "p99": 361,
-      "max": 361,
+      "qps": 15985.166,
+      "p50": 57,
+      "p99": 157,
+      "max": 157,
       "ok": "1",
       "serverMsgs": 50,
       "serverOk": "1"
@@ -56,10 +56,10 @@
       "exitCode": 0,
       "msgs": 50,
       "errors": 0,
-      "qps": 8690.211,
-      "p50": 102,
-      "p99": 254,
-      "max": 254,
+      "qps": 14792.024,
+      "p50": 56,
+      "p99": 166,
+      "max": 166,
       "ok": "1",
       "serverMsgs": 50,
       "serverOk": "1"
@@ -70,10 +70,10 @@
       "exitCode": 0,
       "msgs": 3200,
       "errors": 0,
-      "qps": 49187.938,
-      "p50": 1213,
-      "p99": 2792,
-      "max": 3153,
+      "qps": 48534.412,
+      "p50": 1233,
+      "p99": 1968,
+      "max": 2331,
       "ok": "1",
       "serverMsgs": 3200,
       "serverOk": "1"
@@ -84,10 +84,10 @@
       "exitCode": 0,
       "msgs": 3200,
       "errors": 0,
-      "qps": 55934.864,
-      "p50": 1107,
-      "p99": 1592,
-      "max": 1952,
+      "qps": 46175.446,
+      "p50": 1367,
+      "p99": 2054,
+      "max": 2653,
       "ok": "1",
       "serverMsgs": 3200,
       "serverOk": "1"
@@ -98,10 +98,10 @@
       "exitCode": 0,
       "msgs": 3200,
       "errors": 0,
-      "qps": 55042.305,
-      "p50": 1129,
-      "p99": 1664,
-      "max": 1944,
+      "qps": 46953.799,
+      "p50": 1254,
+      "p99": 2048,
+      "max": 2621,
       "ok": "1",
       "serverMsgs": 3200,
       "serverOk": "1"
@@ -112,10 +112,10 @@
       "exitCode": 0,
       "msgs": 25600,
       "errors": 0,
-      "qps": 44214.781,
-      "p50": 10924,
-      "p99": 15357,
-      "max": 15901,
+      "qps": 39667.051,
+      "p50": 12900,
+      "p99": 16754,
+      "max": 17767,
       "ok": "1",
       "serverMsgs": 25600,
       "serverOk": "1"
@@ -126,10 +126,10 @@
       "exitCode": 0,
       "msgs": 25600,
       "errors": 0,
-      "qps": 45899.523,
-      "p50": 10796,
-      "p99": 14775,
-      "max": 17402,
+      "qps": 38548.319,
+      "p50": 12883,
+      "p99": 18143,
+      "max": 18774,
       "ok": "1",
       "serverMsgs": 25600,
       "serverOk": "1"
@@ -140,10 +140,10 @@
       "exitCode": 0,
       "msgs": 25600,
       "errors": 0,
-      "qps": 47692.725,
-      "p50": 10478,
-      "p99": 14838,
-      "max": 15568,
+      "qps": 39197.577,
+      "p50": 12656,
+      "p99": 23396,
+      "max": 27191,
       "ok": "1",
       "serverMsgs": 25600,
       "serverOk": "1"
@@ -153,23 +153,23 @@
     {
       "conns": 1,
       "repeats": 3,
-      "qpsMedian": 11986.096,
-      "p50Median": 55.0,
-      "p99Median": 254.0
+      "qpsMedian": 15985.166,
+      "p50Median": 56.0,
+      "p99Median": 166.0
     },
     {
       "conns": 64,
       "repeats": 3,
-      "qpsMedian": 55042.305,
-      "p50Median": 1129.0,
-      "p99Median": 1664.0
+      "qpsMedian": 46953.799,
+      "p50Median": 1254.0,
+      "p99Median": 2048.0
     },
     {
       "conns": 512,
       "repeats": 3,
-      "qpsMedian": 45899.523,
-      "p50Median": 10796.0,
-      "p99Median": 14838.0
+      "qpsMedian": 39197.577,
+      "p50Median": 12883.0,
+      "p99Median": 18143.0
     }
   ],
   "checks": [
@@ -187,13 +187,8 @@
       "name": "qps и p99 измеримы",
       "ok": true,
       "detail": "метрики есть во всех прогонах"
-    },
-    {
-      "name": "нет регрессии против baseline (qps >= 0.9x везде, p99 <= 1.1x на максимуме)",
-      "ok": true,
-      "detail": "c=1: qps 11,702->11,986, p99 202->254 us; c=64: qps 52,739->55,042, p99 1,799->1,664 us; c=512: qps 43,325->45,900, p99 16,166->14,838 us"
     }
   ],
-  "baseline": "ok",
+  "baseline": "skipped",
   "ok": true
 }

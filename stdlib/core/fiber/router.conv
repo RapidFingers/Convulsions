@@ -21,6 +21,7 @@ type
     ctxHandler*: ContextHandler
     ctx*: pointer
     hasCtx*: bool
+    literal*: bool
 
   Router* = object
     a: Allocator
@@ -120,16 +121,27 @@ proc routerDestroy(r: var Router): void {.destructor.} =
   r.routes.destroy()
   r = Router()
 
+proc isLiteralPath(path: string): bool =
+  let b = path.bytes()
+  var i = 0
+  while i < b.len:
+    let c = b.at(i)
+    if c == ':' or c == '*':
+      return false
+    i = i + 1
+  return true
+
 proc addRoute*(r: var Router, method: string, path: string,
           h: Handler): !void =
   try r.routes.add(Route(method: method, path: path, handler: h,
-                         hasCtx: false))
+                         hasCtx: false, literal: isLiteralPath(path)))
 
 # Маршрут с контекстом; ctx обычно ptr App, переданный в аргумент pointer.
 proc addRouteCtx*(r: var Router, method: string, path: string,
                   h: ContextHandler, ctx: pointer): !void =
   try r.routes.add(Route(method: method, path: path, ctxHandler: h,
-                         ctx: ctx, hasCtx: true))
+                         ctx: ctx, hasCtx: true,
+                         literal: isLiteralPath(path)))
 
 proc handle*(r: Router, req: Request, res: var Response,
              params: var Seq[Param]): !int {.propagate.} =
@@ -138,6 +150,22 @@ proc handle*(r: Router, req: Request, res: var Response,
   var i = 0
   while i < r.routes.len:
     let route = r.routes.get(i)
+    if route.literal:
+      if sameSliceString(path, route.path):
+        if methodMatches(route.method, req):
+          var req2 = req
+          req2.params = params
+          if route.hasCtx:
+            let h = route.ctxHandler
+            try h(route.ctx, req2, res)
+          else:
+            let h = route.handler
+            try h(req2, res)
+          return 0
+        else:
+          pathMatched = true
+      i = i + 1
+      continue
     params.clear()
     let ok = try matchPath(route.path, path, params)
     if ok:

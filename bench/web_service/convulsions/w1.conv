@@ -1,0 +1,8 @@
+{.profile: system.}
+{.pool: "w1", poolsize: 1.}
+import core/fiber/net
+import core/fiber/router
+import conn
+
+proc handleConnW1*(c: Socket, router: Router): !void {.propagate.} =
+  try handleConnImpl(c, router)

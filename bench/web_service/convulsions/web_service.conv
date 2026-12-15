@@ -1,0 +1,113 @@
+{.profile: system.}
+# Веб-сервис для сравнения производительности Convulsions vs Go.
+# Эндпоинты (идентичны Go-версии bench/web_service/go/main.go):
+#   GET /ping  -> 200 text/plain "pong"
+#   GET /json  -> 200 application/json {"message":"pong"}
+#
+# Параметры окружения:
+#   BENCH_PORT    — порт (по умолчанию 8080)
+#   BENCH_DOMAINS — сколько доменов-лейнов использовать, 1..11 (по умолчанию 4)
+#
+# Вывод: ready=1 127.0.0.1:<port> domains=<N>
+
+import core/fiber/http
+import core/fiber/router
+import core/fiber/net
+import core/seq
+import core/slice
+import core/string
+import core/mem
+import core/io
+import conn
+import w1
+import w2
+import w3
+import w4
+import w5
+import w6
+import w7
+import w8
+import w9
+import w10
+import w11
+
+proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+proc catoi(s: pointer): int {.importc: "atoi", header: "<stdlib.h>", cdecl.}
+
+proc envInt(name: string, def: int, minValue: int, maxValue: int): int =
+  let p = cgetenv(toCString(name))
+  if isNull(p):
+    return def
+  let v = catoi(p)
+  if v < minValue or v > maxValue:
+    return def
+  return v
+
+# Один spawn-сайт на процедуру: компилятор проверяет пересечение регионов
+# буферных аргументов между spawn-сайтами одной процедуры, а соединение и
+# router здесь общие (router только читается после старта).
+proc spawnW1(c: Socket, router: Router): !void =
+  discard spawn handleConnW1(c, router)
+
+proc spawnW2(c: Socket, router: Router): !void =
+  discard spawn handleConnW2(c, router)
+
+proc spawnW3(c: Socket, router: Router): !void =
+  discard spawn handleConnW3(c, router)
+
+proc spawnW4(c: Socket, router: Router): !void =
+  discard spawn handleConnW4(c, router)
+
+proc spawnW5(c: Socket, router: Router): !void =
+  discard spawn handleConnW5(c, router)
+
+proc spawnW6(c: Socket, router: Router): !void =
+  discard spawn handleConnW6(c, router)
+
+proc spawnW7(c: Socket, router: Router): !void =
+  discard spawn handleConnW7(c, router)
+
+proc spawnW8(c: Socket, router: Router): !void =
+  discard spawn handleConnW8(c, router)
+
+proc spawnW9(c: Socket, router: Router): !void =
+  discard spawn handleConnW9(c, router)
+
+proc spawnW10(c: Socket, router: Router): !void =
+  discard spawn handleConnW10(c, router)
+
+proc spawnW11(c: Socket, router: Router): !void =
+  discard spawn handleConnW11(c, router)
+
+proc dispatch(c: Socket, router: Router, idx: int): !void =
+  case idx:
+    of 0: try spawnW1(c, router)
+    of 1: try spawnW2(c, router)
+    of 2: try spawnW3(c, router)
+    of 3: try spawnW4(c, router)
+    of 4: try spawnW5(c, router)
+    of 5: try spawnW6(c, router)
+    of 6: try spawnW7(c, router)
+    of 7: try spawnW8(c, router)
+    of 8: try spawnW9(c, router)
+    of 9: try spawnW10(c, router)
+    else: try spawnW11(c, router)
+
+proc main(): !void {.propagate.} =
+  let a = cAllocator()
+  var router = try makeRouter(a)
+  defer: router.destroy()
+
+  let port = envInt("BENCH_PORT", 8080, 1, 65535)
+  let domains = envInt("BENCH_DOMAINS", 4, 1, 11)
+  let l = try listenBacklog("127.0.0.1", port, 1024)
+  defer: l.close()
+  print("ready=1 127.0.0.1:{} domains={}\n", l.localPort(), domains)
+  var next = 0
+  while true:
+    let c = l.accept()
+    c.setNoDelay(true)
+    try dispatch(c, router, next)
+    next = next + 1
+    if next >= domains:
+      next = 0
