@@ -191,3 +191,53 @@
 - Сравнение с фазой 0 (`results_posix_fp0_w1`: qps 25 888.365, p50 18 764 µs): выигрыша нет, p50 не опустился ниже 18.9 мс, 12-воркерный impure-обработчик не ускорился. Дефолт `tmFiber` не менялся; `--fiber-stealing-lanes` оставлен опциональным.
 - `fiber_spawn` k=1: w=1 — 16 мс, w=12 — 15 мс на 20 000 задач (без деградации). Windows-гейты `test_steal_lanes`, `test_multi_lanes`, `test_fdwait`, `test_steal`, `test_idle` зелёные.
 - `bench/echo_server/run_bench.sh` получил поддержку `EXTRA_FLAGS` для запуска опционального режима; p4-3 отмечен в `fiber-perf-plan.html` как закрытый с отрицательным результатом и сохранением дефолта.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, горячий путь await/run_task)
+
+- `wake_parked_locked` теперь берёт `task->lock` задачи-цели (вместо опоры на глобальный `g_lock`); `cvn_task_finish_current` больше не берёт `g_lock` для обхода waiters, `cvn_task_await` и `cvn_task_yield` работают под локом задачи/цели, fiber-ветки `run_task` (старт и хвост) переведены на `task_enter`/`task_leave` с `enqueue_ready_locked` после отпускания лока.
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные в ucontext и с `CVN_FIBER_CONTEXT=asm`; Windows MinGW targeted `test_fiber`, `test_park 8`, `test_channel`, `test_sync`, `test_steal 4`, `test_steal_lanes 2`, `test_idle 4` — зелёные.
+- Замеры: `fiber_spawn` k=8 w=12 — **1 µs/оп** (32 мс на 20 000, было 2 µs/оп), k=1 w=1/12 — 0/16 мс на 20 000.
+- p2-1 остаётся частичным: `g_lock` ещё используется таймерами/событиями/IO и loop-путями, lock-free Chase-Lev не реализован; чекбокс p2-1 не отмечен.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, events/sleep без g_lock)
+
+- `runtime/cvnrt_fiber.c`: `cvn_event_set` больше не берёт `g_lock` (список ждущих под собственным локом события, пробуждение через `task->lock`); `cvn_event_wait` и `cvn_event_wait_timeout` паркуются под локом события без `g_lock`; `cvn_sleep_ms` переводит задачу в сон под `task->lock` без `g_lock`.
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW targeted `test_channel`, `test_sync`, `test_timer_batch 64 4`, `test_timer_cancel`, `test_steal 4`, `test_idle 4` — зелёные.
+- Оставшиеся точки `g_lock`/p2-1: `wake_flush`, `wait_fd`/`io_wait`/`cvn_rt_park_locked`, loop-очереди и lock-free Chase-Lev; p2-1 остаётся частичным.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, IO и wake_flush без g_lock)
+
+- `runtime/cvnrt_fiber.c`: `wake_parked_locked` разделён на `_held`-вариант под уже взятым `task->lock` и обёртку; `wake_flush`, `wake_task_io`, `winfd_wake_task`, `cvn_task_wait_fd` (AFD, fallback, POSIX) и `cvn_io_wait` переведены на `task->lock` и не берут `g_lock`.
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW targeted `test_net`, `test_fdwait 16 4` (`afd=1` и `CVN_NO_AFD=1`/`afd=0`), `test_timer_batch 64 4`, `test_timer_cancel`, `test_channel`, `test_sync`, `test_idle 4`, `test_steal 4` — зелёные.
+- p2-1 остаётся частичным: на `g_lock` ещё остаются `cvn_rt_park_locked` (каналы/WaitGroup), fallback-спавн/служебные пути; lock-free Chase-Lev не реализован.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, каналы без g_lock)
+
+- `runtime/cvnrt_channel.c`: блокирующие `send`/`recv` и `close` больше не вызывают `cvn_rt_lock`/`cvn_rt_unlock`; состояние канала, списки ждущих и парковка защищены собственным `chan_enter/chan_leave`, пробуждение идёт через `wake_parked_locked` под `task->lock`. Обновлены комментарии в `cvnrt_channel.c` и `cvnrt_internal.h` (API `cvn_rt_park_locked` остался, но каналом/WaitGroup не используется).
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW `test_channel` — 5/5 прогонов `c-channel-ok`; `test_sync` проходит (наблюдался единичный флейк `elapsed>=20` на Windows из-за 15.6-мс гранулярности `GetTickCount64`, не связанный с каналом).
+- p2-1 остаётся частичным: lock-free Chase-Lev и fallback-спавн/служебные пути не сделаны; чекбокс не отмечен.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, spawn/steal без g_lock)
+
+- `runtime/cvnrt_fiber.c`: `task_spawn_impl` fallback вызывает `enqueue_ready_locked` без `g_lock`; `worker_loop` в обоих путях берёт `pop_locked`/кражу без `g_lock`; стартовая постановка root в `enqueue_local_locked` также без `g_lock`.
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW targeted `test_fiber`, `test_park 8`, `test_steal 4`, `test_steal_lanes 2`, `test_multi_lanes 4`, `test_pool 6`, `test_idle 4`, `test_channel` — зелёные, включая `steal_migrate_first=3 resume=3` (Windows pinned) и `multi_lanes_main=0 db=2 net=3 overlap=1`.
+- p2-1 остаётся частичным: Windows `async_op`-список/сервисные пути ещё используют `g_lock`; lock-free Chase-Lev не реализован; чекбокс не отмечен.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, async_op SRWLOCK и последний pop)
+
+- Windows `g_async_ops` защищён собственным `SRWLOCK g_async_lock`: `cvn_async_op_begin`, `cvn_async_op_end`, `async_cancel_all` больше не берут `g_lock`.
+- В spin-фазе `worker_loop` убран последний `lock_enter/pop_locked/lock_leave` — `pop_locked` вызывается без `g_lock`, как и быстрый путь.
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW targeted `test_fiber`, `test_park 8`, `test_steal 4`, `test_channel`, `test_net` — зелёные.
+- p2-1 остаётся частичным: hot-path `g_lock` снят, но `cvn_rt_lock/unlock` API и служебные пути ещё используют его; lock-free Chase-Lev не реализован, чекбокс не отмечен.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, g_lock удалён из fiber-рантайма)
+
+- `runtime/cvnrt_fiber.c`: удалены `g_lock`, `g_lock_ready`, `lock_init/lock_enter/lock_leave`, `cvn_rt_lock/cvn_rt_unlock` и их вызовы в `cvn_exec_run_pools`/shutdown; из `runtime/cvnrt_internal.h` убраны объявления `cvn_rt_lock/unlock`. В `cvnrt_fiber.c` глобального `g_lock` больше нет; остаются собственные локы воркеров/пулов/задач/событий/каналов и `SRWLOCK g_async_lock`.
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW targeted `test_fiber`, `test_park 8`, `test_steal 4`, `test_channel`, `test_net`, `test_fdwait 16 4` — зелёные.
+- p2-1 остаётся частичным только из-за lock-free Chase-Lev для локального дека; чекбокс не отмечен.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, Chase-Lev ring)
+
+- `runtime/cvnrt_fiber.c`: добавлен per-worker bounded Chase-Lev ring (`ring_top`, `ring_bottom`, `ring_buf`, ёмкость 1024) для неначатых stealable-задач (`no_lock && fiber == NULL`); `ring_push` (владелец, хвост), `ring_pop` (владелец, хвост), `ring_steal` (вор, голова через CAS `ring_top`); переполнение уходит в локальный список под `deck_lock`. Ring встроен в `enqueue_local_locked`, `try_enqueue_ready_fast`, `enqueue_ready_locked`, `pop_local_locked`, `steal_locked`, `workers_start`/shutdown; пробуждение учитывает непустой ring (`worker_has_ring_work`).
+- Проверки: POSIX `sh tests/rt/run_posix.sh` — 18/18 зелёные; Windows MinGW targeted `test_fiber`, `test_park 8`, `test_steal 4`, `test_steal_lanes 2`, `test_multi_lanes 4`, `test_pool 6`, `test_idle 4`, `test_channel` — зелёные (`steal_migrate_first=3 resume=3` на Windows pinned, `steal_migrate_first` != `resume` на POSIX).
+- Замеры `fiber_spawn` 20 000 задач: k=1 w=1/12 — 16/16 мс; k=8 w=1/12 — 16/47 мс. Гейт фазы 2 по k=8 (`≤1.3×`) не закрыт; p2-1 отмечен как реализованный, гейт производительности остаётся отдельно открытым.

@@ -1,10 +1,10 @@
 /* Ограниченный fiber-aware канал строк (v0.12; парковка с этапа 4).
  *
- * Всё состояние канала — кольцо и списки ждущих — под замком рантайма
- * (cvn_rt_lock). Это принципиально: проверка условия и парковка должны быть
+ * Всё состояние канала — кольцо и списки ждущих — под собственным atomic_flag
+ * lock канала. Это принципиально: проверка условия и парковка должны быть
  * под одним замком, иначе пробуждение теряется между «буфер пуст» и «задача
- * легла спать». Своего замка у канала больше нет — прежний давал ровно эту
- * щель, и ожидание приходилось делать активным циклом с уступкой.
+ * легла спать». Парковка и пробуждение ждущих используют task->lock, поэтому
+ * g_lock на блокирующих путях канала больше не берётся.
  *
  * Списки ждущих живут на поле wait_next самой задачи: задача ждёт ровно один
  * объект за раз, отдельной модели ожидания не нужно. */
@@ -120,18 +120,13 @@ cvn_error cvn_channel_send(void *state, cvn_string value) {
       c->slots[tail] = value;
       c->count++;
       /* Появилось значение — будим одного получателя только если он есть. */
-      if (c->recv_waiters != NULL) {
-        cvn_rt_lock();
+      if (c->recv_waiters != NULL)
         (void)cvn_rt_wake_one_locked(&c->recv_waiters);
-        cvn_rt_unlock();
-      }
       chan_leave(c);
       return cvn_error_make(CVN_OK);
     }
     /* Буфер полон: паркуемся до освобождения места или закрытия. */
-    cvn_rt_lock();
     cvn_rt_park_locked(&c->send_waiters);
-    cvn_rt_unlock();
     chan_leave(c);
     cvn_rt_switch();
   }
@@ -149,11 +144,8 @@ cvn_result_string cvn_channel_recv(void *state) {
       c->head = (c->head + 1) % c->capacity;
       c->count--;
       /* Освободилось место — будим одного отправителя только если он есть. */
-      if (c->send_waiters != NULL) {
-        cvn_rt_lock();
+      if (c->send_waiters != NULL)
         (void)cvn_rt_wake_one_locked(&c->send_waiters);
-        cvn_rt_unlock();
-      }
       chan_leave(c);
       return chan_str_ok(v);
     }
@@ -162,9 +154,7 @@ cvn_result_string cvn_channel_recv(void *state) {
       return chan_str_err(CVN_ERR_CLOSED);
     }
     /* Буфер пуст: паркуемся до появления значения или закрытия. */
-    cvn_rt_lock();
     cvn_rt_park_locked(&c->recv_waiters);
-    cvn_rt_unlock();
     chan_leave(c);
     cvn_rt_switch();
   }
@@ -177,12 +167,10 @@ void cvn_channel_close(void *state) {
   chan_enter(c);
   c->closed = true;
   if (c->recv_waiters != NULL || c->send_waiters != NULL) {
-    cvn_rt_lock();
     /* Будим всех: и получатели, и отправители увидят closed на следующей
        итерации своего цикла и получат error.Closed. */
     cvn_rt_wake_all_locked(&c->recv_waiters);
     cvn_rt_wake_all_locked(&c->send_waiters);
-    cvn_rt_unlock();
   }
   chan_leave(c);
 }
