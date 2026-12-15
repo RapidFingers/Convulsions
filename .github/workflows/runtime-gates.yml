@@ -1,0 +1,34 @@
+name: runtime-gates
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  posix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: POSIX runtime units (test_steal, test_idle, test_park, ...)
+        run: sh tests/rt/run_posix.sh
+      - name: POSIX echo gate
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc nim
+          nim c -d:release --path:src -o:bin/cvn src/cvn.nim
+          cd bench/echo_server
+          sh run_bench.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.2.x'
+      - name: Windows runtime and compiler tests
+        run: nimble test
+      - name: Windows channel_pingpong gate
+        run: pwsh -NoProfile -File bench/channel_pingpong/run_bench.ps1 -Repeats 1
+      - name: Windows echo gate
+        run: pwsh -NoProfile -File bench/echo_server/run_bench.ps1 -Repeats 1

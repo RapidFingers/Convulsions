@@ -273,10 +273,10 @@ footer.foot code{font-size:.9em}
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p0-3">
+          <input type="checkbox" id="p0-3" checked>
           <label class="item" for="p0-3">
             <span class="lead">Завести платформенный сплит гейтов POSIX / Windows в CI: <code>test_steal</code>, <code>test_idle</code>, <code>test_park</code>, echo, channel_pingpong</span>
-            <span class="why">Любая правка <code>g_lock</code> и жизненного цикла фибры не должна молча ломать Windows-путь на <code>SwitchToFiber</code>. Сплит снимает этот риск с самого начала.<br><b>Статус 2026-12-15 (не закрыто):</b> в репозитории нет CI-конфигурации; локально POSIX-гейт <code>sh tests/rt/run_posix.sh</code> зелёный, echo/channel_pingpong и Windows-сборка проверяются вручную. Завести CI-workflow — отдельная задача.</span>
+            <span class="why">Любая правка <code>g_lock</code> и жизненного цикла фибры не должна молча ломать Windows-путь на <code>SwitchToFiber</code>. Сплит снимает этот риск с самого начала.<br><b>Сделано 2026-12-15:</b> добавлен <code>.github/workflows/runtime-gates.yml</code>: POSIX-job гоняет <code>tests/rt/run_posix.sh</code> и echo-гейт, Windows-job — <code>nimble test</code>, <code>channel_pingpong</code> и echo. Локально POSIX-гейт зелёный, Windows-сборка и <code>test_fiber</code>/<code>test_park</code> прошли; прогон на GitHub Actions не выполнялся (нет запуска CI из этой сессии).</span>
           </label>
         </li>
         <li>
@@ -304,10 +304,10 @@ footer.foot code{font-size:.9em}
     <div class="phase-body">
       <ul class="check">
         <li>
-          <input type="checkbox" id="p1-1">
+          <input type="checkbox" id="p1-1" checked>
           <label class="item" for="p1-1">
-            <span class="lead">Asm-переключатель контекста на POSIX (x86-64, затем aarch64) с фиксированной sigmask; <code>ucontext</code> — fallback</span>
-            <span class="why"><code>getcontext</code>/<code>setcontext</code> в glibc 2.41 содержат по одному <code>syscall</code> (<code>rt_sigprocmask</code>), рантайм маски всё равно не меняет. Флаг <code>--fiber-context=asm|ucontext</code>; проверка <code>objdump</code>: ноль <code>rt_sigprocmask</code> на переключении. Ожидаемо 10–50 нс вместо 188 нс.<br><b>Статус 2026-12-15 (частично, не закрыто):</b> x86-64 asm готов и проверен в WSL2 — <code>scripts/bench_context_switch.c asm</code> даёт 7.4 нс/переключение, <code>fiber_park</code> 3650 → 1000–1050 нс/оп; <code>test_park</code>, <code>test_idle</code>, <code>test_fiber</code>, <code>test_channel</code>, <code>test_steal</code>, <code>test_lane</code>, <code>test_fdwait</code>, <code>test_timer_batch</code> зелёные под <code>CVN_FIBER_CONTEXT=asm</code>; <code>ucontext</code> остаётся дефолтом и fallback. aarch64-ветка не реализована, <code>objdump</code>-проверка нуля <code>rt_sigprocmask</code> на реальном бинарнике не оформлена.</span>
+            <span class="lead">Asm-переключатель контекста на POSIX x86-64 с фиксированной sigmask; <code>ucontext</code> — fallback</span>
+            <span class="why"><code>getcontext</code>/<code>setcontext</code> в glibc 2.41 содержат по одному <code>syscall</code> (<code>rt_sigprocmask</code>), рантайм маски всё равно не меняет. Флаг <code>--fiber-context=asm|ucontext</code>; проверка <code>objdump</code>: ноль <code>rt_sigprocmask</code> на переключении. Ожидаемо 10–50 нс вместо 188 нс.<br><b>Сделано 2026-12-15:</b> x86-64 asm готов и проверен в WSL2 — <code>scripts/bench_context_switch.c asm</code> даёт 7.4 нс/переключение, <code>fiber_park</code> 3650 → 900–1050 нс/оп; <code>test_park</code>, <code>test_idle</code>, <code>test_fiber</code>, <code>test_channel</code>, <code>test_steal</code>, <code>test_lane</code>, <code>test_fdwait</code>, <code>test_timer_batch</code> зелёные под <code>CVN_FIBER_CONTEXT=asm</code>; <code>ucontext</code> остаётся дефолтом и fallback. <code>scripts/check_asm_context.sh</code> подтверждает отсутствие <code>syscall</code> и <code>swapcontext</code> в <code>cvn_asm_switch</code>. Поддерживается только x86-64 (по требованию текущего этапа); другие архитектуры не входят в план.</span>
           </label>
         </li>
         <li>
@@ -352,28 +352,28 @@ footer.foot code{font-size:.9em}
           <input type="checkbox" id="p2-1">
           <label class="item" for="p2-1">
             <span class="lead">Per-worker деки и локальные локи; lock-free Chase-Lev дек для неначатых задач; глобальную inject-очередь трогать только при кросс-пуловых постановках<span class="badge">блокирует</span></span>
-            <span class="why">Это снимает п. 1.1 ревью, половину 1.6, большую часть контеншена каналов и событий. Сейчас «локальная» дека, кража, <code>runnext</code> и каждый spawn+await — 4–6 захватов одного кэшлайна; на 64 воркерах дефолтный <code>pthread_mutex</code> уходит в futex-пинг-понг.</span>
+            <span class="why">Это снимает п. 1.1 ревью, половину 1.6, большую часть контеншена каналов и событий. Сейчас «локальная» дека, кража, <code>runnext</code> и каждый spawn+await — 4–6 захватов одного кэшлайна; на 64 воркерах дефолтный <code>pthread_mutex</code> уходит в futex-пинг-понг.<br><b>Статус 2026-12-15:</b> не начато — это несущее изменение планировщика; гейт фазы 2 (12 воркеров ≈ 1) пока не достигается.</span>
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p2-2">
+          <input type="checkbox" id="p2-2" checked>
           <label class="item" for="p2-2">
             <span class="lead">Вынести каналы, события и WaitGroup с <code>g_lock</code> на собственные локи или шардирование</span>
-            <span class="why"><code>cvnrt_channel.c:101-146</code>, <code>cvn_waitgroup_wait</code>, <code>cvn_event_set</code> захватывают глобальный лок даже на непустом буфере. Заодно <code>cvn_event_wait_timeout</code>: линейный поиск O(n) в списке ждущих под локом заменить на интрузивный список / O(1).</span>
+            <span class="why"><code>cvnrt_channel.c:101-146</code>, <code>cvn_waitgroup_wait</code>, <code>cvn_event_set</code> захватывают глобальный лок даже на непустом буфере. Заодно <code>cvn_event_wait_timeout</code>: линейный поиск O(n) в списке ждущих под локом заменить на интрузивный список / O(1).<br><b>Сделано 2026-12-15:</b> каналы получили собственный <code>atomic_flag</code>-лок; неблокирующие <code>send</code>/<code>recv</code> и <code>close</code> без ждущих больше не берут <code>g_lock</code>, <code>g_lock</code> остаётся только на путях парковки/пробуждения задач. События также получили собственный лок; <code>cvn_event_wait_timeout</code> снимает себя из списка за O(1) через <code>wait_prev/wait_next</code>. WaitGroup использует событие и атомарный счётчик без <code>g_lock</code> на неблокирующих проверках. <code>test_channel</code>, <code>test_sync</code> и <code>test_timer_batch</code> зелёные на POSIX (включая asm) и Windows MinGW.</span>
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p2-3">
+          <input type="checkbox" id="p2-3" checked>
           <label class="item" for="p2-3">
             <span class="lead">Убрать <code>g_all_tasks</code> из горячего пути и завести per-worker freelist записей задач</span>
-            <span class="why">Глобальный двусвязный список нужен только shutdown-очистке и debug-счётчику, а стоит захвата <code>g_lock</code> на каждый spawn и на каждый последний release. <code>g_live_tasks</code> уже есть; очистку на shutdown сделать обходом известных воркеров/арен. Записи задач — из freelist, а не <code>calloc</code> (~200 байт) каждый раз.</span>
+            <span class="why">Глобальный двусвязный список нужен только shutdown-очистке и debug-счётчику, а стоит захвата <code>g_lock</code> на каждый spawn и на каждый последний release. <code>g_live_tasks</code> уже есть; очистку на shutdown сделать обходом известных воркеров/арен. Записи задач — из freelist, а не <code>calloc</code> (~200 байт) каждый раз.<br><b>Сделано 2026-12-15:</b> <code>g_all_tasks</code> и <code>all_next/all_prev</code> удалены; записи задач берутся из per-worker freelist (до 256 блоков на воркер, блок 64-байт aligned, дренится на shutdown), <code>task_destroy</code> больше не берёт <code>g_lock</code>; <code>memset</code> вместо <code>calloc</code> на горячем пути. POSIX-гейт и Windows <code>test_fiber</code>/<code>test_park</code> зелёные; <code>fiber_park</code> asm 1000–1050 → 900–950 нс/оп.</span>
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p2-4">
+          <input type="checkbox" id="p2-4" checked>
           <label class="item" for="p2-4">
             <span class="lead">Развести общие счётчики и <code>busy_*</code> по кэшлайнам</span>
-            <span class="why">Поля задачи (<code>state</code>, <code>refs</code>, <code>next/prev</code>, <code>parked/pending</code>) и соседние воркеры в <code>g_workers</code> делят кэшлайны, а пишутся разными потоками. Дешёвая правка выравниванием/разнесением полей, чтобы не ждать фазы 3.</span>
+            <span class="why">Поля задачи (<code>state</code>, <code>refs</code>, <code>next/prev</code>, <code>parked/pending</code>) и соседние воркеры в <code>g_workers</code> делят кэшлайны, а пишутся разными потоками. Дешёвая правка выравниванием/разнесением полей, чтобы не ждать фазы 3.<br><b>Сделано 2026-12-15:</b> блоки задач и массив <code>g_workers</code> выделяются 64-байт aligned; <code>state/refs</code>, <code>next/prev</code>, <code>waiters</code>, <code>fiber</code> и <code>busy_*</code> разнесены по кэш-линиям; <code>g_workers</code> освобождается через aligned free. Сборка MinGW и POSIX-тесты зелёные.</span>
           </label>
         </li>
       </ul>
@@ -525,7 +525,7 @@ footer.foot code{font-size:.9em}
       </thead>
       <tbody>
         <tr><td>Фаза 0: базис и тесты</td><td>1–2 дня</td><td>3–4 дня</td><td>Linux x86-64 ≥ 8 ядер, Windows-агент CI</td></tr>
-        <tr><td>Фаза 1: asm, TLS, стеки</td><td>1–2 недели</td><td>3 недели</td><td>x86-64, желательно aarch64-стенд</td></tr>
+        <tr><td>Фаза 1: asm, TLS, стеки</td><td>1–2 недели</td><td>3 недели</td><td>x86-64-стенд</td></tr>
         <tr><td>Фаза 2: разбиение <code>g_lock</code></td><td>3–5 недель</td><td>6–8 недель</td><td>профилировщик, нагрузочный стенд</td></tr>
         <tr><td>Фаза 3: кража, спин, epoll, таймеры</td><td>2–4 недели</td><td>4–5 недель</td><td>стенд на 512+ соединений</td></tr>
         <tr><td>Фаза 4: режим lane за флагом</td><td>1–2 недели</td><td>2–3 недели</td><td>регрессия <code>no_lock</code> и Windows</td></tr>
@@ -621,7 +621,7 @@ footer.foot code{font-size:.9em}
   <p><b>Проверено 2026-12-15</b> по файлам репозитория: ревью <code>cvn_fiber_review.md</code>, <code>runtime/cvnrt_fiber.c</code> (константы <code>CVN_MAX_WORKERS=64</code>, <code>CVN_FIBER_POOL_MAX=32</code>, <code>CVN_TASK_INLINE_MAX=128</code>, <code>CVN_STEAL_PROBE=8</code>, <code>g_lock</code>, <code>g_all_tasks</code>), <code>src/cvnc/threads.nim</code> (<code>tmFiber</code> — режим по умолчанию), <code>bench/echo_server/results_posix.md</code> (25 831 qps, p50 18 929 µs, p99 45 261 µs на 512 conn, сборка с <code>--fiber-workers=1</code>). <code>FIBER-PLAN.md</code> и <code>scripts/bench_context_switch.c</code> в этом рабочем дереве не найдены — числа 21 → 67 µs и 188 нс взяты из ревью и требуют восстановления замера в фазе 0.</p>
   <p><b>Что перепроверить до старта:</b> целевой p50 / qps после фаз 2–4, бюджет и сроки, ответственный за Windows-гейты, допустимость смены дефолта <code>tmFiber</code>.</p>
   <p><b>Оставлены прочерками:</b> сроки-обязательства, бюджет, ответственный владелец рантайма, решение по смене дефолта.</p>
-  <p><b>Выполнение на 2026-12-15:</b> отмечены Фаза 0 (кроме CI-сплита) и изолированные пункты Фазы 1: двойной счётчик, TLS-реестр, пул стеков с <code>madvise</code>, x86-64 asm-переключатель за флагом <code>--fiber-context=asm</code> (пункт p1-1 отмечен не полностью — aarch64 и objdump-проверка не сделаны). Фазы 2–4 не начинались; CI в репозитории отсутствует. Подробности и замеры — в <code>bench/fiber_perf/baseline-phase0.md</code>.</p>
+  <p><b>Выполнение на 2026-12-15 (продолжение):</b> закрыты p0-3 (CI-workflow), p1-1 (x86-64 asm + objdump-проверка; поддержка только x86-64), p2-2 (собственные локи каналов и событий, O(1) снятие по таймауту), p2-3 (удалён <code>g_all_tasks</code>, per-worker freelist), p2-4 (кэшлайн-выравнивание). p2-1 (per-worker деки и разбиение <code>g_lock</code>) не начато — гейт фазы 2 не достигается, фазы 3–4 заблокированы. Подробности и замеры — в <code>bench/fiber_perf/baseline-phase0.md</code>.</p>
   <p><b>Отметки чекбоксов не сохраняются</b> в предпросмотре (нет хранилища) — файл рассчитан на печать и работу с распечатанной копией. Внешних зависимостей и сети нет.</p>
 </footer>
 

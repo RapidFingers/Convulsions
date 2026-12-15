@@ -1,4 +1,4 @@
-# Фаза 0: базис регрессий (снят до правок Фазы 1)
+﻿# Фаза 0: базис регрессий (снят до правок Фазы 1)
 
 Дата съёма: 2026-12-15. Все замеры выполнены на одном хосте до изменения
 `runtime/cvnrt_fiber.c` и `runtime/cvnrt_tls.c`.
@@ -69,3 +69,21 @@
 - Фаза 2/4: 12-воркерный `fiber_park` и `fiber_spawn` ≤ 1.3× от 1 воркера.
 - Фаза 3/4: POSIX echo 512 соединений на N воркерах — p50 < 18.9 мс,
   qps растёт относительно `fp0_w1`/`fp0_w12`.
+
+## Продолжение 2026-12-15: Фаза 1 (закрытие) и Фаза 2 (p2-3, p2-4)
+
+- `scripts/check_asm_context.sh`: в `cvn_asm_switch` нет `syscall` и `swapcontext`.
+- asm-переключатель x86-64: 7.4 нс/переключение; `fiber_park` 3.6 µs (ucontext) → 0.9–0.95 µs (asm).
+- `p0-3`: добавлен `.github/workflows/runtime-gates.yml` (POSIX-гейт + echo; Windows `nimble test` + channel_pingpong + echo). Локально POSIX-гейт зелёный, Windows-сборка и `test_fiber`/`test_park` пройдены; GitHub Actions не запускался.
+- `p2-3`: удалён `g_all_tasks` из spawn/release; записи задач — из per-worker freelist (256 блоков, 64-байт aligned); shutdown дренит freelist воркеров. `fiber_park` asm 900–950 нс/оп.
+- `p2-4`: блоки задач и `g_workers` выделяются 64-байт aligned; `state/refs`, `next/prev`, `waiters`, `fiber`, `busy_*` разнесены по кэш-линиям.
+- POSIX-гейт (`tests/rt/run_posix.sh`): все 15 C-юнитов зелёные; asm-подмножество (park, idle, fiber, channel, steal, lane, fdwait, timer_batch) зелёное.
+- `scripts/check_stack_rss.c`: RSS после 64 глубоких задач 3180 → 4500 КБ (Δ 1.32 МБ).
+- Не сделано: p2-1 (per-worker деки и разбиение `g_lock`), фазы 3–4. Поддерживается только x86-64 (по требованию текущего этапа).
+
+## Продолжение 2026-12-15: Фаза 2 (p2-2)
+
+- `runtime/cvnrt_channel.c`: у канала собственный `atomic_flag`-лок; быстрые `send`/`recv`/`close` без ждущих не берут `g_lock`; `g_lock` используется только на путях парковки/пробуждения.
+- `runtime/cvnrt_fiber.c`: у `cvn_event` собственный лок; `cvn_event_wait_timeout` снимает ожидающую задачу за O(1) через `wait_prev/wait_next`; `WaitGroup` использует событие и атомарный счётчик без `g_lock` на неблокирующих проверках.
+- Проверки: `sh tests/rt/run_posix.sh` (15/15 зелёные); asm-вариант `test_channel` и `test_sync` зелёный; Windows MinGW `test_channel` и `test_sync` собраны и пройдены (`c-channel-ok`, `c-sync-ok`).
+- Не сделано: p2-1 (per-worker деки, Chase-Lev, разбиение `g_lock`), гейт фазы 2 не закрыт.

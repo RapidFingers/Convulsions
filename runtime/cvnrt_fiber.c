@@ -22,6 +22,7 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <malloc.h>
 #include "cvnrt_async.h"
 #include "cvnrt_afd.h"
 #else
@@ -36,6 +37,27 @@
 #if defined(__linux__)
 #include <sys/eventfd.h>
 #endif
+#endif
+
+#define CVN_CACHELINE 64
+#if defined(_MSC_VER)
+#define CVN_ALIGNAS(n) __declspec(align(n))
+#else
+#define CVN_ALIGNAS(n) _Alignas(n)
+#endif
+#ifdef _WIN32
+static void *cvn_aligned_alloc(size_t n) {
+  return _aligned_malloc(n, CVN_CACHELINE);
+}
+static void cvn_aligned_free(void *p) { _aligned_free(p); }
+#else
+static void *cvn_aligned_alloc(size_t n) {
+  void *p = NULL;
+  if (posix_memalign(&p, CVN_CACHELINE, n) != 0)
+    return NULL;
+  return p;
+}
+static void cvn_aligned_free(void *p) { free(p); }
 #endif
 
 #if !defined(_WIN32) && defined(__x86_64__) && \
@@ -95,24 +117,14 @@ struct cvn_task {
   int64_t env_size;
   void *result;
   int64_t result_size;
-  /* Состояние задачи. Читается без лока в run_task и worker_loop, поэтому
-     тип атомарный; записи, публикующие данные (result, DONE/READY), идут с
-     release, разлоченные чтения — с acquire. Остальное — relaxed под g_lock. */
-  _Atomic int state;
+  int32_t result_kind;
+  int32_t panic_code;
+  int worker_id; /* диагностика для отладчика; логика его не читает */
   int home;
   int no_lock;
   /* Домен-пул задачи (этап 7). Инвариант: задача исполняется только воркером
      своего пула, иначе run_task убивает процесс. */
   int pool;
-  int32_t result_kind;
-  int32_t panic_code;
-  int worker_id; /* диагностика для отладчика; логика его не читает */
-  int queued;
-  /* Протокол парковки (см. wake_parked_locked):
-     parked  — задача уже переключилась к планировщику и не исполняется;
-     pending — её разбудили до переключения, планировщик поставит в очередь. */
-  int parked;
-  int pending;
   /* 1 — задача исполняется прямым вызовом на стеке воркера, без фибры.
      Допустимо только для калибра, про который доказано, что он не паркуется. */
   int stackless;
@@ -121,23 +133,31 @@ struct cvn_task {
   int64_t io_bytes;
   int32_t io_code;
   uint32_t io_events;
-  cvn_task *next;
-  cvn_task *prev; /* двусвязный локальный дек: вор берёт с хвоста */
-  cvn_task *waiters;
-  cvn_task *wait_next;
-  cvn_task *all_next;
-  cvn_task *all_prev; /* двусвязный список: освобождение требует O(1) отцепки */
-  cvn_fiber *fiber;
-  /* Windows: узел AFD-опроса встроен в задачу. Ожидание fd у задачи всегда
-     одно, поэтому узел переиспользуется без аллокаций. */
-#ifdef _WIN32
-  cvn_afd_poll afd;
-#endif
+  /* Состояние и ссылки читаются без лока и правятся разными потоками;
+     выносим их на отдельную кэш-линию от полей дека и пробуждения. */
+  CVN_ALIGNAS(64) _Atomic int state;
   /* Ссылки: исполнитель + хендл (если задача не отсоединена). Запись живёт до
      последней ссылки — иначе исполнитель и ожидающий гонялись бы за free. */
   _Atomic int refs;
+  int queued;
+  /* Протокол парковки (см. wake_parked_locked):
+     parked  — задача уже переключилась к планировщику и не исполняется;
+     pending — её разбудили до переключения, планировщик поставит в очередь. */
+  int parked;
+  int pending;
   int detached;
   int32_t inline_bytes; /* env+result встроены в запись (тогда > 0) */
+  CVN_ALIGNAS(64) cvn_task *next;
+  cvn_task *prev; /* двусвязный локальный дек: вор берёт с хвоста */
+  CVN_ALIGNAS(64) cvn_task *waiters;
+  cvn_task *wait_next;
+  cvn_task *wait_prev; /* двусвязный список событий для O(1) снятия по таймауту */
+  CVN_ALIGNAS(64) cvn_fiber *fiber;
+  /* Windows: узел AFD-опроса встроен в задачу. Ожидание fd у задачи всегда
+     одно, поэтому узел переиспользуется без аллокаций. */
+#ifdef _WIN32
+  CVN_ALIGNAS(64) cvn_afd_poll afd;
+#endif
   unsigned char inline_data[];
 };
 
@@ -167,30 +187,37 @@ struct cvn_worker {
   int id;
   int pool;           /* индекс в g_pools: домен, в котором исполняется воркер */
   cvn_fiber *sched;
-  cvn_fiber *free_fibers; /* пул фибр: создание фибры ушло из горячего пути */
-  int free_count;
-  cvn_task *local_head;
+  CVN_ALIGNAS(64) cvn_task *local_head;
   cvn_task *local_tail;
   cvn_task *runnext;  /* слот «следующая своя задача»: пинг-понг без хопа */
+  cvn_task *task_freelist; /* записей задач: переиспользование без calloc */
+  int task_free_count;
+  cvn_fiber *free_fibers; /* пул фибр: создание фибры ушло из горячего пути */
+  int free_count;
   int sleeping;       /* воркер паркуется в condvar */
   /* Watchdog (debug): когда воркер начал текущий заход в run_task и где задача
      сейчас находится. Поля принадлежат воркеру, а не записи задачи: watchdog
      читает их из другого потока и не должен разыменовывать запись, которую
      может освободить refcount. */
-  _Atomic int64_t busy_since;
+  CVN_ALIGNAS(64) _Atomic int64_t busy_since;
   _Atomic int64_t busy_reported;
   _Atomic(const char *) busy_mark;
 #ifdef _WIN32
-  LPVOID sched_handle;
+  CVN_ALIGNAS(64) LPVOID sched_handle;
   CONDITION_VARIABLE cv;
   HANDLE thread;
 #else
-  pthread_cond_t cv;
+  CVN_ALIGNAS(64) pthread_cond_t cv;
   pthread_t thread;
   ucontext_t sched_ctx;
   void *sched_sp;
 #endif
 };
+
+#define CVN_TASK_FREELIST_MAX 256
+#define CVN_TASK_BLOCK_SIZE                                                   \
+  ((sizeof(cvn_task) + CVN_TASK_INLINE_MAX + (CVN_CACHELINE - 1)) &          \
+   ~(size_t)(CVN_CACHELINE - 1))
 
 /* Домен-пул: именованный набор воркеров со своей очередью и своим serial
    lane. Лейн — первый воркер пула: impure-задачи пула пиннятся на него, он не
@@ -305,7 +332,6 @@ static int g_serial_lane = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_pool *g_pools = NULL;
 static int g_pool_count = 0;
-static cvn_task *g_all_tasks = NULL;
 /* Живые записи задач: растёт в task_alloc, убывает в task_destroy. */
 static _Atomic int g_live_tasks = 0;
 static cvn_task *g_root = NULL;
@@ -1768,12 +1794,18 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   int64_t inline_sz = env_size + result_size;
   int use_inline = inline_sz > 0 && inline_sz <= CVN_TASK_INLINE_MAX;
   cvn_task *t;
-  if (use_inline)
-    t = (cvn_task *)calloc(1, sizeof *t + (size_t)inline_sz);
-  else
-    t = (cvn_task *)calloc(1, sizeof *t);
-  if (t == NULL)
-    fatal("task allocation failed");
+  cvn_worker *w = tls_worker;
+  if (w != NULL && w->task_freelist != NULL) {
+    t = w->task_freelist;
+    w->task_freelist = t->next;
+    w->task_free_count--;
+    memset(t, 0, CVN_TASK_BLOCK_SIZE);
+  } else {
+    t = (cvn_task *)cvn_aligned_alloc(CVN_TASK_BLOCK_SIZE);
+    if (t == NULL)
+      fatal("task allocation failed");
+    memset(t, 0, CVN_TASK_BLOCK_SIZE);
+  }
   t->fn = fn;
   t->no_lock = no_lock;
   t->result_kind = result_kind;
@@ -1783,7 +1815,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   if (use_inline) {
     t->inline_bytes = (int32_t)inline_sz;
     t->env = t->inline_data;
-    /* calloc уже занулил результат — контракт «result по умолчанию нулевой». */
+    /* Блок уже занулён — контракт «result по умолчанию нулевой». */
     t->result = t->inline_data + env_size;
   } else {
     t->inline_bytes = 0;
@@ -1810,6 +1842,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
 /* Освобождение записи: внешние буферы освобождаются, встроенные — вместе с
    записью. */
 static void task_destroy(cvn_task *t) {
+  cvn_worker *w;
   if (t == NULL)
     return;
   if (t->fiber != NULL) {
@@ -1822,7 +1855,23 @@ static void task_destroy(cvn_task *t) {
   }
   cvn_stats_inc(CVN_ST_TASKS_FREED);
   (void)atomic_fetch_sub_explicit(&g_live_tasks, 1, memory_order_relaxed);
-  free(t);
+  w = tls_worker;
+  if (w != NULL && w->task_free_count < CVN_TASK_FREELIST_MAX) {
+    t->next = w->task_freelist;
+    w->task_freelist = t;
+    w->task_free_count++;
+  } else {
+    cvn_aligned_free(t);
+  }
+}
+
+static void task_pool_drain(cvn_worker *w) {
+  while (w->task_freelist != NULL) {
+    cvn_task *t = w->task_freelist;
+    w->task_freelist = t->next;
+    cvn_aligned_free(t);
+  }
+  w->task_free_count = 0;
 }
 
 int64_t cvn_task_live_count(void) {
@@ -1846,14 +1895,6 @@ static void task_release_ref(cvn_task *t) {
     fatal("task refs underflow");
   if (left != 0)
     return;
-  lock_enter();
-  if (t->all_prev != NULL)
-    t->all_prev->all_next = t->all_next;
-  else
-    g_all_tasks = t->all_next;
-  if (t->all_next != NULL)
-    t->all_next->all_prev = t->all_prev;
-  lock_leave();
   task_destroy(t);
 }
 
@@ -1884,11 +1925,6 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
   cvn_stats_inc(t->home >= 0 ? CVN_ST_SPAWNED_SERIAL
                              : CVN_ST_SPAWNED_PARALLEL);
   lock_enter();
-  t->all_prev = NULL;
-  t->all_next = g_all_tasks;
-  if (g_all_tasks != NULL)
-    g_all_tasks->all_prev = t;
-  g_all_tasks = t;
   enqueue_ready_locked(t);
   lock_leave();
   return t;
@@ -1954,6 +1990,7 @@ static void task_park_begin(cvn_task *t) {
   task_state_set(t, CVN_TASK_WAITING);
   t->parked = 0;
   t->pending = 0;
+  t->wait_prev = NULL;
   cvn_stats_inc(CVN_ST_PARKS);
 }
 
@@ -2067,12 +2104,24 @@ void cvn_rt_wake_all_locked(cvn_task **list) {
    есть, отдельной модели ожидания не нужно. */
 
 struct cvn_event {
+  atomic_flag lock;
   int set;
   cvn_task *waiters;
 };
 
+static void event_enter(cvn_event *e) {
+  while (atomic_flag_test_and_set_explicit(&e->lock, memory_order_acquire)) {
+  }
+}
+
+static void event_leave(cvn_event *e) {
+  atomic_flag_clear_explicit(&e->lock, memory_order_release);
+}
+
 cvn_event *cvn_event_new(void) {
   cvn_event *e = (cvn_event *)calloc(1, sizeof *e);
+  if (e != NULL)
+    atomic_flag_clear(&e->lock);
   return e;
 }
 
@@ -2082,26 +2131,31 @@ void cvn_event_set(cvn_event *e) {
   cvn_task *w;
   if (e == NULL)
     return;
-  lock_enter();
+  event_enter(e);
   e->set = 1;
   w = e->waiters;
   e->waiters = NULL;
-  while (w != NULL) {
-    cvn_task *next = w->wait_next;
-    w->wait_next = NULL;
-    wake_parked_locked(w);
-    w = next;
+  if (w != NULL) {
+    lock_enter();
+    while (w != NULL) {
+      cvn_task *next = w->wait_next;
+      w->wait_next = NULL;
+      w->wait_prev = NULL;
+      wake_parked_locked(w);
+      w = next;
+    }
+    lock_leave();
   }
-  lock_leave();
+  event_leave(e);
 }
 
 bool cvn_event_is_set(cvn_event *e) {
   int r;
   if (e == NULL)
     return false;
-  lock_enter();
+  event_enter(e);
   r = e->set;
-  lock_leave();
+  event_leave(e);
   return r != 0;
 }
 
@@ -2109,22 +2163,25 @@ void cvn_event_wait(cvn_event *e) {
   cvn_task *cur = tls_task;
   if (e == NULL || cur == NULL)
     return; /* вне фиберы ждать нечего */
-  lock_enter();
+  event_enter(e);
   if (e->set) {
-    lock_leave();
+    event_leave(e);
     return;
   }
+  lock_enter();
   task_park_begin(cur);
   cur->wait_next = e->waiters;
+  if (e->waiters != NULL)
+    e->waiters->wait_prev = cur;
   e->waiters = cur;
   lock_leave();
+  event_leave(e);
   switch_to_sched();
 }
 
 bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
   cvn_task *cur = tls_task;
   bool ok;
-  int found;
   if (e == NULL)
     return true;
   if (ms < 0) {
@@ -2133,39 +2190,44 @@ bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
   }
   if (cur == NULL)
     return cvn_event_is_set(e);
-  lock_enter();
+  event_enter(e);
   if (e->set) {
-    lock_leave();
+    event_leave(e);
     return true;
   }
+  lock_enter();
   task_park_begin(cur);
   cur->wait_next = e->waiters;
+  if (e->waiters != NULL)
+    e->waiters->wait_prev = cur;
   e->waiters = cur;
   /* Ссылку отпустит таймер: он переживает парковку. */
   task_ref(cur);
   lock_leave();
+  event_leave(e);
   /* Узел команды — из пула loop'а: аллокации на парковку нет. */
   loop_post(CVN_LOOP_TIMER, cur, 0, 0, now_ms() + ms);
   switch_to_sched();
-  /* Проснулись: либо событие, либо таймаут. Если таймаут — надо снять себя из
-     списка ждущих, иначе event_set позже разбудит уже освобождённую задачу. */
-  lock_enter();
-  found = 0;
+  /* Проснулись: либо событие, либо таймаут. Снимаем себя из списка за O(1)
+     по wait_prev/wait_next, если event_set ещё не забрал нас целиком. */
+  event_enter(e);
   {
-    cvn_task **pp = &e->waiters;
-    while (*pp != NULL) {
-      if (*pp == cur) {
-        *pp = cur->wait_next;
-        cur->wait_next = NULL;
-        found = 1;
-        break;
-      }
-      pp = &(*pp)->wait_next;
+    cvn_task *prev = cur->wait_prev;
+    cvn_task *next = cur->wait_next;
+    if (prev != NULL) {
+      prev->wait_next = next;
+      if (next != NULL)
+        next->wait_prev = prev;
+    } else if (e->waiters == cur) {
+      e->waiters = next;
+      if (next != NULL)
+        next->wait_prev = NULL;
     }
+    cur->wait_next = NULL;
+    cur->wait_prev = NULL;
   }
-  (void)found;
   ok = e->set != 0;
-  lock_leave();
+  event_leave(e);
   return ok;
 }
 
@@ -2727,9 +2789,10 @@ static void workers_start(int count, int stack_kb) {
   int i;
   g_worker_count = count;
   g_stack_kb = stack_kb > 0 ? stack_kb : CVN_DEFAULT_STACK_KB;
-  g_workers = (cvn_worker *)calloc((size_t)count, sizeof *g_workers);
+  g_workers = (cvn_worker *)cvn_aligned_alloc((size_t)count * sizeof *g_workers);
   if (g_workers == NULL)
     fatal("workers allocation failed");
+  memset(g_workers, 0, (size_t)count * sizeof *g_workers);
   for (i = 0; i < count; i++) {
     g_workers[i].id = i;
     g_workers[i].pool = worker_pool_of(i);
@@ -2871,7 +2934,6 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   lock_init();
   cvn_stats_init();
   g_stop = 0;
-  g_all_tasks = NULL;
   g_root = NULL;
   g_timer_count = 0;
   g_cmd_head = NULL;
@@ -2907,8 +2969,6 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   root->home = 0;
   root->worker_id = 0;
   lock_enter();
-  root->all_next = g_all_tasks;
-  g_all_tasks = root;
   g_root = root;
   enqueue_local_locked(&g_workers[0], root);
   lock_leave();
@@ -2947,17 +3007,9 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   g_root = NULL;
 
   /* Сначала пулы фибр, потом записи задач: у живых задач фибры ещё заняты. */
-  for (i = 0; i < g_worker_count; i++)
+  for (i = 0; i < g_worker_count; i++) {
     fiber_pool_drain(&g_workers[i]);
-
-  /* Освобождение записей задач и фибр (MVP: только на shutdown). */
-  {
-    cvn_task *t = g_all_tasks;
-    while (t != NULL) {
-      cvn_task *next = t->all_next;
-      task_destroy(t);
-      t = next;
-    }
+    task_pool_drain(&g_workers[i]);
   }
   free(g_timers);
   g_timers = NULL;
@@ -2980,7 +3032,7 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
 #endif
   cvn_stats_print(stderr, g_worker_count, g_stack_kb);
 
-  free(g_workers);
+  cvn_aligned_free(g_workers);
   g_workers = NULL;
   g_worker_count = 0;
   free(g_pools);
