@@ -8,7 +8,9 @@
  * этого дека (кража), иначе пачка целиком ляжет на один воркер.
  *
  * Проверяется: (1) дети исполнились более чем на одном воркере, (2) каждый
- * ребёнок вернул свой номер воркера, (3) под CVN_STATS=1 видно steals > 0.
+ * ребёнок вернул свой номер воркера, (3) под CVN_STATS=1 видно steals > 0,
+ * (4) пачка impure/начатых задач у хвоста дека не мешает вору снять
+ * крадущихся детей за ней (сценарий p3-2).
  */
 #define _WIN32_WINNT 0x0601
 #ifndef _WIN32
@@ -16,13 +18,34 @@
 #endif
 
 #include "cvnrt.h"
+#include "cvnrt_internal.h"
 
+#include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 #ifndef BATCH
 #define BATCH 64
+#endif
+
+#ifndef PACK_WAITERS
+#define PACK_WAITERS 12
+#endif
+
+#ifndef PACK_STEAL
+#define PACK_STEAL 8
+#endif
+
+#ifndef PACK_CHILD_SPIN
+#define PACK_CHILD_SPIN 400000
 #endif
 
 static int failures = 0;
@@ -93,6 +116,229 @@ static void blocker_task(void *p) {
 
 static int g_workers = 8;
 
+/* --- Сценарий p3-2: пачка impure/начатых задач у хвоста деки -------------
+ *
+ * Воркер W держит родителя. Родитель сначала паркует PACK_WAITERS фибер на
+ * событии (после первого запуска у них fiber != NULL, поэтому красть их
+ * нельзя), затем кладёт PACK_STEAL крадущихся детей в runnext/локальный дек W
+ * и одним event_set ставит всех ждущих в хвост этого же дека. Пока родитель
+ * занят, соседние воркеры-воры обязаны просмотреть пачку начатых задач и
+ * снять крадущихся детей за ней. Старый жёсткий CVN_STEAL_PROBE=8 на пачке
+ * из 12 начатых задач отступал и дети исполнялись только на W.
+ */
+static _Atomic int g_gate_release;
+static _Atomic int g_gates_started;
+static _Atomic int g_pack_stolen;
+static _Atomic int g_pack_waiters_done;
+static int g_pack_steal_slots[PACK_STEAL];
+static int g_pack_wait_slots[PACK_WAITERS];
+
+static uint64_t test_now_ms(void) {
+#ifdef _WIN32
+  return (uint64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+#endif
+}
+
+static void test_busy_spin(void) {
+  volatile unsigned long x = 0;
+  int j;
+  for (j = 0; j < 2000; j++)
+    x += (unsigned long)j;
+  (void)x;
+}
+
+static void gate_task(void *p) {
+  int64_t r = 0;
+  (void)p;
+  atomic_fetch_add_explicit(&g_gates_started, 1, memory_order_relaxed);
+  while (!atomic_load_explicit(&g_gate_release, memory_order_acquire))
+    test_busy_spin();
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+typedef struct {
+  int *slot;
+  cvn_event *ev;
+} pack_waiter_env;
+
+static void pack_waiter_task(void *p) {
+  pack_waiter_env *e = (pack_waiter_env *)p;
+  int64_t r = 0;
+  cvn_event_wait(e->ev);
+  if (e->slot != NULL)
+    *e->slot = cvn_worker_id();
+  atomic_fetch_add_explicit(&g_pack_waiters_done, 1, memory_order_relaxed);
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+typedef struct {
+  int *slot;
+  int owner;
+} pack_child_env;
+
+static void pack_child_task(void *p) {
+  pack_child_env *e = (pack_child_env *)p;
+  volatile long acc = 0;
+  int wid = cvn_worker_id();
+  int i;
+  int64_t r;
+  if (e->slot != NULL)
+    *e->slot = wid;
+  if (wid != e->owner)
+    atomic_fetch_add_explicit(&g_pack_stolen, 1, memory_order_relaxed);
+  for (i = 0; i < PACK_CHILD_SPIN; i++)
+    acc += i;
+  r = (int64_t)wid;
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+typedef struct {
+  cvn_event *ev;
+  int n_steal;
+  int *steal_slots;
+  int *wait_slots;
+} pack_parent_env;
+
+static void pack_parent_task(void *p) {
+  pack_parent_env *e = (pack_parent_env *)p;
+  cvn_task *steal_tasks[PACK_STEAL];
+  cvn_task *wait_tasks[PACK_WAITERS];
+  int owner = cvn_worker_id();
+  int i;
+  for (i = 0; i < PACK_WAITERS; i++) {
+    pack_waiter_env we;
+    we.slot = e->wait_slots != NULL ? &e->wait_slots[i] : NULL;
+    we.ev = e->ev;
+    wait_tasks[i] = cvn_task_spawn_ex(pack_waiter_task, &we,
+                                      (int64_t)sizeof we,
+                                      (int64_t)sizeof(int64_t), 1);
+  }
+  /* Даём W самому запустить и припарковать всех ждущих: воры сейчас заняты
+     gate-задачами и в дек W не заходят. */
+  cvn_sleep_ms(30);
+  for (i = 0; i < e->n_steal; i++) {
+    pack_child_env ce;
+    ce.slot = e->steal_slots != NULL ? &e->steal_slots[i] : NULL;
+    ce.owner = owner;
+    steal_tasks[i] = cvn_task_spawn_ex(pack_child_task, &ce,
+                                       (int64_t)sizeof ce,
+                                       (int64_t)sizeof(int64_t), 1);
+  }
+  /* Под g_lock события все ждущие встают в хвост дека W за крадущимися. */
+  cvn_event_set(e->ev);
+  atomic_store_explicit(&g_gate_release, 1, memory_order_release);
+  {
+    uint64_t start = test_now_ms();
+    while (atomic_load_explicit(&g_pack_stolen, memory_order_relaxed) == 0 &&
+           test_now_ms() - start < 250) {
+      test_busy_spin();
+    }
+  }
+  for (i = 0; i < PACK_WAITERS; i++) {
+    if (wait_tasks[i] != NULL) {
+      (void)cvn_task_await(wait_tasks[i]);
+      cvn_task_release(wait_tasks[i]);
+    }
+  }
+  for (i = 0; i < e->n_steal; i++) {
+    if (steal_tasks[i] != NULL) {
+      (void)cvn_task_await(steal_tasks[i]);
+      cvn_task_release(steal_tasks[i]);
+    }
+  }
+  {
+    int64_t r = owner;
+    cvn_task_finish_current(&r, (int64_t)sizeof r);
+  }
+}
+
+static void run_pack_scenario(void) {
+  cvn_task *blocker;
+  cvn_task *gates[16];
+  cvn_task *parent;
+  cvn_event *ev;
+  pack_parent_env pe;
+  int n_gates = g_workers - 2;
+  int i;
+  int stolen;
+  int waiters_done;
+
+  if (n_gates < 1) {
+    printf("steal_pack_skipped_workers=%d\n", g_workers);
+    return;
+  }
+  memset(g_pack_steal_slots, 0xFF, sizeof g_pack_steal_slots);
+  memset(g_pack_wait_slots, 0xFF, sizeof g_pack_wait_slots);
+  atomic_store_explicit(&g_gate_release, 0, memory_order_relaxed);
+  atomic_store_explicit(&g_gates_started, 0, memory_order_relaxed);
+  atomic_store_explicit(&g_pack_stolen, 0, memory_order_relaxed);
+  atomic_store_explicit(&g_pack_waiters_done, 0, memory_order_relaxed);
+  ev = cvn_event_new();
+  CHECK(ev != NULL, "pack event alloc");
+
+  /* Занимаем runnext лейна, чтобы gate-задачи и родитель ушли в пул. */
+  blocker = cvn_task_spawn_ex(blocker_task, NULL, 0,
+                              (int64_t)sizeof(int64_t), 0);
+  CHECK(blocker != NULL, "pack blocker spawn");
+  for (i = 0; i < n_gates; i++) {
+    gates[i] = cvn_task_spawn_ex(gate_task, NULL, 0,
+                                 (int64_t)sizeof(int64_t), 1);
+    CHECK(gates[i] != NULL, "pack gate spawn");
+  }
+  {
+    uint64_t start = test_now_ms();
+    while (atomic_load_explicit(&g_gates_started, memory_order_relaxed) <
+               n_gates &&
+           test_now_ms() - start < 2000) {
+      test_busy_spin();
+    }
+  }
+  CHECK(atomic_load_explicit(&g_gates_started, memory_order_relaxed) ==
+            n_gates,
+        "pack gates started");
+
+  pe.ev = ev;
+  pe.n_steal = PACK_STEAL;
+  pe.steal_slots = g_pack_steal_slots;
+  pe.wait_slots = g_pack_wait_slots;
+  parent = cvn_task_spawn_ex(pack_parent_task, &pe, (int64_t)sizeof pe,
+                             (int64_t)sizeof(int64_t), 1);
+  CHECK(parent != NULL, "pack parent spawn");
+  if (parent != NULL) {
+    (void)cvn_task_await(parent);
+    cvn_task_release(parent);
+  }
+  for (i = 0; i < n_gates; i++) {
+    if (gates[i] != NULL) {
+      (void)cvn_task_await(gates[i]);
+      cvn_task_release(gates[i]);
+    }
+  }
+  if (blocker != NULL) {
+    (void)cvn_task_await(blocker);
+    cvn_task_release(blocker);
+  }
+
+  stolen = atomic_load_explicit(&g_pack_stolen, memory_order_relaxed);
+  waiters_done = atomic_load_explicit(&g_pack_waiters_done,
+                                      memory_order_relaxed);
+  for (i = 0; i < PACK_STEAL; i++) {
+    CHECK(g_pack_steal_slots[i] >= 0, "pack child recorded worker id");
+  }
+  for (i = 0; i < PACK_WAITERS; i++) {
+    CHECK(g_pack_wait_slots[i] >= 0, "pack waiter recorded worker id");
+  }
+  CHECK(waiters_done == PACK_WAITERS, "pack waiters all resumed");
+  printf("steal_pack_stolen=%d\n", stolen);
+  CHECK(stolen > 0,
+        "thief scanned past impure/started tail pack and stole work");
+  cvn_event_free(ev);
+}
+
 static cvn_error run_tests(void) {
   static int slots[BATCH];
   parent_env pe;
@@ -144,6 +390,8 @@ static cvn_error run_tests(void) {
     CHECK(distinct >= 3, "batch was spread over at least three workers");
   else if (g_workers > 2)
     CHECK(distinct >= 2, "batch was spread over more than one worker");
+
+  run_pack_scenario();
 
   return cvn_error_make(failures == 0 ? CVN_OK : CVN_ERR_TASK);
 }

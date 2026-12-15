@@ -112,3 +112,26 @@
 - Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; asm-подмножество `test_park`, `test_idle`, `test_fiber`, `test_steal`, `test_channel`, `test_sync` зелёное; Windows MinGW `test_fiber`, `test_steal`, `test_park`, `test_channel` собраны и пройдены.
 - Замеры: `fiber_spawn` k=1 w=1/12 — 1 µs/оп, k=8 w=12 — 3 µs/оп; `fiber_park` ucontext 3.55 µs/оп, asm 0.95 µs/оп.
 - Не сделано: lock-free Chase-Lev, полный перенос протокола парковки/пробуждения с `g_lock`; пункт p2-1 остаётся частичным.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, per-worker sem/event)
+
+- Ожидание воркеров переведено с condvar на `g_lock` на собственное событие/семафор: POSIX — `sem_t`, Windows — `HANDLE wake_event` (`CreateEventW`/`SetEvent`); функции `worker_wait_init`/`worker_wait_idle`/`worker_wakeup`/`worker_wait_destroy`.
+- `cvn_worker.sleeping` и `cvn_pool.sleeping` стали атомарными; `worker_loop` выставляет сон, перепроверяет очереди без удержания `g_lock`, ждёт на своём sem/event и будится без `g_lock`.
+- `wake_one_locked` больше не требует `g_lock`: выбор спящего воркера через атомарные `sleeping`/`wake_cursor`, пробуждение через `sem_post`/`SetEvent`; быстрые пути постановки задач будят воркеров без захвата `g_lock`.
+- Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; asm-подмножество `test_park`, `test_idle`, `test_fiber`, `test_steal`, `test_channel`, `test_sync` зелёное; Windows MinGW `test_fiber`, `test_steal`, `test_park`, `test_channel` собраны и пройдены.
+- Замеры: `fiber_spawn` k=1 w=1/12 — 0.8–1 µs/оп, k=8 w=12 — 2 µs/оп (было 3); `fiber_park` ucontext 3.55–3.6 µs/оп, asm 0.9–0.95 µs/оп.
+- Не сделано: lock-free Chase-Lev и снятие оставшихся `g_lock` с протокола парковки фибер (await/таймеры/события/IO); p2-1 остаётся частичным.
+
+## Продолжение 2026-12-15: Фаза 3 (p3-2)
+
+- `runtime/cvnrt_fiber.c`: удалён жёсткий лимит `CVN_STEAL_PROBE=8`; `steal_locked` просматривает локальный дек жертвы от хвоста до первой крадущейся задачи (или до головы), поэтому пачка impure/начатых задач у хвоста больше не блокирует кражу.
+- `tests/rt/test_steal.c`: добавлен сценарий p3-2 — на воркере W паркуются 12 начатых фибер на событии, затем в дек W кладутся 8 крадущихся детей (1 в runnext и 7 в деке), после чего `cvn_event_set` ставит всех ждущих в хвост дека; соседние воркеры обязаны просмотреть пачку начатых задач и снять крадущихся детей.
+- Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; `test_steal 4` печатает `steal_workers_used=3`, `steal_pack_stolen=6`. Windows MinGW `test_steal.exe 4` — те же результаты, `c-steal-ok`.
+- p3-2 отмечен выполненным в `fiber-perf-plan.html`; p2-1 остаётся частичным (Chase-Lev и протокол парковки фибер).
+
+## Продолжение 2026-12-15: Фаза 3 (p3-3)
+
+- `runtime/cvnrt_fiber.c`: в `worker_loop` перед сном добавлена короткая спин-фаза `CVN_SLEEP_SPIN=64` — опрос `runnext`/локального дека без `g_lock` и без установки `sleeping`, затем один `pop_locked` (общая очередь/кража) и сон на per-worker sem/event. Длинный спин и частая проверка пула давали регресс k=8, поэтому цикл ограничен своей декой.
+- Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; `test_idle 4` печатает `idle_cpu_ms=0`; `test_steal 4` — `steal_pack_stolen=6`. Windows MinGW `test_idle 4` — `idle_cpu_ms=0`, `c-idle-ok`; `test_steal 4` — `c-steal-ok`.
+- Замеры после p3-3: `fiber_spawn` k=8 w=12 — 2 µs/оп (47 мс на 20 000, без регресса); k=1 w=1/12 — 16/15 мс на 20 000 (≈1.25–1.33 млн оп/с); `fiber_park` w=1/12 — 0.8/1.55 µs/оп.
+- p3-3 отмечен выполненным в `fiber-perf-plan.html`.
