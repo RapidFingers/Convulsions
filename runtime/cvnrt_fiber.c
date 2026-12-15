@@ -136,6 +136,7 @@ struct cvn_task {
   /* Состояние и ссылки читаются без лока и правятся разными потоками;
      выносим их на отдельную кэш-линию от полей дека и пробуждения. */
   CVN_ALIGNAS(64) _Atomic int state;
+  atomic_flag lock;
   /* Ссылки: исполнитель + хендл (если задача не отсоединена). Запись живёт до
      последней ссылки — иначе исполнитель и ожидающий гонялись бы за free. */
   _Atomic int refs;
@@ -187,7 +188,8 @@ struct cvn_worker {
   int id;
   int pool;           /* индекс в g_pools: домен, в котором исполняется воркер */
   cvn_fiber *sched;
-  CVN_ALIGNAS(64) cvn_task *local_head;
+  CVN_ALIGNAS(64) atomic_flag deck_lock;
+  cvn_task *local_head;
   cvn_task *local_tail;
   cvn_task *runnext;  /* слот «следующая своя задача»: пинг-понг без хопа */
   cvn_task *task_freelist; /* записей задач: переиспользование без calloc */
@@ -228,9 +230,10 @@ typedef struct cvn_pool {
   int first;   /* первый worker id */
   int size;
   int lane;    /* worker id лейна */
+  atomic_flag lock;
   cvn_task *ready_head;
   cvn_task *ready_tail;
-  int sleeping;   /* сколько воркеров пула спит в condvar */
+  _Atomic int sleeping;   /* сколько воркеров пула спит в condvar */
   int wake_cursor;
 } cvn_pool;
 
@@ -327,7 +330,7 @@ static _Thread_local int *tls_completed = NULL;
 
 static cvn_worker *g_workers = NULL;
 static int g_worker_count = 0;
-static int g_stop = 0;
+static _Atomic int g_stop = 0;
 static int g_serial_lane = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_pool *g_pools = NULL;
@@ -362,6 +365,15 @@ static void task_state_publish(cvn_task *t, int s) {
   atomic_store_explicit(&t->state, s, memory_order_release);
 }
 
+static void task_enter(cvn_task *t) {
+  while (atomic_flag_test_and_set_explicit(&t->lock, memory_order_acquire)) {
+  }
+}
+
+static void task_leave(cvn_task *t) {
+  atomic_flag_clear_explicit(&t->lock, memory_order_release);
+}
+
 /* Ссылки на запись задачи: используются таймерами (они переживают парковку). */
 static void task_ref(cvn_task *t);
 static void task_release_ref(cvn_task *t);
@@ -381,10 +393,30 @@ static int worker_pool_of(int worker_id);
 
 static void wake_one_locked(cvn_pool *p);
 
+static void deck_enter(cvn_worker *w) {
+  while (atomic_flag_test_and_set_explicit(&w->deck_lock, memory_order_acquire)) {
+  }
+}
+
+static void deck_leave(cvn_worker *w) {
+  atomic_flag_clear_explicit(&w->deck_lock, memory_order_release);
+}
+
+static void pool_enter(cvn_pool *p) {
+  while (atomic_flag_test_and_set_explicit(&p->lock, memory_order_acquire)) {
+  }
+}
+
+static void pool_leave(cvn_pool *p) {
+  atomic_flag_clear_explicit(&p->lock, memory_order_release);
+}
+
 static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   cvn_pool *p = pool_of(w->pool);
+  int more;
   if (t->queued)
     fatal("double enqueue"); /* та же задача уже в очереди */
+  deck_enter(w);
   t->next = NULL;
   t->prev = w->local_tail;
   t->queued = 1;
@@ -393,9 +425,13 @@ static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   else
     w->local_head = t;
   w->local_tail = t;
+  more = t->prev != NULL;
+  deck_leave(w);
   if (w->sleeping) {
     cond_wake(w);
-  } else if (p != NULL && p->sleeping > 0 && t->prev != NULL) {
+  } else if (p != NULL &&
+             atomic_load_explicit(&p->sleeping, memory_order_relaxed) > 0 &&
+             more) {
     /* Владелец занят, и в его деке уже не одна задача: разбудим одного
        спящего своего же пула, чтобы он снял работу кражи. Порог в две задачи
        отсекает пробуждения ради задачи, которую владелец всё равно возьмёт
@@ -409,7 +445,8 @@ static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
    найдёт задачу, когда вернётся в цикл. */
 static void wake_one_locked(cvn_pool *p) {
   int i;
-  if (p == NULL || p->sleeping <= 0)
+  if (p == NULL ||
+      atomic_load_explicit(&p->sleeping, memory_order_relaxed) <= 0)
     return;
   for (i = 0; i < p->size; i++) {
     int off = (p->wake_cursor + i) % p->size;
@@ -433,11 +470,13 @@ static void enqueue_pool_locked(cvn_pool *p, cvn_task *t) {
     fatal("double enqueue");
   t->next = NULL;
   t->queued = 1;
+  pool_enter(p);
   if (p->ready_tail != NULL)
     p->ready_tail->next = t;
   else
     p->ready_head = t;
   p->ready_tail = t;
+  pool_leave(p);
   wake_one_locked(p);
 }
 
@@ -459,6 +498,9 @@ static void enqueue_ready_locked(cvn_task *t) {
      поэтому межпоточного пробуждения нет. */
   if (cw != NULL && t->pool == cw->pool && t->fiber == NULL) {
     int keep = 0;
+    int more = 0;
+    int pushed = 0;
+    deck_enter(cw);
     if (target == cw->id) {
       /* Своя задача (или уже привязанная к этому воркеру) — всегда себе. */
       keep = 1;
@@ -478,9 +520,28 @@ static void enqueue_ready_locked(cvn_task *t) {
       if (cw->runnext == NULL) {
         t->queued = 1;
         cw->runnext = t;
+        deck_leave(cw);
         return;
       }
-      enqueue_local_locked(cw, t);
+      t->next = NULL;
+      t->prev = cw->local_tail;
+      t->queued = 1;
+      if (cw->local_tail != NULL)
+        cw->local_tail->next = t;
+      else
+        cw->local_head = t;
+      cw->local_tail = t;
+      more = t->prev != NULL;
+      pushed = 1;
+    }
+    deck_leave(cw);
+    if (pushed) {
+      if (cw->sleeping)
+        cond_wake(cw);
+      else if (p != NULL &&
+               atomic_load_explicit(&p->sleeping, memory_order_relaxed) > 0 &&
+               more)
+        wake_one_locked(p);
       return;
     }
   }
@@ -493,43 +554,139 @@ static void enqueue_ready_locked(cvn_task *t) {
     enqueue_pool_locked(p, t);
 }
 
+/* Быстрая постановка в собственную деку воркера без g_lock. Возвращает 1,
+   если задача поставлена; иначе 0 — вызывающий берёт g_lock и идёт общим
+   путём. Пробуждение спящих (если в деке уже была задача) — редкий путь под
+   g_lock. */
+static int try_enqueue_ready_fast(cvn_task *t) {
+  cvn_worker *cw = tls_worker;
+  cvn_pool *p;
+  int target;
+  int keep = 0;
+  int more = 0;
+  if (cw == NULL || t->pool != cw->pool || t->fiber != NULL)
+    return 0;
+  if (task_state(t) != CVN_TASK_READY)
+    fatal("enqueue non-ready task");
+  p = task_pool(t);
+  target = (t->home >= 0 && t->home < g_worker_count) ? t->home : -1;
+  if (target >= 0 && target != cw->id)
+    return 0;
+  deck_enter(cw);
+  if (target == cw->id)
+    keep = 1;
+  else
+    keep = (cw->id != p->lane) ||
+           (cw->runnext == NULL && cw->local_head == NULL);
+  if (!keep) {
+    deck_leave(cw);
+    return 0;
+  }
+  if (t->queued)
+    fatal("double enqueue");
+  if (cw->runnext == NULL) {
+    t->queued = 1;
+    cw->runnext = t;
+    deck_leave(cw);
+    return 1;
+  }
+  t->next = NULL;
+  t->prev = cw->local_tail;
+  t->queued = 1;
+  if (cw->local_tail != NULL)
+    cw->local_tail->next = t;
+  else
+    cw->local_head = t;
+  cw->local_tail = t;
+  more = t->prev != NULL;
+  deck_leave(cw);
+  if (more && p != NULL) {
+    lock_enter();
+    if (atomic_load_explicit(&p->sleeping, memory_order_relaxed) > 0)
+      wake_one_locked(p);
+    lock_leave();
+  }
+  return 1;
+}
+
+/* Быстрая постановка в общую очередь пула под собственным локом пула.
+   Возвращает 1, если задача поставлена (путь точно ведёт в очередь пула);
+   0 — значит нужен адресный воркер или сложный случай, идём под g_lock. */
+static int try_enqueue_pool_fast(cvn_task *t) {
+  cvn_pool *p;
+  int target;
+  if (task_state(t) != CVN_TASK_READY)
+    fatal("enqueue non-ready task");
+  p = task_pool(t);
+  target = (t->home >= 0 && t->home < g_worker_count) ? t->home : -1;
+  if (target >= 0 && g_workers[target].pool == t->pool)
+    return 0;
+  if (t->queued)
+    fatal("double enqueue");
+  t->next = NULL;
+  t->queued = 1;
+  pool_enter(p);
+  if (p->ready_tail != NULL)
+    p->ready_tail->next = t;
+  else
+    p->ready_head = t;
+  p->ready_tail = t;
+  pool_leave(p);
+  if (atomic_load_explicit(&p->sleeping, memory_order_relaxed) > 0) {
+    lock_enter();
+    if (atomic_load_explicit(&p->sleeping, memory_order_relaxed) > 0)
+      wake_one_locked(p);
+    lock_leave();
+  }
+  return 1;
+}
+
 /* Сколько записей с хвоста чужого дека просматриваем в поисках кражи:
    в очереди могут лежать привязанные задачи, их брать нельзя. */
 #define CVN_STEAL_PROBE 8
 
 static cvn_task *pop_runnext_locked(cvn_worker *w) {
-  cvn_task *t = w->runnext;
-  if (t == NULL)
-    return NULL;
-  w->runnext = NULL;
-  t->queued = 0;
+  cvn_task *t;
+  deck_enter(w);
+  t = w->runnext;
+  if (t != NULL) {
+    w->runnext = NULL;
+    t->queued = 0;
+  }
+  deck_leave(w);
   return t;
 }
 
 static cvn_task *pop_local_locked(cvn_worker *w) {
-  cvn_task *t = w->local_head;
-  if (t == NULL)
-    return NULL;
-  w->local_head = t->next;
-  if (w->local_head != NULL)
-    w->local_head->prev = NULL;
-  else
-    w->local_tail = NULL;
-  t->next = NULL;
-  t->prev = NULL;
-  t->queued = 0;
+  cvn_task *t;
+  deck_enter(w);
+  t = w->local_head;
+  if (t != NULL) {
+    w->local_head = t->next;
+    if (w->local_head != NULL)
+      w->local_head->prev = NULL;
+    else
+      w->local_tail = NULL;
+    t->next = NULL;
+    t->prev = NULL;
+    t->queued = 0;
+  }
+  deck_leave(w);
   return t;
 }
 
 static cvn_task *pop_pool_locked(cvn_pool *p) {
-  cvn_task *t = p->ready_head;
-  if (t == NULL)
-    return NULL;
-  p->ready_head = t->next;
-  if (p->ready_head == NULL)
-    p->ready_tail = NULL;
-  t->next = NULL;
-  t->queued = 0;
+  cvn_task *t;
+  pool_enter(p);
+  t = p->ready_head;
+  if (t != NULL) {
+    p->ready_head = t->next;
+    if (p->ready_head == NULL)
+      p->ready_tail = NULL;
+    t->next = NULL;
+    t->queued = 0;
+  }
+  pool_leave(p);
   return t;
 }
 
@@ -548,8 +705,10 @@ static cvn_task *steal_locked(cvn_worker *w) {
     return NULL;
   for (k = 1; k < p->size; k++) {
     cvn_worker *v = &g_workers[p->first + (w->id - p->first + k) % p->size];
-    cvn_task *t = v->local_tail;
+    cvn_task *t;
     int probe = 0;
+    deck_enter(v);
+    t = v->local_tail;
     while (t != NULL && probe < CVN_STEAL_PROBE) {
       if (t->pool == w->pool && task_stealable_locked(t)) {
         if (t->prev != NULL)
@@ -563,12 +722,14 @@ static cvn_task *steal_locked(cvn_worker *w) {
         t->next = NULL;
         t->prev = NULL;
         t->queued = 0;
+        deck_leave(v);
         cvn_stats_inc(CVN_ST_STEALS);
         return t;
       }
       t = t->prev;
       probe++;
     }
+    deck_leave(v);
   }
   return NULL;
 }
@@ -1806,6 +1967,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
       fatal("task allocation failed");
     memset(t, 0, CVN_TASK_BLOCK_SIZE);
   }
+  atomic_flag_clear(&t->lock);
   t->fn = fn;
   t->no_lock = no_lock;
   t->result_kind = result_kind;
@@ -1924,9 +2086,11 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
     cvn_stats_inc(CVN_ST_POOL_CROSS);
   cvn_stats_inc(t->home >= 0 ? CVN_ST_SPAWNED_SERIAL
                              : CVN_ST_SPAWNED_PARALLEL);
-  lock_enter();
-  enqueue_ready_locked(t);
-  lock_leave();
+  if (!try_enqueue_ready_fast(t) && !try_enqueue_pool_fast(t)) {
+    lock_enter();
+    enqueue_ready_locked(t);
+    lock_leave();
+  }
   return t;
 }
 
@@ -1956,7 +2120,7 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
   cvn_task *w;
   if (t == NULL)
     fatal("task_finish outside task");
-  lock_enter();
+  task_enter(t);
   if (result != NULL && result_size > 0 && t->result != NULL) {
     int64_t n = result_size < t->result_size ? result_size : t->result_size;
     memcpy(t->result, result, (size_t)n);
@@ -1965,13 +2129,17 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
   cvn_stats_inc(CVN_ST_TASKS_DONE);
   w = t->waiters;
   t->waiters = NULL;
-  while (w != NULL) {
-    cvn_task *next = w->wait_next;
-    w->wait_next = NULL;
-    wake_parked_locked(w);
-    w = next;
+  task_leave(t);
+  if (w != NULL) {
+    lock_enter();
+    while (w != NULL) {
+      cvn_task *next = w->wait_next;
+      w->wait_next = NULL;
+      wake_parked_locked(w);
+      w = next;
+    }
+    lock_leave();
   }
-  lock_leave();
   if (tls_completed != NULL)
     *tls_completed = 1;
   if (!t->stackless)
@@ -2020,16 +2188,18 @@ void *cvn_task_await(cvn_task *t) {
     fatal("await outside task");
   if (cur == t)
     fatal("task awaits itself");
-  lock_enter();
+  task_enter(t);
   if (task_state(t) == CVN_TASK_DONE) {
     void *r = task_result_of(t);
-    lock_leave();
+    task_leave(t);
     return r;
   }
+  lock_enter();
   task_park_begin(cur);
   cur->wait_next = t->waiters;
   t->waiters = cur;
   lock_leave();
+  task_leave(t);
   switch_to_sched();
   return task_result_of(t);
 }
@@ -2620,6 +2790,30 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   p = pool_of(w->pool);
   if (g_serial_lane && !t->no_lock && (p == NULL || w->id != p->lane))
     fatal("serial task outside serial lane");
+  if (t->stackless) {
+    int *saved_completed = tls_completed;
+    int completed = 0;
+    cvn_stats_inc((p != NULL && w->id == p->lane) ? CVN_ST_TASKS_RUN_SERIAL
+                                                  : CVN_ST_TASKS_RUN_PARALLEL);
+    if (t->pending)
+      fatal("stale pending on resume");
+    t->parked = 0;
+    t->pending = 0;
+    task_state_set(t, CVN_TASK_RUNNING);
+    t->worker_id = w->id;
+    if (t->home < 0)
+      t->home = w->id;
+    CVN_WATCHDOG_BEGIN(w);
+    tls_task = t;
+    cvn_panic_top_restore(t->panic_top);
+    tls_completed = &completed;
+    task_trampoline_body(t, &completed);
+    tls_completed = saved_completed;
+    tls_task = NULL;
+    CVN_WATCHDOG_END(w);
+    task_release_ref(t);
+    return;
+  }
   if (!t->stackless) {
     if (t->fiber == NULL) {
       /* Новая задача: берём фибру из пула и назначаем её задаче. */
@@ -2641,6 +2835,8 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   t->pending = 0;
   task_state_set(t, CVN_TASK_RUNNING);
   t->worker_id = w->id;
+  if (t->home < 0)
+    t->home = w->id;
   lock_leave();
   /* Watchdog: эпизод занятости воркера. Метка обнуляется — задачу помечает
      либо её spawn-пролог, либо первый вызов внутри неё. */
@@ -2706,6 +2902,34 @@ static void worker_loop(cvn_worker *w) {
   tls_worker = w;
   for (;;) {
     cvn_task *t;
+    if (!atomic_load_explicit(&g_stop, memory_order_relaxed)) {
+      cvn_pool *pp;
+      t = pop_runnext_locked(w);
+      if (t == NULL)
+        t = pop_local_locked(w);
+      if (t == NULL) {
+        pp = pool_of(w->pool);
+        if (pp != NULL &&
+            !(g_serial_lane && pp->size > 1 && w->id == pp->lane))
+          t = pop_pool_locked(pp);
+      }
+      if (t != NULL) {
+        run_task(w, t);
+        if (w->id == 0 && g_root != NULL &&
+            task_state_acquire(g_root) == CVN_TASK_DONE) {
+          lock_enter();
+          g_stop = 1;
+          {
+            int i;
+            for (i = 0; i < g_worker_count; i++)
+              cond_wake_all(&g_workers[i]);
+          }
+          lock_leave();
+          break;
+        }
+        continue;
+      }
+    }
     lock_enter();
     if (g_stop) {
       lock_leave();
@@ -2720,7 +2944,8 @@ static void worker_loop(cvn_worker *w) {
       cvn_pool *p = pool_of(w->pool);
       w->sleeping = 1;
       if (p != NULL)
-        p->sleeping++;
+        atomic_fetch_add_explicit(&p->sleeping, 1, memory_order_relaxed);
+      t = pop_locked(w);
       while (t == NULL && !g_stop) {
         cond_wait(w, CVN_IDLE_WAIT_MS);
         if (g_stop)
@@ -2730,15 +2955,13 @@ static void worker_loop(cvn_worker *w) {
           cvn_stats_inc(CVN_ST_IDLE_WAKES);
       }
       if (p != NULL)
-        p->sleeping--;
+        atomic_fetch_sub_explicit(&p->sleeping, 1, memory_order_relaxed);
       w->sleeping = 0;
       if (t == NULL) {
         lock_leave();
         continue; /* g_stop выставлен — выйдем на следующей итерации */
       }
     }
-    if (t->home < 0)
-      t->home = w->id;
     lock_leave();
     run_task(w, t);
     if (w->id == 0 && g_root != NULL &&
@@ -2796,6 +3019,7 @@ static void workers_start(int count, int stack_kb) {
   for (i = 0; i < count; i++) {
     g_workers[i].id = i;
     g_workers[i].pool = worker_pool_of(i);
+    atomic_flag_clear(&g_workers[i].deck_lock);
     cond_init(&g_workers[i]);
   }
 #ifdef _WIN32
@@ -2867,7 +3091,8 @@ static void pools_setup(const cvn_pool_spec *specs, int count,
     g_pools[i].lane = first;
     g_pools[i].ready_head = NULL;
     g_pools[i].ready_tail = NULL;
-    g_pools[i].sleeping = 0;
+    atomic_flag_clear(&g_pools[i].lock);
+    atomic_store_explicit(&g_pools[i].sleeping, 0, memory_order_relaxed);
     g_pools[i].wake_cursor = 0;
     first += g_pools[i].size;
   }

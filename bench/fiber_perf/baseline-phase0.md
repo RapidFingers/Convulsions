@@ -87,3 +87,28 @@
 - `runtime/cvnrt_fiber.c`: у `cvn_event` собственный лок; `cvn_event_wait_timeout` снимает ожидающую задачу за O(1) через `wait_prev/wait_next`; `WaitGroup` использует событие и атомарный счётчик без `g_lock` на неблокирующих проверках.
 - Проверки: `sh tests/rt/run_posix.sh` (15/15 зелёные); asm-вариант `test_channel` и `test_sync` зелёный; Windows MinGW `test_channel` и `test_sync` собраны и пройдены (`c-channel-ok`, `c-sync-ok`).
 - Не сделано: p2-1 (per-worker деки, Chase-Lev, разбиение `g_lock`), гейт фазы 2 не закрыт.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, частично)
+
+- `cvn_worker` получил `atomic_flag deck_lock`; `enqueue_local_locked`, `pop_runnext_locked`, `pop_local_locked` и `steal_locked` работают с локальной декой под ним.
+- Добавлены `try_enqueue_ready_fast` (постановка в `runnext`/свою деку без `g_lock` для быстрого случая) и быстрый `pop` в `worker_loop` до захвата `g_lock`; `g_stop` переведён на `_Atomic int`, `home` задачи назначается в `run_task` под `g_lock`.
+- Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; asm-подмножество `test_park`, `test_idle`, `test_fiber`, `test_steal`, `test_channel` зелёное; Windows MinGW `test_fiber`, `test_steal`, `test_park` собраны и пройдены.
+- `fiber_spawn`: k=1 w=1/12 — 1 µs/оп; k=8 w=12 — 3 µs/оп (как до p2-1).
+- `fiber_park` asm: 900–950 нс/оп (как после p2-3).
+- Не сделано: lock-free Chase-Lev, перенос await/пробуждения и общей очереди пула с `g_lock`; полный гейт фазы 2 не закрыт.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, per-pool лок)
+
+- `cvn_pool` получил `atomic_flag lock` и `_Atomic int sleeping`; `enqueue_pool_locked`/`pop_pool_locked` работают с очередью пула под собственным локом.
+- Добавлены `try_enqueue_pool_fast` (постановка в общую очередь пула без `g_lock`, если не требуется адресный воркер) и быстрый `pop_pool_locked` в `worker_loop`; `worker_loop` перепроверяет очередь после установки `sleeping = 1`, чтобы не потерять пробуждение.
+- Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; asm-подмножество `test_park`, `test_idle`, `test_fiber`, `test_steal`, `test_channel` зелёное; Windows MinGW `test_fiber`, `test_steal`, `test_park` собраны и пройдены.
+- `fiber_spawn`: k=1 w=1/12 — 0.8 µs/оп; k=8 w=12 — 3 µs/оп (гейт по k=8 не закрыт).
+- Не сделано: lock-free Chase-Lev, перенос await/пробуждения и состояния задач с `g_lock`; пункт p2-1 остаётся частичным.
+
+## Продолжение 2026-12-15: Фаза 2 (p2-1, per-task lock и stackless-путь)
+
+- В `cvn_task` добавлен `atomic_flag lock`; `cvn_task_finish_current` пишет result/DONE и снимает список ждущих под ним, `cvn_task_await` проверяет DONE и регистрирует ждущего под ним; `g_lock` берётся в finish только при наличии ждущих, а в await — на время парковки текущей задачи.
+- `run_task` получил отдельную ветку для `stackless`-задач: без `g_lock` и без фибрового хвоста, после `task_trampoline_body` сразу `task_release_ref`.
+- Проверки: `sh tests/rt/run_posix.sh` — 15/15 зелёные; asm-подмножество `test_park`, `test_idle`, `test_fiber`, `test_steal`, `test_channel`, `test_sync` зелёное; Windows MinGW `test_fiber`, `test_steal`, `test_park`, `test_channel` собраны и пройдены.
+- Замеры: `fiber_spawn` k=1 w=1/12 — 1 µs/оп, k=8 w=12 — 3 µs/оп; `fiber_park` ucontext 3.55 µs/оп, asm 0.95 µs/оп.
+- Не сделано: lock-free Chase-Lev, полный перенос протокола парковки/пробуждения с `g_lock`; пункт p2-1 остаётся частичным.
