@@ -70,16 +70,45 @@ void cvn_seq_destroy_ptr(void *seqp, int64_t elemSize,
   cvn_string *s = (cvn_string *)seqp;
   if (s == NULL)
     return;
+  if (s->ptr == NULL)
+    return;
 #ifdef CVN_DEBUG_ALLOC
   cvn_dbg_destroy_begin((void *)s, (int64_t)sizeof *s, "Seq");
 #endif
-  if (elemDestroy != NULL && s->ptr != NULL && elemSize > 0) {
+  if (elemDestroy != NULL && elemSize > 0) {
     int64_t i;
     for (i = s->len - 1; i >= 0; i--)
       elemDestroy((char *)s->ptr + i * elemSize);
   }
-  if (s->ptr != NULL && elemSize > 0)
+  if (elemSize > 0)
     cvn_seq_free(s->alloc, s->ptr, s->cap * elemSize);
+#ifdef CVN_DEBUG_ALLOC
+  cvn_dbg_destroy_end((void *)s, (int64_t)sizeof *s, "Seq");
+#endif
+}
+
+void cvn_seq_destroy_ptr_objs(void *seqp, int64_t ptrSize, int64_t objSize,
+                              void (*objDestroy)(void *)) {
+  cvn_string *s = (cvn_string *)seqp;
+  if (s == NULL)
+    return;
+  if (s->ptr == NULL)
+    return;
+#ifdef CVN_DEBUG_ALLOC
+  cvn_dbg_destroy_begin((void *)s, (int64_t)sizeof *s, "Seq");
+#endif
+  if (ptrSize > 0) {
+    int64_t i;
+    for (i = s->len - 1; i >= 0; i--) {
+      void *e = *(void **)((char *)s->ptr + i * ptrSize);
+      if (e != NULL) {
+        if (objDestroy != NULL)
+          objDestroy(e);
+        cvn_seq_free(s->alloc, e, objSize);
+      }
+    }
+    cvn_seq_free(s->alloc, s->ptr, s->cap * ptrSize);
+  }
 #ifdef CVN_DEBUG_ALLOC
   cvn_dbg_destroy_end((void *)s, (int64_t)sizeof *s, "Seq");
 #endif

@@ -345,11 +345,12 @@ invalid:
 void cvn_wstr_destroy(cvn_wstring *s) {
   if (s == NULL)
     return;
+  if (s->ptr == NULL)
+    return;
 #ifdef CVN_DEBUG_ALLOC
   cvn_dbg_destroy_begin((void *)s, (int64_t)sizeof *s, "wstring");
 #endif
-  if (s->ptr != NULL && s->alloc.vtable != NULL &&
-      s->alloc.vtable->free != NULL)
+  if (s->alloc.vtable != NULL && s->alloc.vtable->free != NULL)
     s->alloc.vtable->free(s->alloc.state, s->ptr, (size_t)s->cap);
 #ifdef CVN_DEBUG_ALLOC
   cvn_dbg_destroy_end((void *)s, (int64_t)sizeof *s, "wstring");

@@ -45,6 +45,7 @@ typedef struct cvn_tls_conn {
   mbedtls_ctr_drbg_context drbg;
   int64_t fd;
   int handshaked;
+  size_t live_slot;
   char peer[CVN_TLS_PEER_MAX];
 } cvn_tls_conn;
 
@@ -58,55 +59,108 @@ static int g_client_ca_ready = 0;
 static int g_client_verify = 1;
 static int g_client_ready = 0;
 
-static atomic_flag g_lock = ATOMIC_FLAG_INIT;
+static atomic_flag g_init_lock = ATOMIC_FLAG_INIT;
+static atomic_flag g_err_lock = ATOMIC_FLAG_INIT;
 static char g_last_error[CVN_TLS_ERR_MAX];
 static const char g_pers[] = "cvn-tls";
 
 /* Реестр живых TLS-состояний: cvn_socket — value-тип, поэтому копия сокета
    может закрыться ещё раз после того, как соединение уже освобождено
    (например, HttpConn владеет сокетом и закрывает его сам). Повторный close
-   по «мёртвому» указателю не должен освобождать память второй раз. */
-static cvn_tls_conn **g_live = NULL;
-static size_t g_live_n = 0;
-static size_t g_live_cap = 0;
+   по «мёртвому» указателю не должен освобождать память второй раз.
+   Шардирован по хэшу указателя; индекс соединения хранится в live_slot. */
+#define CVN_TLS_SHARDS 64
+#define CVN_L1 ATOMIC_FLAG_INIT
+#define CVN_L2 CVN_L1, CVN_L1
+#define CVN_L4 CVN_L2, CVN_L2
+#define CVN_L8 CVN_L4, CVN_L4
+#define CVN_L16 CVN_L8, CVN_L8
+#define CVN_L32 CVN_L16, CVN_L16
+#define CVN_L64 CVN_L32, CVN_L32
+
+typedef struct live_shard {
+  cvn_tls_conn **items;
+  size_t n;
+  size_t cap;
+} live_shard;
+
+static live_shard g_shards[CVN_TLS_SHARDS];
+static atomic_flag g_shard_lock[CVN_TLS_SHARDS] = {CVN_L64};
 
 static void lock_enter(void) {
-  while (atomic_flag_test_and_set(&g_lock)) {
+  while (atomic_flag_test_and_set(&g_init_lock)) {
   }
 }
 
-static void lock_leave(void) { atomic_flag_clear(&g_lock); }
+static void lock_leave(void) { atomic_flag_clear(&g_init_lock); }
 
-/* --- реестр живых соединений (вызывать под g_lock) --- */
+static void err_enter(void) {
+  while (atomic_flag_test_and_set(&g_err_lock)) {
+  }
+}
+
+static void err_leave(void) { atomic_flag_clear(&g_err_lock); }
+
+static size_t shard_of(const cvn_tls_conn *c) {
+  uintptr_t x = (uintptr_t)c;
+  x ^= x >> 16;
+  x *= (uintptr_t)0x9E3779B97F4A7C15ull;
+  x ^= x >> 32;
+  return (size_t)(x & (CVN_TLS_SHARDS - 1));
+}
+
+static void shard_enter(size_t h) {
+  while (atomic_flag_test_and_set(&g_shard_lock[h])) {
+  }
+}
+
+static void shard_leave(size_t h) { atomic_flag_clear(&g_shard_lock[h]); }
+
+/* --- реестр живых соединений --- */
 
 static int live_add(cvn_tls_conn *c) {
-  if (g_live_n == g_live_cap) {
-    size_t nc = g_live_cap == 0 ? 16 : g_live_cap * 2;
+  size_t h = shard_of(c);
+  live_shard *sh = &g_shards[h];
+  shard_enter(h);
+  if (sh->n == sh->cap) {
+    size_t nc = sh->cap == 0 ? 16 : sh->cap * 2;
     cvn_tls_conn **np =
-        (cvn_tls_conn **)realloc(g_live, nc * sizeof *np);
-    if (np == NULL)
+        (cvn_tls_conn **)realloc(sh->items, nc * sizeof *np);
+    if (np == NULL) {
+      shard_leave(h);
       return 0;
-    g_live = np;
-    g_live_cap = nc;
+    }
+    sh->items = np;
+    sh->cap = nc;
   }
-  g_live[g_live_n++] = c;
+  c->live_slot = sh->n;
+  sh->items[sh->n++] = c;
+  shard_leave(h);
   return 1;
 }
 
 /* 1 — соединение было живым и убрано из реестра; 0 — уже освобождено. */
 static int live_take(cvn_tls_conn *c) {
-  size_t i;
-  for (i = 0; i < g_live_n; i++) {
-    if (g_live[i] == c) {
-      g_live[i] = g_live[g_live_n - 1];
-      g_live_n--;
-      return 1;
-    }
+  size_t h = shard_of(c);
+  live_shard *sh = &g_shards[h];
+  size_t slot;
+  shard_enter(h);
+  slot = c->live_slot;
+  if (slot >= sh->n || sh->items[slot] != c) {
+    shard_leave(h);
+    return 0;
   }
-  return 0;
+  sh->n--;
+  if (slot != sh->n) {
+    cvn_tls_conn *moved = sh->items[sh->n];
+    sh->items[slot] = moved;
+    moved->live_slot = slot;
+  }
+  shard_leave(h);
+  return 1;
 }
 
-static void remember_error(int ret) {
+static void remember_error_locked(int ret) {
   if (ret == 0) {
     g_last_error[0] = '\0';
     return;
@@ -116,6 +170,12 @@ static void remember_error(int ret) {
   if (g_last_error[0] == '\0')
     (void)snprintf(g_last_error, sizeof g_last_error, "mbedtls error -0x%04x",
                    (unsigned)(0 - ret));
+}
+
+static void remember_error(int ret) {
+  err_enter();
+  remember_error_locked(ret);
+  err_leave();
 }
 
 /* Копия cvn_string в NUL-терминированный буфер (для путей mbedtls). */
@@ -228,12 +288,8 @@ static int32_t hooks_close(void *state) {
   cvn_tls_conn *c = (cvn_tls_conn *)state;
   if (c == NULL)
     return CVN_OK;
-  lock_enter();
-  if (!live_take(c)) {
-    lock_leave(); /* уже закрыто: копия сокета с устаревшим указателем */
+  if (!live_take(c)) /* уже закрыто: копия сокета с устаревшим указателем */
     return CVN_OK;
-  }
-  lock_leave();
   conn_free(c);
   return CVN_OK;
 }
@@ -334,12 +390,14 @@ static void capture_peer(cvn_tls_conn *c) {
 
 static cvn_error map_handshake_error(cvn_tls_conn *c, int ret, int was_setup) {
   uint32_t vr = mbedtls_ssl_get_verify_result(&c->ssl);
-  remember_error(ret);
-  if (vr != 0) {
+  err_enter();
+  remember_error_locked(ret);
+  if (vr != 0)
     (void)mbedtls_x509_crt_verify_info(g_last_error, sizeof g_last_error,
                                        "verify: ", vr);
+  err_leave();
+  if (vr != 0)
     return tls_err(CVN_ERR_INVALID);
-  }
   if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED ||
       ret == MBEDTLS_ERR_SSL_BAD_CERTIFICATE ||
       ret == MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE)
@@ -421,13 +479,10 @@ static cvn_error tls_handshake(cvn_socket *s, const char *host, int server) {
   c->handshaked = 1;
   capture_peer(c);
   remember_error(0);
-  lock_enter();
   if (!live_add(c)) {
-    lock_leave();
     conn_free(c);
     return tls_err(CVN_ERR_OOM);
   }
-  lock_leave();
   s->tls = c;
   return tls_err(CVN_OK);
 
@@ -473,9 +528,11 @@ cvn_string cvn_tls_peer_name(cvn_socket s) {
 }
 
 cvn_string cvn_tls_last_error(void) {
-  if (g_last_error[0] == '\0')
-    return cvn_str_empty;
-  return borrow_str(g_last_error);
+  cvn_string out;
+  err_enter();
+  out = g_last_error[0] == '\0' ? cvn_str_empty : borrow_str(g_last_error);
+  err_leave();
+  return out;
 }
 
 void cvn_tls_test_abort(cvn_socket *s) {
@@ -483,13 +540,10 @@ void cvn_tls_test_abort(cvn_socket *s) {
   if (s == NULL || s->tls == NULL)
     return;
   c = (cvn_tls_conn *)s->tls;
-  lock_enter();
   if (!live_take(c)) {
-    lock_leave();
     s->tls = NULL;
     return;
   }
-  lock_leave();
   /* Как conn_free, но без close_notify: имитируем обрыв TCP. */
   c->handshaked = 0;
   conn_free(c);

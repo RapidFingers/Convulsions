@@ -28,13 +28,14 @@
   и `args_count.conv` (счёт аргументов без регистров). Обе проходят на C и
   native.
 - README и справка `cvn` описывают фактический статус `--backend=native`.
-- Исправлены три класса дефектов нативного кодогена: `sizeof(enum)` теперь 8 как у C (`int64_t`), знаковые узкие `int8/16/32` загружаются `movsx/movsxd` (раньше `movzx` превращал `-5` в `4294967291`), wide-константы (`hiConstWide`) больше не падают `RangeDefect` в компиляторе (`cast[int64]`
+- Исправлены три класса дефектов нативного кодогена: `sizeof(enum)` теперь 8 как у C (`int64_t`), знаковые узкие `int8/16/32` загружаются `movsx/movsxd` (раньше `movzx` превращал `-5` в `4294967291`), wide-константы (`hiConstWide`) больше не падают `RangeDefect` в компиляторе (`cast[int64]` при упаковке константы).
 - Нативный бэкенд генерирует деструкторы элементов `Seq` (`cvn_ed_*`) для object-элементов и передаёт их в `cvn_seq_destroy_ptr`; раньше ветка знала только string/wstring и передавала NULL. Утечки `table_string_key`/`collections` ушли: «без кода» 32 из 1804.
+- В native добавлены отладочные хуки destroy (`cvn_dbg_destroy_begin/end`, только вне `--release`) и метки задач `cvn_task_mark` для `hiCall` и обратных переходов: `destroy_twice`, `alloc_destroy_after_free` и `pool_watchdog` проходят.
 - В native-прогоне ограждены C-специфичные проверки тестера: стадии прогресса, выбор `.c`-юнитов рантайма и гранулярность рантайма — нативный путь не компилирует C.
 - Нативный entry регистрирует домены-пулы: таблица `cvn_pool_spec` в `.rdata` и `cvn_exec_run_pools` вместо `cvn_exec_run_mode`, как в C-пути.
 - `--gui` учитывается нативным путём: подсистема PE берётся из опций (2 — windows, 3 — console), а не жёстко пишется консольной.
 - Регресс-инструменты: `tools/native/pe-validate.ps1` (заголовки PE, `.pdata`, `UNWIND_INFO`) и `tools/native/native-diff.ps1` (матрица C↔native: сборка, запуск, сравнение вывода с нормализацией адресов и времени, проверка образа).
-- Полный нативный прогон: 51 падение из 1799 (было 291 из 1548 на снимке 13.12.2026). Разбивка: `без кода` 21, `E-NATIVE-OP` 17 (было 153), `E-LINK-SYMBOL` 5, `E-LINK-IMPORT` 4, `E-NATIVE-FLOAT` 2, `E-NATIVE-UNSUPPORTED` 2. `docs/native/test-exceptions.md` регенерирован 14.12.2026 по этому прогону.
+- Полный нативный прогон: 30 падений из 1799 (было 291 из 1548 на снимке 13.12.2026). Разбивка: `без кода` 0, `E-NATIVE-OP` 17 (было 153), `E-LINK-SYMBOL` 5, `E-LINK-IMPORT` 4, `E-NATIVE-FLOAT` 2, `E-NATIVE-UNSUPPORTED` 2. Категория «без кода» обнулена: пустые destroy в `cvnrt_string.c`/`cvnrt_utf8.c` больше не отравляют поля (json double-destroy), `Seq[ptr object]` освобождается через `cvn_seq_destroy_ptr_objs`, fiber-рантайм поднимается для `core/fiber/signals` и `cvn_file_open_async`. `docs/native/test-exceptions.md` регенерирован 14.12.2026 по этому прогону.
 
 ## 0.31.0
 

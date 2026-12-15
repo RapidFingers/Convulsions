@@ -1,0 +1,630 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fiber-рантайм Convulsions: план снятия потолков производительности</title>
+<style>
+:root{
+  --bg:#101820;
+  --ink:#F2F2F2;
+  --muted:#9AA5B1;
+  --accent:#4FC3F7;
+  --line:#2E3A48;
+  --alarm:#F2B8B5;
+  --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+}
+*{box-sizing:border-box}
+html{background:var(--bg)}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:16px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1040px;margin:0 auto;padding:40px 28px 64px}
+a{color:var(--accent);text-decoration:none;border-bottom:1px solid color-mix(in srgb, var(--accent) 40%, transparent)}
+code{font-family:var(--mono);font-size:.9em;color:var(--ink);background:color-mix(in srgb, var(--line) 55%, var(--bg));padding:1px 5px;border-radius:3px}
+
+/* шапка */
+header.top{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:28px}
+.kicker{font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin:0 0 10px}
+h1{font-size:34px;line-height:1.15;margin:0 0 10px;letter-spacing:-.01em}
+.lede{color:var(--muted);margin:0;max-width:70ch;font-size:17px}
+
+.figures{
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:1px;
+  background:var(--line);
+  border:1px solid var(--line);
+  margin:24px 0 0;
+}
+.fig{background:var(--bg);padding:12px 14px}
+.fig b{display:block;font-family:var(--mono);font-size:20px;font-weight:600;color:var(--accent);line-height:1.25}
+.fig span{display:block;font-size:12.5px;color:var(--muted);margin-top:4px;line-height:1.35}
+.fig .blank{color:var(--muted);border-bottom:1px dashed var(--muted);display:inline-block;min-width:3.2em}
+
+section{margin:0 0 32px;break-inside:avoid}
+h2{font-size:22px;line-height:1.25;margin:0 0 6px;letter-spacing:-.005em}
+.sub{color:var(--muted);margin:0 0 14px;font-size:15px;max-width:76ch}
+
+/* структурный центр: цепь фаз с гейтами */
+.chain{
+  list-style:none;
+  margin:16px 0 0;
+  padding:0;
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:0;
+  border-top:1px solid var(--line);
+}
+.chain li{
+  position:relative;
+  padding:18px 14px 16px 0;
+  min-width:0;
+}
+.chain li + li{padding-left:16px;border-left:1px solid var(--line)}
+.chain .step{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.04em}
+.chain .name{display:block;font-weight:600;font-size:15.5px;margin:4px 0 8px;line-height:1.3}
+.chain .row{display:block;font-size:12.5px;color:var(--muted);margin:4px 0;line-height:1.4}
+.chain .row b{color:var(--ink);font-weight:600}
+.chain .row .blank{border-bottom:1px dashed var(--muted);display:inline-block;min-width:2.6em}
+.chain .node-warn{color:var(--alarm)}
+
+/* фазы */
+.phase{border:1px solid var(--line);margin:0 0 16px;break-inside:avoid}
+.phase-head{
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:10px 14px;
+  padding:13px 16px;border-bottom:1px solid var(--line);
+  background:color-mix(in srgb, var(--line) 28%, var(--bg));
+}
+.phase-head .num{font-family:var(--mono);font-size:13px;color:var(--accent);letter-spacing:.06em}
+.phase-head h3{font-size:17px;margin:0;flex:1 1 320px;line-height:1.3}
+.phase-head .when{font-family:var(--mono);font-size:12.5px;color:var(--muted);white-space:nowrap}
+.phase-head .gate-chip{font-size:12px;border:1px solid var(--line);padding:1px 7px;border-radius:10px;color:var(--muted)}
+.phase-body{padding:8px 16px 14px}
+
+ul.check{list-style:none;margin:0;padding:0}
+ul.check > li{
+  display:grid;
+  grid-template-columns:22px 1fr;
+  gap:10px;
+  padding:9px 0;
+  border-bottom:1px solid color-mix(in srgb, var(--line) 45%, transparent);
+}
+ul.check > li:last-child{border-bottom:0}
+ul.check input[type=checkbox]{
+  appearance:none;-webkit-appearance:none;
+  width:16px;height:16px;margin:4px 0 0;
+  border:1.5px solid var(--muted);border-radius:3px;background:transparent;
+  cursor:pointer;flex:none;
+}
+ul.check input[type=checkbox]:checked{background:var(--accent);border-color:var(--accent)}
+ul.check input[type=checkbox]:checked::after{
+  content:"";display:block;width:4px;height:8px;
+  border:solid var(--bg);border-width:0 2px 2px 0;
+  transform:rotate(45deg);margin:1px 0 0 4px;
+}
+ul.check input[type=checkbox]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.item{min-width:0}
+.item .lead{display:block;font-size:15.5px;line-height:1.45}
+.item .why{display:block;font-size:13.5px;color:var(--muted);margin-top:3px;line-height:1.45}
+.item .why code{font-size:.88em}
+.badge{
+  display:inline-block;font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;
+  color:var(--alarm);border:1px solid color-mix(in srgb, var(--alarm) 55%, transparent);
+  padding:1px 6px;border-radius:3px;margin-left:8px;vertical-align:1px;white-space:nowrap;
+}
+.roll{font-size:12.5px;color:var(--muted);margin:8px 0 0;padding-top:8px;border-top:1px dashed var(--line)}
+.roll b{color:var(--ink)}
+
+/* сравнение и риски */
+table{width:100%;border-collapse:collapse;margin:10px 0 0;font-size:14.5px}
+caption{caption-side:top;text-align:left;color:var(--muted);font-size:13px;padding-bottom:8px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-family:var(--mono);font-size:11.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);font-weight:500}
+tr:last-child td{border-bottom:0}
+td.pick{color:var(--accent);font-weight:600;white-space:nowrap}
+td.drop{color:var(--muted)}
+td.warn{color:var(--alarm)}
+.tbl-wrap{border:1px solid var(--line);overflow-x:auto}
+
+.note{
+  border-left:2px solid var(--accent);
+  padding:10px 14px;margin:12px 0 0;
+  font-size:14.5px;color:var(--muted);
+  background:color-mix(in srgb, var(--line) 22%, var(--bg));
+}
+.note b{color:var(--ink);font-weight:600}
+.blank{display:inline-block;min-width:5em;border-bottom:1px dashed var(--muted);color:var(--muted)}
+
+.dont li{color:var(--alarm)}
+.dont .why{color:color-mix(in srgb, var(--alarm) 65%, var(--muted))}
+
+.two-col{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+.card{border:1px solid var(--line);padding:14px 16px}
+.card h4{margin:0 0 6px;font-size:15px}
+.card p{margin:0;font-size:14px;color:var(--muted)}
+
+footer.foot{border-top:1px solid var(--line);padding-top:16px;margin-top:8px;font-size:12.5px;color:var(--muted);line-height:1.55}
+footer.foot p{margin:0 0 6px}
+footer.foot code{font-size:.9em}
+
+@media (max-width:860px){
+  .figures{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .chain{grid-template-columns:1fr;border-top:0}
+  .chain li{padding:12px 0 14px;border-top:1px solid var(--line)}
+  .chain li + li{padding-left:0;border-left:0}
+  .chain li .name::before{content:"Фаза " attr(data-phase) " · ";color:var(--accent);font-family:var(--mono);font-size:12px;font-weight:500}
+  .two-col{grid-template-columns:1fr}
+}
+@media (max-width:520px){
+  .wrap{padding:26px 16px 48px}
+  h1{font-size:27px}
+  .figures{grid-template-columns:1fr}
+  .phase-body{padding:6px 12px 12px}
+  .phase-head{padding:11px 12px}
+}
+@media print{
+  body{background:#fff;color:#111}
+  .wrap{max-width:none;padding:0}
+  header.top,.phase,.tbl-wrap,section{break-inside:avoid}
+  a{color:inherit;border-bottom:0}
+  code{background:#f2f2f2;color:#111}
+  .phase-head{background:#f4f4f4}
+  .badge{color:#9a1f18;border-color:#9a1f18}
+  .dont li,.dont .why,td.warn{color:#9a1f18}
+  .chain .step,.fig b,.kicker,td.pick{color:#0b5f86}
+  .sub,.why,.muted,footer.foot,th,.chain .row{color:#444}
+}
+@media (prefers-reduced-motion:no-preference){
+  header.top,section{animation:appear .35s ease-out both}
+  @keyframes appear{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="top">
+  <p class="kicker">Рабочий план · RapidFingers/Convulsions · runtime/cvnrt_fiber.c</p>
+  <h1>Fiber-рантайм: план снятия трёх потолков производительности</h1>
+  <p class="lede">Сделать M:N-рантайм, который на многоядерной машине с обычным impure-кодом обгоняет однопоточный event loop, а не упирается в <code>g_lock</code>, serial lane и <code>swapcontext</code>.</p>
+  <div class="figures">
+    <div class="fig"><b>188 нс</b><span>на переключение контекста <code>swapcontext</code>; 2 × <code>rt_sigprocmask</code></span></div>
+    <div class="fig"><b>2 syscall</b><span>налог на каждую пару «припарковаться → возобновиться»</span></div>
+    <div class="fig"><b>18.9 мс</b><span>p50 echo-сервера на 512 conn при <code>--fiber-workers=1</code></span></div>
+    <div class="fig"><b>3 потолка</b><span><code>g_lock</code> · M:1 по умолчанию · ucontext</span></div>
+    <div class="fig"><b>&lt; 18.9 мс</b><span>целевой p50 на 512 conn на N воркерах; базис фазы 0 — 18.76 мс (POSIX, 1 воркер)</span></div>
+  </div>
+</header>
+
+<!-- СТРУКТУРНЫЙ ЦЕНТР -->
+<section id="center">
+  <h2>Структурный центр: цепь фаз с гейтами</h2>
+  <p class="sub">Фазы сцеплены последовательно, а не параллельны: быстрые выигрыши дают чистый базис, по которому видна регрессия архитектурной фазы; кража и снятие pin бессмысленны до разбиения <code>g_lock</code>. У каждого узла — числовой гейт, точка отката и платформенный сплит POSIX / Windows.</p>
+  <ol class="chain">
+    <li>
+      <span class="step">0 · Т-0</span>
+      <span class="name" data-phase="0">Базис регрессий</span>
+      <span class="row"><b>Гейт:</b> бенч с настоящей фиброй + echo на N воркерах воспроизводятся до правок</span>
+      <span class="row"><b>Откат:</b> не нужен, кода не трогаем</span>
+      <span class="row"><b>Сплит:</b> POSIX-гейт и Windows-гейт раздельно</span>
+    </li>
+    <li>
+      <span class="step">1 · после Т-0</span>
+      <span class="name" data-phase="1">Изолированные выигрыши</span>
+      <span class="row"><b>Гейт:</b> переключение &lt; 100 нс; RSS возвращается; нет mmap-churn</span>
+      <span class="row"><b>Откат:</b> флаг контекста, размер пула, порог стека</span>
+      <span class="row"><b>Сплит:</b> asm — только POSIX; Windows остаётся на <code>SwitchToFiber</code></span>
+    </li>
+    <li>
+      <span class="step">2 · после Т-1</span>
+      <span class="name" data-phase="2">Разбиение <code>g_lock</code></span>
+      <span class="row"><b>Гейт:</b> 12-воркерный spawn+await ≈ 1-воркерному (≤ 1.3×)</span>
+      <span class="row"><b>Откат:</b> compile-time флаг «старый single-lock путь»</span>
+      <span class="row node-warn"><b>Не раньше:</b> asm-переключателя и базиса</span>
+    </li>
+    <li>
+      <span class="step">3 · после Т-2</span>
+      <span class="name" data-phase="3">Кража, спин, epoll, таймеры</span>
+      <span class="row"><b>Гейт:</b> p50 512 conn на N воркерах ниже 18.9 мс; test_steal с impure-пачкой</span>
+      <span class="row"><b>Откат:</b> per-feature флаги; pinned-режим фибры остаётся для Windows</span>
+      <span class="row"><b>Сплит:</b> миграция фибр и io_uring — POSIX; Windows — отдельно</span>
+    </li>
+    <li>
+      <span class="step">4 · после Т-3</span>
+      <span class="name" data-phase="4">Дефолт serial lane</span>
+      <span class="row"><b>Гейт:</b> <code>no_lock</code> + impure-инвариант зелёные; режим включён флагом</span>
+      <span class="row"><b>Откат:</b> флаг назад, старый путь живёт минимум один релиз</span>
+      <span class="row node-warn"><b>Не делать:</b> менять дефолт <code>tmFiber</code> без флага</span>
+    </li>
+  </ol>
+</section>
+
+<!-- ФАЗА 0 -->
+<section id="phase0">
+  <div class="phase">
+    <div class="phase-head">
+      <span class="num">ФАЗА 0</span>
+      <h3>Базис регрессий — до любых правок</h3>
+      <span class="when">Т-0 · 1–3 дня</span>
+      <span class="gate-chip">гейт: числа воспроизводятся</span>
+    </div>
+    <div class="phase-body">
+      <ul class="check">
+        <li>
+          <input type="checkbox" id="p0-1" checked>
+          <label class="item" for="p0-1">
+            <span class="lead">Зафиксировать микробенч spawn+await на задаче с настоящей фиброй и парковкой<span class="badge">блокирует</span></span>
+            <span class="why">Сейчас 0.75 µs снято на stackless-задаче: пустое тело исполняется прямым вызовом на стеке воркера (<code>run_task:2500-2504</code>), без фибры, стеков и переключений. Без честного числа регрессии фаз 1–2 нечем измерять. В задаче — минимум одна парковка (<code>await</code>/канал) и путь с env/result больше 128 байт.<br><b>Сделано 2026-12-15:</b> добавлен <code>bench/fiber_park/fiber_park.conv</code> (внешняя задача паркуется на <code>await</code>, env и result — 17×<code>int</code> = 136 Б > 128); базис 1.55 µs на 1–12 воркерах записан в <code>bench/fiber_perf/baseline-phase0.md</code>.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p0-2" checked>
+          <label class="item" for="p0-2">
+            <span class="lead">Снять echo-эталон в двух конфигурациях: <code>--fiber-workers=1</code> и N = 8–12 с impure-обработчиком</span>
+            <span class="why">Текущие 25.8k qps / p50 18.9 мс / p99 45 мс получены на одном воркере — это латентность однопоточного сервера. Вторая конфигурация покажет M:1 и станет гейтом фаз 2 и 4.<br><b>Сделано 2026-12-15:</b> сняты оба эталона на Windows и WSL2 POSIX (<code>--fiber-workers=1</code> и 12). 512 conn, p50: POSIX 18 764 µs (1 воркер) → 21 385 µs (12), Windows 10 217 µs → 11 738 µs; результаты в <code>bench/echo_server/results_{posix,windows}_fp0_w{1,12}.*</code>.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p0-3">
+          <label class="item" for="p0-3">
+            <span class="lead">Завести платформенный сплит гейтов POSIX / Windows в CI: <code>test_steal</code>, <code>test_idle</code>, <code>test_park</code>, echo, channel_pingpong</span>
+            <span class="why">Любая правка <code>g_lock</code> и жизненного цикла фибры не должна молча ломать Windows-путь на <code>SwitchToFiber</code>. Сплит снимает этот риск с самого начала.<br><b>Статус 2026-12-15 (не закрыто):</b> в репозитории нет CI-конфигурации; локально POSIX-гейт <code>sh tests/rt/run_posix.sh</code> зелёный, echo/channel_pingpong и Windows-сборка проверяются вручную. Завести CI-workflow — отдельная задача.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p0-4" checked>
+          <label class="item" for="p0-4">
+            <span class="lead">Сохранить исходные замеры в один файл baseline и вписать целевые числа фаз</span>
+            <span class="why">swapcontext 188 нс (<code>scripts/bench_context_switch.c</code> — файла в репозитории нет, восстановить замер), деградация spawn+await 21 → 67 µs на 12 воркерах. Целевые p50 / qps: <b>&lt; 18.9 мс на 512 conn на N воркерах, qps выше базиса</b>.<br><b>Сделано 2026-12-15:</b> <code>scripts/bench_context_switch.c</code> восстановлен (WSL ucontext 372–377 нс, Windows SwitchToFiber 27–30 нс); исходные замеры, цели и окружение сведены в <code>bench/fiber_perf/baseline-phase0.md</code>.</span>
+          </label>
+        </li>
+      </ul>
+      <p class="roll"><b>Откат:</b> не требуется — фаза только измеряет и добавляет тесты.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ФАЗА 1 -->
+<section id="phase1">
+  <div class="phase">
+    <div class="phase-head">
+      <span class="num">ФАЗА 1</span>
+      <h3>Изолированные выигрыши — не трогают планировщик и общий лок</h3>
+      <span class="when">Т-1 · 1–3 недели</span>
+      <span class="gate-chip">гейт: &lt; 100 нс/переключение</span>
+    </div>
+    <div class="phase-body">
+      <ul class="check">
+        <li>
+          <input type="checkbox" id="p1-1">
+          <label class="item" for="p1-1">
+            <span class="lead">Asm-переключатель контекста на POSIX (x86-64, затем aarch64) с фиксированной sigmask; <code>ucontext</code> — fallback</span>
+            <span class="why"><code>getcontext</code>/<code>setcontext</code> в glibc 2.41 содержат по одному <code>syscall</code> (<code>rt_sigprocmask</code>), рантайм маски всё равно не меняет. Флаг <code>--fiber-context=asm|ucontext</code>; проверка <code>objdump</code>: ноль <code>rt_sigprocmask</code> на переключении. Ожидаемо 10–50 нс вместо 188 нс.<br><b>Статус 2026-12-15 (частично, не закрыто):</b> x86-64 asm готов и проверен в WSL2 — <code>scripts/bench_context_switch.c asm</code> даёт 7.4 нс/переключение, <code>fiber_park</code> 3650 → 1000–1050 нс/оп; <code>test_park</code>, <code>test_idle</code>, <code>test_fiber</code>, <code>test_channel</code>, <code>test_steal</code>, <code>test_lane</code>, <code>test_fdwait</code>, <code>test_timer_batch</code> зелёные под <code>CVN_FIBER_CONTEXT=asm</code>; <code>ucontext</code> остаётся дефолтом и fallback. aarch64-ветка не реализована, <code>objdump</code>-проверка нуля <code>rt_sigprocmask</code> на реальном бинарнике не оформлена.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p1-2" checked>
+          <label class="item" for="p1-2">
+            <span class="lead">TLS-реестр: шардированный лок вместо <code>atomic_flag</code> и O(1) <code>live_take</code> вместо линейного поиска</span>
+            <span class="why">У TLS уже собственный spinlock, а не <code>g_lock</code>, поэтому правка независима от фазы 2. <code>live_take</code> — O(n) на каждое закрытие соединения; на десятках тысяч соединений это CPU-налог и контеншен. Заодно переиспользовать дорогой per-connection <code>entropy+drbg</code>, где это безопасно.<br><b>Сделано 2026-12-15:</b> в <code>runtime/cvnrt_tls.c</code> единый spinlock заменён на 64 шарда по хэшу указателя, <code>live_take</code> использует сохранённый слот и swap-remove (O(1)), <code>g_last_error</code> вынесен под отдельный лок; <code>test_tls.exe</code> собран и пройден на MinGW (mbedtls из <code>C:\msys64\mingw64</code>). Не проверялся на POSIX/MSVC; <code>entropy+drbg</code> не трогали. Остаётся риск UAF-чтения <code>live_slot</code> по уже освобождённому указателю (как и в исходной семантике повторного close).</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p1-3" checked>
+          <label class="item" for="p1-3">
+            <span class="lead">Стеки: <code>madvise(MADV_DONTNEED)</code> на возврате в пул и адаптивный пул вместо потолка 32</span>
+            <span class="why">Сейчас всё сверх 32 фибр — <code>munmap</code>, затем снова mmap 257 КБ + <code>mprotect</code> + <code>makecontext</code>; RSS после пика не возвращается. Отдельно решить: старт 8–16 КБ с ростом или сегментные стеки — против 256 КБ фиксированных и одной guard-страницы.<br><b>Сделано 2026-12-15:</b> на POSIX пул поднят до 256 фибр на воркер, при возврате контекст сбрасывается на свежий старт <code>fiber_loop</code>, нижние страницы стека отдаются через <code>madvise(MADV_DONTNEED)</code> (верхняя страница с начальным кадром остаётся); проверка <code>scripts/check_stack_rss.c</code> в WSL: RSS после 64 глубоких задач 3184 → 4388 КБ (Δ 1.2 МБ вместо 12.8 МБ без madvise). Решение по стартовому стеку: оставлены 256 КБ + одна guard-страница; 8–16 КБ с ростом/сегментные стеки отложены (нужны проверки роста стека в кодогенераторе). Windows-ветка не менялась.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p1-4" checked>
+          <label class="item" for="p1-4">
+            <span class="lead">Починить двойной инкремент <code>CVN_ST_CONTEXT_SWITCHES</code> до любых замеров с этой метрикой</span>
+            <span class="why">Метрика растёт дважды на переход (<code>switch_to_sched:1654</code> и <code>run_task:2494</code>) — ей нельзя верить. Правка на одну строку, но иначе фаза 1 отчитается вдвое большим числом переключений.<br><b>Сделано 2026-12-15:</b> инкремент из <code>run_task</code> убран; <code>CVN_ST_CONTEXT_SWITCHES</code> теперь считает парковки в <code>switch_to_sched</code> один раз.</span>
+          </label>
+        </li>
+      </ul>
+      <p class="roll"><b>Откат:</b> переключатель контекста — флагом <code>--fiber-context=ucontext</code>; размер стартового стека и потолок пула — константами конфигурации. <b>Сплит:</b> asm и <code>madvise</code> — POSIX; Windows-ветка не трогается.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ФАЗА 2 -->
+<section id="phase2">
+  <div class="phase">
+    <div class="phase-head">
+      <span class="num">ФАЗА 2</span>
+      <h3>Разбиение <code>g_lock</code> — несущее архитектурное изменение</h3>
+      <span class="when">Т-3 · 3–8 недель</span>
+      <span class="gate-chip">гейт: N воркеров ≈ 1 воркер</span>
+    </div>
+    <div class="phase-body">
+      <ul class="check">
+        <li>
+          <input type="checkbox" id="p2-1">
+          <label class="item" for="p2-1">
+            <span class="lead">Per-worker деки и локальные локи; lock-free Chase-Lev дек для неначатых задач; глобальную inject-очередь трогать только при кросс-пуловых постановках<span class="badge">блокирует</span></span>
+            <span class="why">Это снимает п. 1.1 ревью, половину 1.6, большую часть контеншена каналов и событий. Сейчас «локальная» дека, кража, <code>runnext</code> и каждый spawn+await — 4–6 захватов одного кэшлайна; на 64 воркерах дефолтный <code>pthread_mutex</code> уходит в futex-пинг-понг.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p2-2">
+          <label class="item" for="p2-2">
+            <span class="lead">Вынести каналы, события и WaitGroup с <code>g_lock</code> на собственные локи или шардирование</span>
+            <span class="why"><code>cvnrt_channel.c:101-146</code>, <code>cvn_waitgroup_wait</code>, <code>cvn_event_set</code> захватывают глобальный лок даже на непустом буфере. Заодно <code>cvn_event_wait_timeout</code>: линейный поиск O(n) в списке ждущих под локом заменить на интрузивный список / O(1).</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p2-3">
+          <label class="item" for="p2-3">
+            <span class="lead">Убрать <code>g_all_tasks</code> из горячего пути и завести per-worker freelist записей задач</span>
+            <span class="why">Глобальный двусвязный список нужен только shutdown-очистке и debug-счётчику, а стоит захвата <code>g_lock</code> на каждый spawn и на каждый последний release. <code>g_live_tasks</code> уже есть; очистку на shutdown сделать обходом известных воркеров/арен. Записи задач — из freelist, а не <code>calloc</code> (~200 байт) каждый раз.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p2-4">
+          <label class="item" for="p2-4">
+            <span class="lead">Развести общие счётчики и <code>busy_*</code> по кэшлайнам</span>
+            <span class="why">Поля задачи (<code>state</code>, <code>refs</code>, <code>next/prev</code>, <code>parked/pending</code>) и соседние воркеры в <code>g_workers</code> делят кэшлайны, а пишутся разными потоками. Дешёвая правка выравниванием/разнесением полей, чтобы не ждать фазы 3.</span>
+          </label>
+        </li>
+      </ul>
+      <p class="roll"><b>Откат:</b> compile-time флаг «старый single-lock планировщик» остаётся до подтверждения гейта на двух релизах. <b>Проверка:</b> профиль CPU показывает отсутствие <code>g_lock</code> на пути spawn+await; 12 воркеров не хуже 1 более чем в 1.3×; channel_pingpong масштабируется с числом воркеров.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ФАЗА 3 -->
+<section id="phase3">
+  <div class="phase">
+    <div class="phase-head">
+      <span class="num">ФАЗА 3</span>
+      <h3>Кража, спин, epoll и таймеры — выигрыши, разблокированные фазой 2</h3>
+      <span class="when">Т-6 · 2–5 недель</span>
+      <span class="gate-chip">гейт: p50 &lt; 18.9 мс на N воркерах</span>
+    </div>
+    <div class="phase-body">
+      <ul class="check">
+        <li>
+          <input type="checkbox" id="p3-1">
+          <label class="item" for="p3-1">
+            <span class="lead">Снять self-pin фибры на POSIX: возобновлённую фибру можно ставить в любую деку</span>
+            <span class="why">Сейчас начатая задача не крадётся, а её <code>home</code> фиксируется при первом пуске (<code>worker_loop:2580-2581</code>) — длинная задача на домашнем воркере блокирует все готовые к возобновлению фибры (head-of-line blocking). На POSIX это самонавязанное ограничение: ucontext-контекст продолжим с любого потока. Windows остаётся pinned — <code>SwitchToFiber</code> непереносим.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p3-2">
+          <label class="item" for="p3-2">
+            <span class="lead">Кража: убрать жёсткий <code>CVN_STEAL_PROBE=8</code> или просматривать деку дальше по пачке непригодных задач</span>
+            <span class="why">Пачка impure/начатых задач у хвоста заставляет вора отступить, хотя дальше лежат крадущиеся (<code>steal_locked:487</code>). Тест: очередь с impure-пачкой у хвоста всё равно разбирается соседними воркерами.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p3-3">
+          <label class="item" for="p3-3">
+            <span class="lead">Спин-фаза перед сном воркера (короткий опрос дек, затем <code>cond_wait</code>)</span>
+            <span class="why">Сейчас пустой воркер сразу засыпает, и каждая постановка на спящего — futex-пробуждение 2–5 µs. Спин убирает это на всплесках, не мешая «0 CPU в простое»: спин ограничен по времени/тактам.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p3-4">
+          <label class="item" for="p3-4">
+            <span class="lead">Снять «один ждущий на fd» и пересмотреть epoll-путь: мульти-ждущие, шардирование loop-потока или io_uring</span>
+            <span class="why"><code>fd_arm:1211-1212</code> возвращает −2 и второй ждёт получает фиктивный <code>CVN_IO_ERR</code>. <code>EPOLLONESHOT</code> + <code>epoll_ctl</code> на каждую парковку, один loop-поток на все таймеры и команды — второй сериализатор. Минимум — шардирование epoll с <code>SO_REUSEPORT</code>; io_uring — если профиль подтверждает syscall-налог.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p3-5">
+          <label class="item" for="p3-5">
+            <span class="lead">Таймеры: <code>event_wait_timeout</code> отменяет свою запись; гранулярность µs; не держать мёртвые узлы</span>
+            <span class="why">Одно бинарное дерево с <code>realloc</code> и <code>now_ms()</code> — субмиллисекундных таймеров нет; проснувшаяся раньше срока фибра оставляет мёртвый узел до его истечения (при массовых idle-таймаутах куча раздувается). Плюс <code>timeout = 1000</code> в <code>loop_thread_proc:1341</code>: idle-loop просыпается раз в секунду, а не «0 CPU».</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p3-6">
+          <label class="item" for="p3-6">
+            <span class="lead">Windows-fallback <code>WSAPoll</code>: заменить спин <code>WSAPoll(0)+sleep(1)</code> на событийное ожидание</span>
+            <span class="why">Ветка <code>cvn_task_wait_fd:2147-2170</code> даёт до 1000 парковок/сек на фибру через loop. Это отдельная задача, не блокирующая POSIX-гейты, но обязательная до заявления паритета платформ.</span>
+          </label>
+        </li>
+      </ul>
+      <p class="roll"><b>Откат:</b> миграция фибр и кража — под per-feature флагами; pinned-режим остаётся дефолтом для Windows и способом отступления на POSIX. <b>Порог:</b> если на 4 воркерах после фазы 2 нет ускорения — не начинать фазу 3, а сначала разобраться с профилем.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ФАЗА 4 -->
+<section id="phase4">
+  <div class="phase">
+    <div class="phase-head">
+      <span class="num">ФАЗА 4</span>
+      <h3>Дефолт serial lane — смена наблюдаемого поведения, только за флагом</h3>
+      <span class="when">Т-8 · 1–3 недели + стабилизация</span>
+      <span class="gate-chip">гейт: <code>no_lock</code> и impure-инвариант зелёные</span>
+    </div>
+    <div class="phase-body">
+      <ul class="check">
+        <li>
+          <input type="checkbox" id="p4-1">
+          <label class="item" for="p4-1">
+            <span class="lead">Ввести режим «крадущие лейны» под флагом; <code>tmFiber</code> остаётся доступным и неизменным по умолчанию<span class="badge">блокирует</span></span>
+            <span class="why">В <code>tmFiber</code> каждая impure-задача получает <code>home = lane</code>, лейн не крадёт и не берёт общую очередь (<code>pop_locked:526</code>, <code>task_stealable_locked:474</code>): всё реальное исполняется на одном воркере, остальные спят. Это M:1 по построению. Наблюдаемое поведение сериализации impure менять без флага и гейта нельзя.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p4-2">
+          <label class="item" for="p4-2">
+            <span class="lead">Задать impure-инвариант через конфигурацию доменов (несколько лейнов), а не один воркер на процесс</span>
+            <span class="why">Сам инвариант может остаться строгим внутри домена. Чего делать нельзя — легализовать <code>{.lockfree.}</code> в обход анализа ради <code>no_lock</code>: это «враньё компилятору», а не параллелизм.</span>
+          </label>
+        </li>
+        <li>
+          <input type="checkbox" id="p4-3">
+          <label class="item" for="p4-3">
+            <span class="lead">Закрыть фазу только на подтверждённых цифрах: echo 512 conn с реальным impure-обработчиком на N воркерах</span>
+            <span class="why">Сравнение с фазой 0: qps растёт, p50 падает ниже 18.9 мс; 12-воркерный spawn+await не деградирует относительно 1 воркера; Windows-гейты зелёные. Если выигрыша нет — не менять дефолт, оставить новый режим опциональным.</span>
+          </label>
+        </li>
+      </ul>
+      <p class="roll"><b>Откат:</b> режим выключен флагом, старый путь <code>tmFiber</code> не удаляется минимум один релиз после смены дефолта.</p>
+    </div>
+  </div>
+</section>
+
+<!-- РЕШЕНИЕ -->
+<section id="decision">
+  <h2>Развилка до старта: в каком порядке трогать <code>g_lock</code> и переключатель</h2>
+  <p class="sub">Один выбор по двум осям — риск и потолок масштабирования. Рекомендация — гибрид: фаза 1 сразу, фаза 2 — после базиса.</p>
+  <div class="tbl-wrap">
+    <table>
+      <caption>Оценка на 2026-12-15; сроки — вилка без обязательств, бюджет — прочерк.</caption>
+      <thead>
+        <tr><th>Вариант</th><th>Что это на самом деле</th><th>Кому подходит</th><th>Решение</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><b>Только точечные правки</b><br>asm + пул + TLS + <code>g_all_tasks</code></td>
+          <td>Снимает переключение и аллокационный шум, но оставляет один глобальный лок: на 12+ воркерах spawn+await всё равно упирается в сериализатор, каналы и события — тоже.</td>
+          <td>Если нужен релиз за 1–2 недели и известно, что воркеров ≤ 2.</td>
+          <td class="drop">Отсеять как итог: это фаза 1, а не план.</td>
+        </tr>
+        <tr>
+          <td><b>Сразу разбить <code>g_lock</code></b></td>
+          <td>Архитектурная переделка без измеримой точки до неё: непонятно, что сломало число — новый планировщик или компилятор, а 188 нс переключения остаются.</td>
+          <td>Если в команде есть отдельный владелец планировщика и готовый профиль.</td>
+          <td class="drop">Отсеять: лишний риск регрессии.</td>
+        </tr>
+        <tr>
+          <td><b>Гибрид: фаза 1 → фаза 2 → фаза 3 → фаза 4</b></td>
+          <td>Сначала изолированные выигрыши и честный базис, затем единственное несущее изменение, затем зависимые от него кража/спин/epoll, и только потом смена дефолта за флагом.</td>
+          <td>Целевой путь для этого ревью.</td>
+          <td class="pick">Рекомендуется</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note"><b>Почему asm-переключатель раньше <code>g_lock</code>:</b> ортогонален планировщику, выигрыш изолирован (~188 нс → 10–50 нс) и даёт чистое число переключения до того, как разбиение <code>g_lock</code> перетрясёт внутренности. <b>Почему pin фибры и дефолт lane позже:</b> без кражи снятие pin лишь переносит задачи в общую очередь под тем же локом; смена дефолта <code>tmFiber</code> — смена наблюдаемого поведения сериализации impure, ей нужен отдельный гейт и флаг.</div>
+</section>
+
+<!-- РЕСУРСЫ -->
+<section id="resources">
+  <h2>Ресурсы — оценка диапазонами</h2>
+  <p class="sub">Оценка, не факт: дата проверки 2026-12-15, бюджет — <span class="blank">&nbsp;</span>, состав команды — <span class="blank">&nbsp;</span>. Два столбца: «экономно» — один инженер, минимум инфраструктуры; «комфортно» — отдельные прогоны на Windows и POSIX-стенде.</p>
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr><th>Работа</th><th>Экономно</th><th>Комфортно</th><th>Что нужно</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Фаза 0: базис и тесты</td><td>1–2 дня</td><td>3–4 дня</td><td>Linux x86-64 ≥ 8 ядер, Windows-агент CI</td></tr>
+        <tr><td>Фаза 1: asm, TLS, стеки</td><td>1–2 недели</td><td>3 недели</td><td>x86-64, желательно aarch64-стенд</td></tr>
+        <tr><td>Фаза 2: разбиение <code>g_lock</code></td><td>3–5 недель</td><td>6–8 недель</td><td>профилировщик, нагрузочный стенд</td></tr>
+        <tr><td>Фаза 3: кража, спин, epoll, таймеры</td><td>2–4 недели</td><td>4–5 недель</td><td>стенд на 512+ соединений</td></tr>
+        <tr><td>Фаза 4: режим lane за флагом</td><td>1–2 недели</td><td>2–3 недели</td><td>регрессия <code>no_lock</code> и Windows</td></tr>
+        <tr><td><b>Итого труд инженера</b></td><td><b>7–13 недель</b></td><td><b>15–19 недель</b></td><td>вторая пара глаз на фазы 2 и 4</td></tr>
+        <tr><td>Ревью и приёмка</td><td>внутри фаз</td><td>+1 неделя на фазу 2</td><td>владелец рантайма — <span class="blank">&nbsp;</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- РИСКИ -->
+<section id="risks">
+  <h2>Что ломается и что тогда делать</h2>
+  <div class="tbl-wrap">
+    <table>
+      <thead>
+        <tr><th>Симптом</th><th>Действие</th><th>Порог «решаю сам» / «эскалирую»</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>p50 или qps на базовом сценарии хуже эталона фазы 0 более чем на 10%</td>
+          <td>Стоп фазы, откат флагом на предыдущий путь, разбор профиля до продолжения.</td>
+          <td>≤ 10% — разбираюсь сам; &gt; 10% или две неудачные попытки подряд — эскалирую владельцу рантайма <span class="blank">&nbsp;</span>.</td>
+        </tr>
+        <tr>
+          <td>Падают Windows-гейты или <code>SwitchToFiber</code>-тесты</td>
+          <td>Немедленно откатить платформенную ветку, POSIX-продолжение не блокировать.</td>
+          <td>Падение дольше 1 рабочего дня без явной причины — эскалация и возврат к последнему релизу.</td>
+        </tr>
+        <tr>
+          <td>Гонки, зависшие фибры, двойной release после разбиения <code>g_lock</code></td>
+          <td>Прогнать <code>test_park</code>, <code>test_steal</code>, <code>test_idle</code>, TSan; откатить подозрительную фазу до зелёного.</td>
+          <td>Любая воспроизводимая потеря задачи — блокер релиза, не «подлечим потом».</td>
+        </tr>
+        <tr>
+          <td>После фазы 2 на 4 воркерах нет ускорения</td>
+          <td>Не начинать фазу 3: проверить профиль, не остался ли <code>g_lock</code> в каналах/событиях и <code>g_all_tasks</code>.</td>
+          <td>Нет роста после 2 итераций профилирования — пересмотр плана и эскалация.</td>
+        </tr>
+        <tr>
+          <td>Новый режим lane (фаза 4) ломает сериализацию impure-задач</td>
+          <td>Оставить режим выключенным по умолчанию; <code>tmFiber</code> — единственный дефолт до закрытия гейта.</td>
+          <td>Смена дефолта — только явное решение владельца продукта: <span class="blank">&nbsp;</span>.</td>
+        </tr>
+        <tr>
+          <td>100k припаркованных фибр упираются в <code>vm.max_map_count</code></td>
+          <td>До фазы 1 — зафиксировать требование к системе в README; после — проверить адаптивный пул и сегментные стеки.</td>
+          <td>Если фикс не укладывается в фазу 1 — вынести отдельным решением с <span class="blank">&nbsp;</span>.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="two-col" style="margin-top:16px">
+    <div class="card">
+      <h4>В PR и обсуждении с автором рантайма</h4>
+      <p>Говорить цифрами гейта: «до/после на одном и том же бенче, вот точка отката». Не говорить «Go делает так» как аргумент и не обещать M:N на Windows — там остаётся pinned-путь. Отдельно честно назвать, что 0.75 µs относится к stackless-пути, а не к фибре.</p>
+    </div>
+    <div class="card">
+      <h4>Проверка перед началом фазы 2</h4>
+      <p>Убедиться, что фаза 1 закрыта и базис не изменился; зафиксировать профиль CPU на 12 воркерах. Без этого разбиение <code>g_lock</code> не с чем сравнивать.</p>
+    </div>
+  </div>
+</section>
+
+<!-- НЕ ДЕЛАТЬ -->
+<section id="dont">
+  <h2>Чего не делать</h2>
+  <ul class="check dont">
+    <li>
+      <input type="checkbox" id="d1">
+      <label class="item" for="d1"><span class="lead">Не менять дефолт <code>tmFiber</code> до фазы 4 и без флага</span><span class="why">Это смена наблюдаемого поведения сериализации impure, а не только скорости; без гейта <code>no_lock</code> и impure-инварианта это регрессия для существующего кода.</span></label>
+    </li>
+    <li>
+      <input type="checkbox" id="d2">
+      <label class="item" for="d2"><span class="lead">Не снимать pin фибры до появления кражи и локальных дек</span><span class="why">Иначе возобновлённые фибры просто переезжают в общую очередь под тем же <code>g_lock</code> — регрессия без выигрыша.</span></label>
+    </li>
+    <li>
+      <input type="checkbox" id="d3">
+      <label class="item" for="d3"><span class="lead">Не легализовать <code>{.lockfree.}</code> в обход анализа ради <code>no_lock</code></span><span class="why">Это не параллелизм, а враньё компилятору; уже признано в FIBER-PLAN.md §1.</span></label>
+    </li>
+    <li>
+      <input type="checkbox" id="d4">
+      <label class="item" for="d4"><span class="lead">Не считать <code>0.75 µs spawn+await</code> метрикой фибры и не мерить фазы по этой метрике</span><span class="why">Число получено на stackless-пути без фибры, стека и переключений. До фазы 0 у плана нет честной отправной точки.</span></label>
+    </li>
+    <li>
+      <input type="checkbox" id="d5">
+      <label class="item" for="d5"><span class="lead">Не включать asm-переключатель по умолчанию до зелёных <code>test_park</code>/<code>test_idle</code> на обеих архитектурах</span><span class="why">Рукописный переключатель не прощает ошибок в callee-saved регистрах; fallback <code>ucontext</code> должен оставаться рабочим.</span></label>
+    </li>
+  </ul>
+</section>
+
+<footer class="foot">
+  <p><b>Проверено 2026-12-15</b> по файлам репозитория: ревью <code>cvn_fiber_review.md</code>, <code>runtime/cvnrt_fiber.c</code> (константы <code>CVN_MAX_WORKERS=64</code>, <code>CVN_FIBER_POOL_MAX=32</code>, <code>CVN_TASK_INLINE_MAX=128</code>, <code>CVN_STEAL_PROBE=8</code>, <code>g_lock</code>, <code>g_all_tasks</code>), <code>src/cvnc/threads.nim</code> (<code>tmFiber</code> — режим по умолчанию), <code>bench/echo_server/results_posix.md</code> (25 831 qps, p50 18 929 µs, p99 45 261 µs на 512 conn, сборка с <code>--fiber-workers=1</code>). <code>FIBER-PLAN.md</code> и <code>scripts/bench_context_switch.c</code> в этом рабочем дереве не найдены — числа 21 → 67 µs и 188 нс взяты из ревью и требуют восстановления замера в фазе 0.</p>
+  <p><b>Что перепроверить до старта:</b> целевой p50 / qps после фаз 2–4, бюджет и сроки, ответственный за Windows-гейты, допустимость смены дефолта <code>tmFiber</code>.</p>
+  <p><b>Оставлены прочерками:</b> сроки-обязательства, бюджет, ответственный владелец рантайма, решение по смене дефолта.</p>
+  <p><b>Выполнение на 2026-12-15:</b> отмечены Фаза 0 (кроме CI-сплита) и изолированные пункты Фазы 1: двойной счётчик, TLS-реестр, пул стеков с <code>madvise</code>, x86-64 asm-переключатель за флагом <code>--fiber-context=asm</code> (пункт p1-1 отмечен не полностью — aarch64 и objdump-проверка не сделаны). Фазы 2–4 не начинались; CI в репозитории отсутствует. Подробности и замеры — в <code>bench/fiber_perf/baseline-phase0.md</code>.</p>
+  <p><b>Отметки чекбоксов не сохраняются</b> в предпросмотре (нет хранилища) — файл рассчитан на печать и работу с распечатанной копией. Внешних зависимостей и сети нет.</p>
+</footer>
+
+</div>
+</body>
+</html>

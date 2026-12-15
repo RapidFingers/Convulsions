@@ -315,6 +315,7 @@ cvn_result_ptr    cvn_seq_realloc(cvn_allocator a, void *p,
                                   int64_t align);
 void              cvn_seq_free(cvn_allocator a, void *p, int64_t bytes);
 void              cvn_seq_destroy_ptr(void *seqp, int64_t elemSize, void (*elemDestroy)(void *));
+void              cvn_seq_destroy_ptr_objs(void *seqp, int64_t ptrSize, int64_t objSize, void (*objDestroy)(void *));
 void             *cvn_null_ptr(void);
 int       cvn_worker_id(void);
 cvn_error cvn_error_make(int32_t code);
@@ -332,6 +333,9 @@ void      cvn_task_panic_set_top(void *frame);
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
 cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn,
                             int workers, int stack_kb);
+/* Выбор переключателя контекста POSIX: 0 — ucontext (по умолчанию),
+   1 — рукописный asm x86-64. На Windows и не-x86-64 игнорируется. */
+void cvn_exec_set_context_mode(int use_asm);
 
 /* Домены-пулы (этап 7). Таблица объявляется кодогенератором: пул 0 — main
    (size игнорируется, ему достаётся остаток воркеров), остальные получают

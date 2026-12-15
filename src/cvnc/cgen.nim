@@ -1222,6 +1222,8 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
     acc.add "  /* threads: " & threadsModeName(prog.opts.threads) &
             ", fiber workers: " & workers & ", pools: " &
             $prog.poolNames.len & " */\n"
+    if prog.opts.fiberContext == "asm":
+      acc.add "  cvn_exec_set_context_mode(1);\n"
     if multiPool:
       acc.add "  cvn_error e = cvn_exec_run_pools(" &
               threadsModeCName(prog.opts.threads) & ", " &

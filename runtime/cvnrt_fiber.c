@@ -38,6 +38,41 @@
 #endif
 #endif
 
+#if !defined(_WIN32) && defined(__x86_64__) && \
+    (defined(__GNUC__) || defined(__clang__))
+#define CVN_ASM_SWITCH 1
+extern void cvn_asm_switch(void **save_sp, void *new_sp);
+__asm__(
+    ".text\n"
+    ".globl cvn_asm_switch\n"
+    ".type cvn_asm_switch,@function\n"
+    "cvn_asm_switch:\n"
+    "  pushq %rbp\n"
+    "  pushq %rbx\n"
+    "  pushq %r12\n"
+    "  pushq %r13\n"
+    "  pushq %r14\n"
+    "  pushq %r15\n"
+    "  movq %rsp, (%rdi)\n"
+    "  movq %rsi, %rsp\n"
+    "  popq %r15\n"
+    "  popq %r14\n"
+    "  popq %r13\n"
+    "  popq %r12\n"
+    "  popq %rbx\n"
+    "  popq %rbp\n"
+    "  ret\n"
+    ".size cvn_asm_switch, .-cvn_asm_switch\n");
+#endif
+
+static int g_fiber_context_asm = 0;
+static int g_fiber_context_set = 0;
+
+void cvn_exec_set_context_mode(int use_asm) {
+  g_fiber_context_set = 1;
+  g_fiber_context_asm = use_asm ? 1 : 0;
+}
+
 #define CVN_MAX_WORKERS 64
 /* Страховочный таймаут простоя воркера. Не опрос: в норме воркер спит до
    пробуждения от постановки задачи. */
@@ -113,6 +148,10 @@ struct cvn_fiber {
   ucontext_t ctx;
   void *map_base; /* начало mmap, включая guard-страницу снизу */
   size_t map_len; /* размер mmap: stack + страница */
+  void *stack_base; /* начало стека без guard-страницы */
+  size_t stack_len;
+  void *asm_sp;      /* сохранённый rsp рукописного переключателя */
+  uintptr_t saved_sp; /* rsp фибры в момент парковки (для madvise) */
 #endif
   /* Цикл фибры: пока задача жива, фибра занята ею; после завершения задачи
      фибра возвращается в пул воркера и ждёт следующего назначения. */
@@ -149,6 +188,7 @@ struct cvn_worker {
   pthread_cond_t cv;
   pthread_t thread;
   ucontext_t sched_ctx;
+  void *sched_sp;
 #endif
 };
 
@@ -1552,6 +1592,36 @@ static void fiber_loop(cvn_fiber *f) {
 static VOID CALLBACK fiber_main(void *p) { fiber_loop((cvn_fiber *)p); }
 #else
 static void fiber_main(void) { fiber_loop(tls_fiber); }
+#ifdef CVN_ASM_SWITCH
+static void *asm_make_initial_sp(void *stack_base, size_t stack_len) {
+  uintptr_t top = ((uintptr_t)stack_base + stack_len) & ~(uintptr_t)15;
+  uintptr_t *sp = (uintptr_t *)(top - 64);
+  sp[0] = 0; /* r15 */
+  sp[1] = 0; /* r14 */
+  sp[2] = 0; /* r13 */
+  sp[3] = 0; /* r12 */
+  sp[4] = 0; /* rbx */
+  sp[5] = 0; /* rbp */
+  sp[6] = (uintptr_t)fiber_main; /* адрес возврата для ret в cvn_asm_switch */
+  sp[7] = 0;
+  return (void *)sp;
+}
+#endif
+
+static void fiber_reset_context(cvn_fiber *f) {
+#ifdef CVN_ASM_SWITCH
+  if (g_fiber_context_asm) {
+    f->asm_sp = asm_make_initial_sp(f->stack_base, f->stack_len);
+    return;
+  }
+#endif
+  if (getcontext(&f->ctx) != 0)
+    fatal("getcontext failed");
+  f->ctx.uc_stack.ss_sp = f->stack_base;
+  f->ctx.uc_stack.ss_size = f->stack_len;
+  f->ctx.uc_link = NULL;
+  makecontext(&f->ctx, fiber_main, 0);
+}
 #endif
 
 static cvn_fiber *make_task_fiber(void) {
@@ -1583,12 +1653,9 @@ static cvn_fiber *make_task_fiber(void) {
        тихой порчи соседней памяти (раньше страховки не было вовсе). */
     if (mprotect(f->map_base, page_size, PROT_NONE) != 0)
       fatal("mprotect guard page failed");
-    if (getcontext(&f->ctx) != 0)
-      fatal("getcontext failed");
-    f->ctx.uc_stack.ss_sp = (char *)f->map_base + page_size;
-    f->ctx.uc_stack.ss_size = stack_len;
-    f->ctx.uc_link = NULL;
-    makecontext(&f->ctx, fiber_main, 0);
+    f->stack_base = (char *)f->map_base + page_size;
+    f->stack_len = stack_len;
+    fiber_reset_context(f);
   }
 #endif
   return f;
@@ -1609,8 +1676,14 @@ static void free_task_fiber(cvn_fiber *f) {
 
 /* --- пул фибр воркера --------------------------------------------------- */
 /* Предел на воркер: пул нужен, чтобы не создавать фибру на каждую задачу, но
-   он не должен удерживать неограниченную память под пиковую нагрузку. */
+   он не должен удерживать неограниченную память под пиковую нагрузку.
+   На POSIX неиспользуемая нижняя часть стека возвращается ОС через madvise,
+   поэтому пул можно держать больше; Windows-фибры удерживают commit. */
+#ifdef _WIN32
 #define CVN_FIBER_POOL_MAX 32
+#else
+#define CVN_FIBER_POOL_MAX 256
+#endif
 
 static cvn_fiber *fiber_acquire(cvn_worker *w) {
   cvn_fiber *f;
@@ -1633,6 +1706,20 @@ static void fiber_release(cvn_worker *w, cvn_fiber *f) {
     free_task_fiber(f);
     return;
   }
+#ifndef _WIN32
+  /* Кадры завершённой задачи разматывать не нужно: сбрасываем контекст на
+     свежий старт fiber_loop, после чего весь стек можно вернуть ОС. */
+  if (f->stack_base != NULL && f->stack_len > 0) {
+    long page = sysconf(_SC_PAGESIZE);
+    size_t ps = page > 0 ? (size_t)page : 4096u;
+    uintptr_t base = (uintptr_t)f->stack_base;
+    uintptr_t top = base + f->stack_len;
+    uintptr_t keep_from = top > ps ? top - ps : base;
+    if (keep_from > base)
+      (void)madvise((void *)base, (size_t)(keep_from - base), MADV_DONTNEED);
+    fiber_reset_context(f);
+  }
+#endif
   f->assigned = NULL;
   f->next = w->free_fibers;
   w->free_fibers = f;
@@ -1657,6 +1744,13 @@ static void switch_to_sched(void) {
 #ifdef _WIN32
   SwitchToFiber(tls_worker->sched->handle);
 #else
+  tls_fiber->saved_sp = (uintptr_t)__builtin_frame_address(0);
+#ifdef CVN_ASM_SWITCH
+  if (g_fiber_context_asm) {
+    cvn_asm_switch(&tls_fiber->asm_sp, tls_worker->sched_sp);
+    return;
+  }
+#endif
   swapcontext(&tls_fiber->ctx, &tls_worker->sched_ctx);
 #endif
 }
@@ -2491,7 +2585,6 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   CVN_WATCHDOG_BEGIN(w);
   tls_task = t;
   cvn_panic_top_restore(t->panic_top);
-  cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
   {
     /* Куда finish_current отметит завершение. Указатель ставится на каждый
        запуск задачи и восстанавливается при возврате: пока задача припаркована,
@@ -2508,7 +2601,12 @@ static void run_task(cvn_worker *w, cvn_task *t) {
 #ifdef _WIN32
       SwitchToFiber(f->handle);
 #else
-      swapcontext(&w->sched_ctx, &f->ctx);
+#ifdef CVN_ASM_SWITCH
+      if (g_fiber_context_asm)
+        cvn_asm_switch(&w->sched_sp, f->asm_sp);
+      else
+#endif
+        swapcontext(&w->sched_ctx, &f->ctx);
 #endif
       tls_fiber = NULL;
     }
@@ -2735,6 +2833,13 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   if (mode == CVN_THREADS_OFF)
     return fn();
   g_serial_lane = (mode == CVN_THREADS_FIBER) ? 1 : 0;
+#if !defined(_WIN32) && defined(CVN_ASM_SWITCH)
+  if (!g_fiber_context_set) {
+    const char *ctx = getenv("CVN_FIBER_CONTEXT");
+    if (ctx != NULL && strcmp(ctx, "asm") == 0)
+      g_fiber_context_asm = 1;
+  }
+#endif
 
   if (workers <= 0) {
 #ifdef _WIN32

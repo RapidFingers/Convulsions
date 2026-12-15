@@ -1,0 +1,16 @@
+{
+  "tool": "echo_server",
+  "platform": "posix",
+  "tag": "fp0_w12",
+  "workers": 12,
+  "msgs_per_conn": 50,
+  "payload": 64,
+  "repeats": 3,
+  "medians": [
+    {"conns": 1, "qps": 15424.482, "p50_us": 61.000, "p99_us": 98.000},
+    {"conns": 64, "qps": 24548.198, "p50_us": 2535.000, "p99_us": 3136.000},
+    {"conns": 512, "qps": 21162.856, "p50_us": 21385.000, "p99_us": 100005.000}
+  ],
+  "baseline_compare": "skipped",
+  "ok": true
+}

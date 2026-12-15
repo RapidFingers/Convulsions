@@ -166,6 +166,13 @@ proc parseLinker(raw: string): LinkerKind =
          "неизвестный --linker: '" & raw & "'",
          "допустимы ld и builtin")
 
+proc parseFiberContext(raw: string): string =
+  if raw == "asm" or raw == "ucontext":
+    return raw
+  fail("E-CLI", "", 0, 0,
+       "неизвестный --fiber-context: '" & raw & "'",
+       "допустимы asm и ucontext")
+
 proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
                                         progArgs: seq[string]] =
   if argv.len == 0:
@@ -270,6 +277,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.ldflags = needValue(argv, i, a)
     elif a.startsWith("--stack-size="):
       result.opts.stackKb = parseInt(a["--stack-size=".len .. ^1])
+    elif a.startsWith("--fiber-context="):
+      result.opts.fiberContext = parseFiberContext(a["--fiber-context=".len .. ^1])
+    elif a == "--fiber-context":
+      result.opts.fiberContext = parseFiberContext(needValue(argv, i, a))
     elif a.startsWith("--path="):
       if not sawPath:
         result.opts.searchPaths = @[]

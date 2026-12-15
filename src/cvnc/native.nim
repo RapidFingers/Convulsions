@@ -7,7 +7,7 @@
 ## скрытый указатель (rcx) и rax.
 
 import std/[strutils, tables, sets, algorithm]
-import types, symbols, sema, hir, options, diag, coff, progress
+import types, symbols, sema, hir, options, diag, coff, progress, threads
 
 type
   Reg* = enum
@@ -1047,6 +1047,39 @@ proc emitAddrPath(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
     e.addRegImm(reg, off)
     cur = fieldType(cur, name)
 
+proc emitDbgDestroyBegin(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
+                         t: Type; typeSym, whereSym: string;
+                         relocs: var seq[tuple[off: int, sym: string]]) =
+  ## Обвязка debug-аллокатора перед destroy — как в C-бэкенде (cgen, hiDestroy):
+  ## check_destroy называет освобождённый блок, destroy_site запоминает место
+  ## вызова, destroy_begin ловит повторный destroy по отравленной памяти.
+  e.emitAddrPath(f, hp, ins, r10)
+  e.movRR(rcx, r10)
+  if typeSym.len > 0: e.leaRip(rdx, typeSym, relocs) else: e.xorReg(rdx)
+  if whereSym.len > 0: e.leaRip(r8, whereSym, relocs) else: e.xorReg(r8)
+  e.callSym("cvn_dbg_check_destroy", relocs)
+  if whereSym.len > 0: e.leaRip(rcx, whereSym, relocs) else: e.xorReg(rcx)
+  e.callSym("cvn_dbg_destroy_site", relocs)
+  e.emitAddrPath(f, hp, ins, r10)
+  e.movRR(rcx, r10)
+  e.movRI(rdx, int64(typeSize(t)))
+  if typeSym.len > 0: e.leaRip(r8, typeSym, relocs) else: e.xorReg(r8)
+  e.callSym("cvn_dbg_destroy_begin", relocs)
+
+proc emitDbgDestroyEnd(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
+                       t: Type; typeSym: string;
+                       relocs: var seq[tuple[off: int, sym: string]]) =
+  ## Отравляем только первые 8 байт: destroy_begin проверяет ровно их, а полная
+  ## заливка структуры ломает поля-флаги (bool из 0xDD читается как true, и
+  ## table.clearAll повторно уничтожает уже удалённую запись).
+  var n = typeSize(t)
+  if n > 8: n = 8
+  e.emitAddrPath(f, hp, ins, r10)
+  e.movRR(rcx, r10)
+  e.movRI(rdx, int64(n))
+  if typeSym.len > 0: e.leaRip(r8, typeSym, relocs) else: e.xorReg(r8)
+  e.callSym("cvn_dbg_destroy_end", relocs)
+
 proc initAt(e: var Emitter; t: Type; base: Reg; off: int;
             relocs: var seq[tuple[off: int, sym: string]]) =
   ## Инициализация владеющих полей после обнуления: строки — cvn_str_empty.
@@ -1155,15 +1188,24 @@ proc destroyLeaf(e: var Emitter; f: Frame; hp: HirProc; ins: HirInstr;
         es = 1
       e.leaRM(rcx, r10, 0)
       e.movRI(rdx, int64(es))
-      if et.kind == tyString:
-        e.leaRip(r8, "cvn_str_destroy", relocs)
-      elif et.kind == tyWString:
-        e.leaRip(r8, "cvn_wstr_destroy", relocs)
-      elif needsOwnedDestroy(et):
-        e.leaRip(r8, registerElemDestroy(et), relocs)
+      if et.kind == tyPtr and et.elem != nil and et.elem.kind == tyObject and
+          not et.elem.opaque:
+        e.movRI(r8, int64(typeSize(et.elem)))
+        if needsOwnedDestroy(et.elem):
+          e.leaRip(r9, registerElemDestroy(et.elem), relocs)
+        else:
+          e.xorReg(r9)
+        e.callSym("cvn_seq_destroy_ptr_objs", relocs)
       else:
-        e.xorReg(r8)
-      e.callSym("cvn_seq_destroy_ptr", relocs)
+        if et.kind == tyString:
+          e.leaRip(r8, "cvn_str_destroy", relocs)
+        elif et.kind == tyWString:
+          e.leaRip(r8, "cvn_wstr_destroy", relocs)
+        elif needsOwnedDestroy(et):
+          e.leaRip(r8, registerElemDestroy(et), relocs)
+        else:
+          e.xorReg(r8)
+        e.callSym("cvn_seq_destroy_ptr", relocs)
       # Заголовок Seq после уничтожения обнуляется: повторный destroy того же
       # значения должен быть no-op, иначе элементы освобождённого буфера
       # уничтожаются дважды (debug-аллокатор ловит destroy of string twice).
@@ -1222,15 +1264,25 @@ proc emitDestroyAt(e: var Emitter; base: Reg; off: int; t: Type;
       if es <= 0: es = 1
       e.leaRM(rcx, base, int32(off))
       e.movRI(rdx, int64(es))
-      if et.kind == tyString:
-        e.leaRip(r8, "cvn_str_destroy", relocs)
-      elif et.kind == tyWString:
-        e.leaRip(r8, "cvn_wstr_destroy", relocs)
-      elif needsOwnedDestroy(et):
-        e.leaRip(r8, registerElemDestroy(et), relocs)
+      if et.kind == tyPtr and et.elem != nil and et.elem.kind == tyObject and
+          not et.elem.opaque:
+        e.movRI(r8, int64(typeSize(et.elem)))
+        if needsOwnedDestroy(et.elem):
+          e.leaRip(r9, registerElemDestroy(et.elem), relocs)
+        else:
+          e.xorReg(r9)
+        e.callSym("cvn_seq_destroy_ptr_objs", relocs)
       else:
-        e.xorReg(r8)
-      e.callSym("cvn_seq_destroy_ptr", relocs)
+        if et.kind == tyString:
+          e.leaRip(r8, "cvn_str_destroy", relocs)
+        elif et.kind == tyWString:
+          e.leaRip(r8, "cvn_wstr_destroy", relocs)
+        elif needsOwnedDestroy(et):
+          e.leaRip(r8, registerElemDestroy(et), relocs)
+        else:
+          e.xorReg(r8)
+        e.callSym("cvn_seq_destroy_ptr", relocs)
+      e.zeroMemAt(base, off, typeSize(t))
     elif not t.opaque:
       for fld in t.fields:
         emitDestroyAt(e, base, off + fieldOffset(t, fld.name), fld.typ, relocs)
@@ -1309,6 +1361,14 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     e.leaRip(rax, "cvn_slit_" & $ins.strIdx, relocs)
     e.copyFromReg(slotAddr(f, ins.dst), rax, 0, typeSize(dstT))
   of hiCall:
+    # «Точка в коде» для watchdog: дешёвая запись статической строки, только в
+    # debug-сборке (в release не генерируется вовсе), как в cgen.
+    if ins.where.len > 0 and not prog.opts.release and
+       prog.opts.threads != tmThreads:
+      let w = internString(obj, rdataSec, ins.where, nstr)
+      if w.len > 0:
+        e.leaRip(rcx, w, relocs)
+        e.callSym("cvn_task_mark", relocs)
     e.emitCallInstr(f, hp, ins, prog, relocs)
   of hiCallPtr:
     e.emitCallPtrInstr(f, hp, ins, relocs)
@@ -1483,51 +1543,77 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     let t = if ins.op == hiDestroy: hp.slotTypes[ins.a] else: ins.typeRef
     if t == nil:
       discard
-    elif t.kind in {tyString, tyWString}:
-      if ins.path.len == 0 and ins.rootPtr:
-        e.loadScalar(rcx, slotAddr(f, ins.a), t)
-      else:
-        e.emitAddrPath(f, hp, ins, r10)
-        e.leaRM(rcx, r10, 0)
-      e.callSym(if t.kind == tyString: "cvn_str_destroy"
-                else: "cvn_wstr_destroy", relocs)
-    elif t.kind == tyObject:
-      if t.destructorCName.len > 0:
-        if ins.path.len == 0 and ins.rootPtr:
-          e.loadScalar(rcx, slotAddr(f, ins.a), t)
-        else:
-          e.emitAddrPath(f, hp, ins, r10)
-          e.leaRM(rcx, r10, 0)
-        e.callSym(t.destructorCName, relocs)      elif t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
-        let et = t.typeArgs[0]
-        var es = typeSize(et)
-        if es <= 0:
-          es = 1
-        if ins.path.len == 0 and ins.rootPtr:
-          e.loadScalar(rcx, slotAddr(f, ins.a), t)
-        elif ins.path.len == 0:
-          e.leaRM(rcx, rbp, slotAddr(f, ins.a))
-        else:
-          e.emitAddrPath(f, hp, ins, r10)
-          e.leaRM(rcx, r10, 0)
-        e.movRI(rdx, int64(es))
-        if et.kind == tyString:
-          e.leaRip(r8, "cvn_str_destroy", relocs)
-        elif et.kind == tyWString:
-          e.leaRip(r8, "cvn_wstr_destroy", relocs)
-        elif needsOwnedDestroy(et):
-          e.leaRip(r8, registerElemDestroy(et), relocs)
-        else:
-          e.xorReg(r8)
-        e.callSym("cvn_seq_destroy_ptr", relocs)
-        # Заголовок Seq обнуляется: повторный destroy — no-op, а не обход
-        # уже освобождённых элементов (иначе destroy of string twice).
-        e.emitAddrPath(f, hp, ins, r10)
-        e.zeroMemAt(r10, 0, typeSize(t))
-      else:
-        destroyLeaf(e, f, hp, ins, @[], t, relocs)
     else:
-      discard
+      # Как в cgen: отладочные хуки destroy существуют только в debug-сборке
+      # (в C это #ifdef CVN_DEBUG_ALLOC). В release отравление памяти после
+      # destroy ломает код, который смотрит на обнулённые деструктором поля.
+      let wantHooks = (not prog.opts.release) and
+                      (t.kind in {tyString, tyWString} or
+                       (t.kind == tyObject and
+                        (t.destructorCName.len > 0 or not t.opaque)))
+      var typeSym = ""
+      var whereSym = ""
+      if wantHooks:
+        typeSym = internString(obj, rdataSec, t.name, nstr)
+        whereSym = internString(obj, rdataSec, ins.where, nstr)
+        emitDbgDestroyBegin(e, f, hp, ins, t, typeSym, whereSym, relocs)
+      if t.kind in {tyString, tyWString}:
+        if ins.path.len == 0 and ins.rootPtr:
+          e.loadScalar(rcx, slotAddr(f, ins.a), t)
+        else:
+          e.emitAddrPath(f, hp, ins, r10)
+          e.leaRM(rcx, r10, 0)
+        e.callSym(if t.kind == tyString: "cvn_str_destroy"
+                  else: "cvn_wstr_destroy", relocs)
+      elif t.kind == tyObject:
+        if t.destructorCName.len > 0:
+          if ins.path.len == 0 and ins.rootPtr:
+            e.loadScalar(rcx, slotAddr(f, ins.a), t)
+          else:
+            e.emitAddrPath(f, hp, ins, r10)
+            e.leaRM(rcx, r10, 0)
+          e.callSym(t.destructorCName, relocs)
+        elif t.name.startsWith("Seq[") and t.ownerModule.endsWith("core/seq"):
+          let et = t.typeArgs[0]
+          var es = typeSize(et)
+          if es <= 0:
+            es = 1
+          if ins.path.len == 0 and ins.rootPtr:
+            e.loadScalar(rcx, slotAddr(f, ins.a), t)
+          elif ins.path.len == 0:
+            e.leaRM(rcx, rbp, slotAddr(f, ins.a))
+          else:
+            e.emitAddrPath(f, hp, ins, r10)
+            e.leaRM(rcx, r10, 0)
+          e.movRI(rdx, int64(es))
+          if et.kind == tyPtr and et.elem != nil and et.elem.kind == tyObject and
+              not et.elem.opaque:
+            e.movRI(r8, int64(typeSize(et.elem)))
+            if needsOwnedDestroy(et.elem):
+              e.leaRip(r9, registerElemDestroy(et.elem), relocs)
+            else:
+              e.xorReg(r9)
+            e.callSym("cvn_seq_destroy_ptr_objs", relocs)
+          else:
+            if et.kind == tyString:
+              e.leaRip(r8, "cvn_str_destroy", relocs)
+            elif et.kind == tyWString:
+              e.leaRip(r8, "cvn_wstr_destroy", relocs)
+            elif needsOwnedDestroy(et):
+              e.leaRip(r8, registerElemDestroy(et), relocs)
+            else:
+              e.xorReg(r8)
+            e.callSym("cvn_seq_destroy_ptr", relocs)
+          # Заголовок Seq обнуляется: повторный destroy — no-op, а не обход
+          # уже освобождённых элементов (иначе destroy of string twice).
+          e.emitAddrPath(f, hp, ins, r10)
+          e.zeroMemAt(r10, 0, typeSize(t))
+        else:
+          destroyLeaf(e, f, hp, ins, @[], t, relocs)
+      else:
+        discard
+      if wantHooks:
+        emitDbgDestroyEnd(e, f, hp, ins, t, typeSym, relocs)
   of hiObjInit:
     let t = ins.typeRef
     e.leaRM(r10, rbp, slotAddr(f, ins.dst))
@@ -2075,7 +2161,25 @@ proc emitProc(textSec, xdataSec, pdataSec: int; obj: var CoffObject; hp: HirProc
       e.storeScalar(slotAddr(f, i), pt, argRegs[reg])
     inc reg
 
-  for ins in hp.instrs:
+  # Обратные переходы циклов — тоже точки в коде для watchdog: CPU-bound
+  # задача без вызовов иначе не даёт наблюдателю позиции (как в cgen).
+  var labelPos: seq[int]
+  if not prog.opts.release:
+    labelPos = newSeq[int](e.labels.len)
+    for li in 0 ..< labelPos.len:
+      labelPos[li] = -1
+    for i, ins in hp.instrs:
+      if ins.op == hiLabel and ins.label >= 0 and ins.label < labelPos.len:
+        labelPos[ins.label] = i
+  for i, ins in hp.instrs:
+    if not prog.opts.release and prog.opts.threads != tmThreads and
+       ins.op == hiJmp and ins.where.len > 0 and ins.label >= 0 and
+       ins.label < labelPos.len and labelPos[ins.label] >= 0 and
+       labelPos[ins.label] < i:
+      let w = internString(obj, rdataSec, ins.where, nstr)
+      if w.len > 0:
+        e.leaRip(rcx, w, relocs)
+        e.callSym("cvn_task_mark", relocs)
     e.emitInstr(f, hp, ins, prog, relocs, obj, rdataSec, nstr)
 
   # Финализация: патчи вперёд по меткам внутри процедуры.
@@ -2484,10 +2588,18 @@ proc emitNativeObject*(prog: Program; hirs: seq[HirProc]): string =
   for m in prog.modules:
     if m.path == "core/fiber/net":
       usesFiber = true
+    if m.path == "core/fiber/signals":
+      usesFiber = true
   for hp in hirs:
     for ins in hp.instrs:
       if ins.op in {hiSpawn, hiAwait}:
         usesFiber = true
+      elif ins.op in {hiCall, hiSpawn, hiFuncRef} and ins.symId >= 0 and
+          ins.symId < prog.syms.len:
+        if prog.syms[ins.symId].cname == "cvn_file_open_async":
+          usesFiber = true
+  if prog.opts.threads == tmThreads:
+    usesFiber = false
   obj.emitEntry(textSec, rdataSec, entrySym, prog, prog.errDiags.len, usesArgs,
                 usesFiber, nstr)
   result = obj.build()

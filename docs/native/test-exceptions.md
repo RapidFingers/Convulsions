@@ -1,6 +1,6 @@
 # Тесты компилятора в native: состояние и исключения
 
-Снимок: 2026-12-14T16:43:13+03:00. Вариант пачки: `fiber`.
+Снимок: 2026-12-14T22:03:04+03:00. Вариант пачки: `fiber`.
 
 Команда:
 
@@ -8,11 +8,10 @@
 powershell -NoProfile -File tools/native/test-native.ps1
 ```
 
-Итог: 51 проверок провалено (всего 1799), xfail 0, xpass 0
+Итог: 30 проверок провалено (всего 1799), xfail 0, xpass 0
 
 | Причина | Падений | Что это значит |
 |---|---:|---|
-| `без кода` | 21 | проверить вручную |
 | `E-NATIVE-OP` | 17 | опкод HIR не реализован нативным бэкендом |
 | `E-LINK-SYMBOL` | 5 | символ не разрешён: dynlib-фикстуры вне объёма |
 | `E-LINK-IMPORT` | 4 | импорт не найден в карте |
@@ -20,30 +19,6 @@ powershell -NoProfile -File tools/native/test-native.ps1
 | `E-NATIVE-UNSUPPORTED` | 2 | режим вне объёма нативного бэкенда (--lib, DLL) |
 
 ## Список по причинам
-
-### `без кода` — 21
-
-- file async solo: exit code (error[Io]: i/o error
-- file async solo: stdout (got error[Io]: i/o error
-- shutdown flag: exit code () (got -1073741819, want 0)
-- shutdown flag: stdout (got , want shutdown-flag-ok
-- alloc-destroy-after-free: код 3 () (got 0, want 3)
-- alloc-destroy-after-free: тип
-- alloc-destroy-after-free: сайт free
-- alloc-destroy-after-free: сайт destroy
-- destroy-twice: код 3 () (got 0, want 3)
-- destroy-twice: тип
-- destroy-twice: место первого destroy
-- destroy-twice: место второго destroy
-- pool_watchdog: напечатана точка в коде
-- seq_ptr_destroy.conv: exit code (got 2, want 0)
-- seq_ptr_destroy.conv: stdout (got [debug allocator] leaked 6 block(s), 159 byte(s)
-- json nested: exit code (got 3, want 0)
-- json nested: stdout (got {"name":"Bob","address":{"city":"Moscow","zip":101},"nick":"bobby","scores":[10,20]}
-- json errors: exit code (got 3, want 0)
-- json errors: stdout (got allocator error: destroy of string twice
-- json example: запуск ({"name":"Bob","address":{"city":"Moscow","zip":101},"nick":"bobby","scores":[10,20]}
-- json example: stdout
 
 ### `E-NATIVE-OP` — 17
 
