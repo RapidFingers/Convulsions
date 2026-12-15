@@ -394,10 +394,10 @@ footer.foot code{font-size:.9em}
     <div class="phase-body">
       <ul class="check">
         <li>
-          <input type="checkbox" id="p3-1">
+          <input type="checkbox" id="p3-1" checked>
           <label class="item" for="p3-1">
             <span class="lead">Снять self-pin фибры на POSIX: возобновлённую фибру можно ставить в любую деку</span>
-            <span class="why">Сейчас начатая задача не крадётся, а её <code>home</code> фиксируется при первом пуске (<code>worker_loop:2580-2581</code>) — длинная задача на домашнем воркере блокирует все готовые к возобновлению фибры (head-of-line blocking). На POSIX это самонавязанное ограничение: ucontext-контекст продолжим с любого потока. Windows остаётся pinned — <code>SwitchToFiber</code> непереносим.</span>
+            <span class="why">Сейчас начатая задача не крадётся, а её <code>home</code> фиксируется при первом пуске (<code>worker_loop:2580-2581</code>) — длинная задача на домашнем воркере блокирует все готовые к возобновлению фибры (head-of-line blocking). На POSIX это самонавязанное ограничение: ucontext-контекст продолжим с любого потока. Windows остаётся pinned — <code>SwitchToFiber</code> непереносим.<br><b>Сделано 2026-12-15:</b> добавлен <code>task_can_migrate</code> (POSIX — 1, Windows — 0); <code>task_stealable_locked</code> разрешает красть начатую фибру на POSIX, а <code>enqueue_ready_locked</code>/<code>try_enqueue_ready_fast</code> — оставлять возобновлённую фибру в деке будившего воркера. Windows-ветка <code>SwitchToFiber</code> остаётся pinned. В <code>test_steal</code> добавлен сценарий миграции: POSIX <code>steal_migrate_first=3 resume=1</code> (переезд), Windows <code>first=3 resume=3</code> (pinned); POSIX 16/16 и Windows <code>test_steal 4</code> зелёные.</span>
           </label>
         </li>
         <li>
@@ -429,10 +429,10 @@ footer.foot code{font-size:.9em}
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p3-6">
+          <input type="checkbox" id="p3-6" checked>
           <label class="item" for="p3-6">
             <span class="lead">Windows-fallback <code>WSAPoll</code>: заменить спин <code>WSAPoll(0)+sleep(1)</code> на событийное ожидание</span>
-            <span class="why">Ветка <code>cvn_task_wait_fd:2147-2170</code> даёт до 1000 парковок/сек на фибру через loop. Это отдельная задача, не блокирующая POSIX-гейты, но обязательная до заявления паритета платформ.</span>
+            <span class="why">Ветка <code>cvn_task_wait_fd:2147-2170</code> даёт до 1000 парковок/сек на фибру через loop. Это отдельная задача, не блокирующая POSIX-гейты, но обязательная до заявления паритета платформ.<br><b>Сделано 2026-12-15:</b> на Windows добавлен fallback-поток <code>winfd_thread_proc</code> с реестром ждущих (<code>winfd_add</code>/<code>winfd_cancel_fd</code>), блокирующимся в <code>WSAPoll</code> по зарегистрированным fd и loopback-UDP wake-паре; <code>cvn_task_wait_fd</code> в fallback паркует фибру и будится по готовности/закрытию, а не крутит <code>WSAPoll(0)+sleep(1)</code>. Для проверки добавлен env-переключатель <code>CVN_NO_AFD=1</code>; <code>test_fdwait</code> проверяет пробуждение по close и на AFD, и на fallback. Windows: <code>afd=1</code> — <code>close_us=106</code>, <code>afd=0</code> — <code>close_us=125</code>, оба <code>c-fdwait-ok</code>; POSIX 16/16 зелёные.</span>
           </label>
         </li>
       </ul>
@@ -453,24 +453,24 @@ footer.foot code{font-size:.9em}
     <div class="phase-body">
       <ul class="check">
         <li>
-          <input type="checkbox" id="p4-1">
+          <input type="checkbox" id="p4-1" checked>
           <label class="item" for="p4-1">
             <span class="lead">Ввести режим «крадущие лейны» под флагом; <code>tmFiber</code> остаётся доступным и неизменным по умолчанию<span class="badge">блокирует</span></span>
-            <span class="why">В <code>tmFiber</code> каждая impure-задача получает <code>home = lane</code>, лейн не крадёт и не берёт общую очередь (<code>pop_locked:526</code>, <code>task_stealable_locked:474</code>): всё реальное исполняется на одном воркере, остальные спят. Это M:1 по построению. Наблюдаемое поведение сериализации impure менять без флага и гейта нельзя.</span>
+            <span class="why">В <code>tmFiber</code> каждая impure-задача получает <code>home = lane</code>, лейн не крадёт и не берёт общую очередь (<code>pop_locked:526</code>, <code>task_stealable_locked:474</code>): всё реальное исполняется на одном воркере, остальные спят. Это M:1 по построению. Наблюдаемое поведение сериализации impure менять без флага и гейта нельзя.<br><b>Сделано 2026-12-15:</b> добавлен CLI-флаг <code>--fiber-stealing-lanes</code> (<code>src/cvnc/options.nim</code>, <code>src/cvn.nim</code>, генерация <code>cvn_exec_set_stealing_lanes(1)</code> в <code>src/cvnc/cgen.nim</code>); в рантайме <code>lane_is_pinned</code> отключает исключение лейна из общей очереди/кражи только при флаге. Impure-инвариант сохранён (impure-задачи по-прежнему только на своём лейне), по умолчанию <code>tmFiber</code> не меняется. Новый <code>test_steal_lanes</code> проверяет, что с флагом лейн исполняет параллельную работу из пула; POSIX 17/17, Windows <code>test_steal_lanes 2</code> — <code>c-steal-lanes-ok</code>, компилятор с флагом собирает и запускает <code>fiber_spawn</code>.</span>
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p4-2">
+          <input type="checkbox" id="p4-2" checked>
           <label class="item" for="p4-2">
             <span class="lead">Задать impure-инвариант через конфигурацию доменов (несколько лейнов), а не один воркер на процесс</span>
-            <span class="why">Сам инвариант может остаться строгим внутри домена. Чего делать нельзя — легализовать <code>{.lockfree.}</code> в обход анализа ради <code>no_lock</code>: это «враньё компилятору», а не параллелизм.</span>
+            <span class="why">Сам инвариант может остаться строгим внутри домена. Чего делать нельзя — легализовать <code>{.lockfree.}</code> в обход анализа ради <code>no_lock</code>: это «враньё компилятору», а не параллелизм.<br><b>Сделано 2026-12-15:</b> конфигурация доменов <code>{.pool.}/{.poolsize.}</code> и <code>cvn_exec_run_pools</code> уже задаёт отдельный <code>lane</code> на каждый домен; impure-задача получает <code>home</code> лейна своего пула. Добавлен <code>tests/rt/test_multi_lanes.c</code> (main/db/net, 4 воркера): три лейна работают на разных воркерах, impure-задачи db и net перекрываются (<code>multi_lanes_main=0 db=2 net=3 overlap=1</code>). POSIX 18/18 и Windows MinGW <code>test_multi_lanes 4</code> зелёные; <code>no_lock</code> по-прежнему не легализуется обходом анализа.</span>
           </label>
         </li>
         <li>
-          <input type="checkbox" id="p4-3">
+          <input type="checkbox" id="p4-3" checked>
           <label class="item" for="p4-3">
             <span class="lead">Закрыть фазу только на подтверждённых цифрах: echo 512 conn с реальным impure-обработчиком на N воркерах</span>
-            <span class="why">Сравнение с фазой 0: qps растёт, p50 падает ниже 18.9 мс; 12-воркерный spawn+await не деградирует относительно 1 воркера; Windows-гейты зелёные. Если выигрыша нет — не менять дефолт, оставить новый режим опциональным.</span>
+            <span class="why">Сравнение с фазой 0: qps растёт, p50 падает ниже 18.9 мс; 12-воркерный spawn+await не деградирует относительно 1 воркера; Windows-гейты зелёные. Если выигрыша нет — не менять дефолт, оставить новый режим опциональным.<br><b>Замеры 2026-12-15 (echo 512 conn, impure handler):</b> w=1 — 24 036 qps, p50 19 113 µs; w=12 — 21 356 qps, p50 22 203 µs; w=12 с <code>--fiber-stealing-lanes</code> — 20 367 qps, p50 21 635 µs (baseline фазы 0 w=1: 25 888 qps, p50 18 764 µs). Выигрыша нет, поэтому дефолт <code>tmFiber</code> не менялся, новый режим остался опциональным. <code>fiber_spawn</code> k=1 w=1/12 — 16/15 мс на 20 000 задач; Windows-гейты (<code>test_steal_lanes</code>, <code>test_multi_lanes</code>, <code>test_fdwait</code>, <code>test_steal</code>, <code>test_idle</code>) зелёные.</span>
           </label>
         </li>
       </ul>

@@ -339,6 +339,114 @@ static void run_pack_scenario(void) {
   cvn_event_free(ev);
 }
 
+/* p3-1: возобновлённая фибра на POSIX может переехать на другой воркер.
+ * Holder на W держит воркер, пока цель (уже начатая фибра) припаркована на
+ * событии; после event_set цель встаёт в хвост дека W за двумя dummy, а
+ * свободный вор должен снять её с хвоста. На Windows фибра pinned и обязана
+ * возобновиться на W. */
+static _Atomic int g_mig_first_worker;
+static _Atomic int g_mig_resume_worker;
+static _Atomic int g_mig_target_done;
+static cvn_event *g_mig_event;
+
+static void mig_target_task(void *p) {
+  int64_t r = 0;
+  (void)p;
+  atomic_store_explicit(&g_mig_first_worker, cvn_worker_id(),
+                        memory_order_relaxed);
+  cvn_event_wait(g_mig_event);
+  atomic_store_explicit(&g_mig_resume_worker, cvn_worker_id(),
+                        memory_order_relaxed);
+  atomic_store_explicit(&g_mig_target_done, 1, memory_order_release);
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+static void mig_dummy_task(void *p) {
+  int64_t r = 0;
+  (void)p;
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+static void mig_holder_task(void *p) {
+  cvn_task *target;
+  cvn_task *d1;
+  cvn_task *d2;
+  int64_t r = 0;
+  uint64_t start;
+  (void)p;
+  target = cvn_task_spawn_ex(mig_target_task, NULL, 0,
+                             (int64_t)sizeof(int64_t), 1);
+  cvn_sleep_ms(25);
+  d1 = cvn_task_spawn_ex(mig_dummy_task, NULL, 0,
+                         (int64_t)sizeof(int64_t), 1);
+  d2 = cvn_task_spawn_ex(mig_dummy_task, NULL, 0,
+                         (int64_t)sizeof(int64_t), 1);
+  cvn_event_set(g_mig_event);
+  start = test_now_ms();
+  while (!atomic_load_explicit(&g_mig_target_done, memory_order_acquire) &&
+         test_now_ms() - start < 300) {
+    test_busy_spin();
+  }
+  if (target != NULL) {
+    (void)cvn_task_await(target);
+    cvn_task_release(target);
+  }
+  if (d1 != NULL) {
+    (void)cvn_task_await(d1);
+    cvn_task_release(d1);
+  }
+  if (d2 != NULL) {
+    (void)cvn_task_await(d2);
+    cvn_task_release(d2);
+  }
+  cvn_task_finish_current(&r, (int64_t)sizeof r);
+}
+
+static void run_migrate_scenario(void) {
+  cvn_task *blocker;
+  cvn_task *holder;
+  int first;
+  int resume;
+
+  if (g_workers < 3) {
+    printf("steal_migrate_skipped_workers=%d\n", g_workers);
+    return;
+  }
+  atomic_store_explicit(&g_mig_first_worker, -1, memory_order_relaxed);
+  atomic_store_explicit(&g_mig_resume_worker, -1, memory_order_relaxed);
+  atomic_store_explicit(&g_mig_target_done, 0, memory_order_relaxed);
+  g_mig_event = cvn_event_new();
+  CHECK(g_mig_event != NULL, "migrate event alloc");
+
+  blocker = cvn_task_spawn_ex(blocker_task, NULL, 0,
+                              (int64_t)sizeof(int64_t), 0);
+  CHECK(blocker != NULL, "migrate blocker spawn");
+  holder = cvn_task_spawn_ex(mig_holder_task, NULL, 0,
+                             (int64_t)sizeof(int64_t), 1);
+  CHECK(holder != NULL, "migrate holder spawn");
+  if (holder != NULL) {
+    (void)cvn_task_await(holder);
+    cvn_task_release(holder);
+  }
+  if (blocker != NULL) {
+    (void)cvn_task_await(blocker);
+    cvn_task_release(blocker);
+  }
+  first = atomic_load_explicit(&g_mig_first_worker, memory_order_relaxed);
+  resume = atomic_load_explicit(&g_mig_resume_worker, memory_order_acquire);
+  printf("steal_migrate_first=%d resume=%d\n", first, resume);
+  CHECK(first >= 0, "migrated target recorded first worker");
+  CHECK(resume >= 0, "migrated target resumed");
+#ifdef _WIN32
+  CHECK(resume == first, "Windows pinned resumed fiber stays on home worker");
+#else
+  CHECK(resume != first, "POSIX resumed fiber migrated to another worker");
+  CHECK(resume != 0, "POSIX resumed fiber left serial lane");
+#endif
+  cvn_event_free(g_mig_event);
+  g_mig_event = NULL;
+}
+
 static cvn_error run_tests(void) {
   static int slots[BATCH];
   parent_env pe;
@@ -392,6 +500,7 @@ static cvn_error run_tests(void) {
     CHECK(distinct >= 2, "batch was spread over more than one worker");
 
   run_pack_scenario();
+  run_migrate_scenario();
 
   return cvn_error_make(failures == 0 ? CVN_OK : CVN_ERR_TASK);
 }

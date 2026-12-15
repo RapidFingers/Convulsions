@@ -385,12 +385,11 @@ static cvn_error run_tests(void) {
   test_many_fds(n, 1);
   test_many_fds(n, 0);
 #ifdef _WIN32
-  /* На Windows семантика «один ждущий на fd» и пробуждение по close есть
-     только на AFD-пути; при fallback на WSAPoll этих проверок нет. */
-  if (cvn_afd_available()) {
+  /* Закрытие обязано будить ожидающего и на AFD, и на fallback-пути. Проверка
+     «один ждущий на fd» остаётся только у AFD. */
+  test_close_wakes();
+  if (cvn_afd_available())
     test_double_wait();
-    test_close_wakes();
-  }
   printf("afd=%d\n", cvn_afd_available());
 #else
   if (n >= 16)

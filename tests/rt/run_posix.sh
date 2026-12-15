@@ -105,10 +105,12 @@ run_unit test_thread_sync
 run_unit test_net
 run_unit test_idle 4
 run_unit test_steal 4
+run_unit test_steal_lanes 2
 run_unit test_fdwait 256 4
 run_unit test_timer_batch 64 4
 run_unit test_timer_cancel
 run_unit test_pool 6
+run_unit test_multi_lanes 4
 run_unit test_dynlib
 
 # --- OS-уровневое подтверждение «один syscall на парковку» -------------------

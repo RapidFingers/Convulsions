@@ -18,7 +18,8 @@ proc usage() =
     [--debug|--release] [--leak-check=report|fail] [--define=NAME]
     [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
-    [--fiber-workers=N] [--stack-size=KB]
+    [--fiber-workers=N] [--fiber-context=asm|ucontext] [--fiber-stealing-lanes]
+                         [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=system]
                          [--dump-ast] [--dump-hir] [--dump-isolation] [--dump-pools]
                          [--report-propagate[=text|json]] [--strict-propagate]
@@ -281,6 +282,8 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.fiberContext = parseFiberContext(a["--fiber-context=".len .. ^1])
     elif a == "--fiber-context":
       result.opts.fiberContext = parseFiberContext(needValue(argv, i, a))
+    elif a == "--fiber-stealing-lanes":
+      result.opts.fiberStealingLanes = true
     elif a.startsWith("--path="):
       if not sawPath:
         result.opts.searchPaths = @[]

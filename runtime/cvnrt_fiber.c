@@ -334,6 +334,7 @@ static cvn_worker *g_workers = NULL;
 static int g_worker_count = 0;
 static _Atomic int g_stop = 0;
 static int g_serial_lane = 0;
+static int g_stealing_lanes = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_pool *g_pools = NULL;
 static int g_pool_count = 0;
@@ -380,10 +381,32 @@ static void task_leave(cvn_task *t) {
 static void task_ref(cvn_task *t);
 static void task_release_ref(cvn_task *t);
 
+/* Возобновлённую фибру можно переставлять в любую деку только на POSIX:
+   ucontext/asm-контекст не привязан к потоку. Windows SwitchToFiber pinned
+   к создавшему потоку. */
+static int task_can_migrate(cvn_task *t) {
+#ifdef _WIN32
+  (void)t;
+  return 0;
+#else
+  (void)t;
+  return 1;
+#endif
+}
+
 static cvn_pool *pool_of(int id) {
   if (id < 0 || id >= g_pool_count)
     return NULL;
   return &g_pools[id];
+}
+
+static int lane_is_pinned(cvn_worker *w, cvn_pool *p) {
+  return g_serial_lane && !g_stealing_lanes && p != NULL &&
+         p->size > 1 && w != NULL && w->id == p->lane;
+}
+
+void cvn_exec_set_stealing_lanes(int enabled) {
+  g_stealing_lanes = enabled ? 1 : 0;
 }
 
 static cvn_pool *task_pool(cvn_task *t) {
@@ -459,7 +482,7 @@ static void wake_one_locked(cvn_pool *p) {
        поэтому будить его «за компанию» нельзя: задача из очереди осталась бы
        лежать. Остальные воркеры пула или работают (и сами заберут работу),
        или спят — и тогда их и разбудим. */
-    if (g_serial_lane && p->size > 1 && id == p->lane)
+    if (lane_is_pinned(&g_workers[id], p))
       continue;
     if (atomic_load_explicit(&g_workers[id].sleeping,
                              memory_order_acquire)) {
@@ -502,7 +525,8 @@ static void enqueue_ready_locked(cvn_task *t) {
      воркеру. Пинг-понг spawn+await перестаёт быть межворкерным хопом.
      Слот забирает цикл воркера сразу после того, как родитель припарковался,
      поэтому межпоточного пробуждения нет. */
-  if (cw != NULL && t->pool == cw->pool && t->fiber == NULL) {
+  if (cw != NULL && t->pool == cw->pool &&
+      (t->fiber == NULL || task_can_migrate(t))) {
     int keep = 0;
     int more = 0;
     int pushed = 0;
@@ -570,7 +594,8 @@ static int try_enqueue_ready_fast(cvn_task *t) {
   int target;
   int keep = 0;
   int more = 0;
-  if (cw == NULL || t->pool != cw->pool || t->fiber != NULL)
+  if (cw == NULL || t->pool != cw->pool ||
+      (t->fiber != NULL && !task_can_migrate(t)))
     return 0;
   if (task_state(t) != CVN_TASK_READY)
     fatal("enqueue non-ready task");
@@ -685,12 +710,12 @@ static cvn_task *pop_pool_locked(cvn_pool *p) {
   return t;
 }
 
-/* Красть можно только задачу, которая ещё не начиналась: у начатой есть фибра,
-   а фибру Windows нельзя переключить с чужого потока. Impure-задачи не крадутся
-   никогда — они носитель инварианта serial lane. Кража — только внутри своего
-   домена: задача чужого пула в этом воркере не исполнится. */
+/* Impure-задачи не крадутся никогда — они носитель инварианта serial lane.
+   На Windows начатая фибра pinned к потоку (SwitchToFiber), на POSIX
+   возобновлённую фибру можно передать другому воркеру. Кража — только внутри
+   своего домена: задача чужого пула в этом воркере не исполнится. */
 static int task_stealable_locked(cvn_task *t) {
-  return t->no_lock && t->fiber == NULL;
+  return t->no_lock && (t->fiber == NULL || task_can_migrate(t));
 }
 
 static cvn_task *steal_locked(cvn_worker *w) {
@@ -746,7 +771,7 @@ static cvn_task *pop_locked(cvn_worker *w) {
      вынужден брать всё (как `--fiber-workers=1` до этапа 7). Свой слот runnext
      он при этом забирает (см. enqueue_ready), поэтому первая параллельная
      задача может исполниться и на лейне. */
-  if (g_serial_lane && p->size > 1 && w->id == p->lane)
+  if (lane_is_pinned(w, p))
     return NULL;
   t = pop_pool_locked(p);
   if (t != NULL)
@@ -838,16 +863,6 @@ typedef struct {
 
 static cvn_wake_item g_wake_batch[CVN_WAKE_BATCH];
 static int g_wake_count = 0;
-
-static int64_t now_ms(void) {
-#ifdef _WIN32
-  return (int64_t)GetTickCount64();
-#else
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
-#endif
-}
 
 /* Микросекундные метки для таймеров: событие/сон с deadline в µs не обязаны
    ждать следующей миллисекунды. */
@@ -1316,6 +1331,250 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
   return 0;
 }
 
+/* Windows fallback ожидания fd без AFD: фибра паркуется, а отдельный поток
+   блокируется в WSAPoll на всех зарегистрированных сокетах и просыпается по
+   готовности или по уведомлению от loopback-пары. */
+typedef struct cvn_winfd_wait {
+  SOCKET fd;
+  uint32_t events;
+  cvn_task *task;
+  int closed;
+  struct cvn_winfd_wait *next;
+} cvn_winfd_wait;
+
+static CRITICAL_SECTION g_winfd_lock;
+static cvn_winfd_wait *g_winfd_head = NULL;
+static HANDLE g_winfd_thread = NULL;
+static SOCKET g_winfd_wake_r = INVALID_SOCKET;
+static SOCKET g_winfd_wake_w = INVALID_SOCKET;
+static _Atomic int g_winfd_stop = 0;
+
+static void winfd_lock_enter(void) { EnterCriticalSection(&g_winfd_lock); }
+static void winfd_lock_leave(void) { LeaveCriticalSection(&g_winfd_lock); }
+
+static void winfd_wake(void) {
+  if (g_winfd_wake_w != INVALID_SOCKET) {
+    char b = 1;
+    (void)send(g_winfd_wake_w, &b, 1, 0);
+  }
+}
+
+static uint32_t winfd_map_revents(short revents) {
+  uint32_t ev = 0;
+  if (revents & (POLLRDNORM | POLLIN))
+    ev |= CVN_IO_READ;
+  if (revents & (POLLWRNORM | POLLOUT))
+    ev |= CVN_IO_WRITE;
+  if (revents & (POLLERR | POLLHUP | POLLNVAL))
+    ev |= CVN_IO_ERR;
+  return ev != 0 ? ev : CVN_IO_ERR;
+}
+
+static int winfd_take(cvn_winfd_wait *w, int *was_closed) {
+  cvn_winfd_wait **pp;
+  int found = 0;
+  winfd_lock_enter();
+  pp = &g_winfd_head;
+  while (*pp != NULL) {
+    if (*pp == w) {
+      *pp = w->next;
+      if (was_closed != NULL)
+        *was_closed = w->closed;
+      found = 1;
+      break;
+    }
+    pp = &(*pp)->next;
+  }
+  winfd_lock_leave();
+  return found;
+}
+
+static void winfd_wake_task(cvn_winfd_wait *w, uint32_t ev) {
+  lock_enter();
+  w->task->io_events = ev;
+  (void)wake_parked_locked(w->task);
+  lock_leave();
+}
+
+static DWORD WINAPI winfd_thread_proc(LPVOID p) {
+  (void)p;
+  for (;;) {
+    cvn_winfd_wait *w;
+    cvn_winfd_wait **ents = NULL;
+    WSAPOLLFD *pfds = NULL;
+    int n = 0;
+    int cap = 0;
+    int rc;
+    int i;
+
+    if (atomic_load_explicit(&g_winfd_stop, memory_order_acquire))
+      break;
+    for (;;) {
+      cvn_winfd_wait *closed = NULL;
+      winfd_lock_enter();
+      {
+        cvn_winfd_wait **pp = &g_winfd_head;
+        while (*pp != NULL) {
+          if ((*pp)->closed) {
+            closed = *pp;
+            *pp = closed->next;
+            break;
+          }
+          pp = &(*pp)->next;
+        }
+      }
+      winfd_lock_leave();
+      if (closed == NULL)
+        break;
+      winfd_wake_task(closed, CVN_IO_ERR);
+      free(closed);
+    }
+
+    winfd_lock_enter();
+    for (w = g_winfd_head; w != NULL; w = w->next) {
+      if (n == cap) {
+        int new_cap = cap == 0 ? 16 : cap * 2;
+        cvn_winfd_wait **ne = (cvn_winfd_wait **)realloc(
+            ents, (size_t)(new_cap + 1) * sizeof *ne);
+        WSAPOLLFD *np = (WSAPOLLFD *)realloc(
+            pfds, (size_t)(new_cap + 1) * sizeof *np);
+        if (ne == NULL || np == NULL) {
+          if (ne != NULL)
+            ents = ne;
+          if (np != NULL)
+            pfds = np;
+          break;
+        }
+        ents = ne;
+        pfds = np;
+        cap = new_cap;
+      }
+      ents[n] = w;
+      memset(&pfds[n + 1], 0, sizeof pfds[n + 1]);
+      pfds[n + 1].fd = w->fd;
+      if (w->events & CVN_IO_READ)
+        pfds[n + 1].events |= POLLRDNORM;
+      if (w->events & CVN_IO_WRITE)
+        pfds[n + 1].events |= POLLWRNORM;
+      n++;
+    }
+    winfd_lock_leave();
+
+    if (pfds == NULL) {
+      Sleep(1);
+      continue;
+    }
+    memset(&pfds[0], 0, sizeof pfds[0]);
+    pfds[0].fd = g_winfd_wake_r;
+    pfds[0].events = POLLRDNORM;
+    rc = WSAPoll(pfds, (ULONG)(n + 1), -1);
+    if (pfds[0].revents & (POLLRDNORM | POLLIN)) {
+      char buf[256];
+      (void)recv(g_winfd_wake_r, buf, (int)sizeof buf, 0);
+    }
+    if (rc > 0) {
+      for (i = 0; i < n; i++) {
+        short rev = pfds[i + 1].revents;
+        int was_closed = 0;
+        if (rev == 0)
+          continue;
+        if (winfd_take(ents[i], &was_closed)) {
+          uint32_t ev = was_closed ? CVN_IO_ERR : winfd_map_revents(rev);
+          winfd_wake_task(ents[i], ev);
+          free(ents[i]);
+        }
+      }
+    } else if (rc < 0) {
+      Sleep(1);
+    }
+    free(ents);
+    free(pfds);
+  }
+  return 0;
+}
+
+static int winfd_add(int fd, uint32_t events, cvn_task *t) {
+  cvn_winfd_wait *w = (cvn_winfd_wait *)calloc(1, sizeof *w);
+  if (w == NULL)
+    return -1;
+  w->fd = (SOCKET)(uintptr_t)fd;
+  w->events = events;
+  w->task = t;
+  winfd_lock_enter();
+  w->next = g_winfd_head;
+  g_winfd_head = w;
+  winfd_lock_leave();
+  winfd_wake();
+  return 0;
+}
+
+static void winfd_cancel_fd(int fd) {
+  cvn_winfd_wait *w;
+  int any = 0;
+  SOCKET s = (SOCKET)(uintptr_t)fd;
+  winfd_lock_enter();
+  for (w = g_winfd_head; w != NULL; w = w->next) {
+    if (w->fd == s && !w->closed) {
+      w->closed = 1;
+      any = 1;
+    }
+  }
+  winfd_lock_leave();
+  if (any)
+    winfd_wake();
+}
+
+static void winfd_loop_start(void) {
+  struct sockaddr_in addr;
+  int len = (int)sizeof addr;
+  DWORD one = 1;
+  InitializeCriticalSection(&g_winfd_lock);
+  g_winfd_wake_r = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  g_winfd_wake_w = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+  if (g_winfd_wake_r == INVALID_SOCKET || g_winfd_wake_w == INVALID_SOCKET)
+    fatal("winfd wake socket failed");
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  if (bind(g_winfd_wake_r, (struct sockaddr *)&addr, sizeof addr) != 0 ||
+      getsockname(g_winfd_wake_r, (struct sockaddr *)&addr, &len) != 0 ||
+      connect(g_winfd_wake_w, (struct sockaddr *)&addr, sizeof addr) != 0)
+    fatal("winfd wake socket bind failed");
+  (void)ioctlsocket(g_winfd_wake_r, FIONBIO, &one);
+  atomic_store_explicit(&g_winfd_stop, 0, memory_order_relaxed);
+  g_winfd_thread = CreateThread(NULL, 0, winfd_thread_proc, NULL, 0, NULL);
+  if (g_winfd_thread == NULL)
+    fatal("winfd thread failed");
+}
+
+static void winfd_loop_stop(void) {
+  cvn_winfd_wait *w;
+  if (g_winfd_thread == NULL)
+    return;
+  atomic_store_explicit(&g_winfd_stop, 1, memory_order_release);
+  winfd_wake();
+  WaitForSingleObject(g_winfd_thread, INFINITE);
+  CloseHandle(g_winfd_thread);
+  g_winfd_thread = NULL;
+  winfd_lock_enter();
+  w = g_winfd_head;
+  g_winfd_head = NULL;
+  winfd_lock_leave();
+  while (w != NULL) {
+    cvn_winfd_wait *next = w->next;
+    free(w);
+    w = next;
+  }
+  if (g_winfd_wake_r != INVALID_SOCKET)
+    closesocket(g_winfd_wake_r);
+  if (g_winfd_wake_w != INVALID_SOCKET)
+    closesocket(g_winfd_wake_w);
+  g_winfd_wake_r = INVALID_SOCKET;
+  g_winfd_wake_w = INVALID_SOCKET;
+  DeleteCriticalSection(&g_winfd_lock);
+}
+
 static void loop_lock_init(void) {
   InitializeCriticalSection(&g_loop_lock);
 }
@@ -1330,9 +1589,10 @@ static void loop_prepare(void) {
   g_iocp = CreateIoCompletionPort(INVALID_HANDLE_VALUE, NULL, 0, 0);
   if (g_iocp == NULL)
     fatal("IOCP creation failed");
-  /* AFD не обязателен: если драйвер/режим недоступны, wait_fd остаётся на
-     legacy-пути WSAPoll (счётчик io_polls это покажет). */
+  /* AFD не обязателен: если драйвер/режим недоступны, wait_fd уходит в
+     отдельный WSAPoll-поток (фибра паркуется, а не крутит sleep(1)). */
   (void)cvn_afd_init(g_iocp);
+  winfd_loop_start();
 }
 
 static void loop_start_thread(void) {
@@ -1370,6 +1630,7 @@ static void loop_shutdown(void) {
     CloseHandle(g_iocp);
     g_iocp = NULL;
   }
+  winfd_loop_stop();
   WSACleanup();
   {
     cvn_loop_cmd *left;
@@ -2549,7 +2810,6 @@ void cvn_sleep_ms(int64_t ms) {
 
 int cvn_task_wait_fd(int fd, uint32_t events) {
 #ifdef _WIN32
-  WSAPOLLFD p;
   cvn_task *t = tls_task;
   if (t == NULL)
     fatal("wait_fd outside task");
@@ -2593,32 +2853,24 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
       return got;
     }
   }
-  /* Legacy-путь: AFD недоступен. На Windows сокеты работают через IOCP
-     (операция сама завершается пакетом); для сырых дескрипторов готовность
-     опрашивается кооперативно: фибра уступает воркер планировщику. */
-  for (;;) {
-    int r;
-    uint32_t out = 0;
-    memset(&p, 0, sizeof p);
-    p.fd = (SOCKET)(uintptr_t)fd;
-    if (events & CVN_IO_READ)
-      p.events |= POLLRDNORM;
-    if (events & CVN_IO_WRITE)
-      p.events |= POLLWRNORM;
-    cvn_stats_inc(CVN_ST_IO_POLLS);
-    r = WSAPoll(&p, 1, 0);
-    if (r < 0)
-      return 0;
-    if (r > 0) {
-      if (p.revents & (POLLRDNORM | POLLIN))
-        out |= CVN_IO_READ;
-      if (p.revents & (POLLWRNORM | POLLOUT))
-        out |= CVN_IO_WRITE;
-      if (p.revents & (POLLERR | POLLHUP | POLLNVAL))
-        out |= CVN_IO_ERR;
-      return (int)out;
-    }
-    cvn_sleep_ms(1);
+  /* Fallback при недоступном AFD: фибра паркуется, отдельный WSAPoll-поток
+     ждёт готовность зарегистрированных fd и будит задачу. */
+  lock_enter();
+  t->io_events = 0;
+  task_park_begin(t);
+  lock_leave();
+  if (winfd_add(fd, events, t) != 0) {
+    lock_enter();
+    task_park_abort(t);
+    lock_leave();
+    return CVN_IO_ERR;
+  }
+  switch_to_sched();
+  lock_enter();
+  {
+    int got = (int)t->io_events;
+    lock_leave();
+    return got;
   }
 #else
   cvn_task *t = tls_task;
@@ -2649,10 +2901,12 @@ void cvn_task_notify_fd_close(int fd) {
     return;
   loop_post(CVN_LOOP_FD_CLOSE, NULL, fd, 0, 0, 0);
 #else
-  /* AFD: отменяем опрос — завершение придёт как CANCELLED и разбудит задачу
-     с ошибкой. На legacy-пути отменять нечего. */
-  if (fd >= 0)
+  /* AFD отменяет опрос; fallback-поток помечает запись fd закрытой и будит
+     задачу с ошибкой через свой wake-сокет. */
+  if (fd >= 0) {
     cvn_afd_cancel_fd(fd);
+    winfd_cancel_fd(fd);
+  }
 #endif
 }
 
@@ -2785,7 +3039,7 @@ static void watchdog_begin(cvn_worker *w) {
     return;
   atomic_store_explicit(&w->busy_mark, (const char *)NULL, memory_order_relaxed);
   atomic_store_explicit(&w->busy_reported, 0, memory_order_relaxed);
-  atomic_store_explicit(&w->busy_since, now_ms(), memory_order_relaxed);
+  atomic_store_explicit(&w->busy_since, now_us() / 1000, memory_order_relaxed);
 }
 
 static void watchdog_end(cvn_worker *w) {
@@ -2795,7 +3049,7 @@ static void watchdog_end(cvn_worker *w) {
 
 static void watchdog_scan(void) {
   int i;
-  int64_t now = now_ms();
+  int64_t now = now_us() / 1000;
   int threshold = watchdog_threshold();
   for (i = 0; i < g_worker_count; i++) {
     cvn_worker *w = &g_workers[i];
@@ -3034,8 +3288,7 @@ static void worker_loop(cvn_worker *w) {
     t = pop_runnext_locked(w);
     if (t == NULL)
       t = pop_local_locked(w);
-    if (t == NULL && p != NULL &&
-        !(g_serial_lane && p->size > 1 && w->id == p->lane))
+    if (t == NULL && p != NULL && !lane_is_pinned(w, p))
       t = pop_pool_locked(p);
     if (t == NULL) {
       lock_enter();
@@ -3081,8 +3334,7 @@ static void worker_loop(cvn_worker *w) {
         t = pop_runnext_locked(w);
         if (t == NULL)
           t = pop_local_locked(w);
-        if (t == NULL && p != NULL &&
-            !(g_serial_lane && p->size > 1 && w->id == p->lane))
+        if (t == NULL && p != NULL && !lane_is_pinned(w, p))
           t = pop_pool_locked(p);
         if (t == NULL) {
           lock_enter();

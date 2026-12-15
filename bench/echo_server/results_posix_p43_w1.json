@@ -1,0 +1,14 @@
+{
+  "tool": "echo_server",
+  "platform": "posix",
+  "tag": "p43_w1",
+  "workers": 1,
+  "msgs_per_conn": 50,
+  "payload": 64,
+  "repeats": 3,
+  "medians": [
+    {"conns": 512, "qps": 24035.593, "p50_us": 19113.000, "p99_us": 97774.000}
+  ],
+  "baseline_compare": "skipped",
+  "ok": true
+}

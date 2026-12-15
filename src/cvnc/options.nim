@@ -77,6 +77,7 @@ type
     workersAlias*: bool
     stackKb*: int
     fiberContext*: string
+    fiberStealingLanes*: bool
     threads*: ThreadsMode
     verbosity*: Verbosity
     ## Отчёт о неявных точках выхода ошибки (Н8) и строгий режим для CI.

@@ -151,3 +151,43 @@
 - `tests/rt/test_fdwait.c`: на POSIX сценарий `test_double_wait` заменён на `test_multi_wait` (две фиберы ждут один fd, отправка байта будит обе); Windows AFD-путь сохраняет прежнюю проверку конфликта и проходит отдельно.
 - Проверки: `sh tests/rt/run_posix.sh` — 16/16 зелёные; `test_fdwait 256 4` — `c-fdwait-ok`; strace-гейт `test_fdwait 8 4` — `epoll_ctl: 18 на 17 взведений` (в пределах wake-fd). Windows MinGW `test_fdwait 16 4` — `afd=1`, `c-fdwait-ok`.
 - Шардирование epoll-loop и io_uring не реализованы — p3-4 закрыт выбранным минимумом (мульти-ждущие на POSIX); p3-4 отмечен в `fiber-perf-plan.html`.
+
+## Продолжение 2026-12-15: Фаза 3 (p3-1)
+
+- `runtime/cvnrt_fiber.c`: добавлен `task_can_migrate` (POSIX — 1, Windows — 0). `task_stealable_locked` разрешает красть возобновлённую фибру (`t->fiber != NULL`) на POSIX; `enqueue_ready_locked` и `try_enqueue_ready_fast` на POSIX больше не требуют `fiber == NULL` и могут оставлять возобновлённую фибру в деке разбудившего воркера. На Windows `SwitchToFiber` по-прежнему pinned: миграция запрещена.
+- `tests/rt/test_steal.c`: добавлен сценарий `run_migrate_scenario` — holder на W держит воркер, target-фибра паркуется на событии и после `event_set` встаёт в хвост дека W за dummy-задачами; свободный вор должен снять её с хвоста. POSIX: `steal_migrate_first=3 resume=1` (переезд на другой воркер), Windows: `first=3 resume=3` (pinned на домашнем).
+- Проверки: `sh tests/rt/run_posix.sh` — 16/16 зелёные; Windows MinGW `test_steal 4` — `steal_pack_stolen=5`, `steal_migrate_first=3 resume=3`, `c-steal-ok`.
+- p3-1 отмечен выполненным в `fiber-perf-plan.html`.
+
+## Продолжение 2026-12-15: Фаза 3 (p3-6)
+
+- `runtime/cvnrt_fiber.c`: добавлен Windows fallback-поток `winfd_thread_proc` и реестр ждущих `cvn_winfd_wait` (`winfd_add`, `winfd_cancel_fd`, `winfd_take`); поток блокируется в `WSAPoll` на всех зарегистрированных fd + loopback-UDP wake-сокете и будит задачи по готовности/закрытию. `cvn_task_wait_fd` в fallback-ветке теперь паркует фибру через `task_park_begin` и `switch_to_sched`, а не выполняет `WSAPoll(0)+cvn_sleep_ms(1)`.
+- `runtime/cvnrt_fiber.c` `cvn_task_notify_fd_close`: на Windows добавлен `winfd_cancel_fd` рядом с `cvn_afd_cancel_fd`; `runtime/cvnrt_afd.c` получил тестовый переключатель `CVN_NO_AFD=1`, отключающий AFD.
+- `tests/rt/test_fdwait.c`: проверка пробуждения по close теперь выполняется и на Windows fallback; проверка «один ждущий» остаётся только у AFD.
+- Проверки: Windows MinGW `test_fdwait 16 4` — при обычном запуске `afd=1`, `close_us=106`, `c-fdwait-ok`; с `CVN_NO_AFD=1` — `afd=0`, `close_us=125`, `c-fdwait-ok`. POSIX `sh tests/rt/run_posix.sh` — 16/16 зелёные.
+- p3-6 отмечен выполненным в `fiber-perf-plan.html`.
+
+## Продолжение 2026-12-15: Фаза 4 (p4-1)
+
+- Добавлен CLI-флаг `--fiber-stealing-lanes`: поле `fiberStealingLanes` в `src/cvnc/options.nim`, разбор и помощь в `src/cvn.nim`, генерация `cvn_exec_set_stealing_lanes(1)` в `src/cvnc/cgen.nim`; объявление и установщик в `runtime/cvнrt.h` / `runtime/cvnrt_fiber.c`.
+- В рантайме добавлен `g_stealing_lanes`/`lane_is_pinned`: при выключенном флаге (по умолчанию) serial-lane по-прежнему не берёт общую очередь и не крадёт; при включённом — participates в pool pop/steal и пробуждениях, но impure-задачи остаются привязаны к лейну через `run_task`/`task_stealable_locked`. Убрана неиспользуемая в release `now_ms` (watchdog переведён на `now_us()/1000`), чтобы сборка с `-Werror` проходила.
+- Добавлен `tests/rt/test_steal_lanes.c` (включён в `run_posix.sh`): с флагом лейн исполняет параллельные задачи из общей очереди пула (`steal_lanes_lane_used=1`).
+- Проверки: `sh tests/rt/run_posix.sh` — 17/17 зелёные; Windows MinGW `test_steal_lanes 2` — `c-steal-lanes-ok`; компилятор `nim c -d:release` собран, `bin/cvn build ... --fiber-workers=2 --fiber-stealing-lanes` собрал `fiber_spawn`, запуск `ok=1`.
+- p4-1 отмечен в `fiber-perf-plan.html`; p4-2 (несколько лейнов через конфигурацию доменов) и p4-3 (echo 512 conn на impure-обработчике) остаются открытыми.
+
+## Продолжение 2026-12-15: Фаза 4 (p4-2)
+
+- Проверена существующая конфигурация доменов: `{.pool.}/{.poolsize.}` и `cvn_exec_run_pools` создают отдельный `lane` каждому пулу; impure-задача получает `home` лейна своего домена, `run_task` проверяет инвариант домена. Обход анализа для `no_lock` не добавлялся.
+- Добавлен `tests/rt/test_multi_lanes.c` (включён в `run_posix.sh`): таблица `main/db/net`, 4 воркера; impure-задачи db и net обязаны перекрыться на разных лейнах, а main остаётся на своём лейне.
+- Проверки: `sh tests/rt/run_posix.sh` — 18/18 зелёные; `test_multi_lanes 4` печатает `multi_lanes_main=0 db=2 net=3 overlap=1`, `c-multi-lanes-ok`; Windows MinGW `test_multi_lanes 4` — те же результаты, `c-multi-lanes-ok`.
+- p4-2 отмечен выполненным в `fiber-perf-plan.html`; p4-3 остаётся открытым.
+
+## Продолжение 2026-12-15: Фаза 4 (p4-3, закрытие фазы)
+
+- Собран текущий Linux-компилятор `bin/cvn_p43` (Nim 2.2, release) и снят echo 512 conn с реальным impure-обработчиком (по 3 повтора):
+  - workers=1: qps медиана **24 035.593**, p50 медиана 19 113 µs; файлы `bench/echo_server/results_posix_p43_w1.*`;
+  - workers=12: qps медиана **21 355.887**, p50 22 203 µs; файлы `results_posix_p43_w12.*`;
+  - workers=12 + `--fiber-stealing-lanes`: qps медиана **20 367.224**, p50 21 635 µs; файлы `results_posix_p43_steal_w12.*`.
+- Сравнение с фазой 0 (`results_posix_fp0_w1`: qps 25 888.365, p50 18 764 µs): выигрыша нет, p50 не опустился ниже 18.9 мс, 12-воркерный impure-обработчик не ускорился. Дефолт `tmFiber` не менялся; `--fiber-stealing-lanes` оставлен опциональным.
+- `fiber_spawn` k=1: w=1 — 16 мс, w=12 — 15 мс на 20 000 задач (без деградации). Windows-гейты `test_steal_lanes`, `test_multi_lanes`, `test_fdwait`, `test_steal`, `test_idle` зелёные.
+- `bench/echo_server/run_bench.sh` получил поддержку `EXTRA_FLAGS` для запуска опционального режима; p4-3 отмечен в `fiber-perf-plan.html` как закрытый с отрицательным результатом и сохранением дефолта.

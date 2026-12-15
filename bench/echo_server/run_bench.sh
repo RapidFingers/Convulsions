@@ -20,6 +20,7 @@ repeats=${REPEATS:-3}
 msgs=${MSGS:-50}
 payload=${PAYLOAD:-64}
 workers=${WORKERS:-1}
+extra_flags=${EXTRA_FLAGS:-""}
 tag=${TAG:-}
 baseline=${BASELINE_TSV:-""}
 build="$here/build"
@@ -37,7 +38,7 @@ client="$build/echo_client"
 
 echo "== сборка =="
 "$cvn" build "$here/echo_server.conv" -o "$server" --release \
-    --fiber-workers="$workers" --quiet
+    --fiber-workers="$workers" $extra_flags --quiet
 gcc -O2 -o "$client" "$here/client.c" -pthread
 
 val() { sed -n "s/^$2=//p" "$1" | head -1; }
@@ -192,7 +193,7 @@ fi
   echo "Сгенерировано: $(date '+%Y-%m-%d %H:%M:%S %z')${tag:+ (tag: $tag)}"
   echo
   echo "Компилятор: \`$("$cvn" version 2>/dev/null | head -1)\`"
-  echo "Сборка сервера: \`$cvn build bench/echo_server/echo_server.conv --release --fiber-workers=$workers\`"
+  echo "Сборка сервера: \`$cvn build bench/echo_server/echo_server.conv --release --fiber-workers=$workers $extra_flags\`"
   echo "Клиент: \`gcc -O2 -o echo_client client.c -pthread\`"
   echo
   echo "| соединений | повторов | qps (медиана) | p50, µs | p99, µs |"

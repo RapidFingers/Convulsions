@@ -8,6 +8,7 @@
 #include "cvnrt_stats.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef NTSTATUS(NTAPI *cvn_ntcreatefile_fn)(PHANDLE, ACCESS_MASK,
@@ -90,7 +91,11 @@ int cvn_afd_init(void *iocp) {
   OBJECT_ATTRIBUTES attr;
   HANDLE h = INVALID_HANDLE_VALUE;
   NTSTATUS st;
+  const char *no_afd;
 
+  no_afd = getenv("CVN_NO_AFD");
+  if (no_afd != NULL && no_afd[0] != '\0' && no_afd[0] != '0')
+    return -1;
   g_iocp = iocp;
   if (!g_lock_ready) {
     InitializeCriticalSection(&g_lock);
