@@ -213,6 +213,10 @@ static cvn_error run_tests(void) {
   CHECK(cvn_pool_name(POOL_DB) != NULL &&
             strcmp(cvn_pool_name(POOL_DB), "db") == 0,
         "имя db");
+  CHECK(cvn_pool_at(POOL_DB, 0) == POOL_DB, "pool_at: hard index");
+  CHECK(cvn_pool_pick(POOL_MAIN, 2) >= POOL_MAIN &&
+            cvn_pool_pick(POOL_MAIN, 2) < 2,
+        "pool_pick: family range");
   CHECK(cvn_pool_size(99) == -1, "нет пула 99");
   CHECK(cvn_pool_name(99) == NULL, "нет имени пула 99");
   CHECK(cvn_pool_id() == POOL_MAIN, "корень в домене main");
@@ -224,13 +228,14 @@ static cvn_error run_tests(void) {
     int ran = 0;
     int pool_seen = -1;
     int worker_seen = -1;
+    int dynamic_pool = POOL_DB;
     memset(&e, 0, sizeof e);
     e.ran = &ran;
     e.pool_seen = &pool_seen;
     e.worker_seen = &worker_seen;
     t = cvn_task_spawn_typed(impure_task, &e, (int64_t)sizeof e,
                              (int64_t)sizeof(int), 0,
-                             CVN_RESULT_OPAQUE_KIND, 0, 0, POOL_DB);
+                             CVN_RESULT_OPAQUE_KIND, 0, 0, dynamic_pool);
     CHECK(t != NULL, "spawn impure в db");
     if (t != NULL) {
       (void)cvn_task_await(t);

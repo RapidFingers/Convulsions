@@ -58,8 +58,42 @@ static int failures = 0;
     }                                                                       \
   } while (0)
 
+static uint64_t test_now_ms(void) {
+#ifdef _WIN32
+  return (uint64_t)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+#endif
+}
+
+static void test_busy_spin(void) {
+  volatile unsigned long x = 0;
+  int j;
+  for (j = 0; j < 2000; j++)
+    x += (unsigned long)j;
+  (void)x;
+}
+
+static _Atomic unsigned g_batch_mask;
+static _Atomic int g_batch_release;
+static int g_batch_target = 1;
+
+static int batch_seen_count(unsigned mask) {
+  int n = 0;
+  while (mask != 0) {
+    n += (int)(mask & 1u);
+    mask >>= 1;
+  }
+  return n;
+}
+
 /* Ребёнок: крутит короткий цикл (чтобы работа жила дольше, чем нужно вору
    проснуться и дойти до дека), записывает номер воркера и возвращает его.
+   Перед завершением дети ждут, пока пачка разойдётся по g_batch_target
+   воркерам (или истечёт таймаут): так проверка не зависит от того, успел ли
+   третий воркер проснуться до окончания короткой работы на медленном CI.
    Цикл достаточно длинный, чтобы проверка «пачка разошлась минимум на три
    воркера» была устойчивой: на 20 000 итераций разлёт иногда укладывался
    всего в два воркера, и проверка мигала. */
@@ -71,11 +105,25 @@ static void child_task(void *p) {
   int **slot = (int **)p;
   volatile long acc = 0;
   int i;
+  int wid;
   int64_t r;
+  uint64_t start;
+  wid = cvn_worker_id();
+  **slot = wid;
+  atomic_fetch_or_explicit(&g_batch_mask, 1u << (unsigned)wid,
+                           memory_order_relaxed);
+  if (batch_seen_count(atomic_load_explicit(&g_batch_mask,
+                                            memory_order_relaxed)) >=
+      g_batch_target)
+    atomic_store_explicit(&g_batch_release, 1, memory_order_release);
+  start = test_now_ms();
+  while (!atomic_load_explicit(&g_batch_release, memory_order_acquire) &&
+         test_now_ms() - start < 2000) {
+    test_busy_spin();
+  }
   for (i = 0; i < CHILD_SPIN; i++)
     acc += i;
-  r = (int64_t)cvn_worker_id();
-  **slot = (int)r;
+  r = (int64_t)wid;
   cvn_task_finish_current(&r, (int64_t)sizeof r);
 }
 
@@ -132,24 +180,6 @@ static _Atomic int g_pack_stolen;
 static _Atomic int g_pack_waiters_done;
 static int g_pack_steal_slots[PACK_STEAL];
 static int g_pack_wait_slots[PACK_WAITERS];
-
-static uint64_t test_now_ms(void) {
-#ifdef _WIN32
-  return (uint64_t)GetTickCount64();
-#else
-  struct timespec ts;
-  clock_gettime(CLOCK_MONOTONIC, &ts);
-  return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
-#endif
-}
-
-static void test_busy_spin(void) {
-  volatile unsigned long x = 0;
-  int j;
-  for (j = 0; j < 2000; j++)
-    x += (unsigned long)j;
-  (void)x;
-}
 
 static void gate_task(void *p) {
   int64_t r = 0;
@@ -458,6 +488,9 @@ static cvn_error run_tests(void) {
 
   memset(seen, 0, sizeof seen);
   memset(slots, 0, sizeof slots);
+  g_batch_target = (g_workers >= 4) ? 3 : (g_workers > 2 ? 2 : 1);
+  atomic_store_explicit(&g_batch_mask, 0, memory_order_relaxed);
+  atomic_store_explicit(&g_batch_release, 0, memory_order_relaxed);
 
   /* Сначала блокиратор: он занимает runnext воркера 0, поэтому следующий spawn
      уйдёт в общую очередь и родитель исполнится не на лейне. */

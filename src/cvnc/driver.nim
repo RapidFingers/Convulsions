@@ -397,11 +397,23 @@ type
     hirs*: seq[HirProc]
     propSites*: seq[PropSite]
 
-proc collectWarnings*(propSites: seq[PropSite]; opts: BuildOptions):
+proc collectWarnings*(propSites: seq[PropSite]; opts: BuildOptions;
+                      modules: seq[ModuleInfo] = @[]):
     seq[WarningInfo] =
-  ## Предупреждения компилятора: W-CATCH-NO-ELSE и (под --lint) W-TRY-*.
+  ## Предупреждения компилятора: W-CATCH-NO-ELSE, W-POOL-DEPRECATED
+  ## и (под --lint) W-TRY-*.
   if opts.noWarnings:
     return @[]
+  for m in modules:
+    if m.poolName.len > 0:
+      let sz = if m.poolSize > 0: m.poolSize else: 1
+      result.add WarningInfo(
+        code: "W-POOL-DEPRECATED",
+        file: m.file, line: m.poolLine, col: 1,
+        endLine: m.poolLine, endCol: 1,
+        msg: "прагма {.pool.} устарела: используйте let " & m.poolName & " = domain N",
+        hint: "замена для {.pool: \"" & m.poolName & "\", poolsize: " & $sz &
+              ".}: let " & m.poolName & " = domain " & $sz & "; прагмы будут удалены в мажорной версии")
   for site in propSites:
     case site.kind
     of pkCatchNoElse:
@@ -643,7 +655,7 @@ proc checkMain*(opts0: BuildOptions): int =
   progress.verbose("search paths: " & opts0.searchPaths.join(";"))
   let fe = runFrontEnd(opts0)
   emitPropReport(fe.opts, fe.propSites)
-  let warnings = collectWarnings(fe.propSites, fe.opts)
+  let warnings = collectWarnings(fe.propSites, fe.opts, fe.prog.modules)
   if fe.opts.diagnosticsJson:
     stdout.writeLine diagDocJson(@[], warningsJson(warnings))
   else:
@@ -704,7 +716,7 @@ proc build*(opts0: BuildOptions): string =
       progress.verbose("mbedtls: " & dir)
 
   emitPropReport(opts, propSites)
-  let warnings = collectWarnings(propSites, opts)
+  let warnings = collectWarnings(propSites, opts, prog.modules)
   if not opts.diagnosticsJson:
     emitWarningsText(warnings)
   progress.stage(if opts.backend == bkNative: "генерация native" else: "генерация C")

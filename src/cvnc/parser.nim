@@ -799,9 +799,15 @@ proc parseAtom(p: var Parser): AstNode =
       result.a = inner
     of kwSpawn:
       discard p.advance()
+      var domExpr: AstNode = nil
+      if p.atKw(kwIn):
+        discard p.advance()
+        domExpr = p.parseExpr()
+        discard p.expect(tkColon, ":")
       let call = p.parsePostfix()
       result = newNode(nkSpawn, t.line, t.col)
       result.spawnCall = call
+      result.domainExpr = domExpr
     of kwAwait:
       discard p.advance()
       let inner = p.parseUnary()
@@ -1200,6 +1206,38 @@ proc parseFor(p: var Parser): AstNode =
   result.forExpr = iterExpr
   result.forBody = body
 
+proc parseDomainSpec(p: var Parser): tuple[spec: AstNode, kind: string] =
+  if p.at(tkLParen):
+    discard p.advance()
+    let e = p.parseExpr()
+    discard p.expect(tkRParen, ")")
+    return (e, "expr")
+  let t = p.cur
+  if t.kind == tkIntLit:
+    discard p.advance()
+    var n = newNode(nkIntLit, t.line, t.col)
+    n.intText = t.text
+    try:
+      n.intVal = int64(parseBiggestInt(t.text))
+    except ValueError:
+      n.intVal = 0
+    if p.cur.kind == tkOperator and p.cur.text == "%":
+      discard p.advance()
+      return (n, "percent")
+    return (n, "number")
+  if t.kind == tkStringLit:
+    discard p.advance()
+    var n = newNode(nkStrLit, t.line, t.col)
+    n.strVal = t.text
+    return (n, "string")
+  if t.kind == tkIdent:
+    discard p.advance()
+    var n = newNode(nkIdent, t.line, t.col)
+    n.name = t.text
+    return (n, if t.text == "cpu": "cpu" else: "ident")
+  p.failTok("E-PARSE", "РѕР¶РёРґР°Р»РѕСЃСЊ РѕРїРёСЃР°РЅРёРµ СЂР°Р·РјРµСЂР° РґРѕРјРµРЅР°: cpu, С‡РёСЃР»Рѕ, РїСЂРѕС†РµРЅС‚ РёР»Рё СЃС‚СЂРѕРєР°")
+  return (nil, "")
+
 proc parseStmt(p: var Parser): AstNode =
   let t = p.cur
   case t.kind
@@ -1208,7 +1246,7 @@ proc parseStmt(p: var Parser): AstNode =
     of kwLet, kwVar:
       discard p.advance()
       if not p.at(tkIdent):
-        p.failTok("E-PARSE", "ожидалось имя переменной")
+        p.failTok("E-PARSE", "РѕР¶РёРґР°Р»РѕСЃСЊ РёРјСЏ РїРµСЂРµРјРµРЅРЅРѕР№")
       let nt = p.cur
       discard p.advance()
       var typeNode: AstNode = nil
@@ -1217,14 +1255,39 @@ proc parseStmt(p: var Parser): AstNode =
         typeNode = p.parseTypeExpr()
       if not p.atOp("="):
         p.failTok("E-UNSUPPORTED",
-                  "объявление без инициализации не поддерживается в v0.1 (v0.2)")
+                  "РѕР±СЉСЏРІР»РµРЅРёРµ Р±РµР· РёРЅРёС†РёР°Р»РёР·Р°С†РёРё РЅРµ РїРѕРґРґРµСЂР¶РёРІР°РµС‚СЃСЏ РІ v0.1 (v0.2)")
       discard p.advance()
-      let initExpr = p.parseExpr()
+      var initExpr: AstNode = nil
+      var isDomain = false
+      var dspec: AstNode = nil
+      var dkind = ""
+      if p.atKw(kwDomain):
+        discard p.advance()
+        isDomain = true
+        let parsed = p.parseDomainSpec()
+        dspec = parsed.spec
+        dkind = parsed.kind
+        initExpr = dspec
+      else:
+        initExpr = p.parseExpr()
       let declKind = if t.kw == kwLet: nkLet else: nkVar
       result = newNode(declKind, t.line, t.col)
       result.varName = nt.text
       result.varTypeNode = typeNode
       result.init = initExpr
+      result.isDomainDecl = isDomain
+      result.domainSpec = dspec
+      result.domainSpecKind = dkind
+    of kwIn:
+      discard p.advance()
+      let dom = p.parseExpr()
+      let body = p.parseBodyAfterColon()
+      result = newNode(nkBlock, t.line, t.col)
+      result.blockDomain = dom
+      if body.kind == nkBlock:
+        result.stmts = body.stmts
+      else:
+        result.stmts.add body
     of kwIf:
       result = p.parseIf()
     of kwWhen:
@@ -1299,16 +1362,26 @@ proc parseModuleBlock(p: var Parser): AstNode =
   result = newNode(nkBlock, t.line, t.col)
   if p.at(tkNewline):
     discard p.advance()
-    discard p.expect(tkIndent, "блок с отступом")
+    discard p.expect(tkIndent, "Р±Р»РѕРє СЃ РѕС‚СЃС‚СѓРїРѕРј")
     p.skipNewlines()
     while not p.at(tkDedent) and not p.at(tkEof):
       for d in p.parseModuleItems(true):
         result.stmts.add d
       p.skipNewlines()
-    discard p.expect(tkDedent, "конец блока")
+    discard p.expect(tkDedent, "РєРѕРЅРµС† Р±Р»РѕРєР°")
   else:
     for d in p.parseModuleItems(true):
       result.stmts.add d
+
+proc parseDomainBlock(p: var Parser): AstNode =
+  let t = p.cur
+  discard p.advance()
+  let dom = p.parseExpr()
+  discard p.expect(tkColon, ":")
+  let body = p.parseModuleBlock()
+  result = newNode(nkBlock, t.line, t.col)
+  result.blockDomain = dom
+  result.stmts = body.stmts
 
 proc parseModuleWhen(p: var Parser): AstNode =
   let start = p.cur
@@ -1354,6 +1427,8 @@ proc parseModuleItems(p: var Parser; allowPragma: bool): seq[AstNode] =
     result.add p.parseExport()
   of kwWhen:
     result.add p.parseModuleWhen()
+  of kwIn:
+    result.add p.parseDomainBlock()
   of kwType:
     result = p.parseTypeSection()
   of kwConst:

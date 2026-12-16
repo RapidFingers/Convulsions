@@ -547,9 +547,13 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       if ins.symId >= 0 and ins.symId in prog.pureProcs: "1" else: "0"
     # Пул задачи: домен калибра (этап 7). -1 — наследовать пул порождающей
     # задачи (так программы без прагм остаются в пуле main).
-    let poolArg =
+    var poolArg =
       if ins.symId >= 0: $prog.procPool.getOrDefault(ins.symId, -1)
       else: "-1"
+    if ins.imm == 1:
+      poolArg = "cvn_pool_pick(" & $ins.a & ", " & $ins.b & ")"
+    elif ins.imm == 2:
+      poolArg = "cvn_pool_at(" & $ins.a & ", " & localName(ins.c) & ")"
     # Хендл нигде не ожидается -> `discard spawn`: задача отсоединённая,
     # освободится сама по завершении (release для неё не эмитится).
     # Слот хендла проходит через hiMov (`let t = spawn ...`), поэтому

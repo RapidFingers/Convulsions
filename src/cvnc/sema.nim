@@ -36,6 +36,14 @@ type
     isCall*: bool
     resultType*: string    ## "!int", "!void" — для отчёта
 
+  DomainDecl* = object
+    name*: string
+    count*: int
+    size*: int
+    file*: string
+    line*: int
+    symId*: int
+
   Program* = ref object
     modules*: seq[ModuleInfo]
     entry*: ModuleInfo
@@ -68,6 +76,7 @@ type
     poolNames*: seq[string]
     poolSizes*: seq[int]
     procPool*: Table[int, int]
+    domainPools*: seq[DomainDecl]
 
   Sema = ref object
     prog: Program
@@ -2970,6 +2979,10 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     let sym = s.lookup(n.name)
     if sym == nil:
       fail("E-UNDEF", s.curMod.file, n.line, n.col, "неизвестное имя: " & n.name)
+    if sym.isPool:
+      fail("E-POOL", s.curMod.file, n.line, n.col,
+           "пул '" & n.name & "' нельзя использовать как обычное значение",
+           "пул указывается только в spawn in " & n.name & ":")
     if sym.kind == skConst:
       n.symId = sym.id
       n.typ = sym.typ
@@ -2997,6 +3010,40 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     fail("E-GENERIC-VALUE", s.curMod.file, n.line, n.col,
          "generic-тип '" & n.appliedName & "' использован как значение")
   of nkSpawn:
+    if n.domainExpr != nil:
+      var baseAst = n.domainExpr
+      var isIndex = false
+      var idxExpr: AstNode = nil
+      if baseAst.kind == nkIndex:
+        isIndex = true
+        idxExpr = baseAst.indexExpr
+        baseAst = baseAst.indexObj
+      if baseAst.kind != nkIdent:
+        fail("E-POOL", s.curMod.file, n.line, n.col,
+             "spawn in ожидает имя пула или пул[i]")
+      let poolSym = s.lookup(baseAst.name)
+      if poolSym == nil or not poolSym.isPool:
+        fail("E-POOL", s.curMod.file, n.line, n.col,
+             "неизвестный домен: " & baseAst.name,
+             "объявите его: let " & baseAst.name & " = domain N")
+      if isIndex:
+        if idxExpr.kind == nkIdent and idxExpr.name == "least":
+          n.poolMode = "auto"
+        else:
+          let it = s.analExpr(idxExpr)
+          if it.kind != tyInt:
+            fail("E-TYPE", s.curMod.file, n.line, n.col,
+                 "индекс домена должен быть int")
+          if idxExpr.kind == nkIntLit and
+             (idxExpr.intVal < 0 or idxExpr.intVal >= poolSym.poolCount):
+            fail("E-POOL-RANGE", s.curMod.file, n.line, n.col,
+                 "индекс домена вне диапазона 0.." & $(poolSym.poolCount - 1))
+          n.poolMode = "index"
+      else:
+        n.poolMode = "auto"
+      n.poolSym = poolSym.id
+      baseAst.symId = poolSym.id
+      baseAst.typ = s.builtins["int"]
     if s.prog.opts.threads == tmThreads:
       fail("E-SPAWN-THREADS", s.curMod.file, n.line, n.col,
            "spawn недоступен в {.threads: threads.}",
@@ -3447,6 +3494,10 @@ proc stmtHasExplicitTry(n: AstNode): bool =
 proc analStmt(s: Sema; n: AstNode) =
   case n.kind
   of nkBlock:
+    if n.blockDomain != nil:
+      fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+           "блок in ...: синтаксис доменов ещё не подключён к семантике",
+           "используйте {.pool.} до завершения этапа 1")
     s.push()
     var runStart: AstNode = nil
     var runReported = false
@@ -3470,6 +3521,42 @@ proc analStmt(s: Sema; n: AstNode) =
   of nkConst:
     s.declareConstDecl(n, false)
   of nkLet, nkVar:
+    if n.isDomainDecl:
+      if n.kind != nkLet:
+        fail("E-POOL", s.curMod.file, n.line, n.col,
+             "домен объявляется через let, а не var")
+      if n.domainSpecKind != "number":
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "domain: пока поддержан только литеральный размер N",
+             "domain(expr), проценты и cpu — следующий шаг этапа 1")
+      let count = int(n.domainSpec.intVal)
+      if count < 1 or count > 63:
+        fail("E-POOL", s.curMod.file, n.line, n.col,
+             "размер домена должен быть в диапазоне 1..63")
+      var existing = 0
+      var seen: seq[string]
+      for m in s.prog.modules:
+        if m.poolName.len > 0 and m.poolName notin seen:
+          seen.add m.poolName
+          inc existing
+      var base = 1 + existing
+      for d in s.prog.domainPools:
+        base += d.count
+      let sym = Symbol(kind: skLet, name: n.varName, typ: s.builtins["int"],
+                       node: n, modulePath: s.curMod.path,
+                       isPool: true, poolCount: count, poolBase: base)
+      discard s.addSym(sym)
+      if s.scopes[^1].hasOwn(n.varName):
+        fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
+             "повторное объявление: " & n.varName)
+      s.define(sym)
+      n.symId = sym.id
+      n.typ = s.builtins["int"]
+      n.init.typ = s.builtins["int"]
+      s.prog.domainPools.add DomainDecl(name: n.varName, count: count, size: 1,
+                                        file: s.curMod.file, line: n.line,
+                                        symId: sym.id)
+      return
     var typ: Type
     var initType: Type
     if n.varTypeNode != nil:

@@ -1392,6 +1392,19 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     let pool = if ins.symId >= 0: prog.procPool.getOrDefault(ins.symId, -1)
                else: -1
     e.subRSP(48)
+    if ins.imm == 1:
+      e.movRI(rcx, int64(ins.a))
+      e.movRI(rdx, int64(ins.b))
+      e.callSym("cvn_pool_pick", relocs)
+      e.movMRSP(64, rax)
+    elif ins.imm == 2:
+      e.movRI(rcx, int64(ins.a))
+      e.loadScalar(rdx, slotAddr(f, ins.c), hp.slotTypes[ins.c])
+      e.callSym("cvn_pool_at", relocs)
+      e.movMRSP(64, rax)
+    else:
+      e.movRI(rax, int64(pool))
+      e.movMRSP(64, rax)
     e.leaRip(rcx, "cvn_spawn_entry_" & $ins.siteId, relocs)
     e.leaRM(rdx, rbp, envAt)
     e.movRI(r8, int64(lay.size))
@@ -1404,8 +1417,6 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
     e.movMRSP(48, rax)
     e.movRI(rax, int64(detached))
     e.movMRSP(56, rax)
-    e.movRI(rax, int64(pool))
-    e.movMRSP(64, rax)
     e.callSym("cvn_task_spawn_typed", relocs)
     e.addRSP(48)
     e.storeScalar(slotAddr(f, ins.dst), dstT, rax)

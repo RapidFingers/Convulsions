@@ -53,6 +53,10 @@ type
     ## {.pool: "name".} на процедуре: домен, которому она принадлежит.
     ## Пусто — домен не задан явно (наследуется от порождающей задачи).
     poolName*: string
+    ## Семейство доменов, объявленное через `let name = domain N`.
+    isPool*: bool
+    poolCount*: int
+    poolBase*: int
     ## {.dynlib: "name".}: библиотека и символ разрешаются в рантайме;
     ## cname — сгенерированная C-обёртка, dynlibSymbol — имя для dlsym.
     dynamic*: bool

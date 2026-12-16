@@ -662,6 +662,19 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     # Позиция сайта: нужна кросс-пуловым правилам (E-POOL-XFER) и метке spawn
     # в теле задачи для watchdog.
     ins.where = l.curFile & ":" & $n.line
+    if n.domainExpr != nil and n.poolSym >= 0 and n.poolSym < l.prog.syms.len:
+      let ps = l.prog.syms[n.poolSym]
+      ins.a = ps.poolBase
+      ins.b = ps.poolCount
+      if n.poolMode == "index":
+        var idxNode = n.domainExpr
+        if idxNode.kind == nkIndex:
+          idxNode = idxNode.indexExpr
+        let idxSlot = l.lowerExpr(idxNode)
+        ins.c = idxSlot
+        ins.imm = 2
+      else:
+        ins.imm = 1
     inc l.spawnSeq
     l.emit(ins)
   of nkAwait:
@@ -1201,13 +1214,16 @@ proc lowerStmt(l: Lower; n: AstNode) =
     # compile-time значение: кода не генерируется
     discard
   of nkLet, nkVar:
-    let src = l.lowerExpr(n.init)
-    let dst = l.newSlot(n.typ)
-    var ins = newInstr(hiMov)
-    ins.dst = dst
-    ins.a = src
-    l.emit(ins)
-    l.symSlots[n.symId] = dst
+    if n.isDomainDecl:
+      discard
+    else:
+      let src = l.lowerExpr(n.init)
+      let dst = l.newSlot(n.typ)
+      var ins = newInstr(hiMov)
+      ins.dst = dst
+      ins.a = src
+      l.emit(ins)
+      l.symSlots[n.symId] = dst
   of nkIf:
     let elseL = l.newLabel()
     let endL = l.newLabel()

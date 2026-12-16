@@ -117,8 +117,12 @@ type
       varTypeNode*: AstNode
       init*: AstNode
       constExported*: bool
+      isDomainDecl*: bool
+      domainSpec*: AstNode
+      domainSpecKind*: string
     of nkModule, nkBlock:
       stmts*: seq[AstNode]
+      blockDomain*: AstNode
     of nkDefer:
       deferBody*: AstNode
     of nkReturn, nkDiscard:
@@ -165,6 +169,9 @@ type
       derefObj*: AstNode
     of nkSpawn:
       spawnCall*: AstNode
+      domainExpr*: AstNode
+      poolMode*: string
+      poolSym*: int
     of nkAwait:
       awaitTask*: AstNode
     of nkBoolLit:
@@ -584,9 +591,13 @@ proc cloneAst*(n: AstNode): AstNode =
     result.varTypeNode = cloneAst(n.varTypeNode)
     result.init = cloneAst(n.init)
     result.constExported = n.constExported
+    result.isDomainDecl = n.isDomainDecl
+    result.domainSpec = cloneAst(n.domainSpec)
+    result.domainSpecKind = n.domainSpecKind
   of nkModule, nkBlock:
     for s in n.stmts:
       result.stmts.add cloneAst(s)
+    result.blockDomain = cloneAst(n.blockDomain)
   of nkDefer:
     result.deferBody = cloneAst(n.deferBody)
   of nkReturn, nkDiscard:
@@ -622,6 +633,7 @@ proc cloneAst*(n: AstNode): AstNode =
     result.derefObj = cloneAst(n.derefObj)
   of nkSpawn:
     result.spawnCall = cloneAst(n.spawnCall)
+    result.domainExpr = cloneAst(n.domainExpr)
   of nkAwait:
     result.awaitTask = cloneAst(n.awaitTask)
   of nkBoolLit:

@@ -172,6 +172,13 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
       continue
     let size = if m.poolSize > 0: m.poolSize else: 1
     mergeDecl(result.decls, m.poolName, m.file, m.poolLine, size)
+  for d in prog.domainPools:
+    let base = result.decls.len
+    for k in 0 ..< d.count:
+      result.decls.add PoolDecl(name: d.name & "[" & $k & "]", size: d.size,
+                                file: d.file, line: d.line)
+    if d.symId >= 0 and d.symId < prog.syms.len:
+      prog.syms[d.symId].poolBase = base
   var idOf = initTable[string, int]()
   for i, d in result.decls:
     idOf[d.name] = i
@@ -240,7 +247,9 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
     for ins in hp.instrs:
       if ins.op != hiSpawn:
         continue
-      let toPool = prog.procPool.getOrDefault(ins.symId, PoolInherit)
+      var toPool = prog.procPool.getOrDefault(ins.symId, PoolInherit)
+      if ins.imm != 0:
+        toPool = ins.a
       var site = PoolSiteInfo(procId: hp.symId, siteId: ins.siteId,
                               callee: ins.symId, fromPools: fromList,
                               toPool: toPool)
@@ -252,7 +261,10 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
           site.cross = true      # недостижимая процедура: не проверяем ниже
         else:
           for p in fromList:
-            if p != toPool:
+            if ins.imm != 0:
+              if p < ins.a or p >= ins.a + ins.b:
+                site.cross = true
+            elif p != toPool:
               site.cross = true
       # Мёртвый код не диагностируем: его вырежет pruneProgram, а требовать
       # от него чистых окон значило бы ломать сборку из-за неиспользуемой

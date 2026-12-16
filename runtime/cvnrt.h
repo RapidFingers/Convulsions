@@ -360,6 +360,11 @@ int         cvn_pool_id(void);
 int         cvn_pool_count(void);
 int         cvn_pool_size(int id);        /* -1, если пула нет */
 const char *cvn_pool_name(int id);        /* NULL, если пула нет */
+/* Автобаланс по семейству [base, base+count): минимальный depth, при
+   равенстве — round-robin курсор. Некорректный диапазон — фатальная ошибка. */
+int         cvn_pool_pick(int base, int count);
+/* Жёсткий индекс в семействе: base + idx; выход за границы — фатальная ошибка. */
+int         cvn_pool_at(int base, int idx);
 
 /* «Точка в коде» для watchdog (debug): дешёвый store статической строки.
    В release кодогенератор метки не emit-ит, вызов становится no-op. */

@@ -256,6 +256,7 @@ typedef struct cvn_pool {
   cvn_task *ready_tail;
   _Atomic int sleeping;   /* сколько воркеров пула спит в ожидании работы */
   _Atomic int wake_cursor;
+  _Atomic int depth;      /* задачи пула: поставленные в очередь + исполняющиеся */
 } cvn_pool;
 
 /* ------------------------------------------------------- ожидание воркера --- */
@@ -320,6 +321,7 @@ static int g_stealing_lanes = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_pool *g_pools = NULL;
 static int g_pool_count = 0;
+static _Atomic unsigned g_pool_pick_cursor = 0;
 /* Живые записи задач: растёт в task_alloc, убывает в task_destroy. */
 static _Atomic int g_live_tasks = 0;
 static cvn_task *g_root = NULL;
@@ -2580,6 +2582,9 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
     fatal("unknown pool id");
   t = task_alloc(fn, env, env_size, result_size, no_lock, result_kind,
                  stackless, detached, pool);
+  if (t == NULL)
+    return NULL;
+  atomic_fetch_add_explicit(&g_pools[pool].depth, 1, memory_order_relaxed);
   if (g_serial_lane && !no_lock)
     t->home = g_pools[pool].lane;
   cvn_stats_inc(CVN_ST_SPAWNS);
@@ -2624,6 +2629,8 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
     memcpy(t->result, result, (size_t)n);
   }
   task_state_publish(t, CVN_TASK_DONE);
+  if (pool_of(t->pool) != NULL)
+    atomic_fetch_sub_explicit(&g_pools[t->pool].depth, 1, memory_order_relaxed);
   cvn_stats_inc(CVN_ST_TASKS_DONE);
   w = t->waiters;
   t->waiters = NULL;
@@ -3085,6 +3092,35 @@ int cvn_pool_size(int id) {
 const char *cvn_pool_name(int id) {
   cvn_pool *p = pool_of(id);
   return p != NULL ? p->name : NULL;
+}
+
+int cvn_pool_pick(int base, int count) {
+  unsigned start;
+  int i, best = -1, best_depth = 0;
+  if (base < 0 || count <= 0 || base > g_pool_count - count) {
+    fatal("unknown pool id");
+    return -1;
+  }
+  start = atomic_fetch_add_explicit(&g_pool_pick_cursor, 1,
+                                    memory_order_relaxed) % (unsigned)count;
+  for (i = 0; i < count; i++) {
+    int id = base + (int)((start + (unsigned)i) % (unsigned)count);
+    int d = atomic_load_explicit(&g_pools[id].depth, memory_order_relaxed);
+    if (best < 0 || d < best_depth) {
+      best = id;
+      best_depth = d;
+    }
+  }
+  return best;
+}
+
+int cvn_pool_at(int base, int idx) {
+  if (base < 0 || idx < 0 || base > g_pool_count - 1 ||
+      idx >= g_pool_count - base) {
+    fatal("pool index out of range");
+    return -1;
+  }
+  return base + idx;
 }
 
 /* --------------------------------------------------------------- watchdog --- */
@@ -3586,6 +3622,7 @@ static void pools_setup(const cvn_pool_spec *specs, int count,
     atomic_flag_clear(&g_pools[i].lock);
     atomic_store_explicit(&g_pools[i].sleeping, 0, memory_order_relaxed);
     atomic_store_explicit(&g_pools[i].wake_cursor, 0, memory_order_relaxed);
+    atomic_store_explicit(&g_pools[i].depth, 0, memory_order_relaxed);
     first += g_pools[i].size;
   }
 }
