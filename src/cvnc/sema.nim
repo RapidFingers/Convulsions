@@ -1,6 +1,7 @@
 ## Семантический анализ: имена, типы, импорты, профиль, builtin destroy/free.
 
-import std/[tables, strutils, algorithm, sets]
+import std/[tables, strutils, algorithm, sets, os]
+import std/concurrency/cpuinfo
 import diag, ast, types, symbols, options, numlit, threads, fmtparse
 
 proc literalText(n: AstNode): string
@@ -76,6 +77,8 @@ type
     poolNames*: seq[string]
     poolSizes*: seq[int]
     procPool*: Table[int, int]
+    ## Множества доменов, в которых процедура достижима (fixpoint по вызовам и spawn).
+    procReach*: Table[int, HashSet[int]]
     domainPools*: seq[DomainDecl]
 
   Sema = ref object
@@ -3027,7 +3030,8 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
              "неизвестный домен: " & baseAst.name,
              "объявите его: let " & baseAst.name & " = domain N")
       if isIndex:
-        if idxExpr.kind == nkIdent and idxExpr.name == "least":
+        if (idxExpr.kind == nkIdent and idxExpr.name == "least") or
+           (idxExpr.kind == nkTypeName and idxExpr.typeName == "least"):
           n.poolMode = "auto"
         else:
           let it = s.analExpr(idxExpr)
@@ -3525,23 +3529,90 @@ proc analStmt(s: Sema; n: AstNode) =
       if n.kind != nkLet:
         fail("E-POOL", s.curMod.file, n.line, n.col,
              "домен объявляется через let, а не var")
-      if n.domainSpecKind != "number":
-        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-             "domain: пока поддержан только литеральный размер N",
-             "domain(expr), проценты и cpu — следующий шаг этапа 1")
-      let count = int(n.domainSpec.intVal)
+      let coresRaw = if s.prog.opts.nproc > 0: s.prog.opts.nproc
+                     else: countProcessors()
+      let cores = if coresRaw > 0: coresRaw else: 1
+      var specKind = n.domainSpecKind
+      var specNode = n.domainSpec
+      if specKind == "expr":
+        if specNode.kind == nkIntLit:
+          specKind = "number"
+        elif specNode.kind == nkStrLit:
+          specKind = "string"
+        elif specNode.kind == nkIdent and specNode.name == "cpu":
+          specKind = "cpu"
+        else:
+          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+               "domain: динамическое выражение пока не поддержано",
+               "используйте N, N%, cpu или строковую спецификацию")
+      var count = 0
+      case specKind
+      of "number":
+        count = int(specNode.intVal)
+      of "percent":
+        let pct = int(specNode.intVal)
+        if pct < 1:
+          fail("E-POOL", s.curMod.file, n.line, n.col,
+               "процент домена должен быть положительным")
+        count = max(1, (cores * pct + 50) div 100)
+      of "cpu":
+        count = cores
+      of "string":
+        let txt = specNode.strVal.strip()
+        if txt == "cpu":
+          count = cores
+        elif txt.endsWith("%"):
+          var pct = 0
+          try:
+            pct = parseInt(txt[0 ..< txt.len - 1].strip())
+          except ValueError:
+            fail("E-POOL", s.curMod.file, n.line, n.col,
+                 "некорректная спецификация домена: '" & txt & "'",
+                 "ожидается cpu, N или N%")
+          if pct < 1:
+            fail("E-POOL", s.curMod.file, n.line, n.col,
+                 "процент домена должен быть положительным")
+          count = max(1, (cores * pct + 50) div 100)
+        else:
+          try:
+            count = parseInt(txt)
+          except ValueError:
+            fail("E-POOL", s.curMod.file, n.line, n.col,
+                 "некорректная спецификация домена: '" & txt & "'",
+                 "ожидается cpu, N или N%")
+      else:
+        fail("E-POOL", s.curMod.file, n.line, n.col,
+             "неизвестная спецификация домена")
       if count < 1 or count > 63:
         fail("E-POOL", s.curMod.file, n.line, n.col,
              "размер домена должен быть в диапазоне 1..63")
-      var existing = 0
-      var seen: seq[string]
-      for m in s.prog.modules:
-        if m.poolName.len > 0 and m.poolName notin seen:
-          seen.add m.poolName
-          inc existing
-      var base = 1 + existing
+      var prevDecl: DomainDecl
+      var hasPrev = false
       for d in s.prog.domainPools:
-        base += d.count
+        if d.name == n.varName:
+          prevDecl = d
+          hasPrev = true
+          break
+      var base = 0
+      if hasPrev:
+        if prevDecl.count != count:
+          fail("E-POOL", s.curMod.file, n.line, n.col,
+               "домен '" & n.varName & "' объявлен с разными размерами: " &
+                 $prevDecl.count & " (" & prevDecl.file & ":" & $prevDecl.line &
+                 ") и " & $count,
+               "одноимённые домены должны иметь одинаковый размер")
+        if prevDecl.symId >= 0 and prevDecl.symId < s.prog.syms.len:
+          base = s.prog.syms[prevDecl.symId].poolBase
+      else:
+        var existing = 0
+        var seen: seq[string]
+        for m in s.prog.modules:
+          if m.poolName.len > 0 and m.poolName notin seen:
+            seen.add m.poolName
+            inc existing
+        base = 1 + existing
+        for d in s.prog.domainPools:
+          base += d.count
       let sym = Symbol(kind: skLet, name: n.varName, typ: s.builtins["int"],
                        node: n, modulePath: s.curMod.path,
                        isPool: true, poolCount: count, poolBase: base)
@@ -3553,9 +3624,10 @@ proc analStmt(s: Sema; n: AstNode) =
       n.symId = sym.id
       n.typ = s.builtins["int"]
       n.init.typ = s.builtins["int"]
-      s.prog.domainPools.add DomainDecl(name: n.varName, count: count, size: 1,
-                                        file: s.curMod.file, line: n.line,
-                                        symId: sym.id)
+      if not hasPrev:
+        s.prog.domainPools.add DomainDecl(name: n.varName, count: count, size: 1,
+                                          file: s.curMod.file, line: n.line,
+                                          symId: sym.id)
       return
     var typ: Type
     var initType: Type

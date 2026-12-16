@@ -1,0 +1,4 @@
+{.profile: system.}
+
+proc main(): !void =
+  let p = domain "abc"

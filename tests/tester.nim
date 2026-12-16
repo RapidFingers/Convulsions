@@ -3066,7 +3066,11 @@ block:
                ("pool_size_conflict.conv", "E-POOL"),
                ("pool_xfer_window.conv", "E-POOL-XFER"),
                ("pool_xfer_overlap.conv", "E-POOL-XFER"),
-               ("pool_call_sync.conv", "E-POOL-CALL")]
+               ("pool_call_sync.conv", "E-POOL-CALL"),
+               ("domain_range.conv", "E-POOL-RANGE"),
+               ("domain_var.conv", "E-POOL"),
+               ("domain_bad_spec.conv", "E-POOL"),
+               ("domain_merge.conv", "E-POOL")]
   for item in items:
     let b = buildFixture(item[0], item[0].splitFile.name)
     checkEq b.code, 1, item[0] & ": ожидалась ошибка сборки"
@@ -4148,7 +4152,9 @@ block:
   let items = [("pool_basic.conv", "pool_basic", "pool-basic-ok\n"),
                ("pool_await.conv", "pool_await", "pool-await-ok\n"),
                ("pool_channel.conv", "pool_channel", "pool-channel-ok\n"),
-               ("pool_xfer.conv", "pool_xfer", "pool-xfer-ok\n")]
+               ("pool_xfer.conv", "pool_xfer", "pool-xfer-ok\n"),
+               ("domain_pick.conv", "domain_pick", "domain-pick-ok\n"),
+               ("domain_xfer.conv", "domain_xfer", "domain-xfer-ok\n")]
   for item in items:
     let b = buildFixture(item[0], item[1],
                          @["--debug", "--fiber-workers=4"])
@@ -4157,6 +4163,15 @@ block:
       let r = run(b.exe, @[])
       checkEq r.code, 0, item[0] & ": exit code (" & r.output & ")"
       checkEq r.output, item[2], item[0] & ": stdout"
+
+block:
+  let b = buildFixture("domain_pool.conv", "domain_pool",
+                       @["--debug", "--fiber-workers=4", "--cvn-nproc=4"])
+  checkEq b.code, 0, "domain_pool: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "domain_pool: exit code (" & r.output & ")"
+    checkEq r.output, "domain-pool-ok\n", "domain_pool: stdout"
 
 # Изоляция доменов: две impure-задачи в разных пулах не блокируют друг друга.
 # Порядок маркеров — гонка, поэтому проверяется наличие, а не точный stdout.

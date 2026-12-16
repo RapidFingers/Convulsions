@@ -1,0 +1,17 @@
+{.profile: system.}
+import core/io
+import core/mem
+import core/string
+
+proc dbLen(s: string): !int =
+  return s.len
+
+proc main(): !void =
+  let a = cAllocator()
+  let lane = domain 2
+  var owned = try concat(a, "domain", "-transfer")
+  let t = spawn in lane: dbLen(owned)
+  let n = try await t
+  assert(n == 15)
+  owned.destroy()
+  try println("domain-xfer-ok")

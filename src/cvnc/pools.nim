@@ -113,7 +113,9 @@ proc reachablePools(prog: Program; hirs: seq[HirProc];
   ## домен порождающей задачи). Fixpoint по графу вызовов и spawn-рёбер.
   result = initTable[int, HashSet[int]]()
   var callEdges = initTable[int, seq[int]]()
-  var spawnEdges = initTable[int, seq[int]]()
+  var spawnEdges = initTable[int, seq[tuple[callee: int, base: int,
+                                             count: int, imm: int64,
+                                             litIdx: uint64]]]()
   for hp in hirs:
     for ins in hp.instrs:
       if ins.symId < 0:
@@ -122,7 +124,9 @@ proc reachablePools(prog: Program; hirs: seq[HirProc];
       of hiCall:
         callEdges.mgetOrPut(hp.symId, @[]).add ins.symId
       of hiSpawn:
-        spawnEdges.mgetOrPut(hp.symId, @[]).add ins.symId
+        spawnEdges.mgetOrPut(hp.symId, @[]).add(
+          (callee: ins.symId, base: ins.a, count: ins.b, imm: ins.imm,
+           litIdx: ins.uimm))
       else:
         discard
   if not prog.entryMain.isNil:
@@ -143,19 +147,33 @@ proc reachablePools(prog: Program; hirs: seq[HirProc];
           if p notin result[callee]:
             result[callee].incl p
             changed = true
-      for callee in spawnEdges.getOrDefault(hp.symId, @[]):
+      for edge in spawnEdges.getOrDefault(hp.symId, @[]):
+        let callee = edge.callee
         if not result.hasKey(callee):
           result[callee] = initHashSet[int]()
-        let own = procPool.getOrDefault(callee, PoolInherit)
-        if own >= 0:
-          if own notin result[callee]:
-            result[callee].incl own
-            changed = true
-        else:
-          for p in pools:
-            if p notin result[callee]:
-              result[callee].incl p
+        if edge.imm != 0 and edge.count > 0:
+          if edge.imm == 2 and edge.litIdx > 0'u64:
+            let pid = edge.base + int(edge.litIdx - 1'u64)
+            if pid notin result[callee]:
+              result[callee].incl pid
               changed = true
+          else:
+            for k in 0 ..< edge.count:
+              let pid = edge.base + k
+              if pid notin result[callee]:
+                result[callee].incl pid
+                changed = true
+        else:
+          let own = procPool.getOrDefault(callee, PoolInherit)
+          if own >= 0:
+            if own notin result[callee]:
+              result[callee].incl own
+              changed = true
+          else:
+            for p in pools:
+              if p notin result[callee]:
+                result[callee].incl p
+                changed = true
 
 proc analyzePools*(prog: Program; hirs: seq[HirProc];
                    iso: IsolationInfo): PoolInfo =
@@ -232,6 +250,7 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
     else:
       prog.procPool[sym.id] = PoolInherit
   let reach = reachablePools(prog, hirs, prog.procPool)
+  prog.procReach = reach
 
   # 4. Сайты и правила пересечения доменов.
   var isoByKey = initTable[(int, int), SiteInfo]()

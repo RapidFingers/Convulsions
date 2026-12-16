@@ -74,6 +74,8 @@ type
     cacheMaxAgeDays*: int
     cacheMaxSizeMb*: int
     fiberWorkers*: int
+    ## --cvn-nproc=N: число логических ядер для процентных и cpu-спек domain.
+    nproc*: int
     workersAlias*: bool
     stackKb*: int
     fiberContext*: string

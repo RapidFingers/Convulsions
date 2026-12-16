@@ -723,7 +723,7 @@ tfoot td{
           </span>
         </li>
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text"><code>src/cvnc/sema.nim</code>: разбор спек (число / процент / строка), константность пулов, тип индекса — целое, <code>E-POOL-RANGE</code> для литералов, снятие привязки домена к прагмам; предупреждение о deprecated-прагмах с заменой.</span>
             <span class="why">Старые <code>{.pool.}</code> должны продолжать собираться в v0.x, иначе ломаются bench и фикстуры, и миграция перестаёт быть постепенной.</span>
@@ -1185,7 +1185,7 @@ tfoot td{
       <h4>Что проверено · 16.12.2026</h4>
       <p>Прочитан приложенный анализ от 15.12.2026 и сверен с рабочей копией репозитория. HEAD <strong>53a0fd7</strong> (в рабочем дереве удалён <code>convulsions-check-mode-plan.html</code> — к этому плану не относится); в <code>CHANGELOG.md</code> после 0.31.0 есть раздел «Не выпущено». В коде не найдено <code>kwDomain</code>, <code>nkPoolDecl</code>, <code>cvn_pool_pick</code>, <code>E-POOL-RANGE</code>; <code>bench/web_service/convulsions</code> всё ещё содержит 13 файлов (<code>conn</code>, <code>web_service</code>, <code>w1</code>…<code>w11</code>); в <code>tests/fixtures</code> есть 15 фикстур <code>pool_*.conv</code> и нет <code>domain_*.conv</code>. В <code>runtime/cvnrt.h</code> есть <code>cvn_task_spawn_typed</code> и <code>cvn_exec_run_pools</code>. Числа qps/p99 взяты из <code>bench/web_service/results.md</code> от 15.12.2026 (12 воркеров, 4 домена, i7-8700).</p>
       <p>Внешние источники и цены не использовались: задача внутренняя, деньги на текущем стенде не требуются.</p>
-      <p><strong>Прогресс 16.12.2026:</strong> этап 0 — 4/4; этап 1 — 13/17. Статический путь <code>let p = domain N</code> + <code>spawn in p:</code> / <code>spawn in p[i]:</code> работает на C- и native-бэкендах; автобаланс свежего пула проверен по <code>poolId()</code>: 1,2,3,4. Регрессия закрыта: все pool/http/router-фикстуры, <code>bench/echo_server</code>, <code>fiber_spawn</code>, <code>fiber_park</code> — exit 0. Прагмы <code>{.pool.}</code>/<code>{.poolsize.}</code> помечены <code>W-POOL-DEPRECATED</code>; §9.3 и README обновлены (поддерживаемый статический путь и контракт полного синтаксиса). Осталось: проценты/cpu/выражения, множества <code>reachablePools</code>, фикстуры <code>domain_*</code>, полная документация и ворота F.</p>
+      <p><strong>Прогресс 16.12.2026:</strong> этап 0 — 4/4; этап 1 — 14/17. Работают <code>domain N</code>, <code>domain N%</code>, <code>domain cpu</code>, строковые спеки и <code>--cvn-nproc=N</code>; <code>spawn in p</code>, <code>p[i]</code>, <code>p[least]</code> проверены на C и native. <code>procReach</code> теперь заполняется множествами для новых spawn-сайтов (всё семейство или литеральный индекс). Фикстуры: <code>domain_pool</code>, <code>domain_pick</code>, <code>domain_xfer</code>, <code>domain_range</code>, <code>domain_var</code>, <code>domain_bad_spec</code>, <code>domain_merge</code>; <code>tester.nim</code> компилируется. Осталось: динамическое <code>domain(expr)</code>/TOML и <code>domain_config</code>, <code>procPool</code>-маршрутизация и <code>--dump-pools</code> с depth, ворота F.</p>
     </div>
     <div>
       <h4>Перепроверить до траты времени</h4>

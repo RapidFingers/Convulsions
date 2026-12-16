@@ -1,0 +1,4 @@
+{.profile: system.}
+
+proc main(): !void =
+  var lane = domain 2

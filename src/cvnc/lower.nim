@@ -673,6 +673,8 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         let idxSlot = l.lowerExpr(idxNode)
         ins.c = idxSlot
         ins.imm = 2
+        if idxNode.kind == nkIntLit and idxNode.intVal >= 0:
+          ins.uimm = uint64(idxNode.intVal) + 1'u64
       else:
         ins.imm = 1
     inc l.spawnSeq

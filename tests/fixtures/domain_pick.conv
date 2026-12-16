@@ -1,0 +1,19 @@
+{.profile: system.}
+import core/io
+import core/fiber/concurrency
+
+proc getPool(): !int =
+  return poolId()
+
+proc main(): !void =
+  let lane = domain 2
+  let t1 = spawn in lane: getPool()
+  let p1 = try await t1
+  assert(p1 == 1)
+  let t2 = spawn in lane[1]: getPool()
+  let p2 = try await t2
+  assert(p2 == 2)
+  let t3 = spawn in lane[least]: getPool()
+  let p3 = try await t3
+  assert(p3 == 2)
+  try println("domain-pick-ok")

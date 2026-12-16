@@ -1,0 +1,25 @@
+{.profile: system.}
+import core/io
+import core/fiber/concurrency
+
+proc getPool(): !int =
+  return poolId()
+
+proc main(): !void =
+  let cpus = domain cpu
+  let quarter = domain 25%
+  let text = domain "2"
+  let plain = domain 1
+  let t1 = spawn in cpus: getPool()
+  let p1 = try await t1
+  assert(p1 == 1)
+  let t2 = spawn in quarter: getPool()
+  let p2 = try await t2
+  assert(p2 == 5)
+  let t3 = spawn in text[1]: getPool()
+  let p3 = try await t3
+  assert(p3 == 7)
+  let t4 = spawn in plain: getPool()
+  let p4 = try await t4
+  assert(p4 == 8)
+  try println("domain-pool-ok")

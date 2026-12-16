@@ -1,0 +1,11 @@
+{.profile: system.}
+
+proc first(): !void =
+  let shared_pool = domain 2
+
+proc second(): !void =
+  let shared_pool = domain 3
+
+proc main(): !void =
+  try first()
+  try second()
