@@ -18,6 +18,8 @@ type
   PropKind* = enum
     pkAutoTry      ## неявное разворачивание !T в {.propagate.}-функции
     pkCatchNoElse  ## catch без else: непокрытые коды уходят вызывающему
+    pkTryRedundant ## лишний try в {.propagate.}-функции (линт --lint)
+    pkTryNested    ## лишний try внутри try:-региона (линт --lint)
 
   PropSite* = object
     ## Неявная точка выхода ошибки (Н8): auto-try или catch без else.
@@ -3155,6 +3157,13 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       fail("E-TRY-NO-RESULT", s.curMod.file, n.line, n.col,
            "try требует, чтобы процедура возвращала !T")
     n.typ = t.elem
+    # Линт лишних try (--lint): auto-try развернул бы !T сам. try await —
+    # документированное исключение (docs/ERRORS.md §5), поэтому не трогаем.
+    if n.operand.kind != nkAwait:
+      if s.tryRegionDepth > 0:
+        s.recordPropSite(n, pkTryNested, "", false, typeName(t))
+      elif s.procSym != nil and s.procSym.propagate:
+        s.recordPropSite(n, pkTryRedundant, "", false, typeName(t))
   of nkCall:
     discard s.analCall(n)
   of nkField:

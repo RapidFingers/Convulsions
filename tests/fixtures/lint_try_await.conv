@@ -1,0 +1,17 @@
+{.profile: system.}
+# Линт --lint: try await — документированное исключение (docs/ERRORS.md §5).
+# Внутри {.propagate.} предупреждения быть не должно.
+
+import core/mem
+import core/string
+import core/io
+import core/fiber/concurrency
+
+proc job(): !int =
+  return 42
+
+proc main(): !void {.propagate.} =
+  let t = spawn job()
+  let v = try await t
+  assert(v == 42)
+  println("lint-try-await-ok")

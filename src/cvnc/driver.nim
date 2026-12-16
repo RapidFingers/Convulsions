@@ -389,33 +389,67 @@ proc undefinedSymbols(output: string): seq[string] =
         result.add ident
   result.sort()
 
-proc build*(opts0: BuildOptions): string =
-  var opts = opts0
-  if opts.release and opts.leakCheck == lcFail:
-    fail("E-CLI", opts.entry, 0, 0,
-         "--leak-check=fail доступен только в debug-сборке",
-         "уберите --release или выберите --leak-check=report")
-  if opts.gui and opts.lib:
-    fail("E-CLI", opts.entry, 0, 0,
-         "--gui несовместим с --lib",
-         "GUI-подсистема задаётся для исполняемого файла, а не для .dll/.so")
-  var cc: CcDriver
-  if opts.backend == bkC:
-    cc = resolveCc(opts.cc)
-    progress.verbose("cc: " & cc.name & " (" & cc.exe & ")")
-  progress.header("сборка " & opts.entry)
-  progress.verbose("entry: " & absolutePath(opts.entry))
-  progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
-  progress.verbose("режим: " & (if opts.release: "release" else: "debug"))
-  progress.verbose("проверка утечек: " & leakCheckName(opts.leakCheck))
-  progress.verbose("runtime path: " & absolutePath(opts.runtimePath))
-  progress.verbose("search paths: " & opts.searchPaths.join(";"))
-  if opts.libraries.len > 0:
-    var libs: seq[string]
-    for lib in opts.libraries:
-      libs.add lib.name & "=" & lib.root
-    progress.verbose("библиотеки: " & libs.join("; "))
+type
+  FrontEnd* = object
+    ## Результат стадий компилятора до кодогенерации: общий для build и check.
+    opts*: BuildOptions
+    prog*: Program
+    hirs*: seq[HirProc]
+    propSites*: seq[PropSite]
 
+proc collectWarnings*(propSites: seq[PropSite]; opts: BuildOptions):
+    seq[WarningInfo] =
+  ## Предупреждения компилятора: W-CATCH-NO-ELSE и (под --lint) W-TRY-*.
+  if opts.noWarnings:
+    return @[]
+  for site in propSites:
+    case site.kind
+    of pkCatchNoElse:
+      result.add WarningInfo(
+        code: "W-CATCH-NO-ELSE", file: site.file, line: site.line,
+        col: site.col, endLine: site.line, endCol: site.col,
+        msg: "catch без else: непокрытые коды уйдут вызывающему",
+        hint: "добавьте `else => propagate` или обработайте все коды явно")
+    of pkAutoTry:
+      discard
+    of pkTryRedundant:
+      if opts.lint:
+        result.add WarningInfo(
+          code: "W-TRY-REDUNDANT", file: site.file, line: site.line,
+          col: site.col, endLine: site.line, endCol: site.col,
+          msg: "лишний try: внутри {.propagate.} ошибка разворачивается сама",
+          hint: "уберите try; исключение — try await")
+    of pkTryNested:
+      if opts.lint:
+        result.add WarningInfo(
+          code: "W-TRY-NESTED", file: site.file, line: site.line,
+          col: site.col, endLine: site.line, endCol: site.col,
+          msg: "лишний try внутри try:-региона: ошибка разворачивается сама",
+          hint: "уберите try; исключение — try await")
+
+proc emitPropReport*(opts: BuildOptions; propSites: seq[PropSite]) =
+  ## Отчёт --report-propagate: только неявные точки выхода ошибки.
+  var implicitSites: seq[PropSite]
+  for site in propSites:
+    if site.kind in {pkAutoTry, pkCatchNoElse}:
+      implicitSites.add site
+  if opts.reportPropagate == rpJson:
+    stdout.writeLine renderPropReportJson(implicitSites)
+  elif opts.reportPropagate == rpText and implicitSites.len > 0:
+    stdout.writeLine renderPropReport(implicitSites)
+
+proc emitWarningsText*(warnings: seq[WarningInfo]) =
+  for w in warnings:
+    stderr.writeLine renderWarning(w)
+
+proc warningsJson*(warnings: seq[WarningInfo]): seq[string] =
+  for w in warnings:
+    result.add warningJson(w)
+
+proc runFrontEnd*(opts0: BuildOptions): FrontEnd =
+  ## Стадии до кодогенерации: модули -> sema -> HIR -> эффекты -> изоляция ->
+  ## пулы -> prune -> сайты пропагации. C-компилятор и кэш не трогаются.
+  var opts = opts0
   progress.stage("импорт модулей")
   let mods = loadProgram(opts.entry, opts)
   progress.stageDone("модулей: " & $mods.len)
@@ -481,25 +515,6 @@ proc build*(opts0: BuildOptions): string =
                    (if programThreads == tmThreads: "n/a"
                     elif opts.fiberWorkers > 0: $opts.fiberWorkers
                     else: "auto"))
-
-  # core/fiber/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
-  # открытия кэша, чтобы ключ объектов учитывал include-путь.
-  if mods.anyIt(it.path == "core/fiber/tls"):
-    if cc.dialect == cdMsvc:
-      fail("E-CC-UNSUPPORTED", opts.entry, 0, 0,
-           "TLS под MSVC не поддерживается",
-           "соберите с --cc=gcc или --cc=clang")
-    if "mbedtls" notin opts.cflags and "mbedtls" notin opts.ldflags:
-      let dir = resolveMbedtlsDir()
-      if dir.len == 0:
-        fail("E-CLI", opts.entry, 0, 0,
-             "для core/fiber/tls не найден mbedtls (нужен 3.x)",
-             "установите mbedtls или укажите CVN_MBEDTLS_DIR / " &
-               "--cflags=... --ldflags=...")
-      let mf = mbedtlsFlags(dir)
-      opts.cflags = (opts.cflags & " " & mf.cflags).strip()
-      opts.ldflags = (opts.ldflags & " " & mf.ldflags).strip()
-      progress.verbose("mbedtls: " & dir)
 
   if opts.dumpAst:
     for m in mods:
@@ -578,29 +593,22 @@ proc build*(opts0: BuildOptions): string =
     for site in prog.propSites:
       if site.procSymId in reachable:
         propSites.add site
-  if opts.strictPropagate and propSites.len > 0:
+  var implicitSites: seq[PropSite]
+  for site in propSites:
+    if site.kind in {pkAutoTry, pkCatchNoElse}:
+      implicitSites.add site
+  if opts.strictPropagate and implicitSites.len > 0:
     var hint = "сайты:"
-    for i, site in propSites:
+    for i, site in implicitSites:
       if i >= 20:
-        hint.add "\n  … и ещё " & $(propSites.len - 20)
+        hint.add "\n  … и ещё " & $(implicitSites.len - 20)
         break
       hint.add "\n  " & site.file & ":" & $site.line & ":" & $site.col &
                " — " & (if site.kind == pkAutoTry: "auto-try"
                         else: "catch without else")
-    fail("E-PROPAGATE-IMPLICIT", propSites[0].file, propSites[0].line,
-         propSites[0].col,
-         "неявный выход ошибки: " & $propSites.len & " сайт(ов)", hint)
-  if opts.reportPropagate == rpJson:
-    stdout.writeLine renderPropReportJson(propSites)
-  elif opts.reportPropagate == rpText and propSites.len > 0:
-    stdout.writeLine renderPropReport(propSites)
-  if not opts.noWarnings:
-    for site in propSites:
-      if site.kind == pkCatchNoElse:
-        stderr.writeLine renderWarning(
-          "W-CATCH-NO-ELSE", site.file, site.line, site.col,
-          "catch без else: непокрытые коды уйдут вызывающему",
-          "добавьте `else => propagate` или обработайте все коды явно")
+    fail("E-PROPAGATE-IMPLICIT", implicitSites[0].file, implicitSites[0].line,
+         implicitSites[0].col,
+         "неявный выход ошибки: " & $implicitSites.len & " сайт(ов)", hint)
 
   var instrCount = 0
   for hp in hirs:
@@ -611,6 +619,80 @@ proc build*(opts0: BuildOptions): string =
     for hp in hirs:
       echo dumpHir(hp)
 
+  result = FrontEnd(opts: opts, prog: prog, hirs: hirs, propSites: propSites)
+
+proc checkMain*(opts0: BuildOptions): int =
+  ## `cvn check`: стадии до кодогенерации без C-компилятора и линковки.
+  progress.header("проверка " & opts0.entry)
+  progress.verbose("entry: " & absolutePath(opts0.entry))
+  progress.verbose("профиль: " & opts0.profile)
+  progress.verbose("search paths: " & opts0.searchPaths.join(";"))
+  let fe = runFrontEnd(opts0)
+  emitPropReport(fe.opts, fe.propSites)
+  let warnings = collectWarnings(fe.propSites, fe.opts)
+  if fe.opts.diagnosticsJson:
+    stdout.writeLine diagDocJson(@[], warningsJson(warnings))
+  else:
+    emitWarningsText(warnings)
+  progress.success("проверка пройдена")
+  result = 0
+
+proc build*(opts0: BuildOptions): string =
+  var opts = opts0
+  if opts.release and opts.leakCheck == lcFail:
+    fail("E-CLI", opts.entry, 0, 0,
+         "--leak-check=fail доступен только в debug-сборке",
+         "уберите --release или выберите --leak-check=report")
+  if opts.gui and opts.lib:
+    fail("E-CLI", opts.entry, 0, 0,
+         "--gui несовместим с --lib",
+         "GUI-подсистема задаётся для исполняемого файла, а не для .dll/.so")
+  var cc: CcDriver
+  if opts.backend == bkC:
+    cc = resolveCc(opts.cc)
+    progress.verbose("cc: " & cc.name & " (" & cc.exe & ")")
+  progress.header("сборка " & opts.entry)
+  progress.verbose("entry: " & absolutePath(opts.entry))
+  progress.verbose("профиль: " & opts.profile & ", бэкенд: C11")
+  progress.verbose("режим: " & (if opts.release: "release" else: "debug"))
+  progress.verbose("проверка утечек: " & leakCheckName(opts.leakCheck))
+  progress.verbose("runtime path: " & absolutePath(opts.runtimePath))
+  progress.verbose("search paths: " & opts.searchPaths.join(";"))
+  if opts.libraries.len > 0:
+    var libs: seq[string]
+    for lib in opts.libraries:
+      libs.add lib.name & "=" & lib.root
+    progress.verbose("библиотеки: " & libs.join("; "))
+
+  let fe = runFrontEnd(opts)
+  opts = fe.opts
+  let prog = fe.prog
+  let hirs = fe.hirs
+  let propSites = fe.propSites
+
+  # core/fiber/tls требует mbedtls: находим библиотеку и подмешиваем флаги до
+  # открытия кэша, чтобы ключ объектов учитывал include-путь.
+  if prog.modules.anyIt(it.path == "core/fiber/tls"):
+    if cc.dialect == cdMsvc:
+      fail("E-CC-UNSUPPORTED", opts.entry, 0, 0,
+           "TLS под MSVC не поддерживается",
+           "соберите с --cc=gcc или --cc=clang")
+    if "mbedtls" notin opts.cflags and "mbedtls" notin opts.ldflags:
+      let dir = resolveMbedtlsDir()
+      if dir.len == 0:
+        fail("E-CLI", opts.entry, 0, 0,
+             "для core/fiber/tls не найден mbedtls (нужен 3.x)",
+             "установите mbedtls или укажите CVN_MBEDTLS_DIR / " &
+               "--cflags=... --ldflags=...")
+      let mf = mbedtlsFlags(dir)
+      opts.cflags = (opts.cflags & " " & mf.cflags).strip()
+      opts.ldflags = (opts.ldflags & " " & mf.ldflags).strip()
+      progress.verbose("mbedtls: " & dir)
+
+  emitPropReport(opts, propSites)
+  let warnings = collectWarnings(propSites, opts)
+  if not opts.diagnosticsJson:
+    emitWarningsText(warnings)
   progress.stage(if opts.backend == bkNative: "генерация native" else: "генерация C")
   let generated = emitFor(opts.backend, prog, hirs).files
   var csize = 0
@@ -658,6 +740,8 @@ proc build*(opts0: BuildOptions): string =
         progress.info("временный каталог сохранён: " & tmp)
       else:
         removeDir(tmp)
+    if opts.diagnosticsJson:
+      stdout.writeLine diagDocJson(@[], warningsJson(warnings))
     progress.success("готово: " & outPath)
     return outPath
 
@@ -825,6 +909,8 @@ proc build*(opts0: BuildOptions): string =
                            opts.cacheMaxSizeMb)
       except CatchableError as e:
         progress.verbose("cache prune: " & e.msg)
+    if opts.diagnosticsJson:
+      stdout.writeLine diagDocJson(@[], warningsJson(warnings))
     progress.success("готово: " & outPath)
     result = outPath
   finally:

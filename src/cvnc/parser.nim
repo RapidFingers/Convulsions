@@ -22,7 +22,11 @@ proc advance(p: var Parser): Token =
     inc p.pos
 
 proc failTok(p: Parser; code, msg: string; hint = "") {.noreturn.} =
-  fail(code, p.path, p.cur.line, p.cur.col, msg, hint)
+  ## Спан ошибки парсера: начало и конец токена (endCol — за последним
+  ## символом токена).
+  let tok = p.cur
+  let endCol = tok.col + (if tok.text.len > 0: tok.text.len else: 1)
+  failSpan(code, p.path, tok.line, tok.col, tok.line, endCol, msg, hint)
 
 proc at*(p: Parser; kind: TokenKind): bool =
   p.cur.kind == kind

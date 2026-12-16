@@ -1,0 +1,21 @@
+{.profile: system.}
+# Линт --lint: лишние try внутри {.propagate.} и внутри try:-региона.
+# Оба места дают W-TRY-REDUNDANT и W-TRY-NESTED, сборка/проверка проходят.
+
+import core/io
+
+proc f(): !int =
+  return fail[int](error.Invalid)
+
+proc g(): !int {.propagate.} =
+  let a = try f()
+  let b = try:
+    try f()
+  return a + b
+
+proc main(): !void =
+  let x = g() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  discard x
+  try println("lint-try-ok")

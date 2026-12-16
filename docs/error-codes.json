@@ -1,0 +1,1694 @@
+{
+  "schema": "cvn-error-codes-1",
+  "codes": [
+    {
+      "code": "E-ARG-COUNT",
+      "kind": "error",
+      "count": 24,
+      "sites": [
+        "sema.nim:2064",
+        "sema.nim:2126",
+        "sema.nim:2155",
+        "sema.nim:2253",
+        "sema.nim:2281",
+        "sema.nim:2295",
+        "sema.nim:2344",
+        "sema.nim:2426",
+        "sema.nim:2469",
+        "sema.nim:2484",
+        "sema.nim:2495",
+        "sema.nim:2512",
+        "sema.nim:2518",
+        "sema.nim:2534",
+        "sema.nim:2545",
+        "sema.nim:2567",
+        "sema.nim:2587",
+        "sema.nim:2613",
+        "sema.nim:2625",
+        "sema.nim:2645",
+        "sema.nim:2669",
+        "sema.nim:2688",
+        "sema.nim:2704",
+        "sema.nim:2717"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-ARRAY-BOUNDS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3311"
+      ],
+      "description": "литеральный индекс за границей массива; используйте индекс в пределах длины"
+    },
+    {
+      "code": "E-ARRAY-ELEM",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:158"
+      ],
+      "description": "array[2, void]; элемент — value-тип"
+    },
+    {
+      "code": "E-ARRAY-ENUM",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:439",
+        "sema.nim:443"
+      ],
+      "description": "enum с пропусками/стартом не с нуля; сделайте ординалы непрерывными от нуля или array[N, T]"
+    },
+    {
+      "code": "E-ARRAY-INDEX",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "sema.nim:3300",
+        "sema.nim:3307",
+        "sema.nim:433",
+        "sema.nim:456"
+      ],
+      "description": "a[\"x\"], индекс не того enum-типа; int для array[N, T], член enum для array[Enum, T]"
+    },
+    {
+      "code": "E-ARRAY-LEN",
+      "kind": "error",
+      "count": 6,
+      "sites": [
+        "sema.nim:1295",
+        "sema.nim:154",
+        "sema.nim:2903",
+        "sema.nim:453",
+        "sema.nim:463",
+        "sema.nim:466"
+      ],
+      "description": "array[0, T], отрицательная длина, не-int или не compile-time длина; литерал, const или арифметика констант; array[4, int]"
+    },
+    {
+      "code": "E-ARRAY-LIT",
+      "kind": "error",
+      "count": 6,
+      "sites": [
+        "sema.nim:1301",
+        "sema.nim:1307",
+        "sema.nim:1313",
+        "sema.nim:2909",
+        "sema.nim:3317",
+        "sema.nim:3324"
+      ],
+      "description": "[1, \"x\"] без аннотации или элемент не совпал с типом массива; let a: array[2, int] = [1, 2]"
+    },
+    {
+      "code": "E-AUTODESTROY",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:1445",
+        "sema.nim:1515"
+      ],
+      "description": "тело/generic/{.propagate.}/{.pure.}/{.pool.}/{.autodestroy.} у динамической процедуры; те же правила, что у importc: оставьте объявление без тела и без несовместимых прагм"
+    },
+    {
+      "code": "E-AUTODESTROY-ALIAS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3850"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-AUTODESTROY-ASSIGN",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3859",
+        "sema.nim:3869"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-AUTODESTROY-ESCAPE",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3820",
+        "sema.nim:3825"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-AWAIT-ONCE",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:3038",
+        "sema.nim:3445",
+        "sema.nim:3961"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-AWAIT-THREADS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3026"
+      ],
+      "description": "await в {.threads: threads.}; join из core/threads/thread"
+    },
+    {
+      "code": "E-CACHE-BUSY",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "cacheclean.nim:133",
+        "cacheclean.nim:137",
+        "driver.nim:107"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CALLCONV",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1398"
+      ],
+      "description": "обе прагмы у одной процедуры; оставьте одну: {.stdcall.} нужен только для 32-битного Win32 API"
+    },
+    {
+      "code": "E-CASE-PATTERN",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3521"
+      ],
+      "description": "в of стоит переменная или вызов !T; литерал, const, член enum или T(<константа>)"
+    },
+    {
+      "code": "E-CASE-TYPE",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3499",
+        "sema.nim:3517"
+      ],
+      "description": "селектор case — float64/объект/Seq, либо тип паттерна не совпал; брать int/char/bool/string/enum, паттерн того же типа"
+    },
+    {
+      "code": "E-CAST-SIZE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3349"
+      ],
+      "description": "cast[T](x) при разных известных размерах; cast — побитовая реинтерпретация; для преобразования значения используйте T(x)"
+    },
+    {
+      "code": "E-CATCH-COVERAGE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3705"
+      ],
+      "description": "в void-функции не все коды покрыты; else => panic(...) или вернуть !T"
+    },
+    {
+      "code": "E-CATCH-ELSE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3658"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CATCH-PROPAGATE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3675"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CC-FAILED",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "driver.nim:267",
+        "driver.nim:279",
+        "driver.nim:289",
+        "driver.nim:899"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CC-NOT-FOUND",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "driver.nim:34",
+        "toolchain.nim:104"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CC-UNSUPPORTED",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "driver.nim:677"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CLI",
+      "kind": "error",
+      "count": 26,
+      "sites": [
+        "cvn.nim:138",
+        "cvn.nim:141",
+        "cvn.nim:152",
+        "cvn.nim:163",
+        "cvn.nim:174",
+        "cvn.nim:181",
+        "cvn.nim:188",
+        "cvn.nim:349",
+        "cvn.nim:361",
+        "cvn.nim:365",
+        "cvn.nim:379",
+        "cvn.nim:387",
+        "cvn.nim:390",
+        "cvn.nim:394",
+        "cvn.nim:436",
+        "cvn.nim:462",
+        "cvn.nim:481",
+        "cvn.nim:503",
+        "cvn.nim:71",
+        "cvn.nim:91",
+        "driver.nim:643",
+        "driver.nim:647",
+        "driver.nim:683",
+        "driver.nim:812",
+        "explain.nim:27",
+        "explain.nim:31"
+      ],
+      "description": "нечисловое/отрицательное значение; целое N >= 0 (0 = auto)"
+    },
+    {
+      "code": "E-CONCEPT-ARGS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1921"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CONCEPT-METHOD",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:1939",
+        "sema.nim:1942",
+        "sema.nim:1946"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CONCEPT-MISSING",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1917"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CONCEPT-REQ",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:1924",
+        "sema.nim:1932",
+        "sema.nim:1935"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CONCEPT-RET",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1950"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CONCEPT-VALUE",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "sema.nim:3182",
+        "sema.nim:392",
+        "sema.nim:408",
+        "sema.nim:635"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-CONST-EXPR",
+      "kind": "error",
+      "count": 24,
+      "sites": [
+        "sema.nim:1011",
+        "sema.nim:1017",
+        "sema.nim:1021",
+        "sema.nim:1029",
+        "sema.nim:1038",
+        "sema.nim:1043",
+        "sema.nim:1070",
+        "sema.nim:1074",
+        "sema.nim:1080",
+        "sema.nim:1110",
+        "sema.nim:1117",
+        "sema.nim:1126",
+        "sema.nim:1138",
+        "sema.nim:1142",
+        "sema.nim:1270",
+        "sema.nim:1319",
+        "sema.nim:891",
+        "sema.nim:926",
+        "sema.nim:953",
+        "sema.nim:957",
+        "sema.nim:969",
+        "sema.nim:972",
+        "sema.nim:991",
+        "sema.nim:998"
+      ],
+      "description": "вызов процедуры/неподдержанная операция в const, деление на ноль, переполнение int64; оставить литералы, арифметику, другие const/enum"
+    },
+    {
+      "code": "E-CONST-TYPE",
+      "kind": "error",
+      "count": 9,
+      "sites": [
+        "sema.nim:1211",
+        "sema.nim:1225",
+        "sema.nim:1230",
+        "sema.nim:1238",
+        "sema.nim:1243",
+        "sema.nim:1248",
+        "sema.nim:1252",
+        "sema.nim:1256",
+        "sema.nim:1291"
+      ],
+      "description": "const с типом object/seq/ptr/!T; объявлять скаляр или enum"
+    },
+    {
+      "code": "E-DEFER-CONTROL",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3536",
+        "sema.nim:3545"
+      ],
+      "description": "defer внутри управляющей конструкции; вынести на уровень процедуры"
+    },
+    {
+      "code": "E-DEFER-CTRL",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3571"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DERIVE-JSON",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:653",
+        "sema.nim:705",
+        "sema.nim:733"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DESTRUCTOR",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "sema.nim:1578",
+        "sema.nim:1581",
+        "sema.nim:1585",
+        "sema.nim:1588"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DISCARD-REQUIRED",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3614"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DISTINCT-BASE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:664"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DUP-CATCH",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3668"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DUP-FIELD",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:2096",
+        "sema.nim:2405",
+        "sema.nim:796"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DUP-PRAGMA",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "modules.nim:198",
+        "modules.nim:210",
+        "modules.nim:228"
+      ],
+      "description": "режим объявлен дважды в модуле; оставить одну прагму"
+    },
+    {
+      "code": "E-DUP-SYMBOL",
+      "kind": "error",
+      "count": 14,
+      "sites": [
+        "parser.nim:229",
+        "sema.nim:1167",
+        "sema.nim:1175",
+        "sema.nim:1280",
+        "sema.nim:1380",
+        "sema.nim:1566",
+        "sema.nim:1692",
+        "sema.nim:1713",
+        "sema.nim:1751",
+        "sema.nim:1769",
+        "sema.nim:1788",
+        "sema.nim:3438",
+        "sema.nim:3937",
+        "sema.nim:648"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-DYNLIB",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:1407",
+        "sema.nim:1411",
+        "sema.nim:1504"
+      ],
+      "description": "{.dynlib.} без значения, с пустой строкой или NUL в имени; укажите {.dynlib: \"mylib\".}; для опциональной загрузки — core/dynlib и error.Invalid"
+    },
+    {
+      "code": "E-ENUM-NAME",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1170"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-ENUM-VALUE",
+      "kind": "error",
+      "count": 6,
+      "sites": [
+        "sema.nim:1150",
+        "sema.nim:1154",
+        "sema.nim:1181",
+        "sema.nim:1198",
+        "sema.nim:1218",
+        "sema.nim:2836"
+      ],
+      "description": "int-литерал в позиции enum не совпал ни с одним членом; дубль ординала; использовать имя члена/уникальные ординалы"
+    },
+    {
+      "code": "E-ERROR-CODE",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3207",
+        "sema.nim:3664"
+      ],
+      "description": "опечатка или удалённый алиас (error.invalid, invalidArgument); каноническое имя из таблицы §9 (регистр и алиасы не принимаются)"
+    },
+    {
+      "code": "E-EXPLAIN",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "explain.nim:37",
+        "explain.nim:43",
+        "explain.nim:70"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-EXPORT-NOT-IMPORTED",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1700"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-EXPORT-UNDEF",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1724"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-FAIL-CODE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:2725"
+      ],
+      "description": "числовой код в fail (номер кода больше не принимается); имя из таблицы §9: fail[void](error.Invalid)"
+    },
+    {
+      "code": "E-FAIL-MESSAGE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:2730"
+      ],
+      "description": "второй аргумент fail — переменная/выражение; литерал: fail[void](error.Io, \"open failed\"); динамический текст логируйте до fail"
+    },
+    {
+      "code": "E-FIELD",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "sema.nim:2105",
+        "sema.nim:2356",
+        "sema.nim:2398",
+        "sema.nim:3201",
+        "sema.nim:3224",
+        "sema.nim:3237",
+        "sema.nim:987"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-FMT-PLACEHOLDER",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "fmtparse.nim:36"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-FOR-COLLECTION",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:1901",
+        "sema.nim:1906",
+        "sema.nim:3481"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-GENERIC-ARG-COUNT",
+      "kind": "error",
+      "count": 10,
+      "sites": [
+        "sema.nim:1599",
+        "sema.nim:2056",
+        "sema.nim:2369",
+        "sema.nim:2582",
+        "sema.nim:2610",
+        "sema.nim:2642",
+        "sema.nim:2666",
+        "sema.nim:2714",
+        "sema.nim:417",
+        "sema.nim:517"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-GENERIC-CANNOT-INFER",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:2082",
+        "sema.nim:2118"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-GENERIC-NEEDS-ARGS",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "sema.nim:2984",
+        "sema.nim:398",
+        "sema.nim:602",
+        "sema.nim:641"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-GENERIC-NOT-GENERIC",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "sema.nim:1596",
+        "sema.nim:2333",
+        "sema.nim:2381",
+        "sema.nim:2759",
+        "sema.nim:414",
+        "sema.nim:514",
+        "sema.nim:615"
+      ],
+      "description": "своя процедура с именем fail перекрыла builtin; переименовать процедуру"
+    },
+    {
+      "code": "E-GENERIC-VALUE",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "sema.nim:2972",
+        "sema.nim:2991",
+        "sema.nim:3185",
+        "sema.nim:3260"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-IMMUTABLE",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:2148",
+        "sema.nim:3377",
+        "sema.nim:3565"
+      ],
+      "description": "let x = 1, затем addr x; value-параметр или поле let-объекта; объявите место var или используйте unsafeAddr x (запись через него — на ваш риск)"
+    },
+    {
+      "code": "E-IMPORT-CONFLICT",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "modules.nim:137"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-IMPORT-CYCLE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "modules.nim:133"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-IMPORT-NOT-FOUND",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "modules.nim:256"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-INDENT",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "lexer.nim:425"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-INTERNAL",
+      "kind": "error",
+      "count": 14,
+      "sites": [
+        "diag.nim:129",
+        "lower.nim:1166",
+        "lower.nim:1470",
+        "lower.nim:1477",
+        "lower.nim:1561",
+        "lower.nim:341",
+        "lower.nim:361",
+        "lower.nim:543",
+        "lower.nim:641",
+        "lower.nim:808",
+        "lower.nim:956",
+        "sema.nim:1610",
+        "sema.nim:3928",
+        "sema.nim:539"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-IO",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "driver.nim:707",
+        "modules.nim:277"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-JSON-DERIVE-REQUIRED",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:197"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-JSON-TYPE",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "sema.nim:202",
+        "sema.nim:2633",
+        "sema.nim:2657",
+        "sema.nim:2673"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LEX-CHAR",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "lexer.nim:104",
+        "lexer.nim:109",
+        "lexer.nim:136",
+        "lexer.nim:140",
+        "lexer.nim:144",
+        "lexer.nim:320",
+        "lexer.nim:324"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LEX-COMMENT",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "lexer.nim:76"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LEX-ESCAPE",
+      "kind": "error",
+      "count": 12,
+      "sites": [
+        "lexer.nim:121",
+        "lexer.nim:125",
+        "lexer.nim:129",
+        "lexer.nim:133",
+        "lexer.nim:176",
+        "lexer.nim:180",
+        "lexer.nim:186",
+        "lexer.nim:193",
+        "lexer.nim:197",
+        "lexer.nim:200",
+        "lexer.nim:204",
+        "lexer.nim:83"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LEX-NUMBER",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "lexer.nim:230",
+        "lexer.nim:234",
+        "lexer.nim:253",
+        "lexer.nim:258",
+        "lexer.nim:262",
+        "lexer.nim:268",
+        "parser.nim:748"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LEX-STRING",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "lexer.nim:155",
+        "lexer.nim:160",
+        "lexer.nim:164",
+        "lexer.nim:283"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LEX-UTF8",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "lexer.nim:440"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LIB-NO-EXPORTS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "driver.nim:532"
+      ],
+      "description": "--lib, но во входном модуле нет *-процедур; пометьте * процедуры — они станут точками входа ABI"
+    },
+    {
+      "code": "E-LIB-THREADS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "driver.nim:505"
+      ],
+      "description": "--lib при {.threads: fiber.}; добавьте {.threads: threads.}: исполнителю в библиотеке негде запуститься"
+    },
+    {
+      "code": "E-LIBRARY",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "cvn.nim:106",
+        "cvn.nim:109",
+        "cvn.nim:116",
+        "cvn.nim:120",
+        "cvn.nim:125",
+        "modules.nim:281",
+        "modules.nim:285"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-BATCH",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "linkcore.nim:209"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-DUPLICATE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "linkcore.nim:123"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-IMPORT",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "builtinlinker.nim:102",
+        "builtinlinker.nim:259",
+        "builtinlinker.nim:93"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-MANIFEST",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "builtinlinker.nim:128",
+        "linkcore.nim:168",
+        "linkcore.nim:176"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-OBJECT",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "builtinlinker.nim:136",
+        "linkcore.nim:162",
+        "linkcore.nim:220"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-RELOC",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "builtinlinker.nim:374",
+        "builtinlinker.nim:378",
+        "relocs.nim:16"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-SECTION",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "builtinlinker.nim:187"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LINK-SYMBOL",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "builtinlinker.nim:336",
+        "builtinlinker.nim:394",
+        "linkcore.nim:198"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LITERAL-RANGE",
+      "kind": "error",
+      "count": 6,
+      "sites": [
+        "sema.nim:1233",
+        "sema.nim:2442",
+        "sema.nim:2448",
+        "sema.nim:2849",
+        "sema.nim:2951",
+        "sema.nim:931"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-LOOP-CONTROL",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3530"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-MAIN-MISSING",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:3989",
+        "sema.nim:3992",
+        "sema.nim:3995"
+      ],
+      "description": "обычной сборке нужна точка входа main(): !void; добавьте main или собирайте библиотеку с --lib"
+    },
+    {
+      "code": "E-MISSING-RETURN",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3581",
+        "sema.nim:3592"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-MONO-DEPTH",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:1603"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-BATCH",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "backend.nim:122",
+        "backend.nim:164",
+        "builtinlinker.nim:120"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-FLOAT",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "native.nim:1688",
+        "native.nim:170",
+        "native.nim:1714",
+        "native.nim:174",
+        "native.nim:1800",
+        "native.nim:1852",
+        "native.nim:423"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-FRAME",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "native.nim:695"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-LD",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "backend.nim:197",
+        "backend.nim:205"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-OP",
+      "kind": "error",
+      "count": 15,
+      "sites": [
+        "native.nim:1041",
+        "native.nim:1045",
+        "native.nim:1101",
+        "native.nim:1228",
+        "native.nim:1298",
+        "native.nim:1339",
+        "native.nim:1723",
+        "native.nim:1793",
+        "native.nim:1829",
+        "native.nim:1951",
+        "native.nim:1967",
+        "native.nim:1992",
+        "native.nim:2032",
+        "native.nim:2112",
+        "native.nim:2188"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-PROFILE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "backend.nim:140"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-TYPE",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "native.nim:88",
+        "native.nim:98"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NATIVE-UNSUPPORTED",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "native.nim:2547",
+        "native.nim:2573"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NO-RETTYPE",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "parser.nim:706"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-NOT-ADDRESSABLE",
+      "kind": "error",
+      "count": 8,
+      "sites": [
+        "sema.nim:2143",
+        "sema.nim:2166",
+        "sema.nim:2307",
+        "sema.nim:2680",
+        "sema.nim:3360",
+        "sema.nim:3369",
+        "sema.nim:3373",
+        "sema.nim:3560"
+      ],
+      "description": "addr (1 + 2), addr f() — временное значение; сохраните значение в переменной и берите addr у неё"
+    },
+    {
+      "code": "E-ORIGIN-OVERFLOW",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:266"
+      ],
+      "description": "больше 65535 сайтов fail в программе; разнесите обёртки по модулям/сократите число уникальных сайтов (запас в ~200× от текущего репозитория)"
+    },
+    {
+      "code": "E-PARALLEL",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "isolation.nim:572",
+        "isolation.nim:583",
+        "sema.nim:1441"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-PARSE",
+      "kind": "error",
+      "count": 57,
+      "sites": [
+        "parser.nim:103",
+        "parser.nim:1192",
+        "parser.nim:1211",
+        "parser.nim:123",
+        "parser.nim:1259",
+        "parser.nim:1277",
+        "parser.nim:1289",
+        "parser.nim:1291",
+        "parser.nim:1341",
+        "parser.nim:1347",
+        "parser.nim:136",
+        "parser.nim:1364",
+        "parser.nim:142",
+        "parser.nim:155",
+        "parser.nim:162",
+        "parser.nim:183",
+        "parser.nim:202",
+        "parser.nim:220",
+        "parser.nim:223",
+        "parser.nim:240",
+        "parser.nim:246",
+        "parser.nim:264",
+        "parser.nim:287",
+        "parser.nim:300",
+        "parser.nim:344",
+        "parser.nim:355",
+        "parser.nim:371",
+        "parser.nim:399",
+        "parser.nim:417",
+        "parser.nim:448",
+        "parser.nim:509",
+        "parser.nim:516",
+        "parser.nim:532",
+        "parser.nim:552",
+        "parser.nim:56",
+        "parser.nim:568",
+        "parser.nim:577",
+        "parser.nim:596",
+        "parser.nim:61",
+        "parser.nim:625",
+        "parser.nim:641",
+        "parser.nim:657",
+        "parser.nim:66",
+        "parser.nim:678",
+        "parser.nim:689",
+        "parser.nim:768",
+        "parser.nim:845",
+        "parser.nim:878",
+        "parser.nim:880",
+        "parser.nim:902",
+        "parser.nim:994",
+        "sema.nim:1276",
+        "sema.nim:3283",
+        "sema.nim:3382",
+        "sema.nim:3507",
+        "sema.nim:3512",
+        "sema.nim:503"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-POOL",
+      "kind": "error",
+      "count": 11,
+      "sites": [
+        "modules.nim:216",
+        "modules.nim:220",
+        "modules.nim:237",
+        "modules.nim:266",
+        "pools.nim:101",
+        "pools.nim:187",
+        "pools.nim:201",
+        "sema.nim:1425",
+        "sema.nim:1429",
+        "sema.nim:1433",
+        "sema.nim:1523"
+      ],
+      "description": "пустое имя, символ вне латиницы/цифр/_, длина > 31, poolsize вне 1..63, poolsize без pool или на процедуре; {.pool: \"db\", poolsize: 2.} у модуля; выбирайте пул на процедуре без размера"
+    },
+    {
+      "code": "E-POOL-CALL",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "pools.nim:310"
+      ],
+      "description": "прямой вызов {.pool.}-процедуры из чужого домена; вызывайте через spawn/await"
+    },
+    {
+      "code": "E-POOL-THREADS",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:1416",
+        "sema.nim:4046"
+      ],
+      "description": "{.pool.}/{.poolsize.} в {.threads: threads.}; домены — механизм fiber-исполнителя; синхронизация — core/threads/sync"
+    },
+    {
+      "code": "E-POOL-XFER",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "pools.nim:266",
+        "pools.nim:273"
+      ],
+      "description": "кросс-пуловой spawn с параметром-регионом, окно spawn→await грязное; отдайте буфер и не трогайте его до await"
+    },
+    {
+      "code": "E-PRAGMA-UNSUPPORTED",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "modules.nim:243",
+        "sema.nim:354"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-PRIVATE",
+      "kind": "error",
+      "count": 7,
+      "sites": [
+        "sema.nim:1667",
+        "sema.nim:1684",
+        "sema.nim:1793",
+        "sema.nim:2237",
+        "sema.nim:2402",
+        "sema.nim:3228",
+        "sema.nim:3241"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-PROFILE-CONFLICT",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "cvn.nim:469",
+        "modules.nim:164",
+        "modules.nim:168",
+        "modules.nim:172"
+      ],
+      "description": "{.profile: kernel.}/--profile=kernel (переименован в system) или user; пишите {.profile: system.} (или уберите прагму)"
+    },
+    {
+      "code": "E-PROPAGATE-IMPLICIT",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "driver.nim:609"
+      ],
+      "description": "--strict-propagate, а в функции есть auto-try или catch без else; добавьте try/catch: … else =>, либо уберите --strict-propagate; список сайтов — в подсказке и в --report-propagate"
+    },
+    {
+      "code": "E-PROPAGATE-RET",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3952"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-PURE",
+      "kind": "error",
+      "count": 4,
+      "sites": [
+        "effects.nim:277",
+        "effects.nim:286",
+        "sema.nim:1437",
+        "sema.nim:1519"
+      ],
+      "description": "alloc/I/O/ptr/addr/string/Slice/atomic/spawn или вызов impure-процедуры в теле; убрать эффект или объявить {.lockfree.} (с внешней синхронизацией)"
+    },
+    {
+      "code": "E-SPAWN-CALL",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "sema.nim:3000",
+        "sema.nim:3007",
+        "sema.nim:3011"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-SPAWN-RET",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3019"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-SPAWN-THREADS",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:2995"
+      ],
+      "description": "spawn в {.threads: threads.}; core/threads/thread: start/join"
+    },
+    {
+      "code": "E-SPAWN-VAR",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "sema.nim:3015"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-TAB",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "lexer.nim:334",
+        "lexer.nim:408"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-THREADS-CONFLICT",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "driver.nim:485",
+        "driver.nim:582"
+      ],
+      "description": "режим задаёт входной модуль, а модуль с явной {.threads.} объявил другой; не смешивайте режимы: fiber-модули (core/fiber/net, core/fiber/http, core/fiber/asyncfile, …) в threads недоступны, core/threads/* — в fiber"
+    },
+    {
+      "code": "E-THREADS-MODE",
+      "kind": "error",
+      "count": 3,
+      "sites": [
+        "modules.nim:187",
+        "modules.nim:191",
+        "modules.nim:194"
+      ],
+      "description": "опечатка в {.threads: ...} или старые имена fiber-sync/raw; fiber, tasks, threads, off; fiber-sync → fiber, raw → threads"
+    },
+    {
+      "code": "E-THREADS-UNSUPPORTED",
+      "kind": "error",
+      "count": 1,
+      "sites": [
+        "driver.nim:476"
+      ],
+      "description": "tasks/off (threads реализован); {.threads: fiber.} или {.threads: threads.}"
+    },
+    {
+      "code": "E-TRY-NO-RESULT",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3157",
+        "sema.nim:3624"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-TYPE",
+      "kind": "error",
+      "count": 74,
+      "sites": [
+        "sema.nim:2074",
+        "sema.nim:2110",
+        "sema.nim:2137",
+        "sema.nim:2161",
+        "sema.nim:2189",
+        "sema.nim:2212",
+        "sema.nim:2257",
+        "sema.nim:2269",
+        "sema.nim:2286",
+        "sema.nim:2315",
+        "sema.nim:2350",
+        "sema.nim:2353",
+        "sema.nim:2410",
+        "sema.nim:2461",
+        "sema.nim:2473",
+        "sema.nim:2488",
+        "sema.nim:2524",
+        "sema.nim:2538",
+        "sema.nim:2571",
+        "sema.nim:2575",
+        "sema.nim:2591",
+        "sema.nim:2595",
+        "sema.nim:2603",
+        "sema.nim:2618",
+        "sema.nim:2630",
+        "sema.nim:2649",
+        "sema.nim:2653",
+        "sema.nim:2677",
+        "sema.nim:2692",
+        "sema.nim:2749",
+        "sema.nim:2986",
+        "sema.nim:3031",
+        "sema.nim:3050",
+        "sema.nim:3053",
+        "sema.nim:3058",
+        "sema.nim:3083",
+        "sema.nim:3087",
+        "sema.nim:3090",
+        "sema.nim:3093",
+        "sema.nim:3100",
+        "sema.nim:3133",
+        "sema.nim:3154",
+        "sema.nim:3175",
+        "sema.nim:3178",
+        "sema.nim:3245",
+        "sema.nim:3250",
+        "sema.nim:3330",
+        "sema.nim:3337",
+        "sema.nim:3343",
+        "sema.nim:3425",
+        "sema.nim:3432",
+        "sema.nim:3452",
+        "sema.nim:3463",
+        "sema.nim:3556",
+        "sema.nim:3577",
+        "sema.nim:3587",
+        "sema.nim:3598",
+        "sema.nim:3684",
+        "sema.nim:3695",
+        "sema.nim:3699",
+        "sema.nim:3740",
+        "sema.nim:395",
+        "sema.nim:4010",
+        "sema.nim:411",
+        "sema.nim:488",
+        "sema.nim:495",
+        "sema.nim:596",
+        "sema.nim:599",
+        "sema.nim:621",
+        "sema.nim:624",
+        "sema.nim:627",
+        "sema.nim:638",
+        "sema.nim:789",
+        "sema.nim:801"
+      ],
+      "description": "тип ветви не совпал с типом разворачиваемого !T; привести ветви к типу результата"
+    },
+    {
+      "code": "E-UNDEF",
+      "kind": "error",
+      "count": 9,
+      "sites": [
+        "sema.nim:1671",
+        "sema.nim:1687",
+        "sema.nim:1797",
+        "sema.nim:2319",
+        "sema.nim:2743",
+        "sema.nim:2966",
+        "sema.nim:389",
+        "sema.nim:405",
+        "sema.nim:950"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-UNHANDLED-RESULT",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "sema.nim:3604",
+        "sema.nim:3611"
+      ],
+      "description": "!T-вызов использован как оператор в функции без !T/региона/propagate; добавить try, catch: или пометить функцию {.propagate.}"
+    },
+    {
+      "code": "E-UNSUPPORTED",
+      "kind": "error",
+      "count": 43,
+      "sites": [
+        "parser.nim:1219",
+        "parser.nim:1279",
+        "parser.nim:252",
+        "parser.nim:74",
+        "parser.nim:840",
+        "sema.nim:1455",
+        "sema.nim:1458",
+        "sema.nim:1463",
+        "sema.nim:1508",
+        "sema.nim:1512",
+        "sema.nim:1530",
+        "sema.nim:2093",
+        "sema.nim:2179",
+        "sema.nim:2261",
+        "sema.nim:2304",
+        "sema.nim:2384",
+        "sema.nim:2393",
+        "sema.nim:2457",
+        "sema.nim:2476",
+        "sema.nim:2499",
+        "sema.nim:2557",
+        "sema.nim:2700",
+        "sema.nim:2746",
+        "sema.nim:2766",
+        "sema.nim:2980",
+        "sema.nim:3061",
+        "sema.nim:3106",
+        "sema.nim:3121",
+        "sema.nim:3127",
+        "sema.nim:3137",
+        "sema.nim:3220",
+        "sema.nim:3233",
+        "sema.nim:3267",
+        "sema.nim:3271",
+        "sema.nim:3275",
+        "sema.nim:3279",
+        "sema.nim:3294",
+        "sema.nim:658",
+        "sema.nim:684",
+        "sema.nim:697",
+        "sema.nim:701",
+        "sema.nim:737",
+        "sema.nim:758"
+      ],
+      "description": "await без try; try await t"
+    },
+    {
+      "code": "E-UTF16-LITERAL",
+      "kind": "error",
+      "count": 11,
+      "sites": [
+        "lower.nim:199",
+        "lower.nim:203",
+        "lower.nim:209",
+        "lower.nim:214",
+        "lower.nim:217",
+        "lower.nim:220",
+        "lower.nim:227",
+        "lower.nim:234",
+        "lower.nim:237",
+        "lower.nim:240",
+        "lower.nim:247"
+      ],
+      "description": ""
+    },
+    {
+      "code": "E-WHEN-COND",
+      "kind": "error",
+      "count": 2,
+      "sites": [
+        "cond.nim:11",
+        "cond.nim:6"
+      ],
+      "description": ""
+    },
+    {
+      "code": "W-CATCH-NO-ELSE",
+      "kind": "warning",
+      "count": 1,
+      "sites": [
+        "driver.nim:409"
+      ],
+      "description": ""
+    },
+    {
+      "code": "W-TRY-NESTED",
+      "kind": "warning",
+      "count": 1,
+      "sites": [
+        "driver.nim:425"
+      ],
+      "description": ""
+    },
+    {
+      "code": "W-TRY-REDUNDANT",
+      "kind": "warning",
+      "count": 1,
+      "sites": [
+        "driver.nim:418"
+      ],
+      "description": ""
+    }
+  ]
+}

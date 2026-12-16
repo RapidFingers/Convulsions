@@ -1,7 +1,7 @@
 ## cvn — компилятор Convulsions (system profile, MVP).
 
 import std/[os, strutils]
-import cvnc/[diag, options, driver, progress, cacheclean, style]
+import cvnc/[diag, options, driver, progress, cacheclean, style, explain]
 
 const Version = CvnVersion
 
@@ -23,13 +23,21 @@ proc usage() =
                          [--runtime-path=DIR] [--profile=system]
                          [--dump-ast] [--dump-hir] [--dump-isolation] [--dump-pools]
                          [--report-propagate[=text|json]] [--strict-propagate]
-                         [--no-warnings]
+                         [--no-warnings] [--diagnostics=json] [--lint]
                          [--keep-temp]
                          [-q|--quiet] [--verbose]
+  cvn check <entry.conv> [флаги разрешения модулей и диагностик, как у build]
   cvn run <entry.conv> [-- <args>]
   cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
             [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
+  cvn explain <E-...|W-...>
   cvn version
+
+cvn check прогоняет модули, семантику, HIR и анализы без кодогенерации и
+C-компилятора. --diagnostics=json печатает в stdout документ cvn-diag-1
+(errors[], warnings[], схема cvn-diag-1); человекочитаемое — в stderr.
+Коды выхода: 0 — успех; 1 — диагностика компилятора; 2 — внутренняя ошибка
+компилятора; 64 — ошибка командной строки (E-CLI, неизвестная команда).
 
 Only the system profile is implemented. Two code backends: C11 (default)
 and native x64.
@@ -345,6 +353,20 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.strictPropagate = true
     elif a == "--no-warnings":
       result.opts.noWarnings = true
+    elif a.startsWith("--diagnostics="):
+      let mode = a["--diagnostics=".len .. ^1]
+      if mode == "json":
+        result.opts.diagnosticsJson = true
+      else:
+        fail("E-CLI", "", 0, 0,
+             "неизвестный режим --diagnostics: '" & mode & "'",
+             "допустимо: json: --diagnostics=json")
+    elif a == "--diagnostics":
+      fail("E-CLI", "", 0, 0,
+           "флаг --diagnostics требует значения",
+           "допустимо: json: --diagnostics=json")
+    elif a == "--lint":
+      result.opts.lint = true
     elif a == "--keep-temp":
       result.opts.keepTemp = true
     elif a == "-q" or a == "--quiet":
@@ -427,10 +449,12 @@ proc realMain(argv: seq[string]): int =
   if cmd == "clean":
     discard cleanCache(parseClean(argv))
     return 0
-  if cmd notin ["build", "run"]:
+  if cmd == "explain":
+    return explainMain(argv)
+  if cmd notin ["build", "run", "check"]:
     emit(stderr, kFailure, "cvn: неизвестная команда: " & cmd)
     usage()
-    return 2
+    return 64
 
   let parsed = parseCli(argv)
   var opts = parsed.opts
@@ -445,6 +469,9 @@ proc realMain(argv: seq[string]): int =
     fail("E-PROFILE-CONFLICT", "", 0, 0,
          "профиль " & opts.profile & " не поддерживается", hint)
 
+  if parsed.cmd == "check":
+    initProgress(opts.verbosity, 3)
+    return checkMain(opts)
   initProgress(opts.verbosity, 6)
   if parsed.cmd == "build":
     discard build(opts)
@@ -456,17 +483,35 @@ proc realMain(argv: seq[string]): int =
            "соберите библиотеку командой cvn build --lib и вызывайте её из C")
     return runMain(opts, parsed.progArgs)
 
+const ExitUsage* = 64
+
+proc wantsJsonDiag(argv: seq[string]): bool =
+  ## Диагностика могла упасть до разбора флагов (E-CLI): ищем режим по argv.
+  for a in argv:
+    if a == "--diagnostics=json":
+      return true
+  false
+
 proc main() =
   style.init()
+  let argv = commandLineParams()
+  let jsonWanted = wantsJsonDiag(argv)
   try:
-    quit(realMain(commandLineParams()))
+    quit(realMain(argv))
   except CvnError as e:
     progress.failStage()
-    stderr.writeLine render(e)
-    quit(1)
+    let exitCode = if e.code == "E-CLI": ExitUsage else: 1
+    if jsonWanted:
+      stdout.writeLine diagDocJson(@[errorJson(e)], @[])
+    else:
+      stderr.writeLine render(e)
+    quit(exitCode)
   except CatchableError as e:
     progress.failStage()
-    stderr.writeLine paint("error[E-INTERNAL]", bold & red) & ": " & e.msg
+    if jsonWanted:
+      stdout.writeLine diagDocJson(@[internalErrorJson(e.msg)], @[])
+    else:
+      stderr.writeLine paint("error[E-INTERNAL]", bold & red) & ": " & e.msg
     quit(2)
 
 main()

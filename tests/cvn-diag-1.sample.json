@@ -1,0 +1,28 @@
+{
+  "schema": "cvn-diag-1",
+  "errors": [
+    {
+      "code": "E-PARSE",
+      "file": "src/main.conv",
+      "line": 3,
+      "col": 5,
+      "endLine": 3,
+      "endCol": 8,
+      "msg": "ожидался оператор '=', а получено 'return'",
+      "hint": "",
+      "fixits": []
+    }
+  ],
+  "warnings": [
+    {
+      "code": "W-TRY-REDUNDANT",
+      "file": "src/main.conv",
+      "line": 10,
+      "col": 11,
+      "endLine": 10,
+      "endCol": 11,
+      "msg": "лишний try: внутри {.propagate.} ошибка разворачивается сама",
+      "hint": "уберите try; исключение — try await"
+    }
+  ]
+}

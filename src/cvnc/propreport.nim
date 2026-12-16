@@ -12,6 +12,8 @@ proc kindText(site: PropSite): string =
   case site.kind
   of pkAutoTry: "auto-try"
   of pkCatchNoElse: "unhandled codes"
+  of pkTryRedundant: "redundant try"
+  of pkTryNested: "nested try"
 
 proc siteDetail(site: PropSite): string =
   ## Что именно происходит в точке выхода.
@@ -23,6 +25,8 @@ proc siteDetail(site: PropSite): string =
       site.callee & " -> " & site.resultType
   of pkCatchNoElse:
     "catch without else"
+  of pkTryRedundant, pkTryNested:
+    "explicit try"
 
 proc plural(n: int; one, many: string): string =
   if n == 1: one else: many

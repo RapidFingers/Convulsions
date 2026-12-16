@@ -1603,7 +1603,7 @@ block:
                      "-o", exe,
                      "--path=" & stdlib, "--runtime-path=" & runtime,
                      "--quiet", "--verbose"])
-  checkEq r.code, 1, "progress conflict: exit code"
+  checkEq r.code, 64, "progress conflict: exit code"
   check "E-CLI" in r.output, "progress conflict: E-CLI"
 
 block:
@@ -3124,7 +3124,7 @@ block:
                        "-o", tmp / ("bad_workers" & ExeSuffix),
                        "--path=" & fixtures, "--path=" & stdlib,
                        "--runtime-path=" & runtime, "--fiber-workers=abc"])
-  checkEq bad.code, 1, "fiber workers: нечисловое значение"
+  checkEq bad.code, 64, "fiber workers: нечисловое значение"
   check "E-CLI" in bad.output, "fiber workers: код ошибки"
 
 # ------------------------------------- codegen: threads без fiber-исполнителя
@@ -3274,7 +3274,7 @@ block:
   let b = run(cvn, @["run", fixtures / "lib_export.conv", "--lib",
                      "--path=" & fixtures, "--path=" & stdlib,
                      "--runtime-path=" & runtime])
-  checkEq b.code, 1, "lib run: exit code"
+  checkEq b.code, 64, "lib run: exit code"
   check "E-CLI" in b.output, "lib run: код ошибки"
 
 if testBackend == "c":
@@ -3285,7 +3285,7 @@ if testBackend == "c":
                        "-o", tmp / ("lib_extra" & suffix),
                        "--path=" & fixtures, "--path=" & stdlib,
                        "--runtime-path=" & runtime])
-    checkEq b.code, 1, "lib extra-c: exit code"
+    checkEq b.code, 64, "lib extra-c: exit code"
     check "E-CLI" in b.output, "lib extra-c: код ошибки"
     check "extra-c" in b.output, "lib extra-c: сообщение о файле"
 
@@ -3608,7 +3608,7 @@ block:
 
   let bad = buildFixture("gui_basic.conv", "gui_basic_lib",
                          @["--gui", "--lib"])
-  checkEq bad.code, 1, "gui: --gui --lib отклоняется"
+  checkEq bad.code, 64, "gui: --gui --lib отклоняется"
   check "E-CLI" in bad.output, "gui: --gui --lib — код ошибки"
 
 block:
@@ -4646,6 +4646,120 @@ block:
   checkEq b.code, 0, "error_levels: запуск (" & b.output & ")"
   checkEq b.output, "error-levels-ok\n", "error_levels: stdout"
 
+# ============================================================================
+# Режим check, машинные диагностики cvn-diag-1, реестр кодов и линт try.
+# ============================================================================
+
+proc checkRun(args: seq[string]): tuple[code: int, output: string] =
+  run(cvn, @["check"] & args &
+      @["--path=" & fixtures, "--path=" & stdlib, "--runtime-path=" & runtime])
+
+block:
+  # check проходит на чистой фикстуре без кодогенерации и gcc.
+  let r = checkRun(@[fixtures / "err_propagate_clean.conv", "--quiet"])
+  checkEq r.code, 0, "check clean: exit code (" & r.output & ")"
+
+block:
+  # check и build дают один и тот же E-код на негативной фикстуре.
+  let r = checkRun(@[fixtures / "err_catch_duplicate.conv", "--quiet"])
+  checkEq r.code, 1, "check bad: exit code"
+  check "E-DUP-CATCH" in r.output, "check bad: код ошибки"
+
+block:
+  # cvn-diag-1 на ошибке: схема, поля, exit 1, чистый stdout.
+  let r = checkRun(@[fixtures / "err_catch_duplicate.conv",
+                     "--diagnostics=json", "--quiet"])
+  checkEq r.code, 1, "diag json error: exit code"
+  let doc = parseJson(r.output.strip)
+  checkEq doc["schema"].getStr, "cvn-diag-1", "diag json error: схема"
+  checkEq doc["errors"].len, 1, "diag json error: одна ошибка"
+  let e = doc["errors"][0]
+  checkEq e["code"].getStr, "E-DUP-CATCH", "diag json error: код"
+  check e["line"].getInt > 0, "diag json error: line"
+  check e["col"].getInt > 0, "diag json error: col"
+  check e.hasKey("endLine") and e.hasKey("endCol"), "diag json error: спан"
+  checkEq e["fixits"].len, 0, "diag json error: fixits пуст"
+  checkEq doc["warnings"].len, 0, "diag json error: предупреждений нет"
+
+block:
+  # cvn-diag-1 на успехе: warnings[] с W-CATCH-NO-ELSE, exit 0.
+  let r = checkRun(@[fixtures / "err_propagate_report.conv",
+                     "--diagnostics=json", "--quiet"])
+  checkEq r.code, 0, "diag json warn: exit code"
+  let doc = parseJson(r.output.strip)
+  checkEq doc["schema"].getStr, "cvn-diag-1", "diag json warn: схема"
+  checkEq doc["errors"].len, 0, "diag json warn: ошибок нет"
+  var codes: seq[string]
+  for w in doc["warnings"]:
+    codes.add w["code"].getStr
+  check "W-CATCH-NO-ELSE" in codes, "diag json warn: W-CATCH-NO-ELSE"
+
+block:
+  # Линт --lint: W-TRY-REDUNDANT и W-TRY-NESTED, без --lint — тишина.
+  let j = checkRun(@[fixtures / "lint_try.conv", "--lint",
+                     "--diagnostics=json", "--quiet"])
+  checkEq j.code, 0, "lint try: exit code (" & j.output & ")"
+  let doc = parseJson(j.output.strip)
+  var codes: seq[string]
+  for w in doc["warnings"]:
+    codes.add w["code"].getStr
+  check "W-TRY-REDUNDANT" in codes, "lint try: W-TRY-REDUNDANT"
+  check "W-TRY-NESTED" in codes, "lint try: W-TRY-NESTED"
+  let n = checkRun(@[fixtures / "lint_try.conv", "--diagnostics=json",
+                     "--quiet"])
+  let ndoc = parseJson(n.output.strip)
+  checkEq ndoc["warnings"].len, 0, "lint try off: предупреждений нет"
+  let txt = checkRun(@[fixtures / "lint_try.conv", "--lint", "--quiet"])
+  check "warning[W-TRY-REDUNDANT]" in txt.output, "lint try text: код"
+  check "warning[W-TRY-NESTED]" in txt.output, "lint try text: код 2"
+  let off = checkRun(@[fixtures / "lint_try.conv", "--lint",
+                       "--no-warnings", "--quiet"])
+  check "W-TRY-REDUNDANT" notin off.output, "lint try no-warnings: тишина"
+
+block:
+  # try await — исключение: предупреждений линта нет.
+  let r = checkRun(@[fixtures / "lint_try_await.conv", "--lint",
+                     "--diagnostics=json", "--quiet"])
+  checkEq r.code, 0, "lint try await: exit code (" & r.output & ")"
+  let doc = parseJson(r.output.strip)
+  checkEq doc["warnings"].len, 0, "lint try await: предупреждений нет"
+
+block:
+  # --strict-propagate не поднимает линт-сайты в ошибку.
+  let r = checkRun(@[fixtures / "lint_try.conv", "--lint",
+                     "--strict-propagate", "--quiet", "--no-warnings"])
+  checkEq r.code, 0, "lint try strict: exit code (" & r.output & ")"
+
+block:
+  # Коды выхода: usage (неизвестная команда, E-CLI) — 64; E-PROFILE-CONFLICT — 1.
+  let q = run(cvn, @["no-such-command"])
+  checkEq q.code, 64, "exit: неизвестная команда"
+  let u = run(cvn, @["check", fixtures / "err_propagate_clean.conv",
+                     "--no-such-flag", "--quiet"])
+  checkEq u.code, 64, "exit: E-CLI — 64"
+  let e = checkRun(@[fixtures / "err_catch_duplicate.conv",
+                     "--profile=kernel", "--quiet"])
+  checkEq e.code, 1, "exit: E-PROFILE-CONFLICT остаётся 1"
+
+block:
+  # cvn explain: описание и сайты; неизвестный код — exit 1.
+  let r = run(cvn, @["explain", "E-UNHANDLED-RESULT"])
+  checkEq r.code, 0, "explain: exit code (" & r.output & ")"
+  check "E-UNHANDLED-RESULT" in r.output, "explain: код"
+  check "описание:" in r.output, "explain: описание"
+  check "sema.nim:" in r.output, "explain: сайт"
+  let bad = run(cvn, @["explain", "E-NO-SUCH-CODE"])
+  checkEq bad.code, 1, "explain unknown: exit code"
+
+block:
+  # Реестр docs/error-codes.json актуален (если есть python).
+  var py = findExe("python")
+  if py.len == 0:
+    py = findExe("python3")
+  if py.len > 0:
+    let r = run(py, @[root / "tools" / "gen_error_codes.py", "--check"])
+    checkEq r.code, 0, "error-codes registry: --check (" & r.output & ")"
+
 # ---------------------------------------------------------- e2e: producer/consumer
 for workers in [0, 1]:
   var args = @["build", root / "tests" / "fixtures" / "producer_consumer.conv",
@@ -5064,7 +5178,7 @@ block:
                                  "--path=" & fixtures,
                                  "--path=" & stdlib, "--runtime-path=" & runtime,
                                  "--release", "--leak-check=fail", "--quiet"])
-  checkEq badRelease.code, 1, "leak-check fail: release запрещён"
+  checkEq badRelease.code, 64, "leak-check fail: release запрещён"
   check "E-CLI" in badRelease.output, "leak-check fail: release код ошибки"
 
   let badValue = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
@@ -5072,7 +5186,7 @@ block:
                                "--path=" & fixtures,
                                "--path=" & stdlib, "--runtime-path=" & runtime,
                                "--leak-check=bogus", "--quiet"])
-  checkEq badValue.code, 1, "leak-check bogus: ошибка"
+  checkEq badValue.code, 64, "leak-check bogus: ошибка"
   check "E-CLI" in badValue.output, "leak-check bogus: код ошибки"
 
 block:

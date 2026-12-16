@@ -84,6 +84,10 @@ type
     reportPropagate*: ReportPropagate
     strictPropagate*: bool
     noWarnings*: bool
+    ## --diagnostics=json: машинный документ cvn-diag-1 в stdout.
+    diagnosticsJson*: bool
+    ## --lint: предупреждения о лишних try (W-TRY-REDUNDANT/W-TRY-NESTED).
+    lint*: bool
 
 proc defaultSearchPaths*(): seq[string] =
   let app = getAppDir()
