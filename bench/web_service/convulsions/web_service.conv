@@ -13,6 +13,7 @@
 import core/fiber/http
 import core/fiber/router
 import core/fiber/net
+import core/fiber/concurrency
 import core/string
 import core/mem
 import core/io
@@ -30,6 +31,12 @@ proc envInt(name: string, def: int, minValue: int, maxValue: int): int =
     return def
   return v
 
+proc acceptor(l: Socket, router: Router): !void {.propagate.} =
+  while true:
+    let c = l.accept()
+    c.setNoDelay(true)
+    discard spawn handleConnImpl(c, router)
+
 proc main(): !void {.propagate.} =
   let a = cAllocator()
   var router = try makeRouter(a)
@@ -41,7 +48,9 @@ proc main(): !void {.propagate.} =
   let l = try listenBacklog("127.0.0.1", port, 1024)
   defer: l.close()
   print("ready=1 127.0.0.1:{} domains={}\n", l.localPort(), lane.len)
+  var i = 0
+  while i < lane.len:
+    discard spawn in lane[i]: acceptor(l, router)
+    i = i + 1
   while true:
-    let c = l.accept()
-    c.setNoDelay(true)
-    discard spawn in lane: handleConnImpl(c, router)
+    sleep(60000)

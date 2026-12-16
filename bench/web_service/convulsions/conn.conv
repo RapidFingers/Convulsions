@@ -34,9 +34,11 @@ proc handleConnImpl*(c: Socket, router: Router): !void {.propagate.} =
   var resPing = try newResponse(a, 200)
   try resPing.setContentType("text/plain")
   try resPing.setBody("pong")
+  try resPing.freezeResponse()
   var resJson = try newResponse(a, 200)
   try resJson.setContentType("application/json")
   try resJson.setBody("{\"message\":\"pong\"}")
+  try resJson.freezeResponse()
 
   while true:
     arenaReset(respA)

@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>План: битовые операторы в языке Convulsions</title>
+<style>
+:root{
+  --bg:#F4F4F4;
+  --ink:#222222;
+  --muted:#6E6E6E;
+  --accent:#444444;
+  --line:#DCDCDC;
+  --alarm:#B3261E;
+  --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+  --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:16px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1100px;margin:0 auto;padding:38px 28px 56px;animation:rise .32s ease-out both}
+@keyframes rise{from{opacity:.01;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.wrap{animation:none}}
+
+p{margin:0 0 12px}
+a{color:var(--accent);text-underline-offset:3px}
+code{
+  font-family:var(--mono);
+  font-size:.86em;
+  border:1px solid var(--line);
+  border-radius:3px;
+  padding:1px 4px;
+  white-space:nowrap;
+  background:var(--bg);
+}
+strong{font-weight:700}
+
+/* Шапка */
+.kicker{
+  font-family:var(--mono);
+  font-size:12px;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:var(--muted);
+  margin-bottom:14px;
+}
+h1{
+  font-size:clamp(28px, 4vw, 44px);
+  line-height:1.08;
+  letter-spacing:-.025em;
+  font-weight:800;
+  margin:0 0 16px;
+  max-width:980px;
+}
+.lead{
+  font-size:18px;
+  line-height:1.5;
+  max-width:820px;
+  margin:0 0 16px;
+}
+.lead .q{font-style:normal;border-left:3px solid var(--accent);padding-left:12px;display:inline-block}
+.meta{
+  font-family:var(--mono);
+  font-size:12.5px;
+  color:var(--muted);
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 18px;
+  margin:0 0 22px;
+}
+.meta .fill{display:inline-block;min-width:150px;border-bottom:1px dashed var(--muted);height:1.1em;vertical-align:bottom}
+
+/* Полоса ключевых цифр */
+.stats{
+  display:grid;
+  grid-template-columns:repeat(5, 1fr);
+  border-top:2px solid var(--accent);
+  border-bottom:1px solid var(--line);
+  margin:0 0 38px;
+}
+.stat{padding:16px 16px 15px 0;border-right:1px solid var(--line)}
+.stat:last-child{border-right:0;padding-right:0}
+.stat + .stat{padding-left:16px}
+.stat .n{
+  font-family:var(--mono);
+  font-size:clamp(20px, 2.3vw, 29px);
+  font-weight:700;
+  letter-spacing:-.02em;
+  line-height:1.1;
+}
+.stat .n em{font-style:normal;color:var(--muted);font-weight:400;font-size:.6em;letter-spacing:.04em}
+.stat .l{font-size:12.5px;line-height:1.35;color:var(--muted);margin-top:6px}
+
+/* Заголовки разделов */
+h2{
+  font-size:clamp(21px, 2.3vw, 27px);
+  line-height:1.18;
+  letter-spacing:-.015em;
+  font-weight:800;
+  margin:44px 0 12px;
+  padding-top:14px;
+  border-top:2px solid var(--accent);
+}
+h2 .num{
+  font-family:var(--mono);
+  font-size:.72em;
+  color:var(--accent);
+  margin-right:10px;
+  vertical-align:.08em;
+}
+h3{font-size:17px;font-weight:700;margin:22px 0 8px;letter-spacing:-.005em}
+.sub{color:var(--muted);font-size:14.5px;margin:-4px 0 14px;max-width:860px}
+
+/* Таблицы */
+.table-wrap{overflow-x:auto;margin:12px 0 8px}
+table{
+  width:100%;
+  border-collapse:collapse;
+  border-top:1px solid var(--accent);
+  border-bottom:1px solid var(--accent);
+  font-size:14.5px;
+  line-height:1.45;
+}
+th{
+  text-align:left;
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  font-weight:600;
+  color:var(--muted);
+  padding:9px 10px;
+  border-bottom:1px solid var(--accent);
+  vertical-align:bottom;
+}
+td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+td .src{color:var(--muted);font-size:12.5px;display:block;margin-top:3px}
+.verdict{font-family:var(--mono);font-size:11.5px;letter-spacing:.03em}
+.verdict.no{color:var(--alarm)}
+.verdict.yes{font-weight:700;color:var(--accent)}
+
+/* Структурный центр: матрица */
+.matrix-card{
+  border:1px solid var(--line);
+  border-top:3px solid var(--accent);
+  padding:20px 22px 16px;
+  margin:14px 0 10px;
+}
+.matrix-title{font-size:16px;font-weight:700;margin-bottom:4px}
+.matrix-note{font-size:13.5px;color:var(--muted);margin-bottom:14px;max-width:840px}
+.matrix{
+  width:100%;
+  border-collapse:collapse;
+  font-size:13.5px;
+  line-height:1.4;
+}
+.matrix th{
+  padding:8px 8px;
+  border-bottom:1px solid var(--accent);
+}
+.matrix td{
+  padding:9px 8px;
+  border-bottom:1px solid var(--line);
+  vertical-align:top;
+}
+.matrix td:first-child{width:23%;font-weight:600}
+.matrix .pt{font-family:var(--mono);font-size:11px;letter-spacing:.04em;color:var(--muted);display:block;margin-top:2px}
+.matrix .must{font-weight:700;color:var(--ink)}
+.matrix .chk{color:var(--muted)}
+.matrix .dash{color:var(--muted)}
+.legend{
+  display:flex;flex-wrap:wrap;gap:6px 18px;
+  font-size:12.5px;color:var(--muted);
+  margin-top:12px;padding-top:10px;border-top:1px solid var(--line);
+}
+.legend b{color:var(--ink);font-weight:700}
+.pipeline{
+  font-family:var(--mono);
+  font-size:12px;
+  color:var(--accent);
+  letter-spacing:.01em;
+  margin:0 0 14px;
+  line-height:1.6;
+}
+
+/* Чек-листы */
+.phase{
+  border-left:3px solid var(--accent);
+  padding:2px 0 2px 18px;
+  margin:22px 0 26px;
+  break-inside:avoid;
+}
+.phase-label{
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.1em;
+  text-transform:uppercase;
+  color:var(--accent);
+  margin:0 0 4px;
+}
+.phase h3{margin:0 0 12px;font-size:19px}
+.checklist{display:flex;flex-direction:column;gap:13px;margin:0}
+.item{display:grid;grid-template-columns:20px 1fr;gap:0 11px;align-items:start;cursor:pointer}
+.item input[type="checkbox"]{width:18px;height:18px;margin:2px 0 0;accent-color:var(--accent);cursor:pointer}
+.task{font-weight:600;line-height:1.4}
+.why{display:block;color:var(--muted);font-size:14px;line-height:1.45;margin-top:2px;font-weight:400}
+.badge{
+  display:inline-block;
+  font-family:var(--mono);
+  font-size:10.5px;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:var(--alarm);
+  border:1px solid var(--alarm);
+  border-radius:3px;
+  padding:0 5px;
+  margin-left:7px;
+  vertical-align:1px;
+  white-space:nowrap;
+}
+.criterion{margin:12px 0 0;font-size:14px;color:var(--muted)}
+.criterion b{color:var(--ink);font-weight:700}
+
+/* Ресурсы */
+.est-tag{font-family:var(--mono);font-size:11.5px;color:var(--muted);letter-spacing:.04em;margin:6px 0 0}
+td.num, th.num{white-space:nowrap;font-family:var(--mono);font-size:13px}
+tr.total td{font-weight:700;border-top:1px solid var(--accent)}
+
+/* Тревожные акценты и пары */
+.alarm{color:var(--alarm)}
+.small{font-size:14px;color:var(--muted)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0 18px}
+.say,.dont{border:1px solid var(--line);padding:12px 14px;border-radius:4px}
+.say{border-left:3px solid var(--accent)}
+.dont{border-left:3px solid var(--alarm)}
+.say .tag,.dont .tag{
+  font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+  display:block;margin-bottom:5px;color:var(--muted);
+}
+.dont .tag{color:var(--alarm)}
+.say q,.dont q{quotes:"«" "»";font-weight:600}
+.say p,.dont p{margin:0 0 6px;font-size:14.5px;line-height:1.45}
+.say p:last-child,.dont p:last-child{margin-bottom:0}
+
+footer{
+  margin-top:46px;
+  border-top:2px solid var(--accent);
+  padding-top:16px;
+  font-size:13.5px;
+  line-height:1.55;
+  color:var(--muted);
+}
+footer p{margin:0 0 8px}
+footer b{color:var(--ink);font-weight:700}
+footer code{white-space:normal}
+
+@media (max-width: 860px){
+  .stats{grid-template-columns:repeat(2, 1fr)}
+  .stat{border-right:0;border-bottom:1px solid var(--line);padding:12px 12px 12px 0}
+  .stat + .stat{padding-left:0}
+  .stat:last-child{border-bottom:0}
+  .pair{grid-template-columns:1fr}
+}
+@media (max-width: 720px){
+  .wrap{padding:24px 16px 40px}
+  table, thead, tbody, tr, td, th{display:block}
+  thead{display:none}
+  table{border-top:0}
+  tr{border-top:1px solid var(--accent);padding:8px 0}
+  tr:last-child{border-bottom:1px solid var(--accent)}
+  td{border-bottom:0;padding:5px 0}
+  td::before{
+    content:attr(data-label);
+    display:block;
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:.07em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin-bottom:2px;
+  }
+  .matrix{display:block}
+  .matrix tr{display:block;border-top:1px solid var(--line);padding:8px 0}
+  .matrix td{display:block;padding:4px 0}
+  .matrix td::before{display:block}
+  .matrix td:first-child{width:auto;font-weight:700}
+  .matrix .dash{display:inline}
+  .verdict{white-space:normal}
+}
+
+@media print{
+  @page{margin:14mm}
+  body{font-size:13px;line-height:1.45}
+  .wrap{max-width:none;padding:0;animation:none}
+  .stats{grid-template-columns:repeat(5, 1fr)}
+  .pair{grid-template-columns:1fr 1fr}
+  h2,h3,.phase,.matrix-card,.checklist .item,table,.say,.dont{break-inside:avoid}
+  .item{cursor:default}
+  a{text-decoration:none;color:var(--ink)}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ====== ШАПКА ====== -->
+  <div class="kicker">Рабочий план · Langs/Convulsions · src/cvnc</div>
+  <h1>Битовые операторы в языке Convulsions</h1>
+  <p class="lead"><span class="q">«напиши план внедрения битовых операций в язык»</span></p>
+  <div class="meta">
+    <span>Кому: инженеру, меняющему <code>src/cvnc</code></span>
+    <span>Основа: чтение исходников 16.12.2026</span>
+    <span>Целевая версия: <span class="fill" aria-label="не заполнено"></span></span>
+    <span>Владелец языка, принимающий спеку: <span class="fill" aria-label="не заполнено"></span></span>
+  </div>
+
+  <div class="stats" role="list">
+    <div class="stat" role="listitem">
+      <div class="n">11</div>
+      <div class="l">битовых токенов уже выдаёт лексер: <code>&amp;</code> <code>|</code> <code>^</code> <code>~</code> <code>&lt;&lt;</code> <code>&gt;&gt;</code> и 5 составных</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">6</div>
+      <div class="l">точек правки в 5 файлах: парсер, сема ×2, lower, C-бэкенд, native-бэкенд</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">0</div>
+      <div class="l">битовых операций сейчас проходит семантику: всё, кроме <code>+ - * / %</code>, — <code>E-UNSUPPORTED</code></div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">2 <em>бэкенда</em></div>
+      <div class="l">C и native обязаны дать один результат; native уже знает 5 бинарных операций, C — ни одной явной</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">6 <em>выражений</em></div>
+      <div class="l">в спеке фиксируют приоритет, типы и контракт сдвига до первой строки кода</div>
+    </div>
+  </div>
+
+  <!-- ====== РЕШЕНИЯ ====== -->
+  <h2>Что решается до кода</h2>
+  <p class="sub">Шесть развилок. Пока они не записаны, парсер, сема и два бэкенда «решат» их каждая по-своему — native уже эмитит <code>sar</code>, а C отдаёт <code>&gt;&gt;</code> компилятору C как есть.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:14%">Решение</th>
+        <th style="width:30%">Варианты и что это на самом деле</th>
+        <th style="width:23%">Рекомендация</th>
+        <th style="width:33%">Почему и что сломается без решения</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Решение">Синтаксис</td>
+        <td data-label="Варианты">C-символы <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> — лексер уже отдаёт их токенами, native уже разбирает <code>&lt;&lt; &gt;&gt; &amp; | ^</code> в <code>hiBinary</code>. Nim-ключи <code>xor/shl/shr</code> — <code>xor</code> уже зарезервирован, но в парсере помечен «не поддерживается (v0.2)», а <code>and/or/not</code> заняты bool.</td>
+        <td data-label="Рекомендация"><span class="verdict yes">C-символы</span>; <code>and/or/not</code> остаются bool-only; <code>xor</code> не становится алиасом <code>^</code></td>
+        <td data-label="Почему">Два синтаксиса для одного действия — лишний выбор для пользователя; <code>and/or</code> на целых сломали бы существующую семантику bool. Лексер менять не нужно — только парсер.</td>
+      </tr>
+      <tr>
+        <td data-label="Решение">Приоритеты</td>
+        <td data-label="Варианты">C-порядок: <code>&amp;</code> ниже <code>==</code> (знаменитая ловушка <code>flags &amp; mask == 0</code>). Go-порядок: <code>&amp;</code> на уровне умножения. Промежуточный: всё битовое между <code>+</code> и сравнениями.</td>
+        <td data-label="Рекомендация">Сверху вниз: <code>* / %</code> → <code>+ -</code> → <code>&lt;&lt; &gt;&gt;</code> → <code>&amp;</code> → <code>^</code> → <code>|</code> → сравнения → <code>and</code> → <code>or</code>; все бинарные левоассоциативны; <code>~</code> — на уровне унарных</td>
+        <td data-label="Почему"><code>flags &amp; mask == 0</code> и <code>x &gt;&gt; 1 == y</code> разбираются как ожидает автор, без скобок. В C ловушка не ловится типами, у нас bool не число — но лучше не иметь её вовсе. <code>parseCmp</code> должен начинаться с нового уровня <code>parseBitOr</code>, а не с <code>parseAdd</code>.</td>
+      </tr>
+      <tr>
+        <td data-label="Решение">Допустимые типы</td>
+        <td data-label="Варианты">Только целые <code>int</code> и <code>intN/uintN</code> (8/16/32/64). Добавлять ли <code>char</code>/<code>rune</code> и <code>int128/uint128</code> (в языке есть — <code>types_int.conv</code> проверяет <code>sizeof(uint128)==16</code>). <code>bool</code>, <code>float</code>, <code>distinct</code>, <code>enum</code> — под запретом или нет.</td>
+        <td data-label="Рекомендация">Только <code>int</code> и <code>intN/uintN</code> до 64 бит; оба операнда одного типа (как у арифметики); литерал приводится к типу второго операнда; <code>float</code>, <code>bool</code>, <code>distinct</code>, <code>enum</code>, <code>char/rune</code> → <code>E-TYPE</code>; 128-битные — явно <code>E-UNSUPPORTED</code> до проверки бэкендов</td>
+        <td data-label="Почему">Смешанные знаки C выберет по левому операнду, native — по <code>classify</code>; строгое «одинаковый тип» уже действует для <code>+ - * / %</code> и снимает вопрос. <code>distinct</code> и так запрещён в арифметике. <code>enum</code> — не число.</td>
+      </tr>
+      <tr>
+        <td data-label="Решение">Сдвиг: count</td>
+        <td data-label="Варианты">(A) Маска <code>count &amp; (bits-1)</code> — как в Java и в железе x86 для 64 бит, ноль ветвлений, но <code>uint8(1) &lt;&lt; 8 == 1</code>. (B) Насыщение: <code>count &gt;= bits</code> → 0, нужна ветка/cmp в каждом бэкенде. (C) Ошибка времени выполнения.</td>
+        <td data-label="Рекомендация">(A) Маска по ширине типа; в const-вычислении отрицательный литеральный count — ошибка компиляции</td>
+        <td data-label="Почему">Без единого правила C даёт UB, native для 64 бит маскирует аппаратно (x86), а для 8/16/32 — усекает после сдвига; <code>uint8(1)&lt;&lt;8</code> уже даёт 0 в native и 0 в C после promotion, а по маске должно быть 1 — обе стороны обязаны маскировать явно.</td>
+      </tr>
+      <tr>
+        <td data-label="Решение">Сдвиг: знак и UB</td>
+        <td data-label="Варианты"><code>&gt;&gt;</code> для знакового — арифметический (<code>sar</code>) или логический; <code>&lt;&lt;</code> отрицательного в C — UB; <code>&gt;&gt;</code> отрицательного в C — implementation-defined.</td>
+        <td data-label="Рекомендация">Знаковый <code>&gt;&gt;</code> — арифметический, беззнаковый — логический; оба бэкенда генерируют определённый результат: в C через беззнаковое приведение и переносимый шаблон, в native — <code>sar/shr</code> по <code>classify</code></td>
+        <td data-label="Почему">native уже эмитит <code>sar</code> (0xF8) и <code>shr</code> (0xE8); C сейчас отдал бы знак на откуп компилятору C. Это не потенциальное, а гарантированное расхождение.</td>
+      </tr>
+      <tr>
+        <td data-label="Решение">Унарный <code>~</code>, <code>xor</code>, составные</td>
+        <td data-label="Варианты"><code>~</code> — отдельный imm-код в <code>lower</code> (сейчас 1=<code>not</code>, 2=<code>-</code>, 3=<code>+</code>, иначе 0). <code>&amp;= |= ^= &lt;&lt;= &gt;&gt;=</code> — лексер их знает, но составного присваивания нет даже для <code>+=</code>.</td>
+        <td data-label="Рекомендация"><code>~</code> — в v1, imm=4; составные присваивания — <b>вне</b> v1; <code>xor</code> — оставить зарезервированным, не алиасом</td>
+        <td data-label="Почему">Иначе язык получит <code>&amp;=</code> без <code>+=</code> — несообразность. <code>~</code> без выделенного кода дойдёт до бэкендов с «иначе 0» и молча перестанет работать.</td>
+      </tr>
+      <tr>
+        <td data-label="Решение">Связь с <code>core/bits</code></td>
+        <td data-label="Варианты">Из прошлого плана <code>chto-perenesti-v-stdlib.html</code>: <code>core/bits</code> — табличная эмуляция <code>band/bor/bxor/shl/shr</code>. Если операторы в языке, таблицы в stdlib теряют смысл.</td>
+        <td data-label="Рекомендация"><span class="verdict no">не переносить</span> табличную эмуляцию в stdlib до внедрения операторов; после — пересмотреть волну 1 и оставить в <code>core/bits</code> только <code>bitAt/lowBits/signed8/signed16</code>, если они ещё нужны</td>
+        <td data-label="Почему">Иначе stdlib получит вечную эмуляцию того, что теперь есть в языке, а Cotext и Cassets дважды мигрируют <code>bits</code>. Решение влияет на оба плана — записать его явно.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <!-- ====== СТРУКТУРНЫЙ ЦЕНТР ====== -->
+  <h2>Где одно правило обязано появиться</h2>
+  <p class="sub">Структурный центр плана — не этапы, а матрица: каждое правило языка должно совпасть в нескольких независимых местах компилятора. Забытая клетка — это не «недоделка», а расхождение C и native или расхождение runtime и <code>const</code>.</p>
+
+  <div class="matrix-card" role="figure" aria-label="Матрица: правило языка и точки компилятора">
+    <div class="matrix-title">Правило × точка компилятора</div>
+    <p class="pipeline">Порядок: парсер → сема → evalConstExpr → lower → C ∥ native → тесты</p>
+    <div class="matrix-note">Лексер в матрице не участвует: 11 токенов уже готовы. lower меняется только ради <code>~</code> (imm=4); <code>hiBinary.text</code> и так несёт <code>&lt;&lt;</code>, <code>&amp;</code> и остальные как есть. В последних двух столбцах — два параллельных бэкенда, обязанных сойтись в одну строку вывода.</div>
+
+    <table class="matrix">
+      <thead>
+        <tr>
+          <th>Правило</th>
+          <th>Парсер</th>
+          <th>Сема (типы)</th>
+          <th>evalConstExpr</th>
+          <th>C (cgen)</th>
+          <th>native</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td data-label="Правило">Приоритеты и ассоциативность</td>
+          <td data-label="Парсер"><span class="must">●</span> 4 новых уровня: <code>parseShift</code>, <code>parseBitAnd</code>, <code>parseBitXor</code>, <code>parseBitOr</code>; <code>parseCmp</code> стартует с <code>parseBitOr</code>; <code>~</code> в <code>parseUnary</code></td>
+          <td data-label="Сема (типы)" class="dash"><span class="pt">—</span></td>
+          <td data-label="evalConstExpr" class="dash"><span class="pt">—</span></td>
+          <td data-label="C (cgen)" class="dash"><span class="pt">—</span></td>
+          <td data-label="native" class="dash"><span class="pt">—</span></td>
+        </tr>
+        <tr>
+          <td data-label="Правило">Типы и результат</td>
+          <td data-label="Парсер" class="dash"><span class="pt">—</span></td>
+          <td data-label="Сема (типы)"><span class="must">●</span> <code>&amp; | ^ &lt;&lt; &gt;&gt;</code>: одинаковый <code>int</code>/<code>intN</code>; <code>float/bool/distinct/enum</code> → <code>E-TYPE</code>; результат — тот же тип</td>
+          <td data-label="evalConstExpr"><span class="must">●</span> <code>commonConstType</code> + запрет enum/distinct — те же правила</td>
+          <td data-label="C (cgen)"><span class="chk">○</span> тип выражения = <code>cType</code> слота (<code>int64_t</code>, <code>uintN_t</code>)</td>
+          <td data-label="native"><span class="chk">○</span> <code>classify</code> → <code>tcInt</code>/<code>tcUint</code>; запись по <code>dstT</code></td>
+        </tr>
+        <tr>
+          <td data-label="Правило">Сдвиг: count, знаковый <code>&gt;&gt;</code>, без UB</td>
+          <td data-label="Парсер" class="dash"><span class="pt">—</span></td>
+          <td data-label="Сема (типы)"><span class="must">●</span> только целые; в const-ветке — отрицательный литеральный count → ошибка</td>
+          <td data-label="evalConstExpr"><span class="must">●</span> та же маска <code>(bits-1)</code>; арифметика в <code>uint64</code>; тот же знак для <code>&gt;&gt;</code></td>
+          <td data-label="C (cgen)"><span class="must">●</span> <code>&lt;&lt;</code> через unsigned; <code>&gt;&gt;</code> signed — переносимый asr; маска count</td>
+          <td data-label="native"><span class="must">●</span> маска count перед CL; <code>sar</code> для <code>tcInt</code>, <code>shr</code> для <code>tcUint</code></td>
+        </tr>
+        <tr>
+          <td data-label="Правило">Унарный <code>~</code></td>
+          <td data-label="Парсер"><span class="must">●</span> <code>parseUnary</code>, новый <code>nkUnary</code> с <code>op = "~"</code></td>
+          <td data-label="Сема (типы)"><span class="must">●</span> ветка <code>nkUnary</code>: целый, результат тот же, distinct запрещён</td>
+          <td data-label="evalConstExpr"><span class="must">●</span> <code>of "~"</code>: инверсия по маске ширины типа</td>
+          <td data-label="C (cgen)"><span class="must">●</span> <code>hiUnary</code> imm=4 → <code>~x</code></td>
+          <td data-label="native"><span class="must">●</span> <code>hiUnary</code> imm=4 → <code>not rax</code></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="legend">
+      <span><b>●</b> — обязательно в этой фазе</span>
+      <span><b>○</b> — только сверить, что тип слота совпадает</span>
+      <span><b>—</b> — не касается</span>
+    </div>
+  </div>
+
+  <!-- ====== ЭТАП 1 ====== -->
+  <h2><span class="num">1</span>Спека: шесть выражений и контракт</h2>
+  <div class="phase">
+    <div class="phase-label">до кода · 0,5–1 день (оценка)</div>
+    <h3>Записать правила один раз, до правки компилятора</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Записать таблицу приоритетов в <code>docs/LANGUAGE.md</code> §4<span class="badge">блокирует</span></span>
+          <span class="why">Сейчас §4 перечисляет только <code>+ - * / %</code>, сравнения и <code>and/or</code>. Парсер строится по этой таблице; без неё уровни расставят «по интуиции», и <code>flags &amp; mask == 0</code> разберётся иначе, чем ожидал автор.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Записать контракт сдвига: маска <code>count &amp; (bits-1)</code>, знаковый <code>&gt;&gt;</code> — арифметический, <code>&lt;&lt;</code> через беззнаковый тип</span>
+          <span class="why">В C <code>&lt;&lt;</code> отрицательного — UB, <code>&gt;&gt;</code> отрицательного — implementation-defined; native уже эмитит <code>sar</code>. Контракт должен жить в спеке и тестах, а не в одном из бэкендов.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Записать матрицу типов: только <code>int</code> и <code>intN/uintN</code> до 64 бит; 128-битные — <code>E-UNSUPPORTED</code></span>
+          <span class="why">В языке есть <code>int128/uint128</code> (<code>tests/fixtures/types_int.conv</code>). Молчаливая поддержка на C и отказ на native — ровно тот класс расхождений, который этот план закрывает.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Зафиксировать шесть опорных выражений: <code>a &amp; b == c</code>, <code>1 &lt;&lt; 1 + 2</code>, <code>uint8(1) &lt;&lt; 8</code>, <code>-1 &gt;&gt; 1</code>, <code>~uint8(0)</code>, <code>1.0 &amp; 2</code></span>
+          <span class="why">Они одновременно проверяют приоритет, маску, знак, усечение и негатив. Для каждого записать ожидаемый результат: <code>(a &amp; b) == c</code>; 8; 1; −1; 255; <code>E-TYPE</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Согласовать запись в CHANGELOG и номер версии с владельцем языка</span>
+          <span class="why">В <code>cvn.nimble</code> стоит <code>0.31.0</code>, в <code>CHANGELOG.md</code> уже есть раздел «Не выпущено»; упоминаний битов в нём нет. Номер следующего релиза не выводить из даты или названия чата — получить явно.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Зафиксировать судьбу <code>kwXor</code> и <code>core/bits</code> из прошлого плана stdlib</span>
+          <span class="why"><code>xor</code> уже в списке <code>versionFor</code> с пометкой «v0.2»; если его не трогать — он остаётся мёртвым ключом. <code>core/bits</code> с табличной эмуляцией после этой работы не нужен — решить до старта, чтобы не мигрировать дважды.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> шесть выражений с ожидаемым выводом записаны в одном месте; приоритеты, контракт сдвига и матрица типов не имеют вариантов «или так, или так»; номер версии получен от владельца.</p>
+  </div>
+
+  <!-- ====== ЭТАП 2 ====== -->
+  <h2><span class="num">2</span>Фронтенд: парсер, сема, константы, <code>lower</code></h2>
+  <div class="phase">
+    <div class="phase-label">1,5–2 дня (оценка) · после спеки</div>
+    <h3>Только разбор и проверка типов — бэкенды ещё не трогаем</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task"><code>parser.nim</code>: добавить <code>parseShift</code>, <code>parseBitAnd</code>, <code>parseBitXor</code>, <code>parseBitOr</code>; перенаправить <code>parseCmp</code> на <code>parseBitOr</code>; <code>~</code> — в <code>parseUnary</code><span class="badge">блокирует</span></span>
+          <span class="why">Сейчас <code>parseCmp</code> вызывает <code>parseAdd</code>, а <code>parseMul</code>/<code>parseAdd</code> знают только <code>+ - * / %</code>. Токены <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> уже приходят из лексера, поэтому правка локальна в парсере.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task"><code>sema.nim</code>, <code>nkBinary</code>: ветка <code>&amp; | ^ &lt;&lt; &gt;&gt;</code> с проверкой одинакового целого типа; <code>nkUnary</code>: ветка <code>~</code></span>
+          <span class="why">Ветка <code>+ - * / %</code> уже делает <code>sameType</code>, запрет <code>distinct</code> и приведение <code>nkIntLit</code> к типу второго операнда — переиспользовать её проверки, а не писать свои. Всё, что не попало в <code>case</code>, уходит в <code>E-UNSUPPORTED</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task"><code>sema.nim</code>, <code>evalConstExpr</code>: те же операторы в <code>nkBinary</code> и <code>~</code> в <code>nkUnary</code><span class="badge">блокирует</span></span>
+          <span class="why">Это второе место, где живёт семантика: <code>evalConstExpr</code> сейчас знает только арифметику, сравнения и <code>and/or</code>. Без него <code>const Mask = 0xFF</code> и <code>const S = 1 &lt;&lt; 4</code> не скомпилируются, хотя рантайм-выражения заработают. Отдельный случай — <code>case</code>-паттерны и длины массивов.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task"><code>lower.nim</code>, <code>nkUnary</code>: <code>~</code> получает <code>imm = 4</code> (сейчас 1=<code>not</code>, 2=<code>-</code>, 3=<code>+</code>, иначе 0)</span>
+          <span class="why">Без нового кода <code>~</code> дойдёт до обоих бэкендов как «иначе 0» и молча превратится в no-op. Для <code>nkBinary</code> правка не нужна: <code>ins.text = n.op</code> уже несёт <code>&lt;&lt;</code> и остальные.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Проверить, что <code>effects.nim</code> и <code>isolation.nim</code> не разбирают <code>hiBinary</code> по тексту и не требуют правок</span>
+          <span class="why">По исходникам они проверяют только <code>hiCall</code>, <code>hiSpawn</code>, <code>hiAwait</code>, <code>hiMov</code>, <code>hiPathGet</code>; оператор чист и в эффектах не участвует. Проверка нужна, чтобы не искать несуществующую точку правки.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> <code>cvn check</code> принимает позитивную фикстуру с операторами, а негативы <code>1.0 &amp; 2</code>, <code>true &amp; false</code>, mixed width и <code>distinct</code> дают именно <code>E-TYPE</code>; <code>const Mask = 0xFF</code> и <code>const S = 1 &lt;&lt; 4</code> вычисляются.</p>
+  </div>
+
+  <!-- ====== ЭТАП 3 ====== -->
+  <h2><span class="num">3</span>Бэкенды: C и native в одной правке</h2>
+  <div class="phase">
+    <div class="phase-label">2–3 дня (оценка) · после фронтенда</div>
+    <h3>Одна семантика, два генератора, один вывод</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task"><code>cgen.nim</code>: для <code>&lt;&lt;</code> и <code>&gt;&gt;</code> — выражение с беззнаковым приведением, маской count и переносимым арифметическим сдвигом; <code>hiUnary</code> — imm=4 → <code>~x</code><span class="badge">блокирует</span></span>
+          <span class="why">Сейчас <code>binOp</code> отдаёт оператор в C как есть (<code>&amp;&amp;</code>/<code>||</code> для <code>and/or</code>, остальное — текст). Для <code>&lt;&lt;</code> отрицательного, <code>&gt;&gt;</code> отрицательного и сдвига на ширину и больше это UB или implementation-defined. Одна вставка с приведением не оставляет компилятору C выбора.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task"><code>native.nim</code>: маска count по ширине типа перед <code>shl/shr/sar</code>; <code>hiUnary</code> imm=4 → <code>not rax</code>; <code>sar/shr</code> выбирать по <code>classify</code><span class="badge">блокирует</span></span>
+          <span class="why">В <code>hiBinary</code> уже есть готовые ветки <code>&amp; | ^ &lt;&lt; &gt;&gt;</code> (shl 0xE0, shr 0xE8, sar 0xF8), но без маски <code>uint8(1)&lt;&lt;8</code> в native даст 0, а в C по контракту — 1. В <code>hiUnary</code> сейчас только imm 1, 2, 3 — <code>~</code> без новой ветки молчит.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Проверить <code>int128/uint128</code> в обоих бэкендах до того, как обещать их поддержку</span>
+          <span class="why"><code>types_int.conv</code> подтверждает их наличие в языке; битовые операции над ними не обязаны работать в native. Если не работают — <code>E-UNSUPPORTED</code> в семе и строка в docs, а не «работает на C, падает на native».</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Прогнать <code>nimble test</code> в обычном режиме и <code>CVN_TEST_BACKEND=native</code>, затем матрицу C↔native</span>
+          <span class="why">Это единственный способ увидеть расхождение до релиза. В <code>docs/TESTING.md</code> описан <code>nimble test</code> и переменная <code>CVN_TEST_BACKEND=native</code>; в <code>tools/native/native-diff.ps1</code> — матрица C↔native — посмотреть usage скрипта, а не вызывать с выдуманными флагами.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> на всех шести опорных выражениях C и native печатают одинаковый результат; <code>nimble test</code> зелёный в обоих режимах; <code>--emit-c</code> на фикстуре не содержит голого <code>&lt;&lt;</code>/<code>&gt;&gt;</code> над знаковым типом.</p>
+  </div>
+
+  <!-- ====== ЭТАП 4 ====== -->
+  <h2><span class="num">4</span>Тесты, документация, приёмка</h2>
+  <div class="phase">
+    <div class="phase-label">1 день (оценка) · завершает работу</div>
+    <h3>Спека становится регрессией</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Добавить позитивную фикстуру <code>tests/fixtures/bits_ops.conv</code> на все ширины: <code>int</code>, <code>int8/16/32/64</code>, <code>uint8/16/32/64</code></span>
+          <span class="why">Одного <code>int</code> мало: узкие типы проверяют усечение результата и маску count (<code>uint8(1)&lt;&lt;8 == 1</code>). В фикстуру — <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>, границы (0, max, −1, width−1, width), const-значения.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Добавить негативы в список <code>negatives</code> в <code>tests/tester.nim</code>: float, bool, distinct, mixed width, строка, <code>~</code> на bool, 128-битные</span>
+          <span class="why">Для каждого — ожидаемый <code>E-TYPE</code> или <code>E-UNSUPPORTED</code>; иначе ошибку легко «починить» до <code>E-UNSUPPORTED</code> и потерять диагностику. Негативы в этом репозитории — строки списка, а не отдельная папка.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Убедиться, что фикстура исполняется и в C-, и в native-прогоне тестера</span>
+          <span class="why">Тест, прошедший только на C, ничего не говорит о native — а именно там уже лежит расходящийся <code>sar</code>. Проверить, как новая фикстура попадает в оба прогона.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Обновить <code>docs/LANGUAGE.md</code> §4, <code>CHANGELOG.md</code> и таблицу возможностей в README</span>
+          <span class="why">Пользователь угадает приоритет и семантику сдвига по аналогии с C и получит другое поведение на <code>uint8(1)&lt;&lt;8</code> и <code>flags &amp; mask == 0</code>. Документация — часть контракта, а не приложение.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Пересмотреть волну 1 прошлого плана stdlib: <code>core/bits</code> без таблиц <code>band/bor/bxor/shl/shr</code></span>
+          <span class="why">После релиза операторов табличная эмуляция в stdlib — мёртвый вес. Если <code>core/bits</code> не перенесён до релиза языка — не переносить его в табличном виде; оставить только <code>bitAt/lowBits/signed8/signed16</code>, если они ещё нужны.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> <code>nimble test</code> зелёный в C и native; все шесть опорных выражений есть в фикстуре и негативах; <code>docs/LANGUAGE.md</code> и <code>CHANGELOG.md</code> обновлены; решение по <code>core/bits</code> внесено в план stdlib.</p>
+  </div>
+
+  <!-- ====== РЕСУРСЫ ====== -->
+  <h2>Сколько это стоит</h2>
+  <p class="sub">Вилы для одного инженера, знающего Nim и не знающего внутренностей cvnc. Всё — оценка по объёму точек правки, не замер.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:44%">Ресурс</th>
+        <th class="num" style="width:14%">Экономно</th>
+        <th class="num" style="width:14%">Комфортно</th>
+        <th style="width:28%">Примечание</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Ресурс">Фаза 1: спека и шесть выражений</td>
+        <td class="num" data-label="Экономно">0,5–1 день</td>
+        <td class="num" data-label="Комфортно">1–2 дня</td>
+        <td data-label="Примечание">Без него не начинать фазу 2</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Фаза 2: парсер, сема, <code>evalConstExpr</code>, <code>lower</code></td>
+        <td class="num" data-label="Экономно">1,5–2 дня</td>
+        <td class="num" data-label="Комфортно">3–4 дня</td>
+        <td data-label="Примечание">4 файла, 5 точек правки</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Фаза 3: C-бэкенд, native-бэкенд, сверка C↔native</td>
+        <td class="num" data-label="Экономно">2–3 дня</td>
+        <td class="num" data-label="Комфортно">4–6 дней</td>
+        <td data-label="Примечание">Главный риск расхождения</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Фаза 4: фикстуры, негативы, документация</td>
+        <td class="num" data-label="Экономно">1 день</td>
+        <td class="num" data-label="Комфортно">2 дня</td>
+        <td data-label="Примечание">Без этого работа не принята</td>
+      </tr>
+      <tr class="total">
+        <td data-label="Ресурс">Итого работа</td>
+        <td class="num" data-label="Экономно">5–7 дней</td>
+        <td class="num" data-label="Комфортно">10–14 дней</td>
+        <td data-label="Примечание">Один инженер, без GPU и внешних сервисов</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Ваш труд: решения на развилках и ревью спеки</td>
+        <td class="num" data-label="Экономно">0,5–1 день</td>
+        <td class="num" data-label="Комфортно">1–2 дня</td>
+        <td data-label="Примечание">6 решений из первого раздела</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Деньги</td>
+        <td class="num" data-label="Экономно">0 ₽</td>
+        <td class="num" data-label="Комфортно">0 ₽</td>
+        <td data-label="Примечание">Всё внутри репозитория</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Внешние зависимости и подрядчики</td>
+        <td class="num" data-label="Экономно">0</td>
+        <td class="num" data-label="Комфортно">0</td>
+        <td data-label="Примечание">Нужны Nim, gcc и <code>bin/cvn.exe</code></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="est-tag">Оценка от 16.12.2026. Не замер: в человеко-днях одного инженера; не включает время ожидания ответа владельца языка по спеке.</p>
+
+  <!-- ====== ОТКАЗЫ ====== -->
+  <h2>Что ломается и что тогда делать</h2>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:22%">Что ломается</th>
+        <th style="width:24%">Признак</th>
+        <th style="width:31%">Что делать</th>
+        <th style="width:23%">Порог: сам / эскалирую</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Что ломается">C и native дают разный результат на <code>&gt;&gt;</code> или сдвиге на ширину</td>
+        <td data-label="Признак"><code>native-diff</code> показывает расхождение на <code>-1 &gt;&gt; 1</code> или <code>uint8(1)&lt;&lt;8</code></td>
+        <td data-label="Что делать">Эталон — зафиксированный контракт (маска, sar/shr), а не вывод конкретного компилятора C. Если выражение в C не удаётся сделать переносимым — вынести его в helper-функцию заголовка и вызывать из <code>cgen</code>.</td>
+        <td data-label="Порог">Больше 2 ч на одно выражение — остановить фазу и эскалировать владельцу языка; тест под GCC не подгонять.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается"><code>evalConstExpr</code> разошёлся с семой</td>
+        <td data-label="Признак"><code>const M = 0xFF</code> компилируется, а <code>x &amp; M</code> даёт другое значение, чем <code>x &amp; 0xFF</code></td>
+        <td data-label="Что делать">Вынести общую функцию вычисления (<code>bitBinary(op, a, b, typ)</code>) и звать её из обоих мест; не копировать правила в две ветки.</td>
+        <td data-label="Порог">Если общая функция требует менять публичные <code>ConstValue</code> — остановиться и решить отдельно.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается"><code>int128/uint128</code> не работают в native</td>
+        <td data-label="Признак">C-проба проходит, native падает или не собирается</td>
+        <td data-label="Что делать">Исключить 128-битные из матрицы битовых операций в семе (<code>E-UNSUPPORTED</code>) и записать ограничение в docs. Не оставлять «работает на C — падает на native».</td>
+        <td data-label="Порог">Нужны 128-битные битовые операции — отдельная задача, не расширять эту.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Новые приоритеты меняют разбор существующего кода</td>
+        <td data-label="Признак">Существующий тест или stdlib перестал собираться после правки парсера</td>
+        <td data-label="Что делать">Остановиться: раньше <code>&lt;&lt;</code>, <code>&amp;</code> и остальные не проходили парсер, значит изменился разбор выражения, где токен был частью чего-то другого. Найти конкретное выражение, разобрать дерево.</td>
+        <td data-label="Порог">Любой изменившийся существующий тест — стоп-сигнал, не «обновить тест».</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Владелец языка не согласен с маской или приоритетами</td>
+        <td data-label="Признак">Спека фазы 1 застряла на обсуждении</td>
+        <td data-label="Что делать">Не начинать фазу 3. Фазы 1–2 можно вести в ветке, но не мержить. Прийти с двумя вариантами и ценой каждого (маска — 0 ветвлений; насыщение — cmp/cmov в обоих бэкендах).</td>
+        <td data-label="Порог">Решение не принято за 1 рабочий день — зафиксировать блокер и переключиться на независимую задачу.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">native-прогон красный дольше, чем кажется</td>
+        <td data-label="Признак"><code>CVN_TEST_BACKEND=native</code> падает не только на новых тестах</td>
+        <td data-label="Что делать">Сначала снять baseline native-прогона до своих правок; отделить старые падения от новых. Не чинить чужие падения в этой задаче.</td>
+        <td data-label="Порог">Если native-прогон был красным уже до работы — зафиксировать список падений и делать вывод только по diff.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="small"><span class="alarm"><b>Общий порог эскалации:</b></span> сами решаете всё, что не меняет таблицу приоритетов, контракт сдвига и матрицу типов. Выносите владельцу языка: любую из шести развилок первого раздела, номер версии для CHANGELOG и всё, что требует правки не в своём бэкенде (рантайм, заголовки, инструменты).</p>
+
+  <!-- ====== ЛЮДИ ====== -->
+  <h2>Если в проекте есть соавторы</h2>
+  <p class="sub">Решение по семантике языка касается всех, кто пишет на Convulsions. От формулировки зависит, примут ли спек до того, как код написан.</p>
+
+  <div class="pair">
+    <div class="say">
+      <span class="tag">Владельцу языка · сработает</span>
+      <p><q>Предлагаю <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> в C-синтаксисе; оба операнда одного целого типа; сдвиг маскируется шириной. Вот шесть выражений с ожидаемым результатом. C и native обязаны дать одинаковый вывод — фикстура и негативы приложены.</q></p>
+      <p class="small">Почему: это проверяемая спека, а не вкус; разговор идёт о результате, который можно прогнать.</p>
+    </div>
+    <div class="dont">
+      <span class="tag">Владельцу языка · портит</span>
+      <p><q>В Nim/Go так</q>, <q>очевидно, что <code>&amp;</code> как в C</q>, <q>все так делают</q>.</p>
+      <p class="small">Почему: в этом языке есть свои причины не копировать C — bool отдельно от int, арифметика строго одного типа. Ссылка на чужой язык не решает вопрос о приоритетах.</p>
+    </div>
+  </div>
+
+  <div class="pair">
+    <div class="say">
+      <span class="tag">Авторам Cotext/Cassets · сработает</span>
+      <p><q>Пока операторы не вышли в релиз, <code>bits</code> остаётся в проектах как есть. После релиза табличная эмуляция в stdlib не нужна — миграция будет одной правкой импорта, если <code>core/bits</code> ещё не перенесён.</q></p>
+      <p class="small">Почему: снимает риск, что люди начнут импортировать модуль, который исчезнет через версию.</p>
+    </div>
+    <div class="dont">
+      <span class="tag">Авторам Cotext/Cassets · портит</span>
+      <p><q>Перенесём <code>bits</code> в stdlib, а потом выкинем</q>.</p>
+      <p class="small">Почему: код начнут писать под табличный модуль, и удалять его придётся уже с чужими зависимостями. Сначала решить судьбу модуля, потом звать мигрировать.</p>
+    </div>
+  </div>
+
+  <!-- ====== ПОДВАЛ ====== -->
+  <footer>
+    <p><b>Что проверено, 16.12.2026.</b> Прочитаны <code>src/cvnc/token.nim</code>, <code>lexer.nim</code>, <code>parser.nim</code>, <code>sema.nim</code>, <code>lower.nim</code>, <code>hir.nim</code>, <code>cgen.nim</code>, <code>native.nim</code>, <code>types.nim</code>, <code>ast.nim</code>, а также <code>docs/LANGUAGE.md</code> §4, <code>docs/TESTING.md</code>, <code>tests/fixtures/types_int.conv</code>, <code>CHANGELOG.md</code> (шапка), <code>cvn.nimble</code>. Установлено: лексер уже отдаёт 11 битовых токенов; парсер знает только <code>parseMul/parseAdd/parseCmp/parseAnd/parseOr</code>; сема и <code>evalConstExpr</code> знают только <code>+ - * / %</code>, сравнения и <code>and/or</code>; <code>lower</code> кодирует unary imm 1/2/3; <code>cgen.binOp</code> отдаёт оператор в C как есть; <code>native</code> в <code>hiBinary</code> уже разбирает <code>&amp; | ^ &lt;&lt; &gt;&gt;</code> и выбирает <code>sar/shr</code>, но не знает unary <code>~</code>; <code>kwXor</code> в парсере помечен «v0.2»; в <code>CHANGELOG.md</code> упоминаний битов нет; <code>cvn.nimble</code> — <code>0.31.0</code>, в CHANGELOG есть раздел «Не выпущено».</p>
+    <p><b>Что не проверено.</b> <code>nimble test</code>, <code>cvn build</code>, <code>cvn check</code> и сам компилятор не запускались; фактическое поведение C-бэкенда на <code>&gt;&gt;</code> отрицательного не измерялось; поддержка <code>int128/uint128</code> в native не проверялась; точное поведение native-веток <code>shl/shr/sar</code> для 8/16/32-битных типов и больших count не измерялось — это решение из спеки, а не факт из кода.</p>
+    <p><b>Перепроверить до необратимого шага:</b> (1) актуальный номер версии для CHANGELOG и куда его писать; (2) что текущий <code>nimble test</code> в C и native зелёный до начала правок; (3) как новые фикстуры попадают в native-прогон тестера; (4) поддержку 128-битных типов в обоих бэкендах; (5) согласованную судьбу <code>kwXor</code> и <code>core/bits</code> из прошлого плана.</p>
+    <p><b>Отметки не сохраняются.</b> Предпросмотр открывает файл в iframe с непрозрачным origin — <code>localStorage</code> и <code>sessionStorage</code> здесь недоступны. Файл рассчитан на печать в PDF или открытие в обычном браузере; галочки ставятся заново при каждом открытии.</p>
+  </footer>
+
+</div>
+</body>
+</html>

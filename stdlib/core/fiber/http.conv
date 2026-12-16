@@ -58,6 +58,8 @@ type
     hijacked*: bool
     alloc: Allocator
     ready: bool
+    frozen*: bool
+    frozenBuf: Seq[byte]
     headerStrings: Seq[string]
     bodyBuf: Seq[byte]
     contentTypeBuf: Seq[byte]
@@ -129,8 +131,10 @@ proc newResponse*(a: Allocator, status: int): !Response {.propagate.} =
   let strings = newSeq[string](a, 0)
   let body = newSeq[byte](a, 0)
   let ct = newSeq[byte](a, 0)
+  let fb = newSeq[byte](a, 0)
   let res = Response(status: status, headers: headers, headerStrings: strings,
-           bodyBuf: body, contentTypeBuf: ct, alloc: a, ready: true)
+           bodyBuf: body, contentTypeBuf: ct, frozenBuf: fb, alloc: a,
+           ready: true)
   return res
 
 # Arena/аллокатор Response: static helper читает файл сразу в него.
@@ -959,9 +963,47 @@ proc statusBody(status: int): string =
     return "version not supported\n"
   return "error\n"
 
+proc freezeResponse*(res: var Response): !void {.propagate.} =
+  if not res.ready or res.hijacked:
+    return
+  res.frozenBuf.clear()
+  appendString(res.frozenBuf, "HTTP/1.1 ")
+  appendInt(res.frozenBuf, res.status)
+  appendString(res.frozenBuf, " ")
+  appendString(res.frozenBuf, reasonPhrase(res.status))
+  appendString(res.frozenBuf, "\r\n")
+  appendString(res.frozenBuf, "Date: ")
+  appendString(res.frozenBuf, httpDate())
+  appendString(res.frozenBuf, "\r\nServer: convulsions/0.19\r\n")
+  if res.contentType.len > 0:
+    appendString(res.frozenBuf, "Content-Type: ")
+    appendBytesTo(res.frozenBuf, res.contentType)
+    appendString(res.frozenBuf, "\r\n")
+  let bodyless = res.status == 204 or res.status == 304
+  if not bodyless:
+    appendString(res.frozenBuf, "Content-Length: ")
+    appendInt(res.frozenBuf, res.body.len)
+    appendString(res.frozenBuf, "\r\n")
+  appendString(res.frozenBuf, "Connection: keep-alive\r\n")
+  var i = 0
+  while i < res.headers.len:
+    let h = res.headers.get(i)
+    appendBytesTo(res.frozenBuf, h.name)
+    appendString(res.frozenBuf, ": ")
+    appendBytesTo(res.frozenBuf, h.value)
+    appendString(res.frozenBuf, "\r\n")
+    i = i + 1
+  appendString(res.frozenBuf, "\r\n")
+  if not bodyless and res.body.len > 0:
+    appendBytesTo(res.frozenBuf, res.body)
+  res.frozen = true
+
 proc writeResponse*(c: var HttpConn, req: Request,
                     res: Response): !void {.propagate.} =
   if res.hijacked:
+    return
+  if res.frozen and res.frozenBuf.len > 0 and not res.close and not req.close and res.status != 204 and res.status != 304 and not methodIs(req, "HEAD"):
+    write(c.sock, res.frozenBuf.asSlice())
     return
   c.wire.clear()
   appendString(c.wire, "HTTP/1.1 ")

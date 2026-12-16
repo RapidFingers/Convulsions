@@ -3031,6 +3031,14 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
              "неизвестный домен: " & baseAst.name,
              "объявите его: let " & baseAst.name & " = domain N")
       if isIndex:
+        if idxExpr.kind == nkTypeName:
+          let idn = newNode(nkIdent, idxExpr.line, idxExpr.col)
+          idn.name = idxExpr.typeName
+          if baseAst.kind == nkIndex:
+            baseAst.indexExpr = idn
+          elif n.domainExpr != nil and n.domainExpr.kind == nkIndex:
+            n.domainExpr.indexExpr = idn
+          idxExpr = idn
         if (idxExpr.kind == nkIdent and idxExpr.name == "least") or
            (idxExpr.kind == nkTypeName and idxExpr.typeName == "least"):
           n.poolMode = "auto"
