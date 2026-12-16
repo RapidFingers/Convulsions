@@ -46,8 +46,8 @@ proc cvnRegexErrorAt(a: Allocator, pattern: string): int
   {.importc: "cvn_regex_error_at", cdecl.}
 
 # Ошибка синтаксиса — error.Invalid (позиция доступна через regexErrorAt).
-proc compileRegex*(a: Allocator, pattern: string): !Regex =
-  let st = try cvnRegexCompile(a, pattern)
+proc compileRegex*(a: Allocator, pattern: string): !Regex {.propagate.} =
+  let st = cvnRegexCompile(a, pattern)
   return Regex(state: st)
 
 # Полное совпадение всей строки.

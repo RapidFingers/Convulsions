@@ -71,14 +71,14 @@ proc matchPath(pattern: string, path: Slice[byte],
     if pe - pp == 1 and pb.at(pp) == '*':
       let name = pb.sub(pp, 1)
       let value = path.sub(tp, path.len - tp)
-      try params.add(Param(name: name, value: value))
+      params.add(Param(name: name, value: value))
       return true
     if pb.at(pp) == ':':
       if te <= tp:
         return false
       let name = pb.sub(pp + 1, pe - pp - 1)
       let value = path.sub(tp, te - tp)
-      try params.add(Param(name: name, value: value))
+      params.add(Param(name: name, value: value))
     else:
       if pe - pp != te - tp:
         return false
@@ -113,8 +113,8 @@ proc methodMatches(routeMethod: string, req: Request): bool =
     return true
   return false
 
-proc newRouter*(a: Allocator): !Router =
-  let routes = try newSeq[Route](a, 0)
+proc newRouter*(a: Allocator): !Router {.propagate.} =
+  let routes = newSeq[Route](a, 0)
   return Router(a: a, routes: routes)
 
 proc routerDestroy(r: var Router): void {.destructor.} =
@@ -132,14 +132,14 @@ proc isLiteralPath(path: string): bool =
   return true
 
 proc addRoute*(r: var Router, method: string, path: string,
-          h: Handler): !void =
-  try r.routes.add(Route(method: method, path: path, handler: h,
+          h: Handler): !void {.propagate.} =
+  r.routes.add(Route(method: method, path: path, handler: h,
                          hasCtx: false, literal: isLiteralPath(path)))
 
 # Маршрут с контекстом; ctx обычно ptr App, переданный в аргумент pointer.
 proc addRouteCtx*(r: var Router, method: string, path: string,
-                  h: ContextHandler, ctx: pointer): !void =
-  try r.routes.add(Route(method: method, path: path, ctxHandler: h,
+                  h: ContextHandler, ctx: pointer): !void {.propagate.} =
+  r.routes.add(Route(method: method, path: path, ctxHandler: h,
                          ctx: ctx, hasCtx: true,
                          literal: isLiteralPath(path)))
 
@@ -157,27 +157,27 @@ proc handle*(r: Router, req: Request, res: var Response,
           req2.params = params
           if route.hasCtx:
             let h = route.ctxHandler
-            try h(route.ctx, req2, res)
+            h(route.ctx, req2, res)
           else:
             let h = route.handler
-            try h(req2, res)
+            h(req2, res)
           return 0
         else:
           pathMatched = true
       i = i + 1
       continue
     params.clear()
-    let ok = try matchPath(route.path, path, params)
+    let ok = matchPath(route.path, path, params)
     if ok:
       if methodMatches(route.method, req):
         var req2 = req
         req2.params = params
         if route.hasCtx:
           let h = route.ctxHandler
-          try h(route.ctx, req2, res)
+          h(route.ctx, req2, res)
         else:
           let h = route.handler
-          try h(req2, res)
+          h(req2, res)
         return 0
       else:
         pathMatched = true

@@ -51,8 +51,8 @@ proc cvnAtomicBoolSwap(p: pointer, v: bool): bool
 proc cvnAtomicBoolCas(p: pointer, cmp: bool, newValue: bool): bool
   {.importc: "cvn_atomic_bool_cas", cdecl.}
 
-proc atomicIntNew*(a: Allocator, initial: int): !AtomicInt =
-  let st = try cvnAtomicIntNew(a, initial)
+proc atomicIntNew*(a: Allocator, initial: int): !AtomicInt {.propagate.} =
+  let st = cvnAtomicIntNew(a, initial)
   return AtomicInt(h: st)
 
 proc atomicIntDestroy*(v: var AtomicInt): void {.destructor.} =

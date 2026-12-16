@@ -33,35 +33,35 @@ proc initQueue(ctx: pointer): !void =
   let env = ptrCast[Queue](ctx)
   env.onceRuns = env.onceRuns + 1
 
-proc producer(ctx: pointer): !void =
+proc producer(ctx: pointer): !void {.propagate.} =
   let env = ptrCast[Queue](ctx)
-  try onceCall(env.once, initQueue, env)
+  onceCall(env.once, initQueue, env)
 
   var i = 0
   while i < Items:
-    try mutexLock(env.m)
+    mutexLock(env.m)
     while env.items.len - env.head >= Capacity:
-      try condWait(env.notFull, env.m)
-    try env.items.add(i)
+      condWait(env.notFull, env.m)
+    env.items.add(i)
     env.produced = env.produced + 1
     condSignal(env.notEmpty)
-    try mutexUnlock(env.m)
+    mutexUnlock(env.m)
     i = i + 1
 
-proc consumer(ctx: pointer): !void =
+proc consumer(ctx: pointer): !void {.propagate.} =
   let env = ptrCast[Queue](ctx)
-  try onceCall(env.once, initQueue, env)
+  onceCall(env.once, initQueue, env)
 
   var i = 0
   while i < Items:
-    try mutexLock(env.m)
+    mutexLock(env.m)
     while env.head == env.items.len:
-      try condWait(env.notEmpty, env.m)
+      condWait(env.notEmpty, env.m)
     let value = env.items.get(env.head)
     env.head = env.head + 1
     env.consumed = env.consumed + value
     condSignal(env.notFull)
-    try mutexUnlock(env.m)
+    mutexUnlock(env.m)
     i = i + 1
 
 proc main(): !void =
@@ -69,20 +69,22 @@ proc main(): !void =
   let env = try a.create(Queue)
   defer: a.free(env)
 
-  env.m = try mutexNew(a)
-  env.notEmpty = try condNew(a)
-  env.notFull = try condNew(a)
-  env.once = try onceNew(a)
-  env.items = try newSeq[int](a, 0)
+  try:
+    env.m = mutexNew(a)
+    env.notEmpty = condNew(a)
+    env.notFull = condNew(a)
+    env.once = onceNew(a)
+    env.items = newSeq[int](a, 0)
   env.head = 0
   env.produced = 0
   env.consumed = 0
   env.onceRuns = 0
 
-  let p = try start(a, producer, env, 0)
-  let c = try start(a, consumer, env, 0)
-  try join(p)
-  try join(c)
+  try:
+    let p = start(a, producer, env, 0)
+    let c = start(a, consumer, env, 0)
+    join(p)
+    join(c)
 
   assert(env.produced == Items)
   assert(env.consumed == 28)          # 0 + 1 + ... + 7

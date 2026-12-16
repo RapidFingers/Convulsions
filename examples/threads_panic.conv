@@ -46,18 +46,20 @@ proc main(): !void =
   let a = cAllocator()
   let env = try a.create(Shared)
   defer: a.free(env)
-  env.total = try atomicIntNew(a, 0)
-  env.gate = try semNew(a, 0)
+  try:
+    env.total = atomicIntNew(a, 0)
+    env.gate = semNew(a, 0)
 
   # --- четыре joinable-воркера, счётчик без мьютекса ---------------------
-  let t1 = try start(a, adder, env, 0)
-  let t2 = try start(a, adder, env, 0)
-  let t3 = try start(a, adder, env, 0)
-  let t4 = try start(a, adder, env, 0)
-  try join(t1)
-  try join(t2)
-  try join(t3)
-  try join(t4)
+  try:
+    let t1 = start(a, adder, env, 0)
+    let t2 = start(a, adder, env, 0)
+    let t3 = start(a, adder, env, 0)
+    let t4 = start(a, adder, env, 0)
+    join(t1)
+    join(t2)
+    join(t3)
+    join(t4)
   assert(atomicIntLoad(env.total) == 4000)
 
   # --- паника тела возвращается из join ----------------------------------

@@ -4737,6 +4737,38 @@ block:
   checkEq odoc["warnings"].len, 0, "lint try await off: предупреждений нет"
 
 block:
+  # Последовательные try в обычной !T-функции → W-TRY-SEQUENCE (одно на серию).
+  let r = checkRun(@[fixtures / "lint_try_sequence.conv", "--lint",
+                     "--diagnostics=json", "--quiet"])
+  checkEq r.code, 0, "lint try sequence: exit code (" & r.output & ")"
+  let doc = parseJson(r.output.strip)
+  checkEq doc["warnings"].len, 1, "lint try sequence: одно предупреждение"
+  let w = doc["warnings"][0]
+  checkEq w["code"].getStr, "W-TRY-SEQUENCE", "lint try sequence: код"
+  check "try:" in w["hint"].getStr, "lint try sequence: hint про try:"
+  let off = checkRun(@[fixtures / "lint_try_sequence.conv", "--diagnostics=json",
+                       "--quiet"])
+  let odoc = parseJson(off.output.strip)
+  checkEq odoc["warnings"].len, 0, "lint try sequence off: предупреждений нет"
+
+block:
+  # Процедура без обработки ошибок → W-TRY-PROPAGATE вместо try.
+  let r = checkRun(@[fixtures / "lint_try_propagate.conv", "--lint",
+                     "--diagnostics=json", "--quiet"])
+  checkEq r.code, 0, "lint try propagate: exit code (" & r.output & ")"
+  let doc = parseJson(r.output.strip)
+  checkEq doc["warnings"].len, 1, "lint try propagate: одно предупреждение"
+  let w = doc["warnings"][0]
+  checkEq w["code"].getStr, "W-TRY-PROPAGATE", "lint try propagate: код"
+  check "{.propagate.}" in w["hint"].getStr,
+        "lint try propagate: hint про {.propagate.}"
+  let off = checkRun(@[fixtures / "lint_try_propagate.conv",
+                       "--diagnostics=json", "--quiet"])
+  let odoc = parseJson(off.output.strip)
+  checkEq odoc["warnings"].len, 0,
+          "lint try propagate off: предупреждений нет"
+
+block:
   # --strict-propagate не поднимает линт-сайты в ошибку.
   let r = checkRun(@[fixtures / "lint_try.conv", "--lint",
                      "--strict-propagate", "--quiet", "--no-warnings"])

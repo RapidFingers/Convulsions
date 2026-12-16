@@ -470,12 +470,12 @@ proc toDateTimeAt*(t: Time, offsetSeconds: int): !DateTime =
   let shifted = time(t.secs + offsetSeconds, int64(t.nanos))
   return toDateTime(shifted)
 
-proc fromDateTimeAt*(dt: DateTime, offsetSeconds: int): !Time =
-  let t = try fromDateTime(dt)
+proc fromDateTimeAt*(dt: DateTime, offsetSeconds: int): !Time {.propagate.} =
+  let t = fromDateTime(dt)
   return time(t.secs - offsetSeconds, int64(t.nanos))
 
-proc toDate*(t: Time): !Date =
-  let dt = try toDateTime(t)
+proc toDate*(t: Time): !Date {.propagate.} =
+  let dt = toDateTime(t)
   return Date(year: dt.year, month: dt.month, day: dt.day)
 
 proc toTimeOfDay*(t: Time): TimeOfDay =
@@ -496,35 +496,35 @@ proc endOfDay*(d: Date): !Time =
 
 # --------------------------------------------------------- форматирование ---
 
-proc appendString(w: var Seq[byte], s: string): !void =
+proc appendString(w: var Seq[byte], s: string): !void {.propagate.} =
   let b = s.bytes()
   var i = 0
   while i < b.len:
     let ch = b.at(i)
-    try w.add(ch)
+    w.add(ch)
     i = i + 1
 
-proc appendDigit(w: var Seq[byte], d: int): !void =
+proc appendDigit(w: var Seq[byte], d: int): !void {.propagate.} =
   let digits = "0123456789"
   let db = digits.bytes()
   let ch = db.at(d)
-  try w.add(ch)
+  w.add(ch)
 
-proc appendInt(w: var Seq[byte], v0: int): !void =
+proc appendInt(w: var Seq[byte], v0: int): !void {.propagate.} =
   var v = v0
   if v == 0:
-    try appendDigit(w, 0)
+    appendDigit(w, 0)
     return
   var div = 1
   while v / div >= 10:
     div = div * 10
   while div > 0:
     let d = v / div
-    try appendDigit(w, d)
+    appendDigit(w, d)
     v = v - d * div
     div = div / 10
 
-proc appendPadded(w: var Seq[byte], v: int, width: int): !void =
+proc appendPadded(w: var Seq[byte], v: int, width: int): !void {.propagate.} =
   var div = 1
   var k = 1
   while k < width:
@@ -533,40 +533,40 @@ proc appendPadded(w: var Seq[byte], v: int, width: int): !void =
   var n = v
   while div > 0:
     let d = n / div
-    try appendDigit(w, d)
+    appendDigit(w, d)
     n = n - d * div
     div = div / 10
 
-proc appendFraction(w: var Seq[byte], nanos: int): !void =
+proc appendFraction(w: var Seq[byte], nanos: int): !void {.propagate.} =
   if nanos == 0:
     return
-  try w.add('.')
+  w.add('.')
   if nanos % 1000000 == 0:
-    try appendPadded(w, nanos / 1000000, 3)
+    appendPadded(w, nanos / 1000000, 3)
   elif nanos % 1000 == 0:
-    try appendPadded(w, nanos / 1000, 6)
+    appendPadded(w, nanos / 1000, 6)
   else:
-    try appendPadded(w, nanos, 9)
+    appendPadded(w, nanos, 9)
 
 proc strFromBytes(a: Allocator, p: ptr byte, n: int): !string
   {.importc: "cvn_time_str_from_bytes", cdecl.}
 
-proc finishString(a: Allocator, w: var Seq[byte]): !string =
+proc finishString(a: Allocator, w: var Seq[byte]): !string {.propagate.} =
   let sl = w.asSlice()
-  let s = try strFromBytes(a, sl.data, w.len)
+  let s = strFromBytes(a, sl.data, w.len)
   w.destroy()
   return s
 
-proc formatDate*(a: Allocator, d: Date): !string =
+proc formatDate*(a: Allocator, d: Date): !string {.propagate.} =
   if not isValidDate(d):
     return fail[string](error.Invalid)
-  var w = try newSeq[byte](a, 0)
+  var w = newSeq[byte](a, 0)
   errdefer: w.destroy()
-  try appendPadded(w, int(d.year), 4)
-  try appendString(w, "-")
-  try appendPadded(w, int(d.month), 2)
-  try appendString(w, "-")
-  try appendPadded(w, int(d.day), 2)
+  appendPadded(w, int(d.year), 4)
+  appendString(w, "-")
+  appendPadded(w, int(d.month), 2)
+  appendString(w, "-")
+  appendPadded(w, int(d.day), 2)
   return finishString(a, w)
 
 proc formatTimeOfDay*(a: Allocator, t: TimeOfDay): !string =
@@ -574,36 +574,37 @@ proc formatTimeOfDay*(a: Allocator, t: TimeOfDay): !string =
     return fail[string](error.Invalid)
   var w = try newSeq[byte](a, 0)
   errdefer: w.destroy()
-  try appendPadded(w, int(t.hour), 2)
-  try appendString(w, ":")
-  try appendPadded(w, int(t.minute), 2)
-  try appendString(w, ":")
-  try appendPadded(w, int(t.second), 2)
-  try appendFraction(w, int(t.nanos))
+  try:
+    appendPadded(w, int(t.hour), 2)
+    appendString(w, ":")
+    appendPadded(w, int(t.minute), 2)
+    appendString(w, ":")
+    appendPadded(w, int(t.second), 2)
+    appendFraction(w, int(t.nanos))
   return finishString(a, w)
 
-proc formatDateTime*(a: Allocator, dt: DateTime): !string =
+proc formatDateTime*(a: Allocator, dt: DateTime): !string {.propagate.} =
   if not isValidDateTime(dt):
     return fail[string](error.Invalid)
-  var w = try newSeq[byte](a, 0)
+  var w = newSeq[byte](a, 0)
   errdefer: w.destroy()
-  try appendPadded(w, int(dt.year), 4)
-  try appendString(w, "-")
-  try appendPadded(w, int(dt.month), 2)
-  try appendString(w, "-")
-  try appendPadded(w, int(dt.day), 2)
-  try appendString(w, "T")
-  try appendPadded(w, int(dt.hour), 2)
-  try appendString(w, ":")
-  try appendPadded(w, int(dt.minute), 2)
-  try appendString(w, ":")
-  try appendPadded(w, int(dt.second), 2)
-  try appendFraction(w, int(dt.nanos))
+  appendPadded(w, int(dt.year), 4)
+  appendString(w, "-")
+  appendPadded(w, int(dt.month), 2)
+  appendString(w, "-")
+  appendPadded(w, int(dt.day), 2)
+  appendString(w, "T")
+  appendPadded(w, int(dt.hour), 2)
+  appendString(w, ":")
+  appendPadded(w, int(dt.minute), 2)
+  appendString(w, ":")
+  appendPadded(w, int(dt.second), 2)
+  appendFraction(w, int(dt.nanos))
   return finishString(a, w)
 
-proc formatTime*(a: Allocator, t: Time): !string =
-  let dt = try toDateTime(t)
-  let base = try formatDateTime(a, dt)
+proc formatTime*(a: Allocator, t: Time): !string {.propagate.} =
+  let dt = toDateTime(t)
+  let base = formatDateTime(a, dt)
   defer: base.destroy()
   return concat(a, base, "Z")
 
@@ -621,16 +622,18 @@ proc formatOffset(a: Allocator, offsetSeconds: int): !string =
     try appendString(w, "-")
   else:
     try appendString(w, "+")
-  try appendPadded(w, off / 3600, 2)
-  try appendString(w, ":")
-  try appendPadded(w, (off % 3600) / 60, 2)
+  try:
+    appendPadded(w, off / 3600, 2)
+    appendString(w, ":")
+    appendPadded(w, (off % 3600) / 60, 2)
   return finishString(a, w)
 
 proc formatTimeAt*(a: Allocator, t: Time, offsetSeconds: int): !string =
   if offsetSeconds % 60 != 0:
     return fail[string](error.Invalid)
-  let dt = try toDateTimeAt(t, offsetSeconds)
-  let base = try formatDateTime(a, dt)
+  let base = try:
+    let dt = toDateTimeAt(t, offsetSeconds)
+    formatDateTime(a, dt)
   defer: base.destroy()
   if offsetSeconds == 0:
     return concat(a, base, "Z")
@@ -638,25 +641,25 @@ proc formatTimeAt*(a: Allocator, t: Time, offsetSeconds: int): !string =
   defer: off.destroy()
   return concat(a, base, off)
 
-proc formatSpan*(a: Allocator, s: Span): !string =
-  var w = try newSeq[byte](a, 0)
+proc formatSpan*(a: Allocator, s: Span): !string {.propagate.} =
+  var w = newSeq[byte](a, 0)
   errdefer: w.destroy()
   let neg = spanCompare(s, span(0, 0)) < 0
   let v = spanAbs(s)
   if neg:
-    try appendString(w, "-")
+    appendString(w, "-")
   if v.secs == 0:
     if v.nanos == 0:
-      try appendString(w, "0s")
+      appendString(w, "0s")
     elif v.nanos % 1000000 == 0:
-      try appendInt(w, int(v.nanos / 1000000))
-      try appendString(w, "ms")
+      appendInt(w, int(v.nanos / 1000000))
+      appendString(w, "ms")
     elif v.nanos % 1000 == 0:
-      try appendInt(w, int(v.nanos / 1000))
-      try appendString(w, "us")
+      appendInt(w, int(v.nanos / 1000))
+      appendString(w, "us")
     else:
-      try appendInt(w, int(v.nanos))
-      try appendString(w, "ns")
+      appendInt(w, int(v.nanos))
+      appendString(w, "ns")
     return finishString(a, w)
   var rem = v.secs
   let days = rem / 86400
@@ -666,18 +669,18 @@ proc formatSpan*(a: Allocator, s: Span): !string =
   let minutes = rem / 60
   let seconds = rem % 60
   if days > 0:
-    try appendInt(w, days)
-    try appendString(w, "d")
+    appendInt(w, days)
+    appendString(w, "d")
   if hours > 0:
-    try appendInt(w, hours)
-    try appendString(w, "h")
+    appendInt(w, hours)
+    appendString(w, "h")
   if minutes > 0:
-    try appendInt(w, minutes)
-    try appendString(w, "m")
+    appendInt(w, minutes)
+    appendString(w, "m")
   if seconds > 0 or v.nanos > 0:
-    try appendInt(w, seconds)
-    try appendFraction(w, int(v.nanos))
-    try appendString(w, "s")
+    appendInt(w, seconds)
+    appendFraction(w, int(v.nanos))
+    appendString(w, "s")
   return finishString(a, w)
 
 proc formatSpanIso*(a: Allocator, s: Span): !string =
@@ -695,8 +698,9 @@ proc formatSpanIso*(a: Allocator, s: Span): !string =
   let minutes = rem / 60
   let seconds = rem % 60
   if days > 0:
-    try appendInt(w, days)
-    try appendString(w, "D")
+    try:
+      appendInt(w, days)
+      appendString(w, "D")
   let hasTime = hours > 0 or minutes > 0 or seconds > 0 or v.nanos > 0
   if not hasTime:
     if days == 0:
@@ -704,15 +708,18 @@ proc formatSpanIso*(a: Allocator, s: Span): !string =
     return finishString(a, w)
   try appendString(w, "T")
   if hours > 0:
-    try appendInt(w, hours)
-    try appendString(w, "H")
+    try:
+      appendInt(w, hours)
+      appendString(w, "H")
   if minutes > 0:
-    try appendInt(w, minutes)
-    try appendString(w, "M")
+    try:
+      appendInt(w, minutes)
+      appendString(w, "M")
   if seconds > 0 or v.nanos > 0 or (hours == 0 and minutes == 0):
-    try appendInt(w, seconds)
-    try appendFraction(w, int(v.nanos))
-    try appendString(w, "S")
+    try:
+      appendInt(w, seconds)
+      appendFraction(w, int(v.nanos))
+      appendString(w, "S")
   return finishString(a, w)
 
 # --------------------------------------------------------------- разбор ----
@@ -767,7 +774,7 @@ proc parseFractionAt(s: string, start: int, endOut: var int): !int =
   endOut = i
   return v * scale
 
-proc parseOffsetAt(s: string, start: int, end: int): !int =
+proc parseOffsetAt(s: string, start: int, end: int): !int {.propagate.} =
   if end - start != 6:
     return fail[int](error.Invalid)
   let c = byteAt(s, start)
@@ -775,10 +782,10 @@ proc parseOffsetAt(s: string, start: int, end: int): !int =
     return fail[int](error.Invalid)
   if byteAt(s, start + 3) != int(':'):
     return fail[int](error.Invalid)
-  let h = try parseFixed(s, start + 1, 2)
-  let m = try parseFixed(s, start + 4, 2)
+  let h = parseFixed(s, start + 1, 2)
   if h > 23:
     return fail[int](error.Invalid)
+  let m = parseFixed(s, start + 4, 2)
   if m > 59:
     return fail[int](error.Invalid)
   let off = h * 3600 + m * 60
@@ -786,31 +793,32 @@ proc parseOffsetAt(s: string, start: int, end: int): !int =
     return 0 - off
   return off
 
-proc parseDateAt(s: string, start: int): !Date =
+proc parseDateAt(s: string, start: int): !Date {.propagate.} =
   if byteAt(s, start + 4) != int('-'):
     return fail[Date](error.Invalid)
   if byteAt(s, start + 7) != int('-'):
     return fail[Date](error.Invalid)
-  let y = try parseFixed(s, start, 4)
-  let m = try parseFixed(s, start + 5, 2)
-  let d = try parseFixed(s, start + 8, 2)
-  return date(uint16(y), uint8(m), uint8(d))
+  let y = parseFixed(s, start, 4)
+  let m = parseFixed(s, start + 5, 2)
+  let d = parseFixed(s, start + 8, 2)
+  let res = date(uint16(y), uint8(m), uint8(d))
+  return res
 
 proc parseDate*(s: string): !Date =
   if s.len != 10:
     return fail[Date](error.Invalid)
   return parseDateAt(s, 0)
 
-proc parseTimeOfDayAt(s: string, start: int, end: int): !TimeOfDay =
+proc parseTimeOfDayAt(s: string, start: int, end: int): !TimeOfDay {.propagate.} =
   if end - start < 8:
     return fail[TimeOfDay](error.Invalid)
   if byteAt(s, start + 2) != int(':'):
     return fail[TimeOfDay](error.Invalid)
   if byteAt(s, start + 5) != int(':'):
     return fail[TimeOfDay](error.Invalid)
-  let h = try parseFixed(s, start, 2)
-  let mi = try parseFixed(s, start + 3, 2)
-  let se = try parseFixed(s, start + 6, 2)
+  let h = parseFixed(s, start, 2)
+  let mi = parseFixed(s, start + 3, 2)
+  let se = parseFixed(s, start + 6, 2)
   var nanos = 0
   if end - start > 8:
     if byteAt(s, start + 8) != int('.'):
@@ -820,7 +828,7 @@ proc parseTimeOfDayAt(s: string, start: int, end: int): !TimeOfDay =
     if end - start - 9 > 9:
       return fail[TimeOfDay](error.Invalid)
     var next = start + 9
-    nanos = try parseFractionAt(s, start + 9, next)
+    nanos = parseFractionAt(s, start + 9, next)
     if next != end:
       return fail[TimeOfDay](error.Invalid)
   return timeOfDay(uint8(h), uint8(mi), uint8(se), uint32(nanos))
@@ -828,14 +836,14 @@ proc parseTimeOfDayAt(s: string, start: int, end: int): !TimeOfDay =
 proc parseTimeOfDay*(s: string): !TimeOfDay =
   return parseTimeOfDayAt(s, 0, s.len)
 
-proc parseDateTimeRange(s: string, end: int): !DateTime =
+proc parseDateTimeRange(s: string, end: int): !DateTime {.propagate.} =
   if end < 19:
     return fail[DateTime](error.Invalid)
-  let d = try parseDateAt(s, 0)
+  let d = parseDateAt(s, 0)
   let sep = byteAt(s, 10)
   if sep != int('T') and sep != int(' '):
     return fail[DateTime](error.Invalid)
-  let t = try parseTimeOfDayAt(s, 11, end)
+  let t = parseTimeOfDayAt(s, 11, end)
   return dateTime(d.year, d.month, d.day, t.hour, t.minute, t.second, t.nanos)
 
 proc parseDateTime*(s: string): !DateTime =
@@ -846,7 +854,7 @@ proc parseDateTime*(s: string): !DateTime =
       end = end - 1
   return parseDateTimeRange(s, end)
 
-proc parseTime*(s: string): !Time =
+proc parseTime*(s: string): !Time {.propagate.} =
   var end = s.len
   var offset = 0
   var zulu = false
@@ -860,11 +868,11 @@ proc parseTime*(s: string): !Time =
     while i >= 10:
       let c = byteAt(s, i)
       if c == int('+') or c == int('-'):
-        offset = try parseOffsetAt(s, i, s.len)
+        offset = parseOffsetAt(s, i, s.len)
         end = i
         i = 9
       i = i - 1
-  let dt = try parseDateTimeRange(s, end)
+  let dt = parseDateTimeRange(s, end)
   return fromDateTimeAt(dt, offset)
 
 proc parseFixedDynamic(s: string, start: int, nextOut: var int): !int =

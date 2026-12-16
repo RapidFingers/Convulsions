@@ -23,13 +23,13 @@ type
     n: int64
     iters: int
 
-proc worker(ctx: pointer): !void =
+proc worker(ctx: pointer): !void {.propagate.} =
   let env = ptrCast[Shared](ctx)
   var i = 0
   while i < env.iters:
-    try mutexLock(env.m)
+    mutexLock(env.m)
     env.n = env.n + 1
-    try mutexUnlock(env.m)
+    mutexUnlock(env.m)
     i = i + 1
 
 proc main(): !void =
@@ -43,10 +43,11 @@ proc main(): !void =
   env.n = 0
   env.iters = 1000
 
-  let t1 = try start(a, worker, env, 0)
-  let t2 = try start(a, worker, env, 0)
-  try join(t1)
-  try join(t2)
+  try:
+    let t1 = start(a, worker, env, 0)
+    let t2 = start(a, worker, env, 0)
+    join(t1)
+    join(t2)
 
   # Без гонки: инкременты шли под мьютексом, join дождался обоих потоков.
   assert(env.n == 2000)

@@ -14,6 +14,7 @@ proc main(): !void =
   let port = 8080
   let debug = true
 
-  try print("name = {}, port = {}", name, port)
-  try print("{0} + {0} = {1}", port, port * 2)
-  try print("{{debug}} = {}", debug)
+  try:
+    print("name = {}, port = {}", name, port)
+    print("{0} + {0} = {1}", port, port * 2)
+    print("{{debug}} = {}", debug)

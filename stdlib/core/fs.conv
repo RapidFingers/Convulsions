@@ -102,11 +102,12 @@ proc renamePath*(src: string, dst: string): !void {.propagate.} =
 
 # ---------------------------------------------------------- метаданные ---
 
-proc statOf(path: string, follow: bool): !PathStat =
-  let k = try cvnFsStatKind(path, follow)
-  let s = try cvnFsStatSize(path, follow)
-  let m = try cvnFsStatMtime(path, follow)
-  return PathStat(kind: k, size: s, mtime: m)
+proc statOf(path: string, follow: bool): !PathStat {.propagate.} =
+  let k = cvnFsStatKind(path, follow)
+  let s = cvnFsStatSize(path, follow)
+  let m = cvnFsStatMtime(path, follow)
+  let res = PathStat(kind: k, size: s, mtime: m)
+  return res
 
 # Метаданные; симлинк раскрывается.
 proc statPath*(path: string): !PathStat =
@@ -152,8 +153,8 @@ proc pathBase*(a: Allocator, path: string): !string {.propagate.} =
 
 # ------------------------------------------------------------- обход -----
 
-proc openDir*(a: Allocator, path: string): !Dir =
-  let st = try cvnFsDirOpen(a, path)
+proc openDir*(a: Allocator, path: string): !Dir {.propagate.} =
+  let st = cvnFsDirOpen(a, path)
   return Dir(state: st)
 
 # Следующее имя; в конце — error.Eof. dirKind/dirSize относятся к нему.
@@ -174,19 +175,19 @@ proc dirDestroy(d: var Dir): void {.destructor.} =
   d = Dir()
 
 # Присоединить имя к базе; при ошибке освободить имя.
-proc joinOwned(a: Allocator, base: string, name: string): !string =
+proc joinOwned(a: Allocator, base: string, name: string): !string {.propagate.} =
   errdefer: name.destroy()
-  return try pathJoin(a, base, name)
+  return pathJoin(a, base, name)
 
 # Передать владение entry в Seq; при ошибке освободить.
-proc addEntry(out: var Seq[DirEntry], entry: DirEntry): !void =
+proc addEntry(out: var Seq[DirEntry], entry: DirEntry): !void {.propagate.} =
   errdefer: entry.destroy()
-  try out.add(entry)
+  out.add(entry)
 
 # Передать владение строкой в Seq; при ошибке освободить.
-proc addPath(out: var Seq[string], p: string): !void =
+proc addPath(out: var Seq[string], p: string): !void {.propagate.} =
   errdefer: p.destroy()
-  try out.add(p)
+  out.add(p)
 
 # Непосредственные дети каталога, отсортированные по имени.
 proc listDir*(a: Allocator, path: string): !Seq[DirEntry] =
@@ -208,27 +209,27 @@ proc listDir*(a: Allocator, path: string): !Seq[DirEntry] =
   return out
 
 # Глубокая копия DirEntry: результат не зависит от временного listDir.
-proc copyEntry(a: Allocator, e: DirEntry): !DirEntry =
-  let n = try concat(a, e.name, "")
+proc copyEntry(a: Allocator, e: DirEntry): !DirEntry {.propagate.} =
+  let n = concat(a, e.name, "")
   errdefer: n.destroy()
-  let p = try concat(a, e.path, "")
+  let p = concat(a, e.path, "")
   return DirEntry(name: n, path: p, kind: e.kind, size: e.size)
 
-proc walkInto(a: Allocator, root: string, out: var Seq[DirEntry]): !void =
-  let entries = try listDir(a, root)
+proc walkInto(a: Allocator, root: string, out: var Seq[DirEntry]): !void {.propagate.} =
+  let entries = listDir(a, root)
   defer: entries.destroy()
   for e in entries:
-    let copy = try copyEntry(a, e)
-    try addEntry(out, copy)
+    let copy = copyEntry(a, e)
+    addEntry(out, copy)
     if e.kind == kindDir():
-      try walkInto(a, e.path, out)
+      walkInto(a, e.path, out)
 
 # Рекурсивный обход: depth-first, внутри каталога — по имени.
 # Симлинк-каталоги не раскрываются.
-proc walkDir*(a: Allocator, root: string): !Seq[DirEntry] =
-  var out = try newSeq[DirEntry](a, 0)
+proc walkDir*(a: Allocator, root: string): !Seq[DirEntry] {.propagate.} =
+  var out = newSeq[DirEntry](a, 0)
   errdefer: out.destroy()
-  try walkInto(a, root, out)
+  walkInto(a, root, out)
   return out
 
 # ------------------------------------------------------------- поиск -----
@@ -272,16 +273,16 @@ proc globMatch(pattern: string, text: string): bool =
 
 # Рекурсивно найти обычные файлы, basename которых подходит под маску.
 # Пустая маска — все файлы. Регистрозависимо, '*'/'?' — байтовые.
-proc findFiles*(a: Allocator, root: string, pattern: string): !Seq[string] =
-  let all = try walkDir(a, root)
+proc findFiles*(a: Allocator, root: string, pattern: string): !Seq[string] {.propagate.} =
+  let all = walkDir(a, root)
   defer: all.destroy()
-  var out = try newSeq[string](a, 0)
+  var out = newSeq[string](a, 0)
   errdefer: out.destroy()
   for e in all:
     if e.kind == kindFile():
       if pattern.len == 0 or globMatch(pattern, e.name):
-        let p = try concat(a, e.path, "")
-        try addPath(out, p)
+        let p = concat(a, e.path, "")
+        addPath(out, p)
   return out
 
 # ---------------------------------------------------------- удаление -----
@@ -334,15 +335,15 @@ proc unsafeTreePath(path: string): bool =
 
 # Рекурсивно удалить дерево. Отсутствующий путь — ошибка. Симлинки не
 # раскрываются: удаляется сама ссылка. Для файла работает как removePath.
-proc removeTree*(path: string): !void =
+proc removeTree*(path: string): !void {.propagate.} =
   if unsafeTreePath(path):
-    try fail[void](error.Invalid)
-  let st = try lstatPath(path)
+    fail[void](error.Invalid)
+  let st = lstatPath(path)
   if st.kind != kindDir():
-    try removePath(path)
+    removePath(path)
     return
-  let entries = try listDir(cAllocator(), path)
+  let entries = listDir(cAllocator(), path)
   defer: entries.destroy()
   for e in entries:
-    try removeTree(e.path)
-  try removeDir(path)
+    removeTree(e.path)
+  removeDir(path)

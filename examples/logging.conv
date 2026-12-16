@@ -9,7 +9,7 @@ proc main(): !void {.propagate.} =
   logSetLevel(logLevelDebug())
   logSetTimestamps(true)
   # Приёмник: "stderr" (по умолчанию) | "stdout" | "file:app.log" | "none".
-  try logSetTarget("stderr")
+  logSetTarget("stderr")
 
   logTrace("trace: отфильтровано при уровне debug")
   logDebug("debug: полезно при разработке")
@@ -25,4 +25,4 @@ proc main(): !void {.propagate.} =
     logTrace("эта ветка не выполнится")
 
   logFlush() # дождаться, пока очередь будет выведена
-  try println("logging-ok")
+  println("logging-ok")

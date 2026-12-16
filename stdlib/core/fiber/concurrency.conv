@@ -30,8 +30,8 @@ proc cvnChannelClose(state: pointer): void
 proc cvnChannelFree(state: pointer): void
   {.importc: "cvn_channel_free", cdecl.}
 
-proc newChannel*(a: Allocator, capacity: int): !Channel =
-  let st = try cvnChannelNew(a, capacity)
+proc newChannel*(a: Allocator, capacity: int): !Channel {.propagate.} =
+  let st = cvnChannelNew(a, capacity)
   return Channel(state: st)
 
 proc send*(c: Channel, value: string): !void {.propagate.} =

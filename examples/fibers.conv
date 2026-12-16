@@ -34,9 +34,9 @@ proc main(): !void {.propagate.} =
   let a = spawn work(1)
   let b = spawn work(2)
   let c = spawn work(3)
-  let ra = try await a
-  let rb = try await b
-  let rc = try await c
+  let ra = await a
+  let rb = await b
+  let rc = await c
   assert(ra == 2)
   assert(rb == 4)
   assert(rc == 6)
@@ -47,7 +47,7 @@ proc main(): !void {.propagate.} =
   let p = spawn producer(ch)
   let c2 = spawn consumer(ch)
   discard await p
-  let total = try await c2
+  let total = await c2
   assert(total == 14)          # длины "alpha" + "beta" + "gamma"
 
-  try println("fibers ok")
+  println("fibers ok")

@@ -14,6 +14,8 @@ proc kindText(site: PropSite): string =
   of pkCatchNoElse: "unhandled codes"
   of pkTryRedundant: "redundant try"
   of pkTryNested: "nested try"
+  of pkTrySequence: "try sequence"
+  of pkTryPropagate: "suggest-propagate"
 
 proc siteDetail(site: PropSite): string =
   ## Что именно происходит в точке выхода.
@@ -25,8 +27,10 @@ proc siteDetail(site: PropSite): string =
       site.callee & " -> " & site.resultType
   of pkCatchNoElse:
     "catch without else"
-  of pkTryRedundant, pkTryNested:
+  of pkTryRedundant, pkTryNested, pkTrySequence:
     "explicit try"
+  of pkTryPropagate:
+    "no error handling"
 
 proc plural(n: int; one, many: string): string =
   if n == 1: one else: many

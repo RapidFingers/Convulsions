@@ -37,8 +37,8 @@ type
 
 proc cvnMutexNew(a: Allocator): !pointer {.importc: "cvn_mutex_new", cdecl.}
 
-proc mutexNew*(a: Allocator): !Mutex =
-  let st = try cvnMutexNew(a)
+proc mutexNew*(a: Allocator): !Mutex {.propagate.} =
+  let st = cvnMutexNew(a)
   return Mutex(state: st)
 
 proc cvnMutexFree(m: pointer): void {.importc: "cvn_mutex_free", cdecl.}
@@ -68,8 +68,8 @@ proc mutexTryLock*(m: Mutex): bool =
 
 proc cvnCondNew(a: Allocator): !pointer {.importc: "cvn_cond_new", cdecl.}
 
-proc condNew*(a: Allocator): !CondVar =
-  let st = try cvnCondNew(a)
+proc condNew*(a: Allocator): !CondVar {.propagate.} =
+  let st = cvnCondNew(a)
   return CondVar(state: st)
 
 proc cvnCondFree(c: pointer): void {.importc: "cvn_cond_free", cdecl.}
@@ -106,8 +106,8 @@ proc condBroadcast*(c: CondVar): void =
 
 proc cvnOnceNew(a: Allocator): !pointer {.importc: "cvn_once_new", cdecl.}
 
-proc onceNew*(a: Allocator): !Once =
-  let st = try cvnOnceNew(a)
+proc onceNew*(a: Allocator): !Once {.propagate.} =
+  let st = cvnOnceNew(a)
   return Once(state: st)
 
 proc cvnOnceFree(o: pointer): void {.importc: "cvn_once_free", cdecl.}
@@ -130,8 +130,8 @@ proc onceCall*(o: Once, body: OnceBody, ctx: pointer): !void {.propagate.} =
 proc cvnSemNew(a: Allocator, initial: int64): !pointer
   {.importc: "cvn_sem_new", cdecl.}
 
-proc semNew*(a: Allocator, initial: int): !Semaphore =
-  let st = try cvnSemNew(a, int64(initial))
+proc semNew*(a: Allocator, initial: int): !Semaphore {.propagate.} =
+  let st = cvnSemNew(a, int64(initial))
   return Semaphore(state: st)
 
 proc cvnSemFree(s: pointer): void {.importc: "cvn_sem_free", cdecl.}

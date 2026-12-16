@@ -1,0 +1,22 @@
+{.profile: system.}
+# Линт --lint: последовательные try в процедуре с обработкой ошибок → W-TRY-SEQUENCE.
+
+import core/io
+
+proc f(): !int =
+  return 41
+
+proc seq(): !int =
+  let a = try f()
+  let b = try f()
+  let z = f() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  return a + b + z
+
+proc main(): !void =
+  let x = seq() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  assert(x == 82)
+  try println("lint-try-sequence-ok")

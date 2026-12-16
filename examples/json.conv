@@ -19,23 +19,23 @@ type
 
 proc main(): !void {.propagate.} =
   let a = cAllocator()
-  var scores = try newSeq[int](a, 0)
+  var scores = newSeq[int](a, 0)
   defer: scores.destroy()
-  try scores.add(10)
-  try scores.add(20)
+  scores.add(10)
+  scores.add(20)
 
   let p = Person(name: "Bob",
                  address: Address(city: "Moscow", zip: 101),
                  nick: some("bobby"),
                  scores: scores)
-  let text = try toJson(p, a)
+  let text = toJson(p, a)
   defer: text.destroy()
   println(text)
 
-  var copy = try fromJson[Person](text, a)
+  var copy = fromJson[Person](text, a)
   defer: copy.destroy()
   assert(equal(copy.name, "Bob"))
   assert(equal(copy.address.city, "Moscow"))
   assert(copy.nick.has)
   assert(copy.scores.len == 2)
-  try println("json-ok")
+  println("json-ok")

@@ -23,9 +23,9 @@ proc at*[T](s: Slice[T], i: int): T =
 proc bytes*(s: string): Slice[byte] =
   return Slice[byte](data: stringData(s), len: s.len)
 
-proc newBuffer*(a: Allocator, capacity: int): !Buffer =
+proc newBuffer*(a: Allocator, capacity: int): !Buffer {.propagate.} =
   assert(capacity > 0)
-  let p = try allocBytes(a, capacity)
+  let p = allocBytes(a, capacity)
   return Buffer(data: p, len: capacity, alloc: a)
 
 proc slice*(b: Buffer): Slice[byte] =

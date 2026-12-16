@@ -48,12 +48,12 @@ proc serve(l: Socket, wg: WaitGroup, conns: SocketSet): !void =
 proc main(): !void {.propagate.} =
   logSetLevel(logLevelInfo())
   installSignalHandlers()
-  let wg = try newWaitGroup()
+  let wg = newWaitGroup()
   defer: wg.destroy()
-  let conns = try newSocketSet()
+  let conns = newSocketSet()
   defer: conns.destroy()
 
-  let l = try listen("127.0.0.1", 8080)
+  let l = listen("127.0.0.1", 8080)
   logInfo("listening on 127.0.0.1:8080")
   let srv = spawn serve(l, wg, conns)
 
@@ -62,7 +62,7 @@ proc main(): !void {.propagate.} =
   l.close()                 # будит accept
   conns.shutdownAll()       # будит активные read/write
   discard wg.waitTimeout(5000)
-  try await srv
+  discard await srv
   logInfo("server stopped")
   logFlush()
   println("graceful-server-ok")

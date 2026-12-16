@@ -119,48 +119,49 @@ proc appendBytesTo(w: var Seq[byte], b: Slice[byte]): !void {.propagate.} =
   if b.len <= 0:
     return
   let old = w.len
-  try w.reserve(old + b.len)
+  w.reserve(old + b.len)
   w.len = old + b.len
   let dst = w.subSlice(old, b.len)
   memCopy(dst.data, b.data, b.len)
 
-proc newResponse*(a: Allocator, status: int): !Response =
-  let headers = try newSeq[Header](a, 0)
-  let strings = try newSeq[string](a, 0)
-  let body = try newSeq[byte](a, 0)
-  let ct = try newSeq[byte](a, 0)
-  return Response(status: status, headers: headers, headerStrings: strings,
-                  bodyBuf: body, contentTypeBuf: ct, alloc: a, ready: true)
+proc newResponse*(a: Allocator, status: int): !Response {.propagate.} =
+  let headers = newSeq[Header](a, 0)
+  let strings = newSeq[string](a, 0)
+  let body = newSeq[byte](a, 0)
+  let ct = newSeq[byte](a, 0)
+  let res = Response(status: status, headers: headers, headerStrings: strings,
+           bodyBuf: body, contentTypeBuf: ct, alloc: a, ready: true)
+  return res
 
 # Arena/аллокатор Response: static helper читает файл сразу в него.
 proc responseAllocator*(res: Response): Allocator =
   return res.alloc
 
-proc addHeader*(res: var Response, name: string, value: string): !void =
+proc addHeader*(res: var Response, name: string, value: string): !void {.propagate.} =
   if not res.ready:
-    try fail[void](error.Invalid)
-  let n = try copyString(res.alloc, name)
-  let v = try copyString(res.alloc, value)
-  try res.headerStrings.add(n)
-  try res.headerStrings.add(v)
+    fail[void](error.Invalid)
+  let n = copyString(res.alloc, name)
+  let v = copyString(res.alloc, value)
+  res.headerStrings.add(n)
+  res.headerStrings.add(v)
   let nb = n.bytes()
   let vb = v.bytes()
-  try res.headers.add(Header(name: nb, value: vb))
+  res.headers.add(Header(name: nb, value: vb))
 
-proc setBodyBytes*(res: var Response, body: Slice[byte]): !void =
+proc setBodyBytes*(res: var Response, body: Slice[byte]): !void {.propagate.} =
   if not res.ready:
-    try fail[void](error.Invalid)
+    fail[void](error.Invalid)
   res.bodyBuf.clear()
-  try res.bodyBuf.reserve(body.len)
+  res.bodyBuf.reserve(body.len)
   res.bodyBuf.len = body.len
   let sl = res.bodyBuf.asSlice()
   if body.len > 0:
     memCopy(sl.data, body.data, body.len)
   res.body = sl
 
-proc setBody*(res: var Response, body: string): !void =
+proc setBody*(res: var Response, body: string): !void {.propagate.} =
   let b = body.bytes()
-  try res.setBodyBytes(b)
+  res.setBodyBytes(b)
 
 # Передать владение готовым Seq[byte] без копирования. После успеха
 # вызывающий не делает body.destroy(): им владеет Response. При error.Invalid
@@ -172,12 +173,12 @@ proc setBodyOwned*(res: var Response, body: Seq[byte]): !void =
   res.bodyBuf = body
   res.body = res.bodyBuf.asSlice()
 
-proc setContentType*(res: var Response, contentType: string): !void =
+proc setContentType*(res: var Response, contentType: string): !void {.propagate.} =
   if not res.ready:
-    try fail[void](error.Invalid)
+    fail[void](error.Invalid)
   let b = contentType.bytes()
   res.contentTypeBuf.clear()
-  try res.contentTypeBuf.reserve(b.len)
+  res.contentTypeBuf.reserve(b.len)
   res.contentTypeBuf.len = b.len
   let sl = res.contentTypeBuf.asSlice()
   if b.len > 0:
@@ -475,19 +476,20 @@ proc peerOrEmpty(a: Allocator, s: Socket): !string =
     else => propagate
   return p
 
-proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn =
+proc newHttpConn*(a: Allocator, s: Socket, cfg: HttpConfig): !HttpConn {.propagate.} =
   setNoDelay(s, true)
   setKeepAlive(s, true)
-  let peer = try peerOrEmpty(a, s)
+  let peer = peerOrEmpty(a, s)
   errdefer: peer.destroy()
-  let b = try newBuffer(a, cfg.maxHeaderBytes)
-  var h = try newSeq[Header](a, 0)
-  var body = try newSeq[byte](a, 0)
-  var wire = try newSeq[byte](a, 256)
+  let b = newBuffer(a, cfg.maxHeaderBytes)
+  var h = newSeq[Header](a, 0)
+  var body = newSeq[byte](a, 0)
+  var wire = newSeq[byte](a, 256)
   wire.clear()
-  return HttpConn(sock: s, alloc: a, cfg: cfg, buf: b, start: 0,
-                  stop: 0, headers: h, bodyBuf: body, wire: wire,
-                  errorStatus: 0, peer: peer)
+  let res = HttpConn(sock: s, alloc: a, cfg: cfg, buf: b, start: 0,
+           stop: 0, headers: h, bodyBuf: body, wire: wire,
+           errorStatus: 0, peer: peer)
+  return res
 
 proc httpConnDestroy(c: var HttpConn): void {.destructor.} =
   c.sock.close()
@@ -538,7 +540,7 @@ proc readMore(c: var HttpConn): !int {.propagate.} =
   if c.stop >= full.len:
     c.errorStatus = 431
     return failInt(3)
-  let n = try readDeadline(c, full.sub(c.stop, full.len - c.stop))
+  let n = readDeadline(c, full.sub(c.stop, full.len - c.stop))
   if n <= 0:
     c.errorStatus = 400
     return failInt(10)
@@ -558,12 +560,12 @@ proc readHead(c: var HttpConn): !int {.propagate.} =
     if rel >= c.cfg.maxHeaderBytes:
       c.errorStatus = 431
       return failInt(3)
-    discard try readMore(c)
+    discard readMore(c)
 
 proc readExact(c: var HttpConn, dst: Slice[byte]): !int {.propagate.} =
   var got = 0
   while got < dst.len:
-    let n = try readDeadline(c, dst.sub(got, dst.len - got))
+    let n = readDeadline(c, dst.sub(got, dst.len - got))
     got = got + n
   return got
 
@@ -605,42 +607,42 @@ proc rawAppend(w: var Seq[byte], s: string): !void {.propagate.} =
   var i = 0
   while i < b.len:
     let ch = b.at(i)
-    try w.add(ch)
+    w.add(ch)
     i = i + 1
 
 proc addDigit(w: var Seq[byte], d: int): !void {.propagate.} =
   if d == 0:
-    try w.add('0')
+    w.add('0')
   elif d == 1:
-    try w.add('1')
+    w.add('1')
   elif d == 2:
-    try w.add('2')
+    w.add('2')
   elif d == 3:
-    try w.add('3')
+    w.add('3')
   elif d == 4:
-    try w.add('4')
+    w.add('4')
   elif d == 5:
-    try w.add('5')
+    w.add('5')
   elif d == 6:
-    try w.add('6')
+    w.add('6')
   elif d == 7:
-    try w.add('7')
+    w.add('7')
   elif d == 8:
-    try w.add('8')
+    w.add('8')
   else:
-    try w.add('9')
+    w.add('9')
 
 proc rawInt(w: var Seq[byte], n0: int): !void {.propagate.} =
   var n = n0
   if n == 0:
-    try w.add('0')
+    w.add('0')
     return
   var div = 1
   while n / div >= 10:
     div = div * 10
   while div > 0:
     let d = n / div
-    try addDigit(w, d)
+    addDigit(w, d)
     n = n - d * div
     div = div / 10
 
@@ -679,24 +681,24 @@ proc errorReason(status: int): string =
 proc emitError(c: var HttpConn, status: int): !void {.propagate.} =
   let body = errorBody(status).bytes()
   c.wire.clear()
-  try rawAppend(c.wire, "HTTP/1.1 ")
-  try rawInt(c.wire, status)
-  try rawAppend(c.wire, " ")
-  try rawAppend(c.wire, errorReason(status))
-  try rawAppend(c.wire, "\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ")
-  try rawInt(c.wire, body.len)
-  try rawAppend(c.wire, "\r\n\r\n")
-  try appendBytesTo(c.wire, body)
-  try write(c.sock, c.wire.asSlice())
+  rawAppend(c.wire, "HTTP/1.1 ")
+  rawInt(c.wire, status)
+  rawAppend(c.wire, " ")
+  rawAppend(c.wire, errorReason(status))
+  rawAppend(c.wire, "\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ")
+  rawInt(c.wire, body.len)
+  rawAppend(c.wire, "\r\n\r\n")
+  appendBytesTo(c.wire, body)
+  write(c.sock, c.wire.asSlice())
 
 proc readRequest*(c: var HttpConn): !Request {.propagate.} =
   c.deadline = 0
   if c.cfg.readTimeoutMs > 0:
     c.deadline = int64(monotonicMillis()) + int64(c.cfg.readTimeoutMs)
-  let headEnd = try readHead(c)
+  let headEnd = readHead(c)
   let bufView = c.buf.slice()
   let headBytes = bufView.sub(c.start, headEnd - c.start)
-  let hi = try parseHead(headBytes, c.headers)
+  let hi = parseHead(headBytes, c.headers)
   var r = Request(method: headBytes.sub(0, 0), target: headBytes.sub(0, 0),
                   version: headBytes.sub(0, 0), headers: c.headers,
                   body: headBytes.sub(0, 0), keepAlive: hi.keepAlive,
@@ -705,7 +707,7 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
                   remoteAddr: c.peer)
   if hi.status != 0:
     c.errorStatus = hi.status
-    try emitError(c, hi.status)
+    emitError(c, hi.status)
     return r
   let sp1 = findByte(headBytes, 0, ' ')
   let sp2 = findByte(headBytes, sp1 + 1, ' ')
@@ -718,15 +720,15 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
     let avail = c.stop - bodyStart
     let rawView = c.buf.slice()
     let raw = rawView.sub(bodyStart, avail)
-    let ci = try decodeChunked(raw, c.bodyBuf, c.cfg.maxBodyBytes)
+    let ci = decodeChunked(raw, c.bodyBuf, c.cfg.maxBodyBytes)
     if ci.status == (0 - 1):
       c.errorStatus = 413
-      try emitError(c, 413)
+      emitError(c, 413)
       r.status = 413
       return r
     if ci.status != 0:
       c.errorStatus = ci.status
-      try emitError(c, ci.status)
+      emitError(c, ci.status)
       r.status = ci.status
       return r
     c.start = bodyStart + ci.used
@@ -734,7 +736,7 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
   elif hi.contentLength > 0:
     if hi.contentLength > c.cfg.maxBodyBytes:
       c.errorStatus = 413
-      try emitError(c, 413)
+      emitError(c, 413)
       r.status = 413
       return r
     let avail = c.stop - bodyStart
@@ -744,16 +746,16 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
     else:
       if hi.expectContinue:
         let cont = "HTTP/1.1 100 Continue\r\n\r\n".bytes()
-        try write(c.sock, cont)
+        write(c.sock, cont)
       c.bodyBuf.clear()
-      try c.bodyBuf.reserve(hi.contentLength)
+      c.bodyBuf.reserve(hi.contentLength)
       c.bodyBuf.len = hi.contentLength
       if avail > 0:
         let dst = c.bodyBuf.asSlice()
         let src = bufView.sub(bodyStart, avail)
         memCopy(dst.data, src.data, avail)
       let dst2 = c.bodyBuf.asSlice()
-      discard try readExact(c, dst2.sub(avail, hi.contentLength - avail))
+      discard readExact(c, dst2.sub(avail, hi.contentLength - avail))
       c.start = c.stop
       r.body = c.bodyBuf.asSlice()
   else:
@@ -764,21 +766,21 @@ proc readRequest*(c: var HttpConn): !Request {.propagate.} =
   return r
 
 proc appendString(w: var Seq[byte], s: string): !void {.propagate.} =
-  try appendBytesTo(w, s.bytes())
+  appendBytesTo(w, s.bytes())
 
 proc appendInt(w: var Seq[byte], n0: int): !void {.propagate.} =
   var n = n0
   if n < 0:
     n = 0
   if n == 0:
-    try w.add('0')
+    w.add('0')
     return
   var div = 1
   while n / div >= 10:
     div = div * 10
   while div > 0:
     let d = n / div
-    try addDigit(w, d)
+    addDigit(w, d)
     n = n - d * div
     div = div / 10
 
@@ -962,47 +964,47 @@ proc writeResponse*(c: var HttpConn, req: Request,
   if res.hijacked:
     return
   c.wire.clear()
-  try appendString(c.wire, "HTTP/1.1 ")
-  try appendInt(c.wire, res.status)
-  try appendString(c.wire, " ")
-  try appendString(c.wire, reasonPhrase(res.status))
-  try appendString(c.wire, "\r\n")
-  try appendString(c.wire, "Date: ")
-  try appendString(c.wire, httpDate())
-  try appendString(c.wire, "\r\nServer: convulsions/0.19\r\n")
+  appendString(c.wire, "HTTP/1.1 ")
+  appendInt(c.wire, res.status)
+  appendString(c.wire, " ")
+  appendString(c.wire, reasonPhrase(res.status))
+  appendString(c.wire, "\r\n")
+  appendString(c.wire, "Date: ")
+  appendString(c.wire, httpDate())
+  appendString(c.wire, "\r\nServer: convulsions/0.19\r\n")
   if res.contentType.len > 0:
-    try appendString(c.wire, "Content-Type: ")
-    try appendBytesTo(c.wire, res.contentType)
-    try appendString(c.wire, "\r\n")
+    appendString(c.wire, "Content-Type: ")
+    appendBytesTo(c.wire, res.contentType)
+    appendString(c.wire, "\r\n")
   let bodyless = res.status == 204 or res.status == 304
   if not bodyless:
-    try appendString(c.wire, "Content-Length: ")
-    try appendInt(c.wire, res.body.len)
-    try appendString(c.wire, "\r\n")
+    appendString(c.wire, "Content-Length: ")
+    appendInt(c.wire, res.body.len)
+    appendString(c.wire, "\r\n")
   let close = res.close or req.close
   if close:
-    try appendString(c.wire, "Connection: close\r\n")
+    appendString(c.wire, "Connection: close\r\n")
   else:
-    try appendString(c.wire, "Connection: keep-alive\r\n")
+    appendString(c.wire, "Connection: keep-alive\r\n")
   var i = 0
   while i < res.headers.len:
     let h = res.headers.get(i)
-    try appendBytesTo(c.wire, h.name)
-    try appendString(c.wire, ": ")
-    try appendBytesTo(c.wire, h.value)
-    try appendString(c.wire, "\r\n")
+    appendBytesTo(c.wire, h.name)
+    appendString(c.wire, ": ")
+    appendBytesTo(c.wire, h.value)
+    appendString(c.wire, "\r\n")
     i = i + 1
-  try appendString(c.wire, "\r\n")
+  appendString(c.wire, "\r\n")
   let suppress = bodyless or methodIs(req, "HEAD")
   if not suppress and res.body.len > 0:
-    try appendBytesTo(c.wire, res.body)
-  try write(c.sock, c.wire.asSlice())
+    appendBytesTo(c.wire, res.body)
+  write(c.sock, c.wire.asSlice())
 
 proc writeError*(c: var HttpConn, status: int, close: bool): !void {.propagate.} =
   let body = statusBody(status).bytes()
   let req = Request(method: "GET".bytes(), target: "/".bytes(), version: "HTTP/1.1".bytes(), headers: c.headers, body: body, keepAlive: not close, close: close, contentLength: 0, chunked: false)
   let res = Response(status: status, body: body, contentType: "text/plain".bytes(), close: close)
-  try writeResponse(c, req, res)
+  writeResponse(c, req, res)
 
 # ------------------------------------------------------------ static files ---
 
@@ -1267,11 +1269,11 @@ proc wsHasToken(value: Slice[byte], token: string): bool =
 proc wsSliceString(a: Allocator, s: Slice[byte]): !string =
   return fromBytePtr(a, s.data, s.len)
 
-proc wsAcceptKey*(a: Allocator, key: string): !string =
+proc wsAcceptKey*(a: Allocator, key: string): !string {.propagate.} =
   ## Sec-WebSocket-Accept: base64(sha1(key + GUID)).
-  let joined = try concat(a, key, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
+  let joined = concat(a, key, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
   defer: joined.destroy()
-  let digest = try sha1Text(a, joined)
+  let digest = sha1Text(a, joined)
   defer: digest.destroy()
   return base64EncodeText(a, digest)
 
@@ -1334,11 +1336,13 @@ proc wsAccept*(a: Allocator, req: Request, res: var Response,
     let b = req.leftover.at(i)
     try pending.add(b)
     i = i + 1
-  let hdr = try newSeq[byte](a, 14)
-  let frameBuf = try newSeq[byte](a, 0)
-  return WsConn(sock: req.sock, pending: pending, pendingPos: 0, hdr: hdr,
-                frameBuf: frameBuf, closed: false, maxPayload: maxPayload,
-                alloc: a)
+  let connRes = try:
+    let hdr = newSeq[byte](a, 14)
+    let frameBuf = newSeq[byte](a, 0)
+    WsConn(sock: req.sock, pending: pending, pendingPos: 0, hdr: hdr,
+           frameBuf: frameBuf, closed: false, maxPayload: maxPayload,
+           alloc: a)
+  return connRes
 
 proc wsDestroy(ws: var WsConn): void {.destructor.} =
   ws.pending.destroy()
@@ -1347,10 +1351,10 @@ proc wsDestroy(ws: var WsConn): void {.destructor.} =
   ws = WsConn()
 
 proc wsEncodeFrame*(a: Allocator, opcode: WsOpcode, payload: Slice[byte],
-                    fin: bool, masked: bool, maskKey: uint32): !Seq[byte] =
-  var hdr = try newSeq[byte](a, 14)
+                    fin: bool, masked: bool, maskKey: uint32): !Seq[byte] {.propagate.} =
+  var hdr = newSeq[byte](a, 14)
   defer: hdr.destroy()
-  var mask4 = try newSeq[byte](a, 4)
+  var mask4 = newSeq[byte](a, 4)
   defer: mask4.destroy()
   let key = int(maskKey)
   mask4.set(0, byte((key / 16777216) % 256))
@@ -1369,7 +1373,7 @@ proc wsEncodeFrame*(a: Allocator, opcode: WsOpcode, payload: Slice[byte],
                         finI, maskedI, maskSlice.data)
   if hl < 0:
     return fail[Seq[byte]](error.Invalid)
-  var out = try newSeq[byte](a, hl + payload.len)
+  var out = newSeq[byte](a, hl + payload.len)
   var i = 0
   while i < hl:
     let hb = hdr.get(i)
@@ -1383,23 +1387,23 @@ proc wsEncodeFrame*(a: Allocator, opcode: WsOpcode, payload: Slice[byte],
   if masked:
     let outSlice = out.asSlice()
     let body = outSlice.sub(hl, payload.len)
-    try cvnWsApplyMask(body.data, body.len, hdrSlice.data, hl)
+    cvnWsApplyMask(body.data, body.len, hdrSlice.data, hl)
   return out
 
 proc wsWriteFrame(ws: var WsConn, opcode: WsOpcode,
-                  payload: Slice[byte]): !void =
+                  payload: Slice[byte]): !void {.propagate.} =
   if ws.closed:
-    try fail[void](error.Closed)
-  let frame = try wsEncodeFrame(ws.alloc, opcode, payload, true, false,
+    fail[void](error.Closed)
+  let frame = wsEncodeFrame(ws.alloc, opcode, payload, true, false,
                                 uint32(0))
   defer: frame.destroy()
-  try write(ws.sock, frame.asSlice())
+  write(ws.sock, frame.asSlice())
 
-proc wsSendText*(ws: var WsConn, text: string): !void =
-  try wsWriteFrame(ws, wsOpText, text.bytes())
+proc wsSendText*(ws: var WsConn, text: string): !void {.propagate.} =
+  wsWriteFrame(ws, wsOpText, text.bytes())
 
-proc wsSendBinary*(ws: var WsConn, data: Slice[byte]): !void =
-  try wsWriteFrame(ws, wsOpBinary, data)
+proc wsSendBinary*(ws: var WsConn, data: Slice[byte]): !void {.propagate.} =
+  wsWriteFrame(ws, wsOpBinary, data)
 
 proc wsSendPing*(ws: var WsConn, data: Slice[byte]): !void =
   if data.len > 125:
@@ -1418,8 +1422,9 @@ proc wsSendClose*(ws: var WsConn, code: int, reason: string): !void =
   var payload = try newSeq[byte](ws.alloc, 0)
   defer: payload.destroy()
   if code > 0:
-    try payload.add(byte((code / 256) % 256))
-    try payload.add(byte(code % 256))
+    try:
+      payload.add(byte((code / 256) % 256))
+      payload.add(byte(code % 256))
     let rb = reason.bytes()
     var i = 0
     while i < rb.len and i < 123:
@@ -1442,7 +1447,7 @@ proc wsEnd*(ws: var WsConn): void =
   ws.closed = true
   shutdown(ws.sock)
 
-proc wsCompact(ws: var WsConn): !void =
+proc wsCompact(ws: var WsConn): !void {.propagate.} =
   if ws.pendingPos == 0:
     return
   let rest = ws.pending.len - ws.pendingPos
@@ -1450,7 +1455,7 @@ proc wsCompact(ws: var WsConn): !void =
     ws.pending.clear()
     ws.pendingPos = 0
     return
-  var np = try newSeq[byte](ws.alloc, rest)
+  var np = newSeq[byte](ws.alloc, rest)
   var i = 0
   while i < rest:
     let b = ws.pending.get(ws.pendingPos + i)
@@ -1479,9 +1484,9 @@ proc wsFill(ws: var WsConn): !bool =
     i = i + 1
   return true
 
-proc wsNeed(ws: var WsConn, n: int): !bool =
+proc wsNeed(ws: var WsConn, n: int): !bool {.propagate.} =
   while ws.pending.len - ws.pendingPos < n:
-    if not (try wsFill(ws)):
+    if not (wsFill(ws)):
       return false
   return true
 
@@ -1496,11 +1501,11 @@ proc wsCopyPending(ws: WsConn, dst: var Seq[byte], dstAt: int,
     dst.set(dstAt + i, b)
     i = i + 1
 
-proc wsAppend(dst: var Seq[byte], src: Slice[byte]): !void =
+proc wsAppend(dst: var Seq[byte], src: Slice[byte]): !void {.propagate.} =
   var i = 0
   while i < src.len:
     let b = src.at(i)
-    try dst.add(b)
+    dst.add(b)
     i = i + 1
 
 proc wsProtocolFail(ws: var WsConn, code: int): !Option[WsFrame] =
@@ -1511,12 +1516,12 @@ proc wsProtocolFail(ws: var WsConn, code: int): !Option[WsFrame] =
   return fail[Option[WsFrame]](error.Invalid)
 
 proc wsMakeFrame(ws: var WsConn, opcode: int,
-                 data: Slice[byte]): !Option[WsFrame] =
-  let s = try fromBytePtr(ws.alloc, data.data, data.len)
+                 data: Slice[byte]): !Option[WsFrame] {.propagate.} =
+  let s = fromBytePtr(ws.alloc, data.data, data.len)
   if opcode == int(wsOpText):
     if not validate(s):
       s.destroy()
-      return try wsProtocolFail(ws, 1007)
+      return wsProtocolFail(ws, 1007)
     return some(WsFrame(opcode: wsOpText, payload: s))
   return some(WsFrame(opcode: wsOpBinary, payload: s))
 

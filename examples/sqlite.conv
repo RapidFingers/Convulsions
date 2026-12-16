@@ -9,14 +9,16 @@ proc main(): !void =
   var db = try openDb(a, ":memory:")
   defer: db.destroy()
 
-  try exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
-  var ins = try prepare(db, "INSERT INTO users VALUES(?, ?)")
+  var ins = try:
+    exec(db, "CREATE TABLE users(id INTEGER, name TEXT)")
+    prepare(db, "INSERT INTO users VALUES(?, ?)")
   defer: ins.destroy()
-  try ins.bindInt(1, 1)
-  try ins.bindText(2, "Alice")
-  let insRc = try ins.step()
-  assert(insRc == sqliteDone())
-  try ins.reset()
+  try:
+    ins.bindInt(1, 1)
+    ins.bindText(2, "Alice")
+    let insRc = ins.step()
+    assert(insRc == sqliteDone())
+    ins.reset()
 
   var q = try prepare(db, "SELECT id, name FROM users")
   defer: q.destroy()
@@ -26,9 +28,10 @@ proc main(): !void =
       break
     if rc != sqliteRow():
       try fail[void](error.Invalid)
-    let name = try q.columnText(1)
-    try println(name)
-    name.destroy()
+    try:
+      let name = q.columnText(1)
+      println(name)
+      name.destroy()
 
   try println("sqlite-ok")
 

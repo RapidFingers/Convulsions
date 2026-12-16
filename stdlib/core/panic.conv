@@ -18,8 +18,8 @@ type
 proc cvnRecoverCall(fn: PanicHandler, ctx: pointer): !void
   {.importc: "cvn_recover_call", cdecl.}
 
-proc recover*(fn: PanicHandler, ctx: pointer): !void =
-  try cvnRecoverCall(fn, ctx)
+proc recover*(fn: PanicHandler, ctx: pointer): !void {.propagate.} =
+  cvnRecoverCall(fn, ctx)
 
 proc cvnLastPanic(): pointer
   {.importc: "cvn_last_panic", cdecl.}

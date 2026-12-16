@@ -66,25 +66,25 @@ proc formatU8*(a: Allocator, v: uint8): !string =
 
 # ---------------------------------------------------------------- parse ----
 
-proc parseDigits(s: string, start: int, value: var uint64): !void =
+proc parseDigits(s: string, start: int, value: var uint64): !void {.propagate.} =
   let b = s.bytes()
   if start >= b.len:
-    try fail[void](error.Invalid)
+    fail[void](error.Invalid)
   let maxU64 = uint64(18446744073709551615)
   var v = uint64(0)
   var i = start
   while i < b.len:
     let c = b.at(i)
     if c < '0' or c > '9':
-      try fail[void](error.Invalid)
+      fail[void](error.Invalid)
     let d = uint64(int(c) - int('0'))
     if v > (maxU64 - d) / 10:
-      try fail[void](error.Bounds)
+      fail[void](error.Bounds)
     v = v * 10 + d
     i = i + 1
   value = v
 
-proc parseInt*(s: string): !int =
+proc parseInt*(s: string): !int {.propagate.} =
   let b = s.bytes()
   var start = 0
   var negative = false
@@ -95,7 +95,7 @@ proc parseInt*(s: string): !int =
     elif b.at(0) == '+':
       start = 1
   var v = uint64(0)
-  try parseDigits(s, start, v)
+  parseDigits(s, start, v)
   if negative:
     let minMag = uint64(9223372036854775808)
     if v > minMag:

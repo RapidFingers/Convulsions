@@ -20,6 +20,8 @@ type
     pkCatchNoElse  ## catch без else: непокрытые коды уходят вызывающему
     pkTryRedundant ## лишний try в {.propagate.}-функции (линт --lint)
     pkTryNested    ## лишний try внутри try:-региона (линт --lint)
+    pkTrySequence  ## последовательные try вне региона (линт --lint)
+    pkTryPropagate ## прозрачная процедура: try → {.propagate.} (линт --lint)
 
   PropSite* = object
     ## Неявная точка выхода ошибки (Н8): auto-try или catch без else.
@@ -104,6 +106,10 @@ type
     controlDepth: int
     autoTryDepth: int
     preserveResult: int
+    ## Линт --lint: в текущей процедуре был явный try/try: и была ли
+    ## реальная обработка ошибок (ветка catch, не сводящаяся к propagate).
+    procHasTry: bool
+    procHasRealCatch: bool
     ## Глубина ветвей catch: errorDetail()/errorMessage()/errorOrigin()
     ## доступны только внутри обработчика.
     catchDepth: int
@@ -3147,6 +3153,7 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
     n.diverges = true
     result = n.typ
   of nkTry:
+    s.procHasTry = true
     inc s.preserveResult
     let t = s.analExpr(n.operand)
     dec s.preserveResult
@@ -3157,12 +3164,14 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       fail("E-TRY-NO-RESULT", s.curMod.file, n.line, n.col,
            "try требует, чтобы процедура возвращала !T")
     n.typ = t.elem
-    # Линт лишних try (--lint): auto-try развернул бы !T сам, включая await
-    # (await возвращает !T так же, как обычный вызов).
-    if s.tryRegionDepth > 0:
-      s.recordPropSite(n, pkTryNested, "", false, typeName(t))
-    elif s.procSym != nil and s.procSym.propagate:
-      s.recordPropSite(n, pkTryRedundant, "", false, typeName(t))
+    # Линт лишних try (--lint): auto-try развернул бы !T сам, включая await —
+    # но только когда preserveResult == 0; внутри return авто-разворачивания
+    # нет, и явный try там нужен.
+    if s.preserveResult == 0:
+      if s.tryRegionDepth > 0:
+        s.recordPropSite(n, pkTryNested, "", false, typeName(t))
+      elif s.procSym != nil and s.procSym.propagate:
+        s.recordPropSite(n, pkTryRedundant, "", false, typeName(t))
   of nkCall:
     discard s.analCall(n)
   of nkField:
@@ -3405,12 +3414,58 @@ proc analExpr(s: Sema; n: AstNode): Type =
     return t.elem
   t
 
+proc exprHasExplicitTry(n: AstNode): bool =
+  ## Есть ли в выражении явный `try expr` (не `try:`-регион).
+  if n == nil:
+    return false
+  if n.kind == nkTry:
+    return true
+  if n.kind in {nkTryBlock, nkBlock, nkProcDecl}:
+    return false
+  for c in children(n):
+    if exprHasExplicitTry(c):
+      return true
+  false
+
+proc stmtHasExplicitTry(n: AstNode): bool =
+  ## Инструкция-член серии try: её значение содержит явный `try expr`.
+  ## Управляющие конструкции, defer/errdefer и `try:`-регион серию рвут.
+  if n == nil:
+    return false
+  case n.kind
+  of nkTry:
+    true
+  of nkLet, nkVar:
+    exprHasExplicitTry(n.init)
+  of nkAssign:
+    exprHasExplicitTry(n.rhs)
+  of nkReturn, nkDiscard:
+    exprHasExplicitTry(n.value)
+  else:
+    false
+
 proc analStmt(s: Sema; n: AstNode) =
   case n.kind
   of nkBlock:
     s.push()
+    var runStart: AstNode = nil
+    var runReported = false
     for st in n.stmts:
       s.analStmt(st)
+      # Линт --lint: 2+ подряд инструкции с явным try в обычной !T-функции
+      # (вне {.propagate.} и try:-региона) — предложить блок try:.
+      let member = s.autoTryDepth == 0 and s.tryRegionDepth == 0 and
+                   stmtHasExplicitTry(st)
+      if member:
+        if runStart == nil:
+          runStart = st
+          runReported = false
+        elif not runReported:
+          s.recordPropSite(runStart, pkTrySequence, "", false, "")
+          runReported = true
+      else:
+        runStart = nil
+        runReported = false
     s.pop()
   of nkConst:
     s.declareConstDecl(n, false)
@@ -3619,6 +3674,7 @@ proc isValueExprKind(k: NodeKind): bool =
         nkSpawn, nkDeref, nkArrayLit, nkIndex, nkCast, nkAddr}
 
 proc analTryBlock(s: Sema; n: AstNode): Type =
+  s.procHasTry = true
   if s.procSym.isNil or s.procSym.typ.ret.kind != tyResult:
     fail("E-TRY-NO-RESULT", s.curMod.file, n.line, n.col,
          "try: требует, чтобы процедура возвращала !T")
@@ -3669,6 +3725,8 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
       seen.add code
       arm.errorCode = code
     let act = arm.action
+    if act.kind != nkPropagate:
+      s.procHasRealCatch = true
     if act.kind == nkPropagate:
       if s.procSym.isNil or s.procSym.typ.ret.kind != tyResult:
         fail("E-CATCH-PROPAGATE", s.curMod.file, act.line, act.col,
@@ -3942,6 +4000,8 @@ proc analyzeProcBody(s: Sema; sym: Symbol) =
   s.autoTryDepth = 0
   s.preserveResult = 0
   s.tryRegionDepth = 0
+  s.procHasTry = false
+  s.procHasRealCatch = false
   s.taskAwait = initTable[int, int]()
   s.taskLets = @[]
   let oldDepth = s.monoDepth
@@ -3960,6 +4020,20 @@ proc analyzeProcBody(s: Sema; sym: Symbol) =
       fail("E-AWAIT-ONCE", s.curMod.file, hs.node.line, hs.node.col,
            "хендл задачи '" & hs.name & "' не ожидается",
            "используйте 'await' или 'discard spawn ...' для фоновой задачи")
+  # Линт --lint: процедура без реальной обработки ошибок (только try и
+  # проброс) — вместо try предлагаем {.propagate.}. main не трогаем: у него
+  # нет вызывающего, а ошибки уходят рантайму.
+  if sym.kind == skProc and sym.typ.ret.kind == tyResult and
+     not sym.propagate and sym.name != "main" and
+     s.procHasTry and not s.procHasRealCatch:
+    var kept: seq[PropSite]
+    for site in s.prog.propSites:
+      if site.procSymId == sym.id and
+         site.kind in {pkTryNested, pkTrySequence, pkTryRedundant}:
+        continue
+      kept.add site
+    s.prog.propSites = kept
+    s.recordPropSite(sym.node, pkTryPropagate, "", false, typeName(sym.typ.ret))
   if sym.autoDestroy:
     s.applyAutodestroy(sym)
   s.autoTryDepth = 0

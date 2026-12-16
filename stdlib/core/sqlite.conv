@@ -123,33 +123,33 @@ proc errmsg*(db: Db, a: Allocator): !string =
     return ""
   return fromCString(a, p)
 
-proc prepare*(db: Db, sql: string): !Statement =
+proc prepare*(db: Db, sql: string): !Statement {.propagate.} =
   var h: ptr Stmt = ptrCast[Stmt](nullPointer())
   let rc = sqlite3_prepare_v2(db.h, toCString(sql), 0 - 1, h, nullPointer())
   if rc != sqliteOk():
     return fail[Statement](error.Invalid)
   if isNull(h):
     return fail[Statement](error.Invalid)
-  let owned = try newSeq[string](db.a, 0)
+  let owned = newSeq[string](db.a, 0)
   return Statement(h: h, a: db.a, owned: owned, rc: 0)
 
-proc bindInt*(s: var Statement, i: int, v: int): !void =
+proc bindInt*(s: var Statement, i: int, v: int): !void {.propagate.} =
   let rc = sqlite3_bind_int64(s.h, i, v)
   if rc != sqliteOk():
-    try fail[void](error.Invalid)
+    fail[void](error.Invalid)
 
 proc bindNull*(s: var Statement, i: int): !void =
   let rc = sqlite3_bind_null(s.h, i)
   if rc != sqliteOk():
     try fail[void](error.Invalid)
 
-proc bindText*(s: var Statement, i: int, v: string): !void =
-  let copy = try concat(s.a, v, "")
-  try s.owned.add(copy)
+proc bindText*(s: var Statement, i: int, v: string): !void {.propagate.} =
+  let copy = concat(s.a, v, "")
+  s.owned.add(copy)
   let p = toCString(s.owned.get(s.owned.len - 1))
   let rc = sqlite3_bind_text(s.h, i, p, v.len, nullPointer())
   if rc != sqliteOk():
-    try fail[void](error.Invalid)
+    fail[void](error.Invalid)
 
 proc step*(s: var Statement): !int =
   let rc = sqlite3_step(s.h)
@@ -157,10 +157,10 @@ proc step*(s: var Statement): !int =
     return rc
   return fail[int](error.Invalid)
 
-proc reset*(s: var Statement): !void =
+proc reset*(s: var Statement): !void {.propagate.} =
   let rc = sqlite3_reset(s.h)
   if rc != sqliteOk():
-    try fail[void](error.Invalid)
+    fail[void](error.Invalid)
   for item in s.owned:
     item.destroy()
   s.owned.clear()
@@ -202,15 +202,15 @@ proc busyTimeout*(db: Db, ms: int): !void =
   if rc != sqliteOk():
     try fail[void](error.Invalid)
 
-proc exec*(db: Db, sql: string): !void =
-  var s = try prepare(db, sql)
+proc exec*(db: Db, sql: string): !void {.propagate.} =
+  var s = prepare(db, sql)
   defer: s.destroy()
   while true:
-    let rc = try s.step()
+    let rc = s.step()
     if rc == sqliteDone():
       break
     if rc != sqliteRow():
-      try fail[void](error.Invalid)
+      fail[void](error.Invalid)
 
 proc statementDestroy(s: var Statement): void {.destructor.} =
   if not isNull(s.h):

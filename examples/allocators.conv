@@ -51,13 +51,14 @@ proc main(): !void =
   let st = stackAllocator(cAllocator(), 4096)
   defer: st.destroy()
   let mark = stackMark(st)
-  let s1 = try allocBytes(st, 32)
-  let s2 = try allocBytes(st, 32)
-  memFill(s1, 'D', 32)
-  memFill(s2, 'E', 32)
-  assert(memByte(s2, 31) == 'E')
-  freeBytes(st, s2, 32)
-  freeBytes(st, s1, 32)
+  try:
+    let s1 = allocBytes(st, 32)
+    let s2 = allocBytes(st, 32)
+    memFill(s1, 'D', 32)
+    memFill(s2, 'E', 32)
+    assert(memByte(s2, 31) == 'E')
+    freeBytes(st, s2, 32)
+    freeBytes(st, s1, 32)
   stackReset(st, mark)
 
   # --- debug: проверка памяти и отчёт об утечках -------------------------

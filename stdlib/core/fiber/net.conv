@@ -98,8 +98,8 @@ proc newSocketSet*(): !SocketSet =
     return fail[SocketSet](error.OutOfMemory)
   return SocketSet(state: st)
 
-proc addSocket*(set: SocketSet, s: Socket): !void =
-  try cvnSocketSetAdd(set.state, s)
+proc addSocket*(set: SocketSet, s: Socket): !void {.propagate.} =
+  cvnSocketSetAdd(set.state, s)
 
 proc removeSocket*(set: SocketSet, s: Socket): void =
   cvnSocketSetRemove(set.state, s)

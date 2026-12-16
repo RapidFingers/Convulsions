@@ -36,8 +36,8 @@ proc cvnFileRemove(path: string): !void
   {.importc: "cvn_file_remove", cdecl.}
 
 # Синхронный файл: операции блокируют текущую фибру (в режиме threads — ОС-поток).
-proc openFile*(a: Allocator, path: string, mode: string): !File =
-  let st = try cvnFileOpen(a, path, mode)
+proc openFile*(a: Allocator, path: string, mode: string): !File {.propagate.} =
+  let st = cvnFileOpen(a, path, mode)
   return File(state: st)
 
 # Обёртка File поверх state из другого модуля (core/fiber/asyncfile): поле state

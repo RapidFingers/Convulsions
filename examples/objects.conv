@@ -43,10 +43,10 @@ proc swap[T](p: Pair[T]): Pair[T] =
 proc make[T](v: T): !Box[T] =
   return Box[T](value: v)
 
-proc link(a: Allocator, first: Node[int], second: ptr Node[int]): !Node[int] =
+proc link(a: Allocator, first: Node[int], second: ptr Node[int]): !Node[int] {.propagate.} =
   # Узел-значение с владеющим полем name; владение переходит в результат.
   var n = first
-  n.name = try concat(a, "node-", "root")
+  n.name = concat(a, "node-", "root")
   n.next = second
   return n
 

@@ -426,6 +426,20 @@ proc collectWarnings*(propSites: seq[PropSite]; opts: BuildOptions):
           col: site.col, endLine: site.line, endCol: site.col,
           msg: "лишний try внутри try:-региона: ошибка разворачивается сама",
           hint: "уберите try: внутри try:-региона ошибка разворачивается сама, включая await")
+    of pkTrySequence:
+      if opts.lint:
+        result.add WarningInfo(
+          code: "W-TRY-SEQUENCE", file: site.file, line: site.line,
+          col: site.col, endLine: site.line, endCol: site.col,
+          msg: "последовательные try: сгруппируйте в try:-регион, уберите try внутри",
+          hint: "оберните последовательность в try:-регион и уберите try внутри: try:\n  <операции без try>")
+    of pkTryPropagate:
+      if opts.lint:
+        result.add WarningInfo(
+          code: "W-TRY-PROPAGATE", file: site.file, line: site.line,
+          col: site.col, endLine: site.line, endCol: site.col,
+          msg: "нет обработки ошибок: вместо try пометьте процедуру {.propagate.}",
+          hint: "добавьте {.propagate.} к proc и уберите try/try: — ошибки идут вызывающему")
 
 proc emitPropReport*(opts: BuildOptions; propSites: seq[PropSite]) =
   ## Отчёт --report-propagate: только неявные точки выхода ошибки.

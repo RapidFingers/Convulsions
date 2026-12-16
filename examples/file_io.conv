@@ -16,47 +16,47 @@ import core/io
 # синхронизируются каналом. Всё временное живёт в build/ и удаляется в конце.
 
 proc writeText(a: Allocator, path: string, text: string): !void {.propagate.} =
-  var f = try openFile(a, path, "w+")
+  var f = openFile(a, path, "w+")
   defer: f.destroy()
-  try writeFile(f, text.bytes())
-  try closeFile(f)
+  writeFile(f, text.bytes())
+  closeFile(f)
 
 proc asyncWriter(path: string, ch: Channel): !void {.propagate.} =
   let a = cAllocator()
-  var f = try openFileAsync(a, path, "w+")
-  try writeFile(f, "async file io\n".bytes())
-  try flushFile(f)
-  try closeFile(f)
+  var f = openFileAsync(a, path, "w+")
+  writeFile(f, "async file io\n".bytes())
+  flushFile(f)
+  closeFile(f)
   f.destroy()
-  try ch.send("written")
+  ch.send("written")
 
 proc asyncReader(path: string, ch: Channel): !int {.propagate.} =
-  let msg = try ch.recv()
+  let msg = ch.recv()
   msg.destroy()
   let a = cAllocator()
-  var f = try openFileAsync(a, path, "r")
-  let buf = try newBuffer(a, 64)
+  var f = openFileAsync(a, path, "r")
+  let buf = newBuffer(a, 64)
   defer: buf.destroy()
-  let n = try readIntoFile(f, buf.slice())
-  try closeFile(f)
+  let n = readIntoFile(f, buf.slice())
+  closeFile(f)
   f.destroy()
   return n
 
 proc main(): !void {.propagate.} =
   let a = cAllocator()
-  try createDirs("build")
+  createDirs("build")
 
   # --- синхронный файл ---------------------------------------------------
   let path = "build/examples_file_io.tmp"
-  var f = try openFile(a, path, "w+")
-  try writeFile(f, "file io ok\n".bytes())
-  try flushFile(f)
+  var f = openFile(a, path, "w+")
+  writeFile(f, "file io ok\n".bytes())
+  flushFile(f)
   assert(tellFile(f) == 11)
-  try seekFile(f, 0)
-  let buf = try newBuffer(a, 32)
-  let n = try readIntoFile(f, buf.slice())
+  seekFile(f, 0)
+  let buf = newBuffer(a, 32)
+  let n = readIntoFile(f, buf.slice())
   assert(n == 11)
-  try closeFile(f)
+  closeFile(f)
   f.destroy()
   buf.destroy()
 
@@ -65,43 +65,43 @@ proc main(): !void {.propagate.} =
   defer: ch.destroy()
   let w = spawn asyncWriter(path, ch)
   let r = spawn asyncReader(path, ch)
-  try await w
-  let got = try await r
+  discard await w
+  let got = await r
   assert(got == 14)
-  try removeFile(path)
+  removeFile(path)
 
   # --- каталоги: создание, обход, поиск, удаление -----------------------
   let root = "build/cvn_fs_demo"
   if pathExists(root):
-    try removeTree(root)
+    removeTree(root)
 
-  let sub = try pathJoin(a, root, "sub")
+  let sub = pathJoin(a, root, "sub")
   defer: sub.destroy()
-  try createDirs(sub)
+  createDirs(sub)
 
-  let readme = try pathJoin(a, root, "readme.txt")
+  let readme = pathJoin(a, root, "readme.txt")
   defer: readme.destroy()
-  let data = try pathJoin(a, sub, "data.bin")
+  let data = pathJoin(a, sub, "data.bin")
   defer: data.destroy()
-  try writeText(a, readme, "hello fs")
-  try writeText(a, data, "bin")
+  writeText(a, readme, "hello fs")
+  writeText(a, data, "bin")
 
-  let entries = try listDir(a, root)
+  let entries = listDir(a, root)
   defer: entries.destroy()
   for e in entries:
-    try println(e.path)
+    println(e.path)
 
-  let files = try findFiles(a, root, "*.txt")
+  let files = findFiles(a, root, "*.txt")
   defer: files.destroy()
   for found in files:
-    try println(found)
+    println(found)
 
-  let all = try walkDir(a, root)
+  let all = walkDir(a, root)
   defer: all.destroy()
-  try println("entries:")
+  println("entries:")
   for e in all:
-    try println(e.name)
+    println(e.name)
 
-  try removeTree(root)
+  removeTree(root)
   assert(not pathExists(root))
-  try println("file-io-ok")
+  println("file-io-ok")

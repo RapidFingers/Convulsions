@@ -49,9 +49,9 @@ proc findEntry[K, V](t: Table[K, V], key: K): int =
     idx = e.next
   return (0 - 1)
 
-proc grow[K, V](t: var Table[K, V]): !void =
+proc grow[K, V](t: var Table[K, V]): !void {.propagate.} =
   let newCount = t.buckets.len * 2
-  try t.buckets.reserve(newCount)
+  t.buckets.reserve(newCount)
   t.buckets.len = newCount
 
   var i = 0
@@ -69,8 +69,8 @@ proc grow[K, V](t: var Table[K, V]): !void =
       t.buckets.set(b, i)
     i = i + 1
 
-proc newTable*[K, V](a: Allocator): !Table[K, V] =
-  var buckets = try newSeq[int](a, 8)
+proc newTable*[K, V](a: Allocator): !Table[K, V] {.propagate.} =
+  var buckets = newSeq[int](a, 8)
   errdefer: buckets.destroy()
 
   var i = 0
@@ -78,7 +78,7 @@ proc newTable*[K, V](a: Allocator): !Table[K, V] =
     buckets.set(i, (0 - 1))
     i = i + 1
 
-  let entries = try newSeq[TableEntry[K, V]](a, 0)
+  let entries = newSeq[TableEntry[K, V]](a, 0)
   return Table[K, V](buckets: buckets, entries: entries, count: 0,
                      freeHead: (0 - 1))
 
@@ -98,7 +98,7 @@ proc lookup*[K, V](t: Table[K, V], key: K): Option[V] =
   let e = t.entries.get(idx)
   return some(e.value)
 
-proc put*[K, V](t: var Table[K, V], key: K, value: V): !void =
+proc put*[K, V](t: var Table[K, V], key: K, value: V): !void {.propagate.} =
   assert(t.buckets.len > 0, "table is not initialized; use newTable")
 
   let idx = findEntry[K, V](t, key)
@@ -111,7 +111,7 @@ proc put*[K, V](t: var Table[K, V], key: K, value: V): !void =
     return
 
   if t.count + 1 > t.buckets.len:
-    try grow[K, V](t)
+    grow[K, V](t)
 
   let b = bucketFor(hash(key), t.buckets.len)
   let head = t.buckets.get(b)
@@ -123,7 +123,7 @@ proc put*[K, V](t: var Table[K, V], key: K, value: V): !void =
                               next: head)
     t.buckets.set(b, idx2)
   else:
-    try t.entries.add(TableEntry[K, V](key: key, value: value, used: true,
+    t.entries.add(TableEntry[K, V](key: key, value: value, used: true,
                                        next: head))
     t.buckets.set(b, t.entries.len - 1)
   t.count = t.count + 1

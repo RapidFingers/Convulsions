@@ -17,15 +17,15 @@ proc seqRealloc(a: Allocator, p: pointer, oldBytes: int, newBytes: int,
                 align: int): !pointer
   {.importc: "cvn_seq_realloc", cdecl.}
 
-proc newSeq*[T](a: Allocator, n: int): !seq[T] =
+proc newSeq*[T](a: Allocator, n: int): !seq[T] {.propagate.} =
   assert(n >= 0)
-  let p = try seqAlloc(a, n * sizeof(T), alignof(T))
+  let p = seqAlloc(a, n * sizeof(T), alignof(T))
   return Seq[T](data: p, len: n, cap: n, alloc: a)
 
-proc reserve*[T](s: var Seq[T], n: int): !void =
+proc reserve*[T](s: var Seq[T], n: int): !void {.propagate.} =
   assert(n >= 0)
   if n > s.cap:
-    let p = try seqRealloc(s.alloc, s.data, s.cap * sizeof(T),
+    let p = seqRealloc(s.alloc, s.data, s.cap * sizeof(T),
                            n * sizeof(T), alignof(T))
     s.data = p
     s.cap = n
@@ -33,12 +33,12 @@ proc reserve*[T](s: var Seq[T], n: int): !void =
 proc clear*[T](s: var Seq[T]): void =
   s.len = 0
 
-proc add*[T](s: var Seq[T], v: T): !void =
+proc add*[T](s: var Seq[T], v: T): !void {.propagate.} =
   if s.len == s.cap:
     var nc = s.cap * 2
     if nc < 4:
       nc = 4
-    try reserve(s, nc)
+    reserve(s, nc)
   ptrSet[T](s.data, s.len, v)
   s.len = s.len + 1
 

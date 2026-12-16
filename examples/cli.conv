@@ -13,52 +13,52 @@ import core/io
 # -h/--help встроены: печатают usage и завершают программу с кодом 0.
 
 proc usageAndExit(spec: var ArgSpec): !void {.propagate.} =
-  try spec.printUsage()
-  try println("")
+  spec.printUsage()
+  println("")
 
 proc main(): !void {.propagate.} =
   let a = cAllocator()
-  var spec = try newArgSpec(a)
+  var spec = newArgSpec(a)
   defer: spec.destroy()
-  try spec.addFlag("verbose", "v", "подробный вывод")
-  try spec.addOption("output", "o", "файл результата", "PATH")
-  try spec.addPositional("inputs", "входные файлы")
+  spec.addFlag("verbose", "v", "подробный вывод")
+  spec.addOption("output", "o", "файл результата", "PATH")
+  spec.addPositional("inputs", "входные файлы")
 
   var args = Args()
   try:
-    args = try spec.parseArgs()
+    args = spec.parseArgs()
   catch:
     error.Invalid =>
-      try eprintln(spec.errorText())
-      try spec.printUsageError()
-      try fail[void](error.Invalid)
+      eprintln(spec.errorText())
+      spec.printUsageError()
+      fail[void](error.Invalid)
     else => propagate
   defer: args.destroy()
 
   if args.helpRequested():
-    try usageAndExit(spec)
+    usageAndExit(spec)
     return
 
   if args.positionalCount() == 0:
-    try eprintln("no input files")
-    try spec.printUsageError()
-    try fail[void](error.Invalid)
+    eprintln("no input files")
+    spec.printUsageError()
+    fail[void](error.Invalid)
 
   if args.hasFlag("verbose"):
-    try println("verbose mode")
+    println("verbose mode")
 
   let out = args.optionValue("output")
   if out.has:
-    try println(out.value)
+    println(out.value)
 
   # Позиционные: первый обязателен, остальные — как есть.
-  let first = try args.requirePositional(0)
-  try println(first)
+  let first = args.requirePositional(0)
+  println(first)
   var i = 1
   while i < args.positionalCount():
     let p = args.positionalAt(i)
     if p.has:
-      try println(p.value)
+      println(p.value)
     i = i + 1
 
-  try println("cli-ok")
+  println("cli-ok")

@@ -15,5 +15,6 @@ proc cvnFileOpenAsync(a: Allocator, path: string, mode: string): !pointer
 
 # На платформах без async-backend'а возвращает error.Io.
 # File собирается через fileFromState: поле state приватно для core/file.
-proc openFileAsync*(a: Allocator, path: string, mode: string): !File =
-  return fileFromState(try cvnFileOpenAsync(a, path, mode))
+proc openFileAsync*(a: Allocator, path: string, mode: string): !File {.propagate.} =
+  let st = cvnFileOpenAsync(a, path, mode)
+  return fileFromState(st)

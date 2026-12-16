@@ -9,26 +9,25 @@ import core/io
 # после panic. Ошибка — не исключение: её видно в типе и нельзя «проглотить»
 # случайно (`catch` без `else` компилятор помечает предупреждением).
 
-proc parseUser(s: string): !int =
+proc parseUser(s: string): !int {.propagate.} =
   # try в выражении: ошибка parseInt уходит вызывающему без ручного кода.
-  let v = try parseInt(s)
+  let v = parseInt(s)
   if v < 0:
-    try fail[void](error.Bounds)
+    fail[void](error.Bounds)
   return v
 
 proc a(): !int {.propagate.} =
   # propagate: возврат ошибки автоматический.
   return parseUser("42")
 
-proc b(): !int =
+proc b(): !int {.propagate.} =
   # try: блок вычисляется целиком, ошибка внутри выходит из процедуры.
-  let x = try:
-    let y = parseUser("7")
-    y + 1
+  let y = parseUser("7")
+  let x = y + 1
   return x
 
-proc c(): !int =
-  let x = try parseUser("9")
+proc c(): !int {.propagate.} =
+  let x = parseUser("9")
   return x
 
 proc fallback(s: string): !int =
@@ -43,17 +42,17 @@ proc boom(ctx: pointer): !void =
   panic("recovered panic")
 
 proc main(): !void {.propagate.} =
-  assert(try a() == 42)
-  assert(try b() == 8)
-  assert(try c() == 9)
+  assert(a() == 42)
+  assert(b() == 8)
+  assert(c() == 9)
 
   # parseInt от нечисловой строки — error.Invalid; fallback его ловит.
-  assert(try fallback("12") == 12)
-  assert(try fallback("nope") == 0 - 1)
+  assert(fallback("12") == 12)
+  assert(fallback("nope") == 0 - 1)
 
   var caught = 0
   try:
-    let v = try parseUser("bad")
+    let v = parseUser("bad")
     discard v
   catch:
     error.Invalid =>
@@ -64,9 +63,9 @@ proc main(): !void {.propagate.} =
   # panic ловится на границе recover, текст доступен вызывающему.
   recover(boom, nullPointer()) catch:
     error.Panic =>
-      let msg = try panicMessage(cAllocator())
+      let msg = panicMessage(cAllocator())
       defer: msg.destroy()
       assert(equal(msg, "recovered panic"))
     else => propagate
 
-  try println("error-levels-ok")
+  println("error-levels-ok")

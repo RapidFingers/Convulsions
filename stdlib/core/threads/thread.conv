@@ -34,8 +34,8 @@ proc cvnThreadStart(a: Allocator, body: ThreadBody, ctx: pointer,
 # платформы. Аллокатор a освобождает запись потока, когда её отпустит
 # последний владелец, поэтому он должен жить дольше потока.
 proc start*(a: Allocator, body: ThreadBody, ctx: pointer,
-            stackBytes: int): !Thread =
-  let st = try cvnThreadStart(a, body, ctx, stackBytes)
+            stackBytes: int): !Thread {.propagate.} =
+  let st = cvnThreadStart(a, body, ctx, stackBytes)
   return Thread(state: st)
 
 proc cvnThreadJoin(t: pointer): !void

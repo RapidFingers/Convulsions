@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+env:
+  NIM_VERSION: '2.2.16'
+
 jobs:
   posix:
     runs-on: ubuntu-latest
@@ -23,9 +26,37 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: jiro4989/setup-nim-action@v2
-        with:
-          nim-version: '2.2.x'
+      - name: Install Nim
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = "nim-${env:NIM_VERSION}_x64.zip"
+          $baseUrl = "https://nim-lang.org/download/$archive"
+          $zipPath = Join-Path $env:RUNNER_TEMP $archive
+          $shaPath = "$zipPath.sha256"
+          $extractDir = Join-Path $env:RUNNER_TEMP "nim-${env:NIM_VERSION}"
+          curl.exe -fsSL -o $zipPath $baseUrl
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download $baseUrl"
+          }
+          curl.exe -fsSL -o $shaPath "$baseUrl.sha256"
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download $baseUrl.sha256"
+          }
+          $expected = ((Get-Content -LiteralPath $shaPath -Raw) -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "SHA256 mismatch for ${archive}: expected $expected, got $actual"
+          }
+          Expand-Archive -Path $zipPath -DestinationPath $extractDir -Force
+          $nimExe = Get-ChildItem -Path $extractDir -Filter nim.exe -Recurse -File | Select-Object -First 1
+          if (-not $nimExe) {
+            throw "nim.exe not found in $archive"
+          }
+          $nimBin = $nimExe.Directory.FullName
+          Add-Content -Path $env:GITHUB_PATH -Value $nimBin
+          & $nimExe.FullName --version
+          & (Join-Path $nimBin 'nimble.exe') --version
       - name: Windows runtime and compiler tests
         run: nimble test
       - name: Windows channel_pingpong gate

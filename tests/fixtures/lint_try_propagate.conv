@@ -1,0 +1,28 @@
+{.profile: system.}
+# Линт --lint: процедура без обработки ошибок → W-TRY-PROPAGATE.
+
+import core/io
+
+proc f(): !int =
+  return 41
+
+proc transparent(): !int =
+  let a = try f()
+  let b = try f()
+  return a + b
+
+proc handled(): !int =
+  let a = f() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  return a
+
+proc main(): !void =
+  let x = transparent() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  let y = handled() catch:
+    error.Invalid => 0
+    else => panic("unexpected")
+  assert(x == 82 and y == 41)
+  try println("lint-try-propagate-ok")

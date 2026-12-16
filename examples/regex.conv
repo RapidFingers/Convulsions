@@ -9,24 +9,24 @@ import core/io
 proc main(): !void {.propagate.} =
   let a = cAllocator()
 
-  var email = try compileRegex(a, "^[a-z][a-z0-9_]*@[a-z]+\\.[a-z]{2,3}$")
+  var email = compileRegex(a, "^[a-z][a-z0-9_]*@[a-z]+\\.[a-z]{2,3}$")
   if regexMatches(email, "user_1@example.com"):
-    try println("email ok")
+    println("email ok")
   email.destroy()
 
   # Итерация по всем совпадениям: продолжаем с конца предыдущего.
-  var kv = try compileRegex(a, "([a-z]+)=([0-9]+)")
+  var kv = compileRegex(a, "([a-z]+)=([0-9]+)")
   defer: kv.destroy()
   let text = "retries=3 timeout=30"
   var pos = 0
   while regexFind(kv, text, pos):
-    let key = try regexGroupText(a, kv, text, 1)
-    let val = try regexGroupText(a, kv, text, 2)
-    try println(key)
+    let key = regexGroupText(a, kv, text, 1)
+    let val = regexGroupText(a, kv, text, 2)
+    println(key)
     key.destroy()
     val.destroy()
     pos = regexEnd(kv)
     if pos >= text.len:
       break
 
-  try println("regex-ok")
+  println("regex-ok")

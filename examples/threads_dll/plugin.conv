@@ -18,26 +18,26 @@ type
     m: Mutex
     n: int64
 
-proc worker(ctx: pointer): !void =
+proc worker(ctx: pointer): !void {.propagate.} =
   let env = ptrCast[Shared](ctx)
   var i = 0
   while i < 1000:
-    try mutexLock(env.m)
+    mutexLock(env.m)
     env.n = env.n + 1
-    try mutexUnlock(env.m)
+    mutexUnlock(env.m)
     i = i + 1
 
 # Один вызов плагина = два ОС-потока и мьютекс. Никакого планировщика:
 # хост может звать pluginRun из нескольких своих потоков одновременно.
-proc pluginRun*(): !void =
+proc pluginRun*(): !void {.propagate.} =
   let a = cAllocator()
-  let env = try a.create(Shared)
+  let env = a.create(Shared)
   defer: a.free(env)
-  env.m = try mutexNew(a)
+  env.m = mutexNew(a)
   env.n = 0
-  let t1 = try start(a, worker, env, 0)
-  let t2 = try start(a, worker, env, 0)
-  try join(t1)
-  try join(t2)
+  let t1 = start(a, worker, env, 0)
+  let t2 = start(a, worker, env, 0)
+  join(t1)
+  join(t2)
   assert(env.n == 2000)
   env.m.destroy()
