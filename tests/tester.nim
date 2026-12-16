@@ -4717,12 +4717,24 @@ block:
   check "W-TRY-REDUNDANT" notin off.output, "lint try no-warnings: тишина"
 
 block:
-  # try await — исключение: предупреждений линта нет.
+  # try await — такой же лишний try: W-TRY-REDUNDANT в propagate и
+  # W-TRY-NESTED в try:-регионе; голый await без предупреждений.
   let r = checkRun(@[fixtures / "lint_try_await.conv", "--lint",
                      "--diagnostics=json", "--quiet"])
   checkEq r.code, 0, "lint try await: exit code (" & r.output & ")"
   let doc = parseJson(r.output.strip)
-  checkEq doc["warnings"].len, 0, "lint try await: предупреждений нет"
+  checkEq doc["warnings"].len, 2, "lint try await: два предупреждения"
+  var codes: seq[string]
+  for w in doc["warnings"]:
+    codes.add w["code"].getStr
+    check "исключение" notin w["hint"].getStr,
+          "lint try await: hint без исключения"
+  check "W-TRY-REDUNDANT" in codes, "lint try await: W-TRY-REDUNDANT"
+  check "W-TRY-NESTED" in codes, "lint try await: W-TRY-NESTED"
+  let off = checkRun(@[fixtures / "lint_try_await.conv", "--diagnostics=json",
+                       "--quiet"])
+  let odoc = parseJson(off.output.strip)
+  checkEq odoc["warnings"].len, 0, "lint try await off: предупреждений нет"
 
 block:
   # --strict-propagate не поднимает линт-сайты в ошибку.

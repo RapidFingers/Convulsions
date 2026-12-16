@@ -1,17 +1,26 @@
 {.profile: system.}
-# Линт --lint: try await — документированное исключение (docs/ERRORS.md §5).
-# Внутри {.propagate.} предупреждения быть не должно.
+# Линт --lint: try await внутри {.propagate.} и try:-региона — такой же
+# лишний try, как обычный; голый await разворачивается auto-try сам.
 
 import core/mem
 import core/string
 import core/io
 import core/fiber/concurrency
 
-proc job(): !int =
-  return 42
+proc job(n: int): !int =
+  return n
+
+proc withRegion(): !int {.propagate.} =
+  let t = spawn job(1)
+  let v = try:
+    try await t
+  return v
 
 proc main(): !void {.propagate.} =
-  let t = spawn job()
-  let v = try await t
-  assert(v == 42)
+  let t1 = spawn job(1)
+  let a = await t1
+  let t2 = spawn job(2)
+  let b = try await t2
+  let c = withRegion()
+  assert(a + b + c == 4)
   println("lint-try-await-ok")

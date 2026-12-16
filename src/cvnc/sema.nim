@@ -3157,13 +3157,12 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       fail("E-TRY-NO-RESULT", s.curMod.file, n.line, n.col,
            "try требует, чтобы процедура возвращала !T")
     n.typ = t.elem
-    # Линт лишних try (--lint): auto-try развернул бы !T сам. try await —
-    # документированное исключение (docs/ERRORS.md §5), поэтому не трогаем.
-    if n.operand.kind != nkAwait:
-      if s.tryRegionDepth > 0:
-        s.recordPropSite(n, pkTryNested, "", false, typeName(t))
-      elif s.procSym != nil and s.procSym.propagate:
-        s.recordPropSite(n, pkTryRedundant, "", false, typeName(t))
+    # Линт лишних try (--lint): auto-try развернул бы !T сам, включая await
+    # (await возвращает !T так же, как обычный вызов).
+    if s.tryRegionDepth > 0:
+      s.recordPropSite(n, pkTryNested, "", false, typeName(t))
+    elif s.procSym != nil and s.procSym.propagate:
+      s.recordPropSite(n, pkTryRedundant, "", false, typeName(t))
   of nkCall:
     discard s.analCall(n)
   of nkField:

@@ -45,7 +45,7 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
   "warnings": [
     {"code": "W-TRY-REDUNDANT", "file": "src/net.conv", "line": 11, "col": 11,
      "endLine": 11, "endCol": 11, "msg": "лишний try: внутри {.propagate.} ошибка разворачивается сама",
-     "hint": "уберите try; исключение — try await"}
+     "hint": "уберите try: внутри {.propagate.} ошибка разворачивается сама, включая await"}
   ]
 }
 ```
@@ -80,16 +80,17 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 | `try expr` | решать нечего, операция одна |
 | `{.propagate.}` | решать нечего на всей функции, она возвращает `!T` |
 
-Внутри `{.propagate.}` `try` не нужен: `!T` разворачивается сам. Внутри
-`try:`-региона `try` тоже не нужен. Исключение одно — `try await`: `await`
-требует явного `try`.
+Внутри `{.propagate.}` `try` не нужен: `!T` разворачивается сам, в том числе
+для `await`. Внутри `try:`-региона `try` тоже не нужен (линт `--lint` помечает
+`try await` там так же, как обычный `try`). В обычной `!T`-функции вне
+`{.propagate.}` и `try:`-региона `await` требует `try await`.
 
 Флаг `--lint` включает предупреждения о лишнем `try` (по умолчанию выключен):
 
 | Код | Что означает | Правка |
 |---|---|---|
-| `W-TRY-REDUNDANT` | явный `try` в `{.propagate.}`-функции | убрать `try` (кроме `try await`) |
-| `W-TRY-NESTED` | явный `try` внутри `try:`-региона | убрать `try` (кроме `try await`) |
+| `W-TRY-REDUNDANT` | явный `try` в `{.propagate.}`-функции | убрать `try` (для `await` тоже) |
+| `W-TRY-NESTED` | явный `try` внутри `try:`-региона | убрать `try` (для `await` тоже) |
 
 Правила подробно: `docs/ERRORS.md` §1–§6. Линт не меняет код выхода:
 предупреждения видны в `warnings[]` при exit 0, `--no-warnings` их подавляет.

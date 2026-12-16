@@ -24,7 +24,8 @@
   компиляторе).
 - Линт лишних `try` под флагом `--lint` (по умолчанию выключен):
   `W-TRY-REDUNDANT` — явный `try` в `{.propagate.}`-функции, `W-TRY-NESTED` —
-  явный `try` внутри `try:`-региона; `try await` — исключение. Новые виды
+  явный `try` внутри `try:`-региона; `try await` в них — такой же лишний `try`,
+  как обычный. Новые виды
   сайтов не поднимаются в `E-PROPAGATE-IMPLICIT` при `--strict-propagate`.
 - `docs/AGENT_GUIDE.md`: контракт команд, коды выхода, схема `cvn-diag-1`,
   цикл «check → правка → check», правила `{.propagate.}` и `try`.

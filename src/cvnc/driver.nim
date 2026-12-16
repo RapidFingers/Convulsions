@@ -418,14 +418,14 @@ proc collectWarnings*(propSites: seq[PropSite]; opts: BuildOptions):
           code: "W-TRY-REDUNDANT", file: site.file, line: site.line,
           col: site.col, endLine: site.line, endCol: site.col,
           msg: "лишний try: внутри {.propagate.} ошибка разворачивается сама",
-          hint: "уберите try; исключение — try await")
+          hint: "уберите try: внутри {.propagate.} ошибка разворачивается сама, включая await")
     of pkTryNested:
       if opts.lint:
         result.add WarningInfo(
           code: "W-TRY-NESTED", file: site.file, line: site.line,
           col: site.col, endLine: site.line, endCol: site.col,
           msg: "лишний try внутри try:-региона: ошибка разворачивается сама",
-          hint: "уберите try; исключение — try await")
+          hint: "уберите try: внутри try:-региона ошибка разворачивается сама, включая await")
 
 proc emitPropReport*(opts: BuildOptions; propSites: seq[PropSite]) =
   ## Отчёт --report-propagate: только неявные точки выхода ошибки.
