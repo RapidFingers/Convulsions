@@ -97,6 +97,7 @@ void cvn_exec_set_context_mode(int use_asm) {
 }
 
 #define CVN_MAX_WORKERS 64
+#define CVN_MAX_LOOP_THREADS 16
 /* Страховочный таймаут простоя воркера. Не опрос: в норме воркер спит до
    пробуждения от постановки задачи. */
 #define CVN_IDLE_WAIT_MS 5000
@@ -318,6 +319,7 @@ static int g_worker_count = 0;
 static _Atomic int g_stop = 0;
 static int g_serial_lane = 0;
 static int g_stealing_lanes = 0;
+static int g_loop_workers = 1;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_pool *g_pools = NULL;
 static int g_pool_count = 0;
@@ -393,6 +395,14 @@ static int lane_is_pinned(cvn_worker *w, cvn_pool *p) {
 
 void cvn_exec_set_stealing_lanes(int enabled) {
   g_stealing_lanes = enabled ? 1 : 0;
+}
+
+void cvn_exec_set_loop_workers(int count) {
+  if (count < 1)
+    count = 1;
+  if (count > CVN_MAX_LOOP_THREADS)
+    count = CVN_MAX_LOOP_THREADS;
+  g_loop_workers = count;
 }
 
 static cvn_pool *task_pool(cvn_task *t) {
@@ -927,7 +937,8 @@ typedef struct {
 #define CVN_IOCP_STOP ((ULONG_PTR)2)
 static CRITICAL_SECTION g_loop_lock;
 static HANDLE g_iocp = NULL;
-static HANDLE g_loop_thread = NULL;
+static HANDLE g_loop_threads[CVN_MAX_LOOP_THREADS];
+static int g_loop_thread_count = 0;
 static cvn_async_op *g_async_ops = NULL;
 static SRWLOCK g_async_lock = SRWLOCK_INIT;
 #else
@@ -975,8 +986,14 @@ typedef struct {
   int release; /* таймер держал ссылку на запись задачи */
 } cvn_wake_item;
 
-static cvn_wake_item g_wake_batch[CVN_WAKE_BATCH];
-static int g_wake_count = 0;
+#if defined(_MSC_VER)
+#define CVN_THREAD_LOCAL __declspec(thread)
+#else
+#define CVN_THREAD_LOCAL __thread
+#endif
+
+static CVN_THREAD_LOCAL cvn_wake_item g_wake_batch[CVN_WAKE_BATCH];
+static CVN_THREAD_LOCAL int g_wake_count = 0;
 
 /* Микросекундные метки для таймеров: событие/сон с deadline в µs не обязаны
    ждать следующей миллисекунды. */
@@ -1382,9 +1399,13 @@ static void loop_process_cmds(cvn_loop_cmd *head, int *stopping) {
     cvn_loop_cmd *next = cmd->next;
     cmd->next = NULL;
     if (cmd->kind == CVN_LOOP_TIMER) {
+      loop_lock_enter();
       timer_push(cmd->deadline, cmd->task, cmd->seq);
+      loop_lock_leave();
     } else if (cmd->kind == CVN_LOOP_TIMER_CANCEL) {
+      loop_lock_enter();
       timer_cancel(cmd->task, cmd->seq);
+      loop_lock_leave();
     } else if (cmd->kind == CVN_LOOP_STOP) {
       *stopping = 1;
     }
@@ -1415,13 +1436,23 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
     if (stopping || atomic_load_explicit(&g_loop_stop, memory_order_acquire))
       break;
 
-    if (g_timer_count > 0) {
-      int64_t d = g_timers[0].deadline - now_us();
-      if (d <= 0) {
-        timeout = 0;
-      } else {
-        int64_t ms = (d + 999) / 1000;
-        timeout = (DWORD)(ms > 2147483647LL ? 2147483647LL : ms);
+    {
+      int has_timer = 0;
+      int64_t timer_deadline = 0;
+      loop_lock_enter();
+      if (g_timer_count > 0) {
+        has_timer = 1;
+        timer_deadline = g_timers[0].deadline;
+      }
+      loop_lock_leave();
+      if (has_timer) {
+        int64_t d = timer_deadline - now_us();
+        if (d <= 0) {
+          timeout = 0;
+        } else {
+          int64_t ms = (d + 999) / 1000;
+          timeout = (DWORD)(ms > 2147483647LL ? 2147483647LL : ms);
+        }
       }
     }
 
@@ -1445,8 +1476,17 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
 
     {
       int64_t now = now_us();
-      while (g_timer_count > 0 && g_timers[0].deadline <= now) {
-        cvn_timer t = timer_pop();
+      for (;;) {
+        cvn_timer t;
+        int have = 0;
+        loop_lock_enter();
+        if (g_timer_count > 0 && g_timers[0].deadline <= now) {
+          t = timer_pop();
+          have = 1;
+        }
+        loop_lock_leave();
+        if (!have)
+          break;
         wake_add(t.task, 0, 1);
       }
       wake_flush();
@@ -1720,10 +1760,20 @@ static void loop_prepare(void) {
 }
 
 static void loop_start_thread(void) {
+  int want = g_loop_workers;
+  int i;
+  if (want < 1)
+    want = 1;
+  if (want > CVN_MAX_LOOP_THREADS)
+    want = CVN_MAX_LOOP_THREADS;
   atomic_store_explicit(&g_loop_stop, 0, memory_order_relaxed);
-  g_loop_thread = CreateThread(NULL, 0, loop_thread_proc, NULL, 0, NULL);
-  if (g_loop_thread == NULL)
-    fatal("event loop thread failed");
+  g_loop_thread_count = 0;
+  for (i = 0; i < want; i++) {
+    HANDLE h = CreateThread(NULL, 0, loop_thread_proc, NULL, 0, NULL);
+    if (h == NULL)
+      fatal("event loop thread failed");
+    g_loop_threads[g_loop_thread_count++] = h;
+  }
   g_loop_running = 1;
 }
 
@@ -1740,12 +1790,20 @@ static void loop_shutdown(void) {
     }
   }
   atomic_store_explicit(&g_loop_stop, 1, memory_order_release);
-  if (g_iocp != NULL)
-    (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_STOP, NULL);
-  if (g_loop_thread != NULL) {
-    WaitForSingleObject(g_loop_thread, INFINITE);
-    CloseHandle(g_loop_thread);
-    g_loop_thread = NULL;
+  {
+    int i;
+    for (i = 0; i < g_loop_thread_count; i++) {
+      if (g_iocp != NULL)
+        (void)PostQueuedCompletionStatus(g_iocp, 0, CVN_IOCP_STOP, NULL);
+    }
+    for (i = 0; i < g_loop_thread_count; i++) {
+      if (g_loop_threads[i] != NULL) {
+        WaitForSingleObject(g_loop_threads[i], INFINITE);
+        CloseHandle(g_loop_threads[i]);
+        g_loop_threads[i] = NULL;
+      }
+    }
+    g_loop_thread_count = 0;
   }
   g_loop_running = 0;
   iocp_drain();

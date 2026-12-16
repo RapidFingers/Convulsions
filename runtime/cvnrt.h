@@ -342,6 +342,9 @@ void cvn_exec_set_context_mode(int use_asm);
    задач своего домена. По умолчанию 0 (поведение tmFiber не меняется). */
 void cvn_exec_set_stealing_lanes(int enabled);
 
+/* Число потоков event loop (сейчас Windows: несколько GQCS на одном IOCP; 1..16). */
+void cvn_exec_set_loop_workers(int count);
+
 /* Домены-пулы (этап 7). Таблица объявляется кодогенератором: пул 0 — main
    (size игнорируется, ему достаётся остаток воркеров), остальные получают
    size воркеров каждый (0 трактуется как 1). Общее число воркеров —

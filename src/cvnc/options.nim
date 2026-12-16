@@ -74,6 +74,8 @@ type
     cacheMaxAgeDays*: int
     cacheMaxSizeMb*: int
     fiberWorkers*: int
+    ## --fiber-loop-workers=N: число потоков event loop (1..16).
+    fiberLoopWorkers*: int
     ## --cvn-nproc=N: число логических ядер для процентных и cpu-спек domain.
     nproc*: int
     workersAlias*: bool

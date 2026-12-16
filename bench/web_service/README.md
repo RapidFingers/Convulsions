@@ -33,7 +33,7 @@ pwsh -File bench/web_service/run_bench.ps1 -Workers 12 -Domains 4
 Итог — `results.md` (условия, медианы, отношение qps и примечания).
 
 Полезные флаги: `-Conns 1,64,256`, `-Msgs 200`, `-Repeats 3`, `-Workers 12`,
-`-Domains 4`, `-SkipBuild`.
+`-Domains 4`, `-Loadgens 2 -PinCores`, `-StackKb 128`, `-LoopWorkers 4`, `-StealingLanes`, `-SkipBuild`.
 
 ## Ручной запуск
 

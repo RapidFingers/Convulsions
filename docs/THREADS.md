@@ -393,7 +393,7 @@ CVN_PLUGIN_EXPORT int cvn_plugin_run(void);   /* вызов плагина      
   которые им пользуются, нельзя — это гонка/UB.
 - Нет диагностики утечек хендлов: забытый `join`/`detach` оставляет запись
   потока и его ресурсы до конца процесса.
-- `--fiber-workers`/`--stack-size` в threads не используются (компилятор
+- `--fiber-workers`/`--fiber-loop-workers`/`--stack-size` в threads не используются (компилятор
   предупреждает).
 
 ## 8. Миграция с `kernel`

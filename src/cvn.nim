@@ -18,8 +18,8 @@ proc usage() =
     [--debug|--release] [--leak-check=report|fail] [--define=NAME]
     [--target-os=OS] [--cache-dir=DIR] [--no-cache]
     [--cache-max-age=DAYS] [--cache-max-size=MB]
-    [--fiber-workers=N] [--cvn-nproc=N] [--fiber-context=asm|ucontext] [--fiber-stealing-lanes]
-                         [--stack-size=KB]
+    [--fiber-workers=N] [--fiber-loop-workers=N] [--cvn-nproc=N] [--fiber-context=asm|ucontext]
+                         [--fiber-stealing-lanes] [--stack-size=KB]
                          [--runtime-path=DIR] [--profile=system]
                          [--dump-ast] [--dump-hir] [--dump-isolation] [--dump-pools]
                          [--report-propagate[=text|json]] [--strict-propagate]
@@ -268,6 +268,12 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
         parseIntFlag("--fiber-workers", a["--fiber-workers=".len .. ^1])
     elif a == "--fiber-workers":
       result.opts.fiberWorkers = parseIntFlag(a, needValue(argv, i, a))
+    elif a.startsWith("--fiber-loop-workers="):
+      result.opts.fiberLoopWorkers =
+        parseIntFlag("--fiber-loop-workers", a["--fiber-loop-workers=".len .. ^1])
+    elif a == "--fiber-loop-workers":
+      result.opts.fiberLoopWorkers =
+        parseIntFlag(a, needValue(argv, i, a))
     elif a.startsWith("--cvn-nproc="):
       result.opts.nproc = parseIntFlag("--cvn-nproc", a["--cvn-nproc=".len .. ^1])
     elif a == "--cvn-nproc":

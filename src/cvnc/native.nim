@@ -2381,6 +2381,10 @@ proc emitEntry(obj: var CoffObject; textSec, rdataSec: int; entrySym: string;
   if usesFiber:
     let fiberWorkers = if prog.opts.fiberWorkers > 0: prog.opts.fiberWorkers else: 0
     let stackKb = if prog.opts.stackKb > 0: prog.opts.stackKb else: 256
+    if prog.opts.fiberLoopWorkers > 0:
+      e.movEaxImm(int32(prog.opts.fiberLoopWorkers))
+      e.movRR(rcx, rax)
+      e.callSym("cvn_exec_set_loop_workers", relocs)
     # Домены-пулы (этап 7): таблица cvn_pool_spec {name*, int32 size} в .rdata.
     # Без неё задачи с pool id упираются в fatal("unknown pool id") — ровно то,
     # что делает C-путь через cvn_exec_run_pools.

@@ -243,7 +243,7 @@
         "driver.nim:267",
         "driver.nim:279",
         "driver.nim:289",
-        "driver.nim:925"
+        "driver.nim:926"
       ],
       "description": ""
     },
@@ -262,7 +262,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "driver.nim:703"
+        "driver.nim:704"
       ],
       "description": ""
     },
@@ -278,23 +278,23 @@
         "cvn.nim:174",
         "cvn.nim:181",
         "cvn.nim:188",
-        "cvn.nim:353",
-        "cvn.nim:365",
-        "cvn.nim:369",
-        "cvn.nim:383",
-        "cvn.nim:391",
-        "cvn.nim:394",
-        "cvn.nim:398",
-        "cvn.nim:440",
-        "cvn.nim:466",
-        "cvn.nim:485",
-        "cvn.nim:507",
+        "cvn.nim:359",
+        "cvn.nim:371",
+        "cvn.nim:375",
+        "cvn.nim:389",
+        "cvn.nim:397",
+        "cvn.nim:400",
+        "cvn.nim:404",
+        "cvn.nim:446",
+        "cvn.nim:472",
+        "cvn.nim:491",
+        "cvn.nim:513",
         "cvn.nim:71",
         "cvn.nim:91",
-        "driver.nim:669",
-        "driver.nim:673",
-        "driver.nim:709",
-        "driver.nim:838",
+        "driver.nim:670",
+        "driver.nim:674",
+        "driver.nim:710",
+        "driver.nim:839",
         "explain.nim:27",
         "explain.nim:31"
       ],
@@ -792,7 +792,7 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "driver.nim:733",
+        "driver.nim:734",
         "modules.nim:277"
       ],
       "description": ""
@@ -903,7 +903,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "driver.nim:558"
+        "driver.nim:559"
       ],
       "description": "--lib, но во входном модуле нет *-процедур; пометьте * процедуры — они станут точками входа ABI"
     },
@@ -1159,8 +1159,8 @@
       "count": 3,
       "sites": [
         "native.nim:1336",
-        "native.nim:2562",
-        "native.nim:2588"
+        "native.nim:2566",
+        "native.nim:2592"
       ],
       "description": ""
     },
@@ -1376,7 +1376,7 @@
       "kind": "error",
       "count": 4,
       "sites": [
-        "cvn.nim:473",
+        "cvn.nim:479",
         "modules.nim:164",
         "modules.nim:168",
         "modules.nim:172"
@@ -1388,7 +1388,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "driver.nim:635"
+        "driver.nim:636"
       ],
       "description": "--strict-propagate, а в функции есть auto-try или catch без else; добавьте try/catch: … else =>, либо уберите --strict-propagate; список сайтов — в подсказке и в --report-propagate"
     },
@@ -1467,7 +1467,7 @@
       "count": 2,
       "sites": [
         "driver.nim:511",
-        "driver.nim:608"
+        "driver.nim:609"
       ],
       "description": "режим задаёт входной модуль, а модуль с явной {.threads.} объявил другой; не смешивайте режимы: fiber-модули (core/fiber/net, core/fiber/http, core/fiber/asyncfile, …) в threads недоступны, core/threads/* — в fiber"
     },

@@ -50,7 +50,8 @@ cvn version
 `--leak-check=report|fail`, `--define=NAME`,
 `--target-os=OS`, `--cc=gcc|clang|msvc|auto|PATH`, `--backend=c|native`,
 `--cflags`, `--ldflags`, `--path`, `--runtime-path`,
-`--lib`, `--gui`, `--fiber-workers` (alias `--workers`), `--stack-size`,
+`--lib`, `--gui`, `--fiber-workers` (alias `--workers`), `--fiber-loop-workers`,
+`--stack-size`,
 `--cache-dir`, `--no-cache`, `--cache-max-age`, `--cache-max-size`,
 `--dump-ast`, `--dump-hir`, `--keep-temp`, `--report-propagate[=text|json]`,
 `--strict-propagate`, `--no-warnings`, `-q`/`--verbose`.
@@ -1077,6 +1078,10 @@ sleep(20)
 - Пул воркеров (`--fiber-workers=N`, alias `--workers`, 0 = auto — по числу
   логических процессоров; это **общее** число воркеров всех доменов), стек
   фибры (`--stack-size=KB`, по умолчанию 256).
+  `--fiber-loop-workers=N` (1..16, по умолчанию 1) задаёт число потоков event loop:
+  сейчас на Windows это несколько потоков `GetQueuedCompletionStatus` на одном IOCP
+  с общим таймерным heap под lock; POSIX-шардирование loop пока не реализовано
+  (один epoll-поток).
   Impure-задачи идут в serial lane своего домена и не крадутся; lock-free —
   параллельно (см. §9.1, домены — §9.3). **Начатая** задача остаётся на своём
   воркере (фибра

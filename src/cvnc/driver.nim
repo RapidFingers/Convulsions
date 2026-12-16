@@ -532,8 +532,9 @@ proc runFrontEnd*(opts0: BuildOptions): FrontEnd =
          "библиотека без исполнителя собирается только в режиме threads",
          "добавьте {.threads: threads.} во входной модуль: планировщику в " &
            "библиотеке неоткуда взять cvn_exec_run")
-  if programThreads == tmThreads and (opts.fiberWorkers > 0 or opts.stackKb > 0):
-    progress.info("в режиме threads --fiber-workers/--stack-size не используются")
+  if programThreads == tmThreads and
+      (opts.fiberWorkers > 0 or opts.fiberLoopWorkers > 0 or opts.stackKb > 0):
+    progress.info("в режиме threads --fiber-workers/--fiber-loop-workers/--stack-size не используются")
   if opts.workersAlias:
     progress.verbose("флаг --workers устарел, используйте --fiber-workers")
   progress.verbose("модель потоков: " & threadsModeName(programThreads) &

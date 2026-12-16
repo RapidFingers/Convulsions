@@ -21,7 +21,12 @@ param(
   [int]$PortGo = 18082,
   [int]$Workers = 0,
   [int]$Domains = 4,
-  [switch]$SkipBuild
+  [switch]$SkipBuild,
+  [int]$Loadgens = 1,
+  [switch]$PinCores,
+  [int]$StackKb = 128,
+  [int]$LoopWorkers = 0,
+  [switch]$StealingLanes
 )
 
 if ($Workers -le 0) { $Workers = [Environment]::ProcessorCount }
@@ -53,9 +58,11 @@ New-Item -ItemType Directory -Force $BuildDir | Out-Null
 
 if (-not $SkipBuild) {
   Write-Host '== сборка ==' -ForegroundColor Cyan
-  & $CvnExe build (Join-Path $Here 'convulsions\web_service.conv') `
-      -o (Join-Path $BuildDir 'web_service_conv') --release --quiet `
-      --fiber-workers=$Workers
+  $buildArgs = @("build", (Join-Path $Here 'convulsions\web_service.conv'), "-o", (Join-Path $BuildDir 'web_service_conv'), "--release", "--quiet", "--fiber-workers=$Workers")
+  if ($StackKb -gt 0) { $buildArgs += "--stack-size=$StackKb" }
+  if ($LoopWorkers -gt 0) { $buildArgs += "--fiber-loop-workers=$LoopWorkers" }
+  if ($StealingLanes) { $buildArgs += "--fiber-stealing-lanes" }
+  & $CvnExe @buildArgs
   if ($LASTEXITCODE -ne 0) { throw 'сборка Convulsions-сервера провалилась' }
   & $GoExe build -o $GoSrvExe (Join-Path $Here 'go\main.go')
   if ($LASTEXITCODE -ne 0) { throw 'сборка Go-сервера провалилась' }
@@ -72,6 +79,12 @@ function Get-Median([double[]]$values) {
 }
 function Format-Inv([double]$v, [string]$fmt = 'N1') {
   return $v.ToString($fmt, $Inv)
+}
+
+function Get-AffinityMask([int]$start, [int]$count) {
+  $mask = 0
+  for ($k = 0; $k -lt $count; $k++) { $mask = $mask -bor (1 -shl ($start + $k)) }
+  return [IntPtr]$mask
 }
 
 function Invoke-ServerRun([string]$exe, [int]$port, [string]$path, [int]$conns, [int]$rep) {
@@ -94,32 +107,100 @@ function Invoke-ServerRun([string]$exe, [int]$port, [string]$path, [int]$conns, 
   }
   if (-not $ready) {
     try { if (-not $p.HasExited) { $p.Kill() } } catch {}
-    throw "сервер $exe не поднялся (см. $err)"
+    throw "Сервер $exe не поднялся (см. $err)"
   }
 
-  $lines = & $LoadExe -url "http://127.0.0.1:$port$path" -c $conns -n $Msgs 2>&1
-  $code = $LASTEXITCODE
+  $lgCount = [Math]::Min([Math]::Max(1, $Loadgens), [Math]::Max(1, $conns))
+  $serverMask = $null
+  $lgMasks = @()
+  if ($PinCores) {
+    $logical = [Environment]::ProcessorCount
+    $srvCores = [Math]::Max(1, [int]($logical * 2 / 3))
+    if ($srvCores -ge $logical) { $srvCores = [Math]::Max(1, $logical - 1) }
+    $serverMask = Get-AffinityMask 0 $srvCores
+    $rest = [Math]::Max($lgCount, $logical - $srvCores)
+    for ($j = 0; $j -lt $lgCount; $j++) {
+      $st = $srvCores + [int][Math]::Floor($j * $rest / $lgCount)
+      $en = $srvCores + [int][Math]::Floor(($j + 1) * $rest / $lgCount)
+      if ($en -le $st) { $en = $st + 1 }
+      $lgMasks += Get-AffinityMask $st ($en - $st)
+    }
+    try { $p.ProcessorAffinity = $serverMask } catch {}
+  }
+
+  $partConns = @()
+  $baseC = [int][Math]::Floor($conns / $lgCount)
+  $remC = $conns % $lgCount
+  for ($j = 0; $j -lt $lgCount; $j++) {
+    $n = $baseC
+    if ($j -lt $remC) { $n = $n + 1 }
+    $partConns += $n
+  }
+
+  $outputs = @()
+  $code = 0
+  if ($lgCount -eq 1 -and -not $PinCores) {
+    $lines = & $LoadExe -url "http://127.0.0.1:$port$path" -c $conns -n $Msgs 2>&1
+    $code = $LASTEXITCODE
+    $outputs += ,@($lines)
+  } else {
+    $jobs = @()
+    for ($j = 0; $j -lt $lgCount; $j++) {
+      if ($partConns[$j] -le 0) { continue }
+      $lo = Join-Path $BuildDir ("lg_{0}_{1}_{2}_{3}_{4}.out" -f (Split-Path $exe -Leaf), $path.Trim('/'), $conns, $rep, $j)
+      $le = $lo -replace '\.out$', '.err'
+      Remove-Item $lo, $le -ErrorAction SilentlyContinue
+      $lp = Start-Process -FilePath $LoadExe -ArgumentList @("-url", "http://127.0.0.1:$port$path", "-c", "$($partConns[$j])", "-n", "$Msgs") -RedirectStandardOutput $lo -RedirectStandardError $le -PassThru -NoNewWindow
+      if ($PinCores -and $j -lt $lgMasks.Count) { try { $lp.ProcessorAffinity = $lgMasks[$j] } catch {} }
+      $jobs += [pscustomobject]@{ p = $lp; out = $lo; err = $le }
+    }
+    foreach ($job in $jobs) {
+      $job.p.WaitForExit() | Out-Null
+      if ($job.p.ExitCode -ne 0) { $code = $job.p.ExitCode }
+      $lines = @()
+      if (Test-Path $job.out) { $lines += Get-Content -LiteralPath $job.out }
+      if (Test-Path $job.err) { $lines += Get-Content -LiteralPath $job.err }
+      $outputs += ,@($lines)
+    }
+  }
   try { if (-not $p.HasExited) { $p.Kill() } } catch {}
   $p.WaitForExit(5000) | Out-Null
 
-  $kv = @{}
-  foreach ($line in @($lines)) {
-    $s = ([string]$line).Trim()
-    $i = $s.IndexOf('=')
-    if ($i -gt 0) { $kv[$s.Substring(0, $i)] = $s.Substring($i + 1) }
+  $msgs = [int64]0
+  $errors = [int64]0
+  $qps = [double]0
+  $p50 = [int64]-1
+  $p99 = [int64]-1
+  $mx = [int64]-1
+  $ok = '1'
+  foreach ($lines in $outputs) {
+    $kv = @{}
+    foreach ($line in @($lines)) {
+      $s = ([string]$line).Trim()
+      $i = $s.IndexOf('=')
+      if ($i -gt 0) { $kv[$s.Substring(0, $i)] = $s.Substring($i + 1) }
+    }
+    if ($kv.ContainsKey('msgs')) { $msgs += [int64]$kv['msgs'] }
+    if ($kv.ContainsKey('errors')) { $errors += [int64]$kv['errors'] } else { $errors += -1 }
+    if ($kv.ContainsKey('qps')) { $qps += [double]$kv['qps'] }
+    if ($kv.ContainsKey('p50_us')) { $v = [int64]$kv['p50_us']; if ($v -gt $p50) { $p50 = $v } }
+    if ($kv.ContainsKey('p99_us')) { $v = [int64]$kv['p99_us']; if ($v -gt $p99) { $p99 = $v } }
+    if ($kv.ContainsKey('max_us')) { $v = [int64]$kv['max_us']; if ($v -gt $mx) { $mx = $v } }
+    if (-not $kv.ContainsKey('ok') -or $kv['ok'] -ne '1') { $ok = '0' }
   }
   return [pscustomobject]@{
     path     = $path
     conns    = $conns
     repeat   = $rep
     exitCode = $code
-    msgs     = if ($kv.ContainsKey('msgs')) { [int64]$kv['msgs'] } else { [int64]0 }
-    errors   = if ($kv.ContainsKey('errors')) { [int64]$kv['errors'] } else { [int64]-1 }
-    qps      = if ($kv.ContainsKey('qps')) { [double]$kv['qps'] } else { [double]0 }
-    p50      = if ($kv.ContainsKey('p50_us')) { [int64]$kv['p50_us'] } else { [int64]-1 }
-    p99      = if ($kv.ContainsKey('p99_us')) { [int64]$kv['p99_us'] } else { [int64]-1 }
-    max      = if ($kv.ContainsKey('max_us')) { [int64]$kv['max_us'] } else { [int64]-1 }
-    ok       = if ($kv.ContainsKey('ok')) { $kv['ok'] } else { '' }
+    msgs     = $msgs
+    errors   = $errors
+    qps      = $qps
+    p50      = $p50
+    p99      = $p99
+    max      = $mx
+    ok       = $ok
+    loadgens = $lgCount
   }
 }
 
@@ -193,7 +274,12 @@ $paramsInfo = [ordered]@{
   repeats     = $Repeats
   convWorkers = $Workers
   convDomains = $Domains
-  loadgen     = 'bench/web_service/loadgen/main.go (Go net/http, keep-alive, 1 conn = 1 keep-alive client)'
+  loadgens    = $Loadgens
+  pinCores    = [bool]$PinCores
+  stackKb     = $StackKb
+  loopWorkers = $LoopWorkers
+  stealingLanes = [bool]$StealingLanes
+  loadgen     = 'bench/web_service/loadgen/main.go (Go net/http, keep-alive, 1 conn = 1 keep-alive client; qps summed over loadgens)'
 }
 
 [ordered]@{

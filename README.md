@@ -170,6 +170,7 @@ assert(atomicIntLoad(hits) == 1000)
   Пересечение доменов — только `await` и каналы; подробности и контракт
   владения буферами — [LANGUAGE.md §9.3](docs/LANGUAGE.md). Диагностика —
   `--dump-pools`, watchdog в debug-сборке (`CVN_WATCHDOG_MS`).
+  `--fiber-loop-workers=N` (1..16, по умолчанию 1) — число потоков event loop: сейчас Windows (несколько `GetQueuedCompletionStatus` на одном IOCP); на POSIX пока один epoll-поток.
 - Подробности и ограничения — в [LANGUAGE.md §9.1](docs/LANGUAGE.md).
 
 ```conv
@@ -689,7 +690,7 @@ cvn version
 `--library=NAME=DIR`, `--runtime-path`, `--define=NAME`,
 `--target-os=OS`, `--cache-dir=DIR`, `--no-cache`,
 `--cache-max-age=DAYS`, `--cache-max-size=MB`, `--fiber-workers` (alias
-`--workers`), `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
+`--workers`), `--fiber-loop-workers`, `--leak-check=report|fail`, `--stack-size`, `--dump-ast`,
 `--dump-hir`, `--dump-isolation`, `--dump-pools`, `--keep-temp`, `--quiet`,
 `--verbose`, `--report-propagate[=text|json]`, `--strict-propagate`,
 `--no-warnings`.
