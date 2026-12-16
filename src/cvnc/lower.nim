@@ -552,6 +552,23 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     else:
       result = l.symSlots[n.symId]
   of nkField:
+    if n.fieldName == "len" and n.obj != nil and n.obj.kind == nkIdent and
+       n.obj.symId >= 0 and n.obj.symId < l.prog.syms.len and
+       l.prog.syms[n.obj.symId].isPool:
+      let ps = l.prog.syms[n.obj.symId]
+      result = l.newSlot(n.typ)
+      if ps.poolDynamic:
+        var ins = newInstr(hiPoolCount)
+        ins.dst = result
+        ins.symId = ps.id
+        ins.imm = int64(ps.poolBase)
+        l.emit(ins)
+      else:
+        var ins = newInstr(hiConstInt)
+        ins.dst = result
+        ins.imm = int64(ps.poolCount)
+        l.emit(ins)
+      return
     if n.typ != nil and n.typ.kind == tyErrorCode:
       # `error.X` — константа ErrorCode: код уже вычислен sema.
       result = l.newSlot(n.typ)
@@ -665,7 +682,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     if n.domainExpr != nil and n.poolSym >= 0 and n.poolSym < l.prog.syms.len:
       let ps = l.prog.syms[n.poolSym]
       ins.a = ps.poolBase
-      ins.b = ps.poolCount
+      ins.b = (if ps.poolDynamic: -1 else: ps.poolCount)
       if n.poolMode == "index":
         var idxNode = n.domainExpr
         if idxNode.kind == nkIndex:
@@ -1217,7 +1234,14 @@ proc lowerStmt(l: Lower; n: AstNode) =
     discard
   of nkLet, nkVar:
     if n.isDomainDecl:
-      discard
+      if n.symId >= 0 and n.symId < l.prog.syms.len and
+         l.prog.syms[n.symId].poolDynamic:
+        let src = l.lowerExpr(n.init)
+        var ins = newInstr(hiPoolConfigure)
+        ins.a = src
+        ins.symId = n.symId
+        ins.imm = int64(l.prog.syms[n.symId].poolBase)
+        l.emit(ins)
     else:
       let src = l.lowerExpr(n.init)
       let dst = l.newSlot(n.typ)

@@ -41,6 +41,7 @@ type
     name*: string
     count*: int
     size*: int
+    dynamic*: bool
     file*: string
     line*: int
     symId*: int
@@ -3038,7 +3039,7 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
           if it.kind != tyInt:
             fail("E-TYPE", s.curMod.file, n.line, n.col,
                  "индекс домена должен быть int")
-          if idxExpr.kind == nkIntLit and
+          if not poolSym.poolDynamic and idxExpr.kind == nkIntLit and
              (idxExpr.intVal < 0 or idxExpr.intVal >= poolSym.poolCount):
             fail("E-POOL-RANGE", s.curMod.file, n.line, n.col,
                  "индекс домена вне диапазона 0.." & $(poolSym.poolCount - 1))
@@ -3269,6 +3270,14 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       n.errorCode = code
       n.typ = s.builtins["ErrorCode"]
       return n.typ
+    if n.fieldName == "len" and n.obj.kind == nkIdent:
+      let ps = s.lookup(n.obj.name)
+      if ps != nil and ps.isPool:
+        n.obj.symId = ps.id
+        n.obj.typ = s.builtins["int"]
+        n.symId = ps.id
+        n.typ = s.builtins["int"]
+        return n.typ
     let ot = s.analExpr(n.obj)
     if ot.kind == tyArray and n.fieldName == "len":
       n.typ = s.builtins["int"]
@@ -3534,6 +3543,25 @@ proc analStmt(s: Sema; n: AstNode) =
       let cores = if coresRaw > 0: coresRaw else: 1
       var specKind = n.domainSpecKind
       var specNode = n.domainSpec
+      if specKind == "ident":
+        let cs = s.lookup(specNode.name)
+        if cs == nil or cs.kind != skConst:
+          fail("E-POOL", s.curMod.file, n.line, n.col,
+               "domain: ожидается cpu, литерал или const-спецификация",
+               "объявите const со строкой cpu/N/N% или числом доменов")
+        if cs.constKind == ckString:
+          let sn = newNode(nkStrLit, n.line, n.col)
+          sn.strVal = cs.constStr
+          specNode = sn
+          specKind = "string"
+        elif cs.constKind == ckInt:
+          let sn = newNode(nkIntLit, n.line, n.col)
+          sn.intVal = cs.constInt
+          specNode = sn
+          specKind = "number"
+        else:
+          fail("E-POOL", s.curMod.file, n.line, n.col,
+               "domain: const-спецификация должна быть строкой или целым")
       if specKind == "expr":
         if specNode.kind == nkIntLit:
           specKind = "number"
@@ -3542,9 +3570,42 @@ proc analStmt(s: Sema; n: AstNode) =
         elif specNode.kind == nkIdent and specNode.name == "cpu":
           specKind = "cpu"
         else:
-          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
-               "domain: динамическое выражение пока не поддержано",
-               "используйте N, N%, cpu или строковую спецификацию")
+          let et = s.analExprExpected(n.init, s.builtins["int"])
+          if et.kind != tyInt:
+            fail("E-TYPE", s.curMod.file, n.line, n.col,
+                 "domain(...) ожидает int, получено " & typeName(et))
+          for d in s.prog.domainPools:
+            if d.name == n.varName:
+              fail("E-POOL", s.curMod.file, n.line, n.col,
+                   "домен '" & n.varName & "' уже объявлен")
+            if d.dynamic:
+              fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+                   "поддерживается только один динамический домен")
+          var existing = 0
+          var seen: seq[string]
+          for m in s.prog.modules:
+            if m.poolName.len > 0 and m.poolName notin seen:
+              seen.add m.poolName
+              inc existing
+          var base = 1 + existing
+          for d in s.prog.domainPools:
+            base += d.count
+          let sym = Symbol(kind: skLet, name: n.varName, typ: s.builtins["int"],
+                           node: n, modulePath: s.curMod.path,
+                           isPool: true, poolDynamic: true, poolCount: 0,
+                           poolBase: base)
+          discard s.addSym(sym)
+          if s.scopes[^1].hasOwn(n.varName):
+            fail("E-DUP-SYMBOL", s.curMod.file, n.line, n.col,
+                 "повторное объявление: " & n.varName)
+          s.define(sym)
+          n.symId = sym.id
+          n.typ = sym.typ
+          n.init.typ = sym.typ
+          s.prog.domainPools.add DomainDecl(name: n.varName, count: 0, size: 1,
+                                            file: s.curMod.file, line: n.line,
+                                            symId: sym.id, dynamic: true)
+          return
       var count = 0
       case specKind
       of "number":
@@ -3586,6 +3647,10 @@ proc analStmt(s: Sema; n: AstNode) =
       if count < 1 or count > 63:
         fail("E-POOL", s.curMod.file, n.line, n.col,
              "размер домена должен быть в диапазоне 1..63")
+      for d in s.prog.domainPools:
+        if d.dynamic:
+          fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+               "динамическое объявление domain должно быть последним")
       var prevDecl: DomainDecl
       var hasPrev = false
       for d in s.prog.domainPools:

@@ -79,7 +79,9 @@ proc main(): !void {.propagate.} =
       closed = true
     else:
       total = total + got
-  assert(total > first)
+  # Буфер 2 КБ может принять весь ответ (заголовки и тело) уже в first;
+  # проверяем суммарный размер ответа, а не число последующих чтений.
+  assert(total > 64)
 
   try await t
   try println("https-get-ok")

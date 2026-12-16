@@ -365,6 +365,14 @@ const char *cvn_pool_name(int id);        /* NULL, если пула нет */
 int         cvn_pool_pick(int base, int count);
 /* Жёсткий индекс в семействе: base + idx; выход за границы — фатальная ошибка. */
 int         cvn_pool_at(int base, int idx);
+/* Наблюдаемость домена: атомарный depth пула (-1, если пула нет) и сумма
+   по всем пулам; для cvn-stats и отладки. */
+int         cvn_pool_depth(int id);
+long long   cvn_pool_depth_total(void);
+/* Динамическое семейство доменов: материализуется в main до первых spawn;
+   забирает count воркеров из хвоста main. */
+void        cvn_pool_configure(int base, int count, const char *name);
+int         cvn_pool_family_count(int base);
 
 /* «Точка в коде» для watchdog (debug): дешёвый store статической строки.
    В release кодогенератор метки не emit-ит, вызов становится no-op. */

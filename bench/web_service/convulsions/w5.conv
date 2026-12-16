@@ -1,8 +1,0 @@
-{.profile: system.}
-{.pool: "w5", poolsize: 1.}
-import core/fiber/net
-import core/fiber/router
-import conn
-
-proc handleConnW5*(c: Socket, router: Router): !void {.propagate.} =
-  try handleConnImpl(c, router)

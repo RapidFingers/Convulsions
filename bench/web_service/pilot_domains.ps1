@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Доменный пилот bench/web_service: N доменов-лейнов (1..11) на 64/256 соединениях.
+    Доменный пилот bench/web_service: N доменов-лейнов (1..64) на 64/256 соединениях.
 
 .EXAMPLE
     pwsh -File pilot_domains.ps1
 #>
 param(
-  [int[]]$Domains = @(1, 2, 4, 8, 11),
+  [int[]]$Domains = @(1, 2, 4, 8, 16, 32, 64),
   [int[]]$Conns = @(64, 256),
   [int]$Msgs = 200,
   [int]$Repeats = 3,

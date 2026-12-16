@@ -1332,6 +1332,10 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   case ins.op
   of hiNop:
     discard
+  of hiPoolConfigure, hiPoolCount:
+    nativeFail("E-NATIVE-UNSUPPORTED",
+               "динамический домен не поддержан нативным бэкендом",
+               "используйте C-бэкенд или статический domain N")
   of hiLabel:
     if ins.label >= 0 and ins.label < e.labels.len:
       e.labels[ins.label] = e.code.len

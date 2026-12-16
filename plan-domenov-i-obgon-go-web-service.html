@@ -730,7 +730,7 @@ tfoot td{
           </span>
         </li>
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text"><code>src/cvnc/pools.nim</code>: декларации из <code>nkPoolDecl</code>; <code>mergeDecl</code> для одноимённых пулов (равные count и size, иначе <code>E-POOL</code> с указанием обоих мест); <code>procPool</code> → множества достижимости; сайт <code>spawn</code> вносит множество id (весь пул при автобалансе, один id при индексе); <code>--dump-pools</code> печатает пулы и счётчики <code>depth</code>.</span>
             <span class="why">Fixpoint <code>reachablePools</code> уже работает с множествами — меняется источник рёбер, а не алгоритм. Это главный аргумент, почему этап укладывается в дни, а не недели.</span>
@@ -784,7 +784,7 @@ tfoot td{
       <div class="phase-head"><div class="phase-title">Фаза D · сетка фикстур и документация</div><div class="phase-time">0,5–1 день · ворота F</div></div>
       <ul class="checklist">
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text">Добавить фикстуры до удаления обёрток: <code>domain_pool</code> (cpu / N / % / строка, битая спека — fail-fast), <code>domain_pick</code> (автобаланс, явный <code>least</code>, индекс и границы), <code>domain_config</code> (TOML, дефолты в коде, строка лога старта), <code>domain_xfer</code> (окно буфера при spawn в чужой пул из main), <code>domain_merge</code> (одноимённые пулы с разными размерами).</span>
             <span class="why">Миграция удаляет 13 файлов; без зелёной сетки откат стоит дороже, чем сами тесты.</span>
@@ -812,7 +812,7 @@ tfoot td{
           </span>
         </li>
         <li class="check is-blocking">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text"><span class="gateflag">ворота F</span>Закрыть этап, только когда все <code>domain_*</code> и старые <code>pool_*</code> зелёные (exit 0), регрессии проходят, а <code>--dump-pools</code> показывает пулы и <code>depth</code>.</span>
             <span class="why">До этого момента <code>w1.conv</code>…<code>w11.conv</code> не удаляются: удаление — следующий этап, и оно должно опираться на зелёную сетку, а не на веру.</span>
@@ -865,21 +865,21 @@ tfoot td{
       <div class="phase-head"><div class="phase-title">Фаза A · один модуль вместо тринадцати</div><div class="phase-time">0,5 дня</div></div>
       <ul class="checklist">
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text">Переписать <code>web_service.conv</code>: <code>let lane = domain(envInt("BENCH_DOMAINS", 4, 1, 64))</code>; в accept-цикле — один <code>discard spawn in lane: handleConnImpl(c, router)</code>; в лог старта добавить <code>domains={lane.len}</code>.</span>
             <span class="why">Один сайт покрывает весь пул, потому что множество целей сайта — все его домены. Разделение по spawn-сайтам больше не требуется, а строка лога сразу показывает фактический размер пула.</span>
           </span>
         </li>
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text">Удалить <code>w1.conv</code>…<code>w11.conv</code>, <code>spawnW1</code>…<code>spawnW11</code>, <code>dispatch</code> и курсор <code>next</code>; поправить <code>README.md</code>: <code>BENCH_DOMAINS</code> 1..64 вместо 1..11.</span>
             <span class="why">Это и есть цель миграции. Удалять одним коммитом, чтобы откат был одним <code>git revert</code>, а не сборкой по файлам.</span>
           </span>
         </li>
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text">Собрать <code>cvn build --release --fiber-workers=12</code> и проверить <code>--dump-pools</code>: main + пул <code>lane</code> на <code>BENCH_DOMAINS=4</code> домена, со счётчиками <code>depth</code>.</span>
             <span class="why">Подтверждает, что пул создан из декларации, а не остался от прагм, и что main не получил лишние домены.</span>
@@ -893,7 +893,7 @@ tfoot td{
           </span>
         </li>
         <li class="check">
-          <input type="checkbox">
+          <input type="checkbox" checked>
           <span class="check-body">
             <span class="check-text">Зафиксировать <code>CVN_ST_POOL_CROSS</code> на старой схеме (до P0) как базу: при раздаче из main он растёт на каждом соединении.</span>
             <span class="why">P0 принимается не «на глаз», а по падению этого счётчика до нуля на accepting-пути.</span>
@@ -1185,7 +1185,7 @@ tfoot td{
       <h4>Что проверено · 16.12.2026</h4>
       <p>Прочитан приложенный анализ от 15.12.2026 и сверен с рабочей копией репозитория. HEAD <strong>53a0fd7</strong> (в рабочем дереве удалён <code>convulsions-check-mode-plan.html</code> — к этому плану не относится); в <code>CHANGELOG.md</code> после 0.31.0 есть раздел «Не выпущено». В коде не найдено <code>kwDomain</code>, <code>nkPoolDecl</code>, <code>cvn_pool_pick</code>, <code>E-POOL-RANGE</code>; <code>bench/web_service/convulsions</code> всё ещё содержит 13 файлов (<code>conn</code>, <code>web_service</code>, <code>w1</code>…<code>w11</code>); в <code>tests/fixtures</code> есть 15 фикстур <code>pool_*.conv</code> и нет <code>domain_*.conv</code>. В <code>runtime/cvnrt.h</code> есть <code>cvn_task_spawn_typed</code> и <code>cvn_exec_run_pools</code>. Числа qps/p99 взяты из <code>bench/web_service/results.md</code> от 15.12.2026 (12 воркеров, 4 домена, i7-8700).</p>
       <p>Внешние источники и цены не использовались: задача внутренняя, деньги на текущем стенде не требуются.</p>
-      <p><strong>Прогресс 16.12.2026:</strong> этап 0 — 4/4; этап 1 — 14/17. Работают <code>domain N</code>, <code>domain N%</code>, <code>domain cpu</code>, строковые спеки и <code>--cvn-nproc=N</code>; <code>spawn in p</code>, <code>p[i]</code>, <code>p[least]</code> проверены на C и native. <code>procReach</code> теперь заполняется множествами для новых spawn-сайтов (всё семейство или литеральный индекс). Фикстуры: <code>domain_pool</code>, <code>domain_pick</code>, <code>domain_xfer</code>, <code>domain_range</code>, <code>domain_var</code>, <code>domain_bad_spec</code>, <code>domain_merge</code>; <code>tester.nim</code> компилируется. Осталось: динамическое <code>domain(expr)</code>/TOML и <code>domain_config</code>, <code>procPool</code>-маршрутизация и <code>--dump-pools</code> с depth, ворота F.</p>
+      <p><strong>Прогресс 16.12.2026:</strong> этап 0 — 4/4; этап 1 — 17/17; этап 2 — 4/5. Этап 1 закрыт: статические и динамические домены (<code>domain(expr)</code>, <code>lane.len</code>, <code>cvn_pool_configure</code>), <code>--dump-pools</code> с <code>reach</code> и <code>depth-counters</code>, <code>cvn_pool_depth</code>/<code>cvn_pool_depth_total</code> и <code>pool_depth_total</code> в <code>cvn-stats</code>. Фикстура <code>domain_config</code> читает TOML (<code>workers=2 io=1</code>), при отсутствии файла использует дефолты (<code>workers=1 io=1</code>) и печатает строку лога старта; полный <code>tester.exe</code> — 2057 проверок, exit 0. Этап 2: <code>web_service.conv</code> переписан на один модуль с <code>let lane = domain(envInt("BENCH_DOMAINS", 4, 1, 64))</code>, <code>spawn in lane</code> и логом <code>domains={lane.len}</code>; <code>w1..w11.conv</code> и обёртки удалены, README/pilot обновлены до 1..64. <code>cvn build --release --fiber-workers=12</code> и <code>--dump-pools</code> проходят (main + dynamic lane, base=1, count=runtime, строка depth-counters); сервер на <code>BENCH_DOMAINS=4</code> отвечает 200 на <code>/ping</code> и <code>/json</code>. База до P0 зафиксирована: на временной фикстуре с тем же main-dispatch на 12 соединениях <code>cvn-stats</code> показал <code>pools=5</code>, <code>pool_cross=12</code>, <code>pool_depth_total=0</code>. Полный <code>run_bench.ps1 -Workers 12 -Domains 4</code> выполнен: 36 прогонов, <code>errors=0</code>, медианы qps/Go: <code>/ping</code> 1/64/256 — 1.05/1.08/1.17×, <code>/json</code> 64/256 — 1.10/1.02×; точка <code>/json</code> 1 соединение выбилась (5,101.6 против 9,078.8 qps, 0.56×) и требует перепроверки. Осталось: методика двух loadgen (текущий <code>run_bench.ps1</code> использует один loadgen) и контрольный прогон.</p>
     </div>
     <div>
       <h4>Перепроверить до траты времени</h4>

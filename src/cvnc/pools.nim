@@ -151,7 +151,11 @@ proc reachablePools(prog: Program; hirs: seq[HirProc];
         let callee = edge.callee
         if not result.hasKey(callee):
           result[callee] = initHashSet[int]()
-        if edge.imm != 0 and edge.count > 0:
+        if edge.imm != 0 and edge.count < 0:
+          if edge.base notin result[callee]:
+            result[callee].incl edge.base
+            changed = true
+        elif edge.imm != 0 and edge.count > 0:
           if edge.imm == 2 and edge.litIdx > 0'u64:
             let pid = edge.base + int(edge.litIdx - 1'u64)
             if pid notin result[callee]:
@@ -192,11 +196,13 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
     mergeDecl(result.decls, m.poolName, m.file, m.poolLine, size)
   for d in prog.domainPools:
     let base = result.decls.len
+    if d.symId >= 0 and d.symId < prog.syms.len:
+      prog.syms[d.symId].poolBase = base
+    if d.dynamic:
+      continue
     for k in 0 ..< d.count:
       result.decls.add PoolDecl(name: d.name & "[" & $k & "]", size: d.size,
                                 file: d.file, line: d.line)
-    if d.symId >= 0 and d.symId < prog.syms.len:
-      prog.syms[d.symId].poolBase = base
   var idOf = initTable[string, int]()
   for i, d in result.decls:
     idOf[d.name] = i
@@ -281,7 +287,10 @@ proc analyzePools*(prog: Program; hirs: seq[HirProc];
         else:
           for p in fromList:
             if ins.imm != 0:
-              if p < ins.a or p >= ins.a + ins.b:
+              if ins.b < 0:
+                if p != ins.a:
+                  site.cross = true
+              elif p < ins.a or p >= ins.a + ins.b:
                 site.cross = true
             elif p != toPool:
               site.cross = true
@@ -350,7 +359,10 @@ proc dumpPools*(prog: Program; info: PoolInfo): string =
   proc poolsText(info: PoolInfo; pools: seq[int]): string =
     var parts: seq[string]
     for p in pools:
-      parts.add("\"" & info.decls[p].name & "\"")
+      if p >= 0 and p < info.decls.len:
+        parts.add("\"" & info.decls[p].name & "\"")
+      else:
+        parts.add("<dynamic:" & $p & ">")
     if parts.len == 0:
       return "<unreachable>"
     parts.join("|")
@@ -378,6 +390,19 @@ proc dumpPools*(prog: Program; info: PoolInfo): string =
     names.sort()
     result.add "  domain " & $i & " \"" & info.decls[i].name & "\": " &
                names.join(", ") & "\n"
+  for sym in prog.procs:
+    if not prog.procReach.hasKey(sym.id):
+      continue
+    var ids: seq[int]
+    for p in prog.procReach[sym.id]:
+      ids.add p
+    if ids.len == 0:
+      continue
+    ids.sort()
+    var parts: seq[string]
+    for p in ids:
+      parts.add $p
+    result.add "  reach " & sym.name & ": " & parts.join(",") & "\n"
   for s in info.sites:
     let pname = if s.procId >= 0 and s.procId < prog.syms.len:
                   prog.syms[s.procId].name
@@ -390,7 +415,15 @@ proc dumpPools*(prog: Program; info: PoolInfo): string =
     result.add "  site " & pname & "[" & $s.procId & "] #" & $s.siteId &
                " from " & poolsText(info, s.fromPools) & " -> " & cname & " pool="
     if s.toPool >= 0:
-      result.add "\"" & info.decls[s.toPool].name & "\""
+      if s.toPool < info.decls.len:
+        result.add "\"" & info.decls[s.toPool].name & "\""
+      else:
+        var dynName = "<dynamic:" & $s.toPool & ">"
+        for d in prog.domainPools:
+          if d.dynamic and d.symId >= 0 and d.symId < prog.syms.len and
+             prog.syms[d.symId].poolBase == s.toPool:
+            dynName = d.name & "(dynamic)"
+        result.add dynName
     else:
       result.add "<inherit>"
     if s.cross:
@@ -398,3 +431,9 @@ proc dumpPools*(prog: Program; info: PoolInfo): string =
       if s.buffers > 0:
         result.add " buffers=" & $s.buffers
     result.add "\n"
+  for d in prog.domainPools:
+    if d.dynamic and d.symId >= 0 and d.symId < prog.syms.len:
+      result.add "  dynamic " & d.name & ": base=" & $prog.syms[d.symId].poolBase &
+                 " count=runtime (BENCH_DOMAINS/TOML/...) \n"
+  result.add "  depth-counters: runtime per-domain atomic depth; " &
+             "cvn_pool_depth(id), cvn_pool_depth_total(), cvn-stats pool_depth_total\n"

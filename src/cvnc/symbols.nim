@@ -57,6 +57,7 @@ type
     isPool*: bool
     poolCount*: int
     poolBase*: int
+    poolDynamic*: bool
     ## {.dynlib: "name".}: библиотека и символ разрешаются в рантайме;
     ## cname — сгенерированная C-обёртка, dynlibSymbol — имя для dlsym.
     dynamic*: bool

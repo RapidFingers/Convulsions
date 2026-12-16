@@ -551,7 +551,11 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       if ins.symId >= 0: $prog.procPool.getOrDefault(ins.symId, -1)
       else: "-1"
     if ins.imm == 1:
-      poolArg = "cvn_pool_pick(" & $ins.a & ", " & $ins.b & ")"
+      if ins.b >= 0:
+        poolArg = "cvn_pool_pick(" & $ins.a & ", " & $ins.b & ")"
+      else:
+        poolArg = "cvn_pool_pick(" & $ins.a & ", cvn_pool_family_count(" &
+                  $ins.a & "))"
     elif ins.imm == 2:
       poolArg = "cvn_pool_at(" & $ins.a & ", " & localName(ins.c) & ")"
     # Хендл нигде не ожидается -> `discard spawn`: задача отсоединённая,
@@ -658,6 +662,14 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       acc.add "  cvn_cleanup_failed(cvn_error_make(0), " &
               localName(ins.a) & ");\n"
     acc.add "  goto L" & $ins.label & ";\n"
+  of hiPoolConfigure:
+    let pname = (if ins.symId >= 0 and ins.symId < prog.syms.len:
+                   prog.syms[ins.symId].name else: "domain")
+    acc.add "  cvn_pool_configure(" & $ins.imm & ", " & localName(ins.a) &
+            ", \"" & pname & "\");\n"
+  of hiPoolCount:
+    acc.add "  " & localName(ins.dst) & " = cvn_pool_family_count(" &
+            $ins.imm & ");\n"
   of hiNop:
     discard
 

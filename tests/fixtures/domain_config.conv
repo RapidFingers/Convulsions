@@ -1,0 +1,32 @@
+{.profile: system.}
+import core/io
+import core/fiber/concurrency
+import core/string
+
+proc domainCfgPath(def: pointer): pointer
+  {.importc: "domain_cfg_path", header: "<domain_config_toml.h>", cdecl.}
+proc domainCfgInt(path: pointer, key: pointer, def: int): int
+  {.importc: "domain_cfg_int", header: "<domain_config_toml.h>", cdecl.}
+proc domainCfgLog(workers: int, io: int): int
+  {.importc: "domain_cfg_log", header: "<domain_config_toml.h>", cdecl.}
+
+proc getPool(): !int =
+  return poolId()
+
+proc main(): !void =
+  let path = domainCfgPath(toCString("tests/fixtures/domain_config.toml"))
+  let workerCount = domainCfgInt(path, toCString("workers"), 1)
+  let ioCount = domainCfgInt(path, toCString("io"), 1)
+  let io = domain 1
+  let workers = domain(workerCount)
+  assert(workers.len == workerCount)
+  assert(io.len == 1)
+  assert(ioCount >= 1)
+  discard domainCfgLog(workers.len, io.len)
+  let t1 = spawn in workers: getPool()
+  let p1 = try await t1
+  assert(p1 == 2)
+  let t2 = spawn in io: getPool()
+  let p2 = try await t2
+  assert(p2 == 1)
+  try println("domain-config-ok")

@@ -158,8 +158,9 @@ assert(atomicIntLoad(hits) == 1000)
     let t2 = spawn in lane[2]: dbQuery(1)  # жёстко по индексу
     let t3 = spawn dbQuery(2)              # домен вызывающего
   ```
-  Поддержаны спецификации `domain N`, `domain N%`, `domain cpu` и строковые
-  `"N"`/`"N%"`/`"cpu"`; число ядер для `cpu`/`%` задаёт `--cvn-nproc=N`, иначе
+  Поддержаны спецификации `domain N`, `domain N%`, `domain cpu`, строковые
+  `"N"`/`"N%"`/`"cpu"` и `const`-спецификации (`const spec = "cpu"` затем
+  `domain spec`); число ядер для `cpu`/`%` задаёт `--cvn-nproc=N`, иначе
   берётся число логических ядер сборочной машины. Динамическое выражение
   `domain(expr)`, TOML-конфиг и блочная форма `in db:` — следующие шаги
   этапа 1 (контракт в [LANGUAGE.md §9.3](docs/LANGUAGE.md)). Старые

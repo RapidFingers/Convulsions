@@ -4,12 +4,11 @@
 
 | Файл | Что это |
 |---|---|
-| `convulsions/web_service.conv` | сервис на Convulsions: accept-цикл и раздача соединений по доменам |
+| `convulsions/web_service.conv` | сервис на Convulsions: один модуль, accept-цикл и автобаланс по динамическому пулу `lane` |
 | `convulsions/conn.conv` | общая реализация соединения: быстрый путь `/ping` и `/json`, готовые `Response` |
-| `convulsions/w1.conv` … `w11.conv` | домены-пулы `{.pool: "wN", poolsize: 1.}` |
 | `go/main.go` | идентичный сервис на Go (`net/http`) |
 | `loadgen/main.go` | общий нагрузчик для обоих (Go `net/http`, keep-alive) |
-| `pilot_domains.ps1` | пилот числа активных доменов (1..11) на 64/256 соединениях |
+| `pilot_domains.ps1` | пилот числа активных доменов (1..64) на 64/256 соединениях |
 | `run_bench.ps1` | сборка + матрица прогонов + медианы + `results.md/json/tsv` |
 | `plan-uskoreniya-fiber-convulsions.html` | рабочий план оптимизации с отметками о выполнении |
 
@@ -19,7 +18,7 @@
 
 Параметры окружения сервиса:
 - `BENCH_PORT` — порт (по умолчанию `8080`);
-- `BENCH_DOMAINS` — сколько доменов-лейнов использовать, 1..11 (по умолчанию `4`).
+- `BENCH_DOMAINS` — сколько доменов-лейнов использовать, 1..64 (по умолчанию `4`).
 
 ## Запуск
 

@@ -58,7 +58,7 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           "fibers_reused=%llu tasks_freed=%llu idle_wakes=%llu "
           "fd_waits=%llu fd_regs=%llu fd_lookups=%llu fd_probes=%llu "
           "fd_conflicts=%llu io_polls=%llu loop_cmds=%llu "
-          "pools=%d pool_cross=%llu watchdog_hits=%llu\n",
+          "pools=%d pool_cross=%llu watchdog_hits=%llu pool_depth_total=%llu\n",
           workers, stack_kb,
           (unsigned long long)stats_get(CVN_ST_SPAWNS),
           (unsigned long long)stats_get(CVN_ST_SPAWNED_SERIAL),
@@ -85,6 +85,7 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           (unsigned long long)stats_get(CVN_ST_LOOP_CMDS),
           cvn_pool_count(),
           (unsigned long long)stats_get(CVN_ST_POOL_CROSS),
-          (unsigned long long)stats_get(CVN_ST_WATCHDOG_HITS));
+          (unsigned long long)stats_get(CVN_ST_WATCHDOG_HITS),
+          (unsigned long long)cvn_pool_depth_total());
   fflush(f);
 }

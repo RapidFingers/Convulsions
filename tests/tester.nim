@@ -2354,6 +2354,8 @@ block:
           checkEq statsInt(line, "pools"), 2, "c-pool: два домена в сводке"
           check statsInt(line, "pool_cross") > 0,
                 "c-pool: кросс-пуловые spawn учтены"
+          checkEq statsInt(line, "pool_depth_total"), 0,
+                  "c-pool: depth всех доменов вернулся к нулю"
     let guard = run(poolExe, @["arena-cross"])
     checkEq guard.code, 3, "c-pool: guard аллокатора завершает процесс"
     check "not thread-safe: created in pool 0, used in pool 1" in guard.output,
@@ -4172,6 +4174,22 @@ block:
     let r = run(b.exe, @[])
     checkEq r.code, 0, "domain_pool: exit code (" & r.output & ")"
     checkEq r.output, "domain-pool-ok\n", "domain_pool: stdout"
+
+block:
+  let b = buildFixture("domain_config.conv", "domain_config",
+                       @["--debug", "--fiber-workers=4", "--cvn-nproc=4",
+                         "--cflags=-I" & fixtures])
+  checkEq b.code, 0, "domain_config: собирается (" & b.output & ")"
+  if b.code == 0:
+    let r = run(b.exe, @[])
+    checkEq r.code, 0, "domain_config: exit code (" & r.output & ")"
+    checkEq r.output, "domains: workers=2 io=1\ndomain-config-ok\n",
+            "domain_config: TOML-конфиг и лог старта"
+    withEnv("CVN_DOMAIN_CONFIG", fixtures / "no_such_domain_config.toml"):
+      let d = run(b.exe, @[])
+      checkEq d.code, 0, "domain_config(defaults): exit code (" & d.output & ")"
+      checkEq d.output, "domains: workers=1 io=1\ndomain-config-ok\n",
+              "domain_config: дефолты в коде при отсутствии TOML"
 
 # Изоляция доменов: две impure-задачи в разных пулах не блокируют друг друга.
 # Порядок маркеров — гонка, поэтому проверяется наличие, а не точный stdout.

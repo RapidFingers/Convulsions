@@ -204,7 +204,7 @@ struct cvn_fiber {
 
 struct cvn_worker {
   int id;
-  int pool;           /* индекс в g_pools: домен, в котором исполняется воркер */
+  volatile int pool;  /* индекс в g_pools: домен, в котором исполняется воркер */
   cvn_fiber *sched;
   CVN_ALIGNAS(64) atomic_flag deck_lock;
   cvn_task *local_head;
@@ -321,6 +321,8 @@ static int g_stealing_lanes = 0;
 static int g_stack_kb = CVN_DEFAULT_STACK_KB;
 static cvn_pool *g_pools = NULL;
 static int g_pool_count = 0;
+#define CVN_MAX_POOLS 128
+static int g_family_count[CVN_MAX_POOLS];
 static _Atomic unsigned g_pool_pick_cursor = 0;
 /* Живые записи задач: растёт в task_alloc, убывает в task_destroy. */
 static _Atomic int g_live_tasks = 0;
@@ -3094,6 +3096,59 @@ const char *cvn_pool_name(int id) {
   return p != NULL ? p->name : NULL;
 }
 
+int cvn_pool_depth(int id) {
+  cvn_pool *p = pool_of(id);
+  if (p == NULL)
+    return -1;
+  return atomic_load_explicit(&p->depth, memory_order_relaxed);
+}
+
+long long cvn_pool_depth_total(void) {
+  long long sum = 0;
+  int i;
+  for (i = 0; i < g_pool_count; i++)
+    sum += atomic_load_explicit(&g_pools[i].depth, memory_order_relaxed);
+  return sum;
+}
+
+int cvn_pool_family_count(int base) {
+  if (base < 1 || base >= CVN_MAX_POOLS)
+    return 0;
+  return g_family_count[base];
+}
+
+void cvn_pool_configure(int base, int count, const char *name) {
+  int old_main, start, k, i;
+  if (base < 1 || base != g_pool_count || count < 1 || count > 63 ||
+      base + count > CVN_MAX_POOLS)
+    fatal("bad dynamic domain");
+  old_main = g_pools[0].size;
+  if (old_main <= count)
+    fatal("not enough workers for dynamic domain");
+  start = old_main - count;
+  g_pools[0].size = start;
+  for (k = 0; k < count; k++) {
+    int id = base + k;
+    int wid = start + k;
+    cvn_pool *p = &g_pools[id];
+    memset(p, 0, sizeof *p);
+    p->name = name != NULL ? name : "domain";
+    p->id = id;
+    p->first = wid;
+    p->size = 1;
+    p->lane = wid;
+    atomic_flag_clear(&p->lock);
+    atomic_store_explicit(&p->sleeping, 0, memory_order_relaxed);
+    atomic_store_explicit(&p->wake_cursor, 0, memory_order_relaxed);
+    atomic_store_explicit(&p->depth, 0, memory_order_relaxed);
+    g_workers[wid].pool = id;
+  }
+  g_pool_count = base + count;
+  g_family_count[base] = count;
+  for (i = 1; i < g_worker_count; i++)
+    worker_wakeup(&g_workers[i]);
+}
+
 int cvn_pool_pick(int base, int count) {
   unsigned start;
   int i, best = -1, best_depth = 0;
@@ -3598,7 +3653,8 @@ static void pools_setup(const cvn_pool_spec *specs, int count,
   int first = 0;
   if (count <= 0 || specs == NULL)
     count = 1;
-  g_pools = (cvn_pool *)calloc((size_t)count, sizeof *g_pools);
+  memset(g_family_count, 0, sizeof g_family_count);
+  g_pools = (cvn_pool *)calloc((size_t)CVN_MAX_POOLS, sizeof *g_pools);
   if (g_pools == NULL)
     fatal("pools allocation failed");
   g_pool_count = count;
@@ -3721,6 +3777,7 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   free(re);
   root->home = 0;
   root->worker_id = 0;
+  atomic_fetch_add_explicit(&g_pools[0].depth, 1, memory_order_relaxed);
   g_root = root;
   enqueue_local_locked(&g_workers[0], root);
 
