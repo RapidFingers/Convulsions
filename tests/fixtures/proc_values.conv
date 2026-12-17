@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # Function values произвольной сигнатуры (P0-3): значения-процедуры,
 # вызов из переменной/поля/массива, параметры и возврат, null-проверки.

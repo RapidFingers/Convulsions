@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # Объекты, дженерики и явная память — в одном примере.
 #

@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 proc loop[T](x: T): T =
   return loop[T](x)

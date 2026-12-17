@@ -6,7 +6,7 @@ import core/option
 import core/slice
 import core/fiber/concurrency
 import core/fiber/router
-import core/io
+import core/console
 
 type
   User* = object

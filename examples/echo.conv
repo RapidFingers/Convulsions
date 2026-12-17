@@ -3,7 +3,7 @@ import core/fiber/net
 import core/fiber/concurrency
 import core/slice
 import core/mem
-import core/io
+import core/console
 
 # Эхо-сервер и клиент в одной программе (проверка сокетов без внешних
 # процессов). Слушающий сокет берёт свободный порт у ОС (port=0), сервер живёт

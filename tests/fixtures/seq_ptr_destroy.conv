@@ -2,7 +2,7 @@
 import core/seq
 import core/mem
 import core/string
-import core/io
+import core/console
 
 type
   Node = object

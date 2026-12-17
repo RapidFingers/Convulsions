@@ -4,7 +4,7 @@ import core/mem
 import core/seq
 import core/option
 import core/string
-import core/io
+import core/console
 
 type
   Address* = object {.derive: json.}

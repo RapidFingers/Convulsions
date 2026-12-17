@@ -5,7 +5,7 @@ import core/seq
 import core/slice
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # App живёт в main (Seq[App]), router получает ptr App как pointer.
 # Никаких module-level переменных и closures.

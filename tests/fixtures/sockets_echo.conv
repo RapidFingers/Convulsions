@@ -3,7 +3,7 @@ import core/fiber/net
 import core/fiber/concurrency
 import core/slice
 import core/mem
-import core/io
+import core/console
 
 proc serve(l: Socket): !void =
   let c = try l.accept()

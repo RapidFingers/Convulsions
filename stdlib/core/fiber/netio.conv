@@ -1,0 +1,22 @@
+{.profile: system.}
+{.threads: fiber.}
+{.header: "<cvnrt_net.h>".}
+
+import core/fiber/net
+import core/mem
+import core/slice
+import core/io
+
+# Адаптер Socket к единому IO. Только fiber-режим: core/fiber/net помечен
+# {.threads: fiber.}, поэтому общий core/io его не импортирует.
+
+proc sockReadProc(state: pointer, buf: Slice[byte]): !int =
+  let sp = cast[ptr Socket](state)
+  return readInto(sp[], buf)
+
+proc sockWriteProc(state: pointer, data: Slice[byte]): !void =
+  let sp = cast[ptr Socket](state)
+  try write(sp[], data)
+
+proc netIO*(s: var Socket): IO =
+  return makeIO(cast[pointer](addr s), sockReadProc, sockWriteProc)

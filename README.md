@@ -23,7 +23,7 @@ hello, convulsions
 ```conv
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 proc main(): !void =
   let a = cAllocator()
@@ -228,7 +228,7 @@ DLL/so с C-хостом — `examples/threads_dll/`.
 
 Модули стдлиба разложены по режимам исполнения:
 
-- `stdlib/core/*.conv` — общие модули (`core/mem`, `core/string`, `core/io`,
+- `stdlib/core/*.conv` — общие модули (`core/mem`, `core/string`, `core/console`, `core/io`,
   `core/file`, …): работают и в `fiber`, и в `threads`;
 - `stdlib/core/fiber/*.conv` — fiber-модули, импортируются как `core/fiber/*`
   (`core/fiber/net`, `core/fiber/http`, `core/fiber/sync`, …); в threads
@@ -356,7 +356,7 @@ redzone/double-free/leak tracking; утечки печатаются на вых
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc main(): !void =
   try println("hello, convulsions")

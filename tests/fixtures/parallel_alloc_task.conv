@@ -5,7 +5,7 @@
 import core/mem
 import core/seq
 import core/slice
-import core/io
+import core/console
 
 proc allocTask(s: Slice[int], n: int): !int =
   var scratch = try newSeq[int](cAllocator(), n)

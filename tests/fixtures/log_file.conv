@@ -4,7 +4,7 @@ import core/log
 import core/file
 import core/slice
 import core/string
-import core/io
+import core/console
 
 # Запись в файл и проверка содержимого через файловый API.
 # Ожидаемый файл (без отметок времени и цветов):

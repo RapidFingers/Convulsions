@@ -2,7 +2,7 @@
 # Ожидается E-POOL: размер пула задаётся у объявления модуля, а не у процедуры.
 {.pool: "db".}
 
-import core/io
+import core/console
 
 proc worker(n: int): !int {.pool: "db", poolsize: 2.} =
   return n

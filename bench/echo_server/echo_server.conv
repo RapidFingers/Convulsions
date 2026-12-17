@@ -15,7 +15,7 @@
 
 import core/fiber/concurrency
 import core/fmt
-import core/io
+import core/console
 import core/mem
 import core/fiber/net
 import core/slice

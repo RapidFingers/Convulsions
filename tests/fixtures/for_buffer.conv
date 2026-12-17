@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/slice
 import core/mem
-import core/io
+import core/console
 
 proc main(): !void =
   let a = cAllocator()

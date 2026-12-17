@@ -1,4 +1,4 @@
-import core/io
+import core/console
 import core/slice
 
 # {.pure.} уже означает параллельность; {.parallel.} рядом с ней — конфликт.

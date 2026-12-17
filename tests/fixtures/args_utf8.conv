@@ -3,7 +3,7 @@ import core/mem
 import core/args
 import core/slice
 import core/string
-import core/io
+import core/console
 
 # UTF-8 в аргументах: на Windows argv приходит в ANSI, рантайм перечитывает
 # командную строку в Unicode и отдаёт байты UTF-8.

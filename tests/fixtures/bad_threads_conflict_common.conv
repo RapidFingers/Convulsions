@@ -3,7 +3,7 @@
 # Входной модуль без {.threads.} — это fiber по умолчанию, поэтому
 # импорт threads-модуля даёт E-THREADS-CONFLICT.
 import threadsmod/threads_helper
-import core/io
+import core/console
 
 proc main(): !void =
   try println("never")

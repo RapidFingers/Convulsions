@@ -9,7 +9,7 @@
 import core/mem
 import core/seq
 import core/slice
-import core/io
+import core/console
 
 proc sumTree(s: Slice[int], depth: int): !int =
   if depth <= 0 or s.len <= 1:

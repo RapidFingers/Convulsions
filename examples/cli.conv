@@ -2,7 +2,7 @@
 import core/mem
 import core/args
 import core/string
-import core/io
+import core/console
 
 # Утилита с аргументами командной строки.
 #

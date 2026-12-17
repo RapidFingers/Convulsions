@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # defer/errdefer с `try` внутри тела очистки: метки не дублируются,
 # defers выполняются LIFO, errdefer — только при ошибочном выходе.

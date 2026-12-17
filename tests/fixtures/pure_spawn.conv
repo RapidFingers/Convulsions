@@ -1,4 +1,4 @@
-import core/io
+import core/console
 
 proc child(n: int): !int =
   return n

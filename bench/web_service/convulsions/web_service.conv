@@ -16,7 +16,7 @@ import core/fiber/net
 import core/fiber/concurrency
 import core/string
 import core/mem
-import core/io
+import core/console
 import conn
 
 proc cgetenv(k: pointer): pointer {.importc: "getenv", header: "<stdlib.h>", cdecl.}

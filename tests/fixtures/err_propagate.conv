@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/string
-import core/io
+import core/console
 
 proc get(): !int {.propagate.} =
   let q = rune(65)

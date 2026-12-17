@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # E-CALLCONV: два соглашения вызова сразу несовместимы.
 proc dynlib_add(a: int32, b: int32): int32

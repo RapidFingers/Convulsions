@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 import core/args
 
 # Регресс К2: argc/argv читает сам рантайм (GetCommandLineW), а не регистры

@@ -1,0 +1,138 @@
+{.profile: system.}
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/file
+import core/io
+
+# IO: память, файл, строки, строки с префиксом длины, readLine, объекты.
+
+type
+  Point = object
+    x: int32
+    y: int32
+    name: string
+
+proc encodePoint(w: var ByteWriter, p: Point): !void =
+  try writeI32Le(w, p.x)
+  try writeI32Le(w, p.y)
+  try writeStringU16Le(w, p.name)
+
+proc decodePoint(a: Allocator, r: var ByteReader): !Point =
+  let x = try readI32Le(r)
+  let y = try readI32Le(r)
+  let name = try readStringU16Le(a, r)
+  return Point(x: x, y: y, name: name)
+
+proc probeLineEof(a: Allocator, io: var IO): !bool =
+  let s = ioReadLine(a, io) catch:
+    error.Eof => return true
+    else => return false
+  s.destroy()
+  return false
+
+proc probeExactEof(io: var IO): !bool =
+  let buf = try newBuffer(cAllocator(), 4)
+  defer: buf.destroy()
+  ioReadExact(io, buf.slice()) catch:
+    error.Eof => return true
+    else => return false
+  return false
+
+proc probeBadUtf8(a: Allocator): !bool =
+  var w = try newByteWriter(a, 8)
+  defer: w.destroy()
+  try writeU16Le(w, uint16(2))
+  try writeBytes(w, b"\xFF\xFE".bytes())
+  var r = newByteReader(writerAsSlice(w))
+  let s = readStringU16Le(a, r) catch:
+    error.Invalid => return true
+    else => return false
+  s.destroy()
+  return false
+
+proc probeNulString(a: Allocator): !bool =
+  var w = try newByteWriter(a, 8)
+  defer: w.destroy()
+  try writeU16Le(w, uint16(1))
+  try writeU8(w, uint8(0))
+  var r = newByteReader(writerAsSlice(w))
+  let s = readStringU16Le(a, r) catch:
+    error.Invalid => return true
+    else => return false
+  s.destroy()
+  return false
+
+proc main(): !void =
+  let a = cAllocator()
+
+  # --- строки и объекты через ByteWriter/ByteReader ----------------------
+  var w = try newByteWriter(a, 16)
+  defer: w.destroy()
+  try writeStringU32Le(w, "привет")
+  try writeStringU16Le(w, "ok")
+  try writeCString(w, "tail")
+  let p = Point(x: int32(7), y: int32(0 - 3), name: "точка")
+  try encodePoint(w, p)
+
+  var r = newByteReader(writerAsSlice(w))
+  let s1 = try readStringU32Le(a, r)
+  defer: s1.destroy()
+  assert(equal(s1, "привет"))
+  let s2 = try readStringU16Le(a, r)
+  defer: s2.destroy()
+  assert(equal(s2, "ok"))
+  let s3 = try readCString(a, r)
+  defer: s3.destroy()
+  assert(equal(s3, "tail"))
+  let p2 = try decodePoint(a, r)
+  defer: p2.name.destroy()
+  assert(p2.x == int32(7))
+  assert(p2.y == int32(0 - 3))
+  assert(equal(p2.name, "точка"))
+
+  assert(try probeBadUtf8(a))
+  assert(try probeNulString(a))
+
+  # --- память как IO -----------------------------------------------------
+  var m = try newMemIO(a)
+  defer: m.destroy()
+  var io = memIO(m)
+  try ioWriteString(io, "hello\n")
+  try ioWriteString(io, "мир\r\n")
+  try ioWrite(io, b"\x00\x01".bytes())
+  assert(memIOLen(m) == 16)
+  memIOReset(m)
+
+  let line1 = try ioReadLine(a, io)
+  defer: line1.destroy()
+  assert(equal(line1, "hello"))
+  let line2 = try ioReadLine(a, io)
+  defer: line2.destroy()
+  assert(equal(line2, "мир"))
+  var all = try ioReadAll(a, io)
+  defer: all.destroy()
+  assert(all.len == 2)
+  assert(all.get(0) == byte(0))
+  assert(all.get(1) == byte(1))
+  assert(try probeLineEof(a, io))
+  assert(try probeExactEof(io))
+
+  # --- файл как IO -------------------------------------------------------
+  let path = "cvn_io_stream.tmp"
+  var f = try openFile(a, path, "w+")
+  defer: f.destroy()
+  var fio = fileIO(f)
+  try ioWriteString(fio, "file line\n")
+  try ioFlush(fio)
+  assert(tellFile(f) == 10)
+  try seekFile(f, 0)
+  var got = try ioReadAll(a, fio)
+  defer: got.destroy()
+  assert(got.len == 10)
+  assert(got.get(0) == byte('f'))
+  try closeFile(f)
+  try removeFile(path)
+
+  try println("io-stream-ok")

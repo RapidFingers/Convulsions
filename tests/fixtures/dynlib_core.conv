@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/dynlib
-import core/io
+import core/console
 import core/mem
 import core/string
 

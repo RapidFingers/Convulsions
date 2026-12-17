@@ -1,5 +1,5 @@
 import core/fmt
-import core/io
+import core/console
 import core/mem
 
 proc bad(n: int): !int {.pure.} =

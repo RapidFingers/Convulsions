@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/seq
-import core/io
+import core/console
 
 # float32: builtin-тип, литералы в ожидаемом типе, арифметика, конверсии,
 # поля/структуры и ABI-раскладка (sizeof/alignof/offsetof считает C).

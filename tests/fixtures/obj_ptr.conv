@@ -1,5 +1,5 @@
 {.profile: system.}
-from core/io import println
+from core/console import println
 
 type
   Node* = object

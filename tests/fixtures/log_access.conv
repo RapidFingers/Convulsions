@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/log
-import core/io
+import core/console
 
 proc main(): !void =
   try logSetTarget("stdout")

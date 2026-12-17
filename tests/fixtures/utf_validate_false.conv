@@ -1,6 +1,6 @@
 {.profile: system.}
 from core/string import validate, runeLen
-from core/io import println
+from core/console import println
 
 proc main(): !void =
   let s = b"\xC0\x80"

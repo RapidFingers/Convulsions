@@ -1,6 +1,6 @@
 {.profile: system.}
 # Ожидается E-POOL: домен 'dup' объявлен с разными размерами в двух модулях.
-import core/io
+import core/console
 from poolmod/dup1 import work1
 from poolmod/dup2 import work2
 

@@ -3,7 +3,7 @@
 # Форматированный вывод: {} — следующий аргумент, {N} — явный индекс,
 # {{ и }} — литеральные скобки. Шаблон обязан быть строковым литералом.
 
-import core/io
+import core/console
 import core/mem
 import core/string
 

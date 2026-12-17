@@ -1,6 +1,6 @@
 {.profile: system.}
 from core/mem import cAllocator, initDebug, arenaAllocator, allocBytes, debugReport
-from core/io import println
+from core/console import println
 
 proc main(): !void =
   let d = initDebug(cAllocator())

@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 when defined(cvn_test):
   {.header: "<string.h>".}

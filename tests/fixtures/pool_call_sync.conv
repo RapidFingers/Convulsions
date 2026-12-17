@@ -3,7 +3,7 @@
 # Такой вызов занял бы лейн вызывающего — ровно то, что домен должен исключать.
 {.pool: "db".}
 
-import core/io
+import core/console
 
 proc dbQuery(n: int): !int {.pool: "db".} =
   return n + 1

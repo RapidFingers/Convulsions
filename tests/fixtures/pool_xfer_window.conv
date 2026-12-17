@@ -4,7 +4,7 @@
 # что правило срабатывает, а не превращается в предупреждение.
 {.pool: "db".}
 
-import core/io
+import core/console
 
 proc dbWorker(s: string): !int =
   return s.len

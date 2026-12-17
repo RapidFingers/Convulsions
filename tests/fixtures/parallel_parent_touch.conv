@@ -5,7 +5,7 @@
 import core/mem
 import core/seq
 import core/slice
-import core/io
+import core/console
 
 proc fill(s: Slice[int], v: int): !void =
   var i = 0

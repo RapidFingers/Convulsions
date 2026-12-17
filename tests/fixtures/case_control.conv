@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 proc find(v: int): int =
   case v:

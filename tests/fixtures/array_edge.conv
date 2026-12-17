@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # Крайние случаи массивов: destroy элемента, var-параметр элемента,
 # присваивание элемента-массива, case по элементу.

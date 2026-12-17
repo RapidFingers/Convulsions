@@ -67,7 +67,7 @@ proc broken(): int =
 ```conv
 {.profile: system.}
 import core/slice
-import core/io
+import core/console
 
 # Порт из строки: "8080" -> 8080; кривой ввод — error.Invalid.
 proc parsePort(s: string): !int =
@@ -113,7 +113,7 @@ catch». Поэтому `try` в функции без `!T` в результа�
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc readChunk(): !int =
   return 0                        # 0 = конец данных
@@ -149,7 +149,7 @@ proc main(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc openDb(): !void =
   discard try fail[int](error.Io)
@@ -172,7 +172,7 @@ proc main(): !void =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc parseValue(raw: string): !int =
   if raw.len == 0:
@@ -215,7 +215,7 @@ proc main(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc connectDb(): !void =
   discard try fail[int](error.Io)
@@ -345,7 +345,7 @@ proc fixed(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc boom(): !void =
   discard try fail[int](error.Bounds)
@@ -378,7 +378,7 @@ proc main(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc boom(code: ErrorCode): !void =
   discard try fail[int](code)
@@ -469,7 +469,7 @@ proc main(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc handler(): !void =
   panic("broken invariant")
@@ -522,7 +522,7 @@ SysV x86-64) — [`bench/error_path/README.md`](../bench/error_path/README.md).
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc recvReq(): !int =
   return 4
@@ -550,7 +550,7 @@ proc main(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc nextItem(): !int =
   return 0
@@ -575,7 +575,7 @@ proc main(): !void {.propagate.} =
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc foreignCall(code: ErrorCode): !int =
   return fail[int](code)
@@ -608,7 +608,7 @@ proc main(): !void {.propagate.} =
 {.profile: system.}
 import core/mem
 import core/seq
-import core/io
+import core/console
 
 proc openThing(): !void =
   discard try fail[int](error.Io)
@@ -705,7 +705,7 @@ proc main(): !void =
 # Не компилируется намеренно: E-THREADS-CONFLICT — core/fiber/concurrency
 # помечен {.threads: fiber.}, а режим программы — threads.
 import core/fiber/concurrency
-import core/io
+import core/console
 
 proc main(): !void =
   try println("never")

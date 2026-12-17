@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # ErrorCode — обычное значение: параметр процедуры, возврат и сравнение ==/!=.
 # map переводит Invalid в Bounds, всё кроме Io пропускает как есть,

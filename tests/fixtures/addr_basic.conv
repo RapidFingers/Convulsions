@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # P0-5: `addr lvalue` / `unsafeAddr lvalue` → `ptr T` (передача по ссылке),
 # неявное `ptr T` -> `pointer` в init/assign/return/поле и `cast[ptr T](addr …)`.

@@ -3,7 +3,7 @@
 # на воркерах 1..N-1, а корень — на воркере 0. Проверяется в tester по строке
 # `cvn-stats` (CVN_STATS=1): tasks_run_parallel > 0 и tasks_run_serial > 0.
 # Подробности — FIBER-PLAN.md, этап 0.
-import core/io
+import core/console
 
 proc sumTo(n: int): !int {.pure.} =
   var i = 0

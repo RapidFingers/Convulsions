@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # Битовая фикстура: приоритеты, маска count, знаковый >>, унарный ~,
 # узкие типы (усечение), границы и const-вычисления.

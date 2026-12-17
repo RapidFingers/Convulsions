@@ -5,7 +5,7 @@ import core/fs
 import core/mem
 import core/slice
 import core/string
-import core/io
+import core/console
 
 proc rejects(a: Allocator, root: string, raw: string): !int =
   let o = try resolveStaticPath(a, root, raw.bytes())

@@ -1,6 +1,6 @@
 {.profile: system.}
 import objmod/lib
-import core/io
+import core/console
 
 proc main(): !void =
   var w = makeWidget(7)

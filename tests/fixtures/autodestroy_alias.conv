@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # Ожидается E-AUTODESTROY-ALIAS: поверхностная копия владеющего значения.
 proc main(): !void {.autodestroy.} =

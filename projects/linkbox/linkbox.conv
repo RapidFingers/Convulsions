@@ -5,7 +5,7 @@ import core/fmt
 import core/fs
 from core/html import Builder, newBuilder, writeEscaped, writeSlice, finish
 import core/fiber/http
-import core/io
+import core/console
 import core/json
 import core/log
 import core/mem

@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Н10: fail без сообщения. errorMessage() даёт стандартное сообщение по коду,
 # errorOrigin() — file:line сайта fail (непустой).

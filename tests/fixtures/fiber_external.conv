@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/fiber/concurrency
-import core/io
+import core/console
 
 proc main(): !void =
   let t = spawn println("from-task")

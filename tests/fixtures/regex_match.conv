@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/regex
-import core/io
+import core/console
 
 # Совпадения, якоря, классы и квантификаторы.
 

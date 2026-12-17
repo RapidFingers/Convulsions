@@ -4,7 +4,7 @@ import core/slice
 import core/option
 import core/iter
 import core/mem
-import core/io
+import core/console
 
 # `for` по коллекциям и пользовательские итераторы.
 #

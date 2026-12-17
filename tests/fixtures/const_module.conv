@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 from cmod/consts import Greeting, MaxPort, Answer
 
 proc main(): !void =

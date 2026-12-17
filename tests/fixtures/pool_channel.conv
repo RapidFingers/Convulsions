@@ -2,7 +2,7 @@
 {.pool: "db".}
 
 import core/fiber/concurrency
-import core/io
+import core/console
 import core/mem
 
 proc dbSender(ch: Channel, msg: string): !bool =

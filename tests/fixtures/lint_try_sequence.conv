@@ -1,7 +1,7 @@
 {.profile: system.}
 # Линт --lint: последовательные try в процедуре с обработкой ошибок → W-TRY-SEQUENCE.
 
-import core/io
+import core/console
 
 proc f(): !int =
   return 41

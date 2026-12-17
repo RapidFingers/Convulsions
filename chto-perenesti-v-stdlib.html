@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
@@ -498,7 +498,7 @@ footer code{white-space:normal}
         <td data-label="Кандидат"><code>base/binary</code><span class="src">Cotext 86 стр. · Cassets 157 стр.</span></td>
         <td data-label="Что это">Проверяющее чтение байтов. Cotext: смещения + флаг <code>ok</code>. Cassets: курсор + <code>!T</code> и подпись поля <code>what</code> в ошибке, плюс little-endian.</td>
         <td data-label="Кому нужно">Все <code>font/*</code> в обоих проектах; Cassets: <code>png</code>, <code>bmp</code>, <code>zip</code></td>
-        <td data-label="Вердикт"><span class="verdict w1">stdlib · core/binary</span></td>
+        <td data-label="Вердикт"><span class="verdict w1">stdlib · core/io (ByteReader)</span></td>
         <td data-label="Что решать">Канон ошибок: <code>!T</code> (как весь stdlib и Cassets) против <code>ok</code>-флага (Cotext). Рекомендация: <code>!T</code> + курсор, offset-функции без состояния. От этого зависит объём правок Cotext.</td>
       </tr>
       <tr>
@@ -535,7 +535,7 @@ footer code{white-space:normal}
         <td data-label="Кандидат"><code>Cassets/base/writer</code><span class="src">62 стр. + ручные <code>writeU16/U32</code> в <code>Cotext/base/image</code></span></td>
         <td data-label="Что это"><code>ByteWriter</code> для сборки бинарных форматов.</td>
         <td data-label="Кому нужно">Cassets <code>png</code>, <code>zip</code>, <code>bmp</code>; Cotext <code>image</code></td>
-        <td data-label="Вердикт"><span class="verdict w2">stdlib · core/writer</span></td>
+        <td data-label="Вердикт"><span class="verdict w2">stdlib · core/io (ByteWriter)</span></td>
         <td data-label="Что решать">Можно отдельным модулем или секцией <code>core/binary</code>; решить до публикации, чтобы не ломать импорты.</td>
       </tr>
       <tr>

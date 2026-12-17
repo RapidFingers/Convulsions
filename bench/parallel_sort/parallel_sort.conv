@@ -16,7 +16,7 @@ import core/mem
 import core/seq
 import core/slice
 import core/string
-import core/io
+import core/console
 
 # --- FFI: высокоточный таймер и переменные окружения -------------------------
 # Прототипы не генерируются: используются объявления из <windows.h>/<stdlib.h>.

@@ -2,7 +2,7 @@
 import core/fiber/concurrency
 import core/fiber/signals
 import core/fiber/net
-import core/io
+import core/console
 
 # Слушатель + accept-цикл в фибере: по запросу завершения main закрывает
 # слушатель, accept выходит по error.Cancelled, сервер дожидается.

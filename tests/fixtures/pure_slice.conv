@@ -1,4 +1,4 @@
-import core/io
+import core/console
 import core/slice
 
 proc bad(s: Slice[int]): !int {.pure.} =

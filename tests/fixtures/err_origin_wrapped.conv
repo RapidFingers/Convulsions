@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/file
 import core/mem
-import core/io
+import core/console
 
 # Н10: рекомендуемый паттерн «граница модуля добавляет контекст» — поймать
 # ошибку нижнего слоя и переподнять своим fail-сайтом. Происхождение и

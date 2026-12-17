@@ -1,7 +1,586 @@
 {.profile: system.}
 {.header: "<cvnrt.h>".}
 
-proc println*(s: string): !void {.importc: "cvn_io_println", cdecl.}
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/file
+import core/console
 
-# То же в stderr: сообщения об ошибках не должны попадать в stdout.
-proc eprintln*(s: string): !void {.importc: "cvn_io_eprintln", cdecl.}
+# Совместимость на один минор: программы, импортировавшие core/io ради println.
+export from core/console
+
+# ============================================================= ByteReader ===
+# Курсор по невладеющему Slice[byte]. Выход за границу — error.Bounds.
+
+type
+  ByteReader* = object
+    data: Slice[byte]
+    pos: int
+
+proc newByteReader*(s: Slice[byte]): ByteReader =
+  return ByteReader(data: s, pos: 0)
+
+proc readerPos*(r: ByteReader): int =
+  return r.pos
+
+proc readerRemaining*(r: ByteReader): int =
+  return r.data.len - r.pos
+
+proc readerEof*(r: ByteReader): bool =
+  return r.pos >= r.data.len
+
+proc readerSeek*(r: var ByteReader, p: int): !void =
+  if p < 0 or p > r.data.len:
+    try fail[void](error.Bounds)
+  r.pos = p
+
+proc readerSkip*(r: var ByteReader, n: int): !void =
+  if n < 0 or r.pos + n > r.data.len:
+    try fail[void](error.Bounds)
+  r.pos = r.pos + n
+
+proc readerReadBytes*(r: var ByteReader, dst: Slice[byte]): !void =
+  if dst.len < 0 or r.pos + dst.len > r.data.len:
+    try fail[void](error.Bounds)
+  var i = 0
+  while i < dst.len:
+    let v = ptrAt[byte](cast[pointer](r.data.data), r.pos + i)
+    ptrSet[byte](cast[pointer](dst.data), i, v)
+    i = i + 1
+  r.pos = r.pos + dst.len
+
+proc readU8*(r: var ByteReader): !uint8 =
+  if r.pos + 1 > r.data.len:
+    return fail[uint8](error.Bounds)
+  let v = ptrAt[byte](cast[pointer](r.data.data), r.pos)
+  r.pos = r.pos + 1
+  return uint8(v)
+
+proc readU16Le*(r: var ByteReader): !uint16 =
+  if r.pos + 2 > r.data.len:
+    return fail[uint16](error.Bounds)
+  let p = cast[pointer](r.data.data)
+  let b0 = uint16(ptrAt[byte](p, r.pos))
+  let b1 = uint16(ptrAt[byte](p, r.pos + 1))
+  r.pos = r.pos + 2
+  return b0 | (b1 << 8)
+
+proc readU16Be*(r: var ByteReader): !uint16 =
+  if r.pos + 2 > r.data.len:
+    return fail[uint16](error.Bounds)
+  let p = cast[pointer](r.data.data)
+  let b0 = uint16(ptrAt[byte](p, r.pos))
+  let b1 = uint16(ptrAt[byte](p, r.pos + 1))
+  r.pos = r.pos + 2
+  return (b0 << 8) | b1
+
+proc readU32Le*(r: var ByteReader): !uint32 =
+  if r.pos + 4 > r.data.len:
+    return fail[uint32](error.Bounds)
+  let p = cast[pointer](r.data.data)
+  let b0 = uint32(ptrAt[byte](p, r.pos))
+  let b1 = uint32(ptrAt[byte](p, r.pos + 1))
+  let b2 = uint32(ptrAt[byte](p, r.pos + 2))
+  let b3 = uint32(ptrAt[byte](p, r.pos + 3))
+  r.pos = r.pos + 4
+  return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+
+proc readU32Be*(r: var ByteReader): !uint32 =
+  if r.pos + 4 > r.data.len:
+    return fail[uint32](error.Bounds)
+  let p = cast[pointer](r.data.data)
+  let b0 = uint32(ptrAt[byte](p, r.pos))
+  let b1 = uint32(ptrAt[byte](p, r.pos + 1))
+  let b2 = uint32(ptrAt[byte](p, r.pos + 2))
+  let b3 = uint32(ptrAt[byte](p, r.pos + 3))
+  r.pos = r.pos + 4
+  return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+
+proc readU64Le*(r: var ByteReader): !uint64 =
+  if r.pos + 8 > r.data.len:
+    return fail[uint64](error.Bounds)
+  let p = cast[pointer](r.data.data)
+  var v: uint64 = 0
+  var i = 0
+  while i < 8:
+    let b = uint64(ptrAt[byte](p, r.pos + i))
+    v = v | (b << uint64(i * 8))
+    i = i + 1
+  r.pos = r.pos + 8
+  return v
+
+proc readU64Be*(r: var ByteReader): !uint64 =
+  if r.pos + 8 > r.data.len:
+    return fail[uint64](error.Bounds)
+  let p = cast[pointer](r.data.data)
+  var v: uint64 = 0
+  var i = 0
+  while i < 8:
+    let b = uint64(ptrAt[byte](p, r.pos + i))
+    v = (v << 8) | b
+    i = i + 1
+  r.pos = r.pos + 8
+  return v
+
+proc readI8*(r: var ByteReader): !int8 =
+  let u = try readU8(r)
+  return cast[int8](u)
+
+proc readI16Le*(r: var ByteReader): !int16 =
+  let u = try readU16Le(r)
+  return cast[int16](u)
+
+proc readI16Be*(r: var ByteReader): !int16 =
+  let u = try readU16Be(r)
+  return cast[int16](u)
+
+proc readI32Le*(r: var ByteReader): !int32 =
+  let u = try readU32Le(r)
+  return cast[int32](u)
+
+proc readI32Be*(r: var ByteReader): !int32 =
+  let u = try readU32Be(r)
+  return cast[int32](u)
+
+proc readI64Le*(r: var ByteReader): !int64 =
+  let u = try readU64Le(r)
+  return cast[int64](u)
+
+proc readI64Be*(r: var ByteReader): !int64 =
+  let u = try readU64Be(r)
+  return cast[int64](u)
+
+proc readF32Le*(r: var ByteReader): !float32 =
+  let u = try readU32Le(r)
+  return cast[float32](u)
+
+proc readF32Be*(r: var ByteReader): !float32 =
+  let u = try readU32Be(r)
+  return cast[float32](u)
+
+proc readF64Le*(r: var ByteReader): !float64 =
+  let u = try readU64Le(r)
+  return cast[float64](u)
+
+proc readF64Be*(r: var ByteReader): !float64 =
+  let u = try readU64Be(r)
+  return cast[float64](u)
+
+proc readBool*(r: var ByteReader): !bool =
+  let b = try readU8(r)
+  if b == 0:
+    return false
+  if b == 1:
+    return true
+  return fail[bool](error.Invalid)
+
+# ============================================================= ByteWriter ===
+# Владеет растущим Seq[byte]. Потребитель забирает результат writerTake.
+
+type
+  ByteWriter* = object
+    buf: Seq[byte]
+    alloc: Allocator
+
+proc newByteWriter*(a: Allocator, capacity: int): !ByteWriter =
+  if capacity < 0:
+    return fail[ByteWriter](error.Invalid)
+  var s = try newSeq[byte](a, 0)
+  errdefer: s.destroy()
+  if capacity > 0:
+    try reserve(s, capacity)
+  return ByteWriter(buf: s, alloc: a)
+
+proc writerLen*(w: ByteWriter): int =
+  return w.buf.len
+
+proc writerAsSlice*(w: ByteWriter): Slice[byte] =
+  return w.buf.asSlice()
+
+proc writerReserve*(w: var ByteWriter, n: int): !void =
+  if n < 0:
+    try fail[void](error.Invalid)
+  try reserve(w.buf, n)
+
+proc writeBytes*(w: var ByteWriter, data: Slice[byte]): !void =
+  var i = 0
+  while i < data.len:
+    let b = ptrAt[byte](cast[pointer](data.data), i)
+    try w.buf.add(b)
+    i = i + 1
+
+proc writeU8*(w: var ByteWriter, v: uint8): !void =
+  try w.buf.add(byte(v))
+
+proc writeU16Le*(w: var ByteWriter, v: uint16): !void =
+  try w.buf.add(byte(v & 0xFF))
+  try w.buf.add(byte((v >> 8) & 0xFF))
+
+proc writeU16Be*(w: var ByteWriter, v: uint16): !void =
+  try w.buf.add(byte((v >> 8) & 0xFF))
+  try w.buf.add(byte(v & 0xFF))
+
+proc writeU32Le*(w: var ByteWriter, v: uint32): !void =
+  try w.buf.add(byte(v & 0xFF))
+  try w.buf.add(byte((v >> 8) & 0xFF))
+  try w.buf.add(byte((v >> 16) & 0xFF))
+  try w.buf.add(byte((v >> 24) & 0xFF))
+
+proc writeU32Be*(w: var ByteWriter, v: uint32): !void =
+  try w.buf.add(byte((v >> 24) & 0xFF))
+  try w.buf.add(byte((v >> 16) & 0xFF))
+  try w.buf.add(byte((v >> 8) & 0xFF))
+  try w.buf.add(byte(v & 0xFF))
+
+proc writeU64Le*(w: var ByteWriter, v: uint64): !void =
+  var i = 0
+  while i < 8:
+    try w.buf.add(byte((v >> uint64(i * 8)) & 0xFF))
+    i = i + 1
+
+proc writeU64Be*(w: var ByteWriter, v: uint64): !void =
+  var i = 0
+  while i < 8:
+    let sh = uint64((7 - i) * 8)
+    try w.buf.add(byte((v >> sh) & 0xFF))
+    i = i + 1
+
+proc writeI8*(w: var ByteWriter, v: int8): !void =
+  try writeU8(w, cast[uint8](v))
+
+proc writeI16Le*(w: var ByteWriter, v: int16): !void =
+  try writeU16Le(w, cast[uint16](v))
+
+proc writeI16Be*(w: var ByteWriter, v: int16): !void =
+  try writeU16Be(w, cast[uint16](v))
+
+proc writeI32Le*(w: var ByteWriter, v: int32): !void =
+  try writeU32Le(w, cast[uint32](v))
+
+proc writeI32Be*(w: var ByteWriter, v: int32): !void =
+  try writeU32Be(w, cast[uint32](v))
+
+proc writeI64Le*(w: var ByteWriter, v: int64): !void =
+  try writeU64Le(w, cast[uint64](v))
+
+proc writeI64Be*(w: var ByteWriter, v: int64): !void =
+  try writeU64Be(w, cast[uint64](v))
+
+proc writeF32Le*(w: var ByteWriter, v: float32): !void =
+  try writeU32Le(w, cast[uint32](v))
+
+proc writeF32Be*(w: var ByteWriter, v: float32): !void =
+  try writeU32Be(w, cast[uint32](v))
+
+proc writeF64Le*(w: var ByteWriter, v: float64): !void =
+  try writeU64Le(w, cast[uint64](v))
+
+proc writeF64Be*(w: var ByteWriter, v: float64): !void =
+  try writeU64Be(w, cast[uint64](v))
+
+proc writeBool*(w: var ByteWriter, v: bool): !void =
+  if v:
+    try writeU8(w, uint8(1))
+    return
+  try writeU8(w, uint8(0))
+
+proc writeZeros*(w: var ByteWriter, n: int): !void =
+  if n < 0:
+    try fail[void](error.Invalid)
+  var i = 0
+  while i < n:
+    try w.buf.add(byte(0))
+    i = i + 1
+
+proc writerTake*(w: var ByteWriter): Seq[byte] =
+  let out = w.buf
+  w.buf = Seq[byte]()
+  return out
+
+proc writerReset*(w: var ByteWriter): void =
+  w.buf.len = 0
+
+proc byteWriterDestroy(w: var ByteWriter): void {.destructor.} =
+  w.buf.destroy()
+  w.buf = Seq[byte]()
+
+# ============================================================== строки =====
+
+proc hasZeroBytes(b: Slice[byte]): bool =
+  var i = 0
+  while i < b.len:
+    if ptrAt[byte](cast[pointer](b.data), i) == 0:
+      return true
+    i = i + 1
+  return false
+
+proc stringFromSliceValidated(a: Allocator, sl: Slice[byte]): !string =
+  if hasZeroBytes(sl):
+    return fail[string](error.Invalid)
+  let s = try fromBytePtr(a, sl.data, sl.len)
+  if not validate(s):
+    s.destroy()
+    return fail[string](error.Invalid)
+  return s
+
+proc readStringPayload(a: Allocator, r: var ByteReader, n: int): !string =
+  if n < 0 or r.pos + n > r.data.len:
+    return fail[string](error.Bounds)
+  let sl = Slice[byte](data: ptrOffset(r.data.data, r.pos), len: n)
+  let s = try stringFromSliceValidated(a, sl)
+  r.pos = r.pos + n
+  return s
+
+proc writeStringBytes*(w: var ByteWriter, s: string): !void =
+  let b = s.bytes()
+  if hasZeroBytes(b):
+    try fail[void](error.Invalid)
+  try writeBytes(w, b)
+
+proc writeCString*(w: var ByteWriter, s: string): !void =
+  try writeStringBytes(w, s)
+  try w.buf.add(byte(0))
+
+proc readCString*(a: Allocator, r: var ByteReader): !string =
+  let start = r.pos
+  var end = r.pos
+  var found = false
+  while end < r.data.len:
+    let b = ptrAt[byte](cast[pointer](r.data.data), end)
+    if b == 0:
+      found = true
+      break
+    end = end + 1
+  if not found:
+    return fail[string](error.Bounds)
+  let sl = Slice[byte](data: ptrOffset(r.data.data, start), len: end - start)
+  let s = try stringFromSliceValidated(a, sl)
+  r.pos = end + 1
+  return s
+
+proc writeStringU16Le*(w: var ByteWriter, s: string): !void =
+  let b = s.bytes()
+  if b.len > 65535:
+    try fail[void](error.Bounds)
+  try writeU16Le(w, uint16(b.len))
+  try writeStringBytes(w, s)
+
+proc writeStringU16Be*(w: var ByteWriter, s: string): !void =
+  let b = s.bytes()
+  if b.len > 65535:
+    try fail[void](error.Bounds)
+  try writeU16Be(w, uint16(b.len))
+  try writeStringBytes(w, s)
+
+proc writeStringU32Le*(w: var ByteWriter, s: string): !void =
+  let b = s.bytes()
+  try writeU32Le(w, uint32(b.len))
+  try writeStringBytes(w, s)
+
+proc writeStringU32Be*(w: var ByteWriter, s: string): !void =
+  let b = s.bytes()
+  try writeU32Be(w, uint32(b.len))
+  try writeStringBytes(w, s)
+
+proc readStringU16Le*(a: Allocator, r: var ByteReader): !string =
+  let n = try readU16Le(r)
+  return readStringPayload(a, r, int(n))
+
+proc readStringU16Be*(a: Allocator, r: var ByteReader): !string =
+  let n = try readU16Be(r)
+  return readStringPayload(a, r, int(n))
+
+proc readStringU32Le*(a: Allocator, r: var ByteReader): !string =
+  let n = try readU32Le(r)
+  return readStringPayload(a, r, int(n))
+
+proc readStringU32Be*(a: Allocator, r: var ByteReader): !string =
+  let n = try readU32Be(r)
+  return readStringPayload(a, r, int(n))
+
+# ================================================================= IO ======
+# Единый поток в духе Crystal IO. В языке нет class/interface, поэтому
+# абстракция — объект с указателями на процедуры (vtable вручную).
+
+type
+  IOReadProc* = proc (state: pointer, buf: Slice[byte]): !int
+  IOWriteProc* = proc (state: pointer, data: Slice[byte]): !void
+  IOFlushProc* = proc (state: pointer): !void
+  IOCloseProc* = proc (state: pointer): !void
+
+  IO* = object
+    state: pointer
+    readFn: IOReadProc
+    writeFn: IOWriteProc
+    flushFn: IOFlushProc
+    closeFn: IOCloseProc
+
+proc makeIO*(state: pointer, readFn: IOReadProc, writeFn: IOWriteProc): IO =
+  return IO(state: state, readFn: readFn, writeFn: writeFn)
+proc ioReadSome*(io: var IO, buf: Slice[byte]): !int =
+  let f = io.readFn
+  if isNull(f):
+    return fail[int](error.Invalid)
+  return f(io.state, buf)
+
+proc ioWrite*(io: var IO, data: Slice[byte]): !void =
+  let f = io.writeFn
+  if isNull(f):
+    try fail[void](error.Invalid)
+  try f(io.state, data)
+
+proc ioFlush*(io: var IO): !void =
+  let f = io.flushFn
+  if isNull(f):
+    return
+  try f(io.state)
+
+proc ioClose*(io: var IO): !void =
+  let f = io.closeFn
+  if isNull(f):
+    return
+  try f(io.state)
+
+proc ioReadExact*(io: var IO, buf: Slice[byte]): !void =
+  var got = 0
+  while got < buf.len:
+    let part = buf.sub(got, buf.len - got)
+    let n = try ioReadSome(io, part)
+    if n == 0:
+      try fail[void](error.Eof)
+    got = got + n
+
+proc ioReadAll*(a: Allocator, io: var IO): !Seq[byte] =
+  var out = try newSeq[byte](a, 0)
+  errdefer: out.destroy()
+  let buf = try newBuffer(a, 4096)
+  defer: buf.destroy()
+  let sl = buf.slice()
+  while true:
+    let n = try ioReadSome(io, sl)
+    if n == 0:
+      break
+    var i = 0
+    while i < n:
+      let b = ptrAt[byte](cast[pointer](sl.data), i)
+      try out.add(b)
+      i = i + 1
+  return out
+
+proc ioWriteString*(io: var IO, s: string): !void =
+  try ioWrite(io, s.bytes())
+
+proc ioWriteLine*(io: var IO, s: string): !void =
+  try ioWrite(io, s.bytes())
+  try ioWrite(io, "\n".bytes())
+
+proc ioReadLine*(a: Allocator, io: var IO): !string =
+  var out = try newSeq[byte](a, 0)
+  errdefer: out.destroy()
+  var one: array[1, byte] = [byte(0)]
+  let sl = Slice[byte](data: addr one[0], len: 1)
+  var gotAny = false
+  while true:
+    let n = try ioReadSome(io, sl)
+    if n == 0:
+      if not gotAny:
+        return fail[string](error.Eof)
+      break
+    gotAny = true
+    let b = one[0]
+    if b == '\n':
+      break
+    try out.add(b)
+  if out.len > 0:
+    if out.get(out.len - 1) == '\r':
+      out.len = out.len - 1
+  let bytes = out.asSlice()
+  let s = try fromBytePtr(a, bytes.data, bytes.len)
+  out.destroy()
+  return s
+
+# ============================================================ адаптер памяти
+
+type
+  MemIO* = object
+    data: Seq[byte]
+    pos: int
+    alloc: Allocator
+
+proc newMemIO*(a: Allocator): !MemIO =
+  let s = try newSeq[byte](a, 0)
+  return MemIO(data: s, pos: 0, alloc: a)
+
+proc memIODestroy(m: var MemIO): void {.destructor.} =
+  m.data.destroy()
+  m.data = Seq[byte]()
+
+proc memIOBytes*(m: MemIO): Slice[byte] =
+  return m.data.asSlice()
+
+proc memIOLen*(m: MemIO): int =
+  return m.data.len
+
+proc memIOPos*(m: MemIO): int =
+  return m.pos
+
+proc memIOReset*(m: var MemIO): void =
+  m.pos = 0
+
+proc memIOSeek*(m: var MemIO, p: int): !void =
+  if p < 0 or p > m.data.len:
+    try fail[void](error.Bounds)
+  m.pos = p
+
+proc memReadProc(state: pointer, buf: Slice[byte]): !int =
+  let m = cast[ptr MemIO](state)
+  let avail = m.data.len - m.pos
+  if avail <= 0:
+    return 0
+  var n = buf.len
+  if n > avail:
+    n = avail
+  var i = 0
+  let ms = m.data.asSlice()
+  while i < n:
+    let v = ptrAt[byte](cast[pointer](ms.data), m.pos + i)
+    ptrSet[byte](cast[pointer](buf.data), i, v)
+    i = i + 1
+  m.pos = m.pos + n
+  return n
+
+proc memWriteProc(state: pointer, data: Slice[byte]): !void =
+  let m = cast[ptr MemIO](state)
+  var i = 0
+  while i < data.len:
+    let v = ptrAt[byte](cast[pointer](data.data), i)
+    try m.data.add(v)
+    i = i + 1
+  m.pos = m.data.len
+
+proc memFlushProc(state: pointer): !void =
+  return
+
+proc memIO*(m: var MemIO): IO =
+  return IO(state: cast[pointer](addr m), readFn: memReadProc,
+            writeFn: memWriteProc, flushFn: memFlushProc)
+
+# ============================================================= адаптер File
+
+proc fileReadProc(state: pointer, buf: Slice[byte]): !int =
+  let fp = cast[ptr File](state)
+  return readIntoFile(fp[], buf)
+
+proc fileWriteProc(state: pointer, data: Slice[byte]): !void =
+  let fp = cast[ptr File](state)
+  try writeFile(fp[], data)
+
+proc fileFlushProc(state: pointer): !void =
+  let fp = cast[ptr File](state)
+  try flushFile(fp[])
+
+proc fileIO*(f: var File): IO =
+  return IO(state: cast[pointer](addr f), readFn: fileReadProc,
+            writeFn: fileWriteProc, flushFn: fileFlushProc)

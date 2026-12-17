@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IO и бинарные данные в stdlib Convulsions — рабочий план</title>
+<style>
+:root{
+  --bg:#F4F4F4;
+  --ink:#222222;
+  --muted:#6E6E6E;
+  --accent:#444444;
+  --line:#DCDCDC;
+  --alarm:#B3261E;
+  --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+  --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:16px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1100px;margin:0 auto;padding:38px 28px 56px;animation:rise .32s ease-out both}
+@keyframes rise{from{opacity:.01;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.wrap{animation:none}}
+
+p{margin:0 0 12px}
+a{color:var(--accent);text-underline-offset:3px}
+code{
+  font-family:var(--mono);
+  font-size:.86em;
+  border:1px solid var(--line);
+  border-radius:3px;
+  padding:1px 4px;
+  white-space:nowrap;
+  background:var(--bg);
+}
+strong{font-weight:700}
+
+.kicker{
+  font-family:var(--mono);
+  font-size:12px;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:var(--muted);
+  margin-bottom:14px;
+}
+h1{
+  font-size:clamp(28px, 4vw, 44px);
+  line-height:1.08;
+  letter-spacing:-.025em;
+  font-weight:800;
+  margin:0 0 16px;
+  max-width:980px;
+}
+.lead{
+  font-size:18px;
+  line-height:1.5;
+  max-width:880px;
+  margin:0 0 16px;
+}
+.lead .q{font-style:normal;border-left:3px solid var(--accent);padding-left:12px;display:inline-block}
+.meta{
+  font-family:var(--mono);
+  font-size:12.5px;
+  color:var(--muted);
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 18px;
+  margin:0 0 22px;
+}
+.meta .fill{display:inline-block;min-width:150px;border-bottom:1px dashed var(--muted);height:1.1em;vertical-align:bottom}
+
+.stats{
+  display:grid;
+  grid-template-columns:repeat(5, 1fr);
+  gap:0;
+  border-top:2px solid var(--accent);
+  border-bottom:1px solid var(--line);
+  margin:0 0 38px;
+}
+.stat{
+  padding:16px 16px 15px 0;
+  border-right:1px solid var(--line);
+}
+.stat:last-child{border-right:0;padding-right:0}
+.stat + .stat{padding-left:16px}
+.stat .n{
+  font-family:var(--mono);
+  font-size:clamp(20px, 2.3vw, 29px);
+  font-weight:700;
+  letter-spacing:-.02em;
+  line-height:1.1;
+  color:var(--ink);
+}
+.stat .n em{font-style:normal;color:var(--muted);font-weight:400;font-size:.6em;letter-spacing:.04em}
+.stat .l{
+  font-size:13px;
+  line-height:1.35;
+  color:var(--muted);
+  margin-top:6px;
+}
+
+h2{
+  font-size:clamp(21px, 2.3vw, 27px);
+  line-height:1.18;
+  letter-spacing:-.015em;
+  font-weight:800;
+  margin:44px 0 12px;
+  padding-top:14px;
+  border-top:2px solid var(--accent);
+}
+h2 .num{
+  font-family:var(--mono);
+  font-size:.72em;
+  color:var(--accent);
+  margin-right:10px;
+  vertical-align:.08em;
+}
+h3{
+  font-size:17px;
+  font-weight:700;
+  margin:22px 0 8px;
+  letter-spacing:-.005em;
+}
+.sub{
+  color:var(--muted);
+  font-size:15px;
+  margin:-4px 0 14px;
+  max-width:860px;
+}
+.dec-title{font-size:15.5px;font-weight:700;margin:20px 0 2px}
+.dec-note{font-size:14px;color:var(--muted);margin:0 0 6px}
+
+.table-wrap{overflow-x:auto;margin:12px 0 8px}
+table{
+  width:100%;
+  border-collapse:collapse;
+  border-top:1px solid var(--accent);
+  border-bottom:1px solid var(--accent);
+  font-size:15px;
+  line-height:1.45;
+}
+th{
+  text-align:left;
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  font-weight:600;
+  color:var(--muted);
+  padding:9px 10px;
+  border-bottom:1px solid var(--accent);
+  vertical-align:bottom;
+}
+td{
+  padding:10px;
+  border-bottom:1px solid var(--line);
+  vertical-align:top;
+}
+tr:last-child td{border-bottom:0}
+tr.group td{
+  background:var(--line);
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.1em;
+  text-transform:uppercase;
+  color:var(--ink);
+  padding:6px 10px;
+  font-weight:700;
+}
+td .src{color:var(--muted);font-size:13px;display:block;margin-top:3px}
+.verdict{
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.03em;
+}
+.verdict.no{color:var(--alarm)}
+.verdict.yes{font-weight:700;color:var(--accent)}
+.verdict.mid{color:var(--muted)}
+
+.graph-card{
+  border:1px solid var(--line);
+  border-top:3px solid var(--accent);
+  background:var(--bg);
+  padding:20px 22px 18px;
+  margin:14px 0 10px;
+}
+.graph-title{
+  font-size:16px;
+  font-weight:700;
+  margin-bottom:4px;
+}
+.graph-note{font-size:14px;color:var(--muted);margin-bottom:16px}
+.legend{
+  font-family:var(--mono);
+  font-size:11.5px;
+  color:var(--muted);
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 16px;
+  margin:0 0 14px;
+}
+.legend i{font-style:normal;display:inline-flex;align-items:center;gap:5px}
+.sw{display:inline-block;width:14px;height:10px;border:1px solid var(--accent);border-radius:2px}
+.sw.ext{border-style:dotted;border-color:var(--muted)}
+.sw.dec{border-style:dashed;border-width:1.5px}
+.sw.block{border-color:var(--alarm);border-width:1.5px}
+.graph{position:relative}
+.layer{
+  display:grid;
+  grid-template-columns:240px 1fr;
+  gap:0 18px;
+  padding:12px 0;
+  border-top:1px solid var(--line);
+  position:relative;
+}
+.layer:first-of-type{border-top:0;padding-top:0}
+.layer-head{
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.05em;
+  color:var(--accent);
+  padding-top:7px;
+  line-height:1.45;
+}
+.layer-head b{display:block;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.nodes{display:flex;flex-wrap:wrap;gap:8px}
+.node{
+  border:1px solid var(--line);
+  border-radius:4px;
+  padding:6px 9px 7px;
+  font-family:var(--mono);
+  font-size:12px;
+  line-height:1.3;
+  background:var(--bg);
+  max-width:100%;
+}
+.node b{display:block;font-size:12.5px;font-weight:700}
+.node i{display:block;font-style:normal;color:var(--muted);font-size:11px;margin-top:2px;line-height:1.35}
+.node.ext{border-style:dotted;border-color:var(--muted);color:var(--muted)}
+.node.ext b{font-weight:600;color:var(--muted)}
+.node.block{border-color:var(--alarm);border-width:1.5px}
+.node.block b{color:var(--alarm)}
+.node.dec{border-style:dashed;border-color:var(--accent);border-width:1.5px}
+.node.w1{border-color:var(--accent);border-width:1.5px}
+.node.w2{border-color:var(--accent)}
+.node.w3{border-style:dashed;border-color:var(--accent)}
+.node.keep{border-style:dotted;color:var(--muted)}
+.node.keep b{font-weight:600}
+.flow{
+  font-family:var(--mono);
+  font-size:11px;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+  color:var(--muted);
+  margin:2px 0 -2px;
+}
+
+.phase{
+  border-left:3px solid var(--accent);
+  padding:2px 0 2px 18px;
+  margin:22px 0 26px;
+  break-inside:avoid;
+}
+.phase-label{
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.1em;
+  text-transform:uppercase;
+  color:var(--accent);
+  margin:0 0 4px;
+}
+.phase h3{margin:0 0 12px;font-size:19px}
+.checklist{display:flex;flex-direction:column;gap:13px;margin:0}
+.item{
+  display:grid;
+  grid-template-columns:20px 1fr;
+  gap:0 11px;
+  align-items:start;
+  cursor:pointer;
+}
+.item input[type="checkbox"]{
+  width:18px;height:18px;margin:2px 0 0;
+  accent-color:var(--accent);
+  cursor:pointer;
+}
+.task{font-weight:600;line-height:1.4}
+.why{
+  display:block;
+  color:var(--muted);
+  font-size:15px;
+  line-height:1.45;
+  margin-top:2px;
+  font-weight:400;
+}
+.badge{
+  display:inline-block;
+  font-family:var(--mono);
+  font-size:10.5px;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:var(--alarm);
+  border:1px solid var(--alarm);
+  border-radius:3px;
+  padding:0 5px;
+  margin-left:7px;
+  vertical-align:1px;
+  white-space:nowrap;
+}
+.criterion{
+  margin:12px 0 0;
+  font-size:15px;
+  color:var(--muted);
+}
+.criterion b{color:var(--ink);font-weight:700}
+
+.est-tag{
+  font-family:var(--mono);
+  font-size:12px;
+  color:var(--muted);
+  letter-spacing:.04em;
+  margin:6px 0 0;
+}
+td.num, th.num{white-space:nowrap;font-family:var(--mono);font-size:13.5px}
+tr.total td{font-weight:700;border-top:1px solid var(--accent)}
+
+.alarm{color:var(--alarm)}
+.fill{
+  display:inline-block;
+  min-width:96px;
+  border-bottom:1px dashed var(--muted);
+  height:1.05em;
+  vertical-align:bottom;
+}
+.pair{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+  margin:10px 0 18px;
+}
+.say,.dont{
+  border:1px solid var(--line);
+  padding:12px 14px;
+  border-radius:4px;
+}
+.say{border-left:3px solid var(--accent)}
+.dont{border-left:3px solid var(--alarm)}
+.say .tag,.dont .tag{
+  font-family:var(--mono);
+  font-size:11px;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  display:block;
+  margin-bottom:5px;
+  color:var(--muted);
+}
+.dont .tag{color:var(--alarm)}
+.say q,.dont q{quotes:"«" "»";font-weight:600}
+.say p,.dont p{margin:0 0 6px;font-size:15px;line-height:1.45}
+.say p:last-child,.dont p:last-child{margin-bottom:0}
+.pair-title{font-size:15.5px;font-weight:700;margin:18px 0 0}
+.small{font-size:14.5px;color:var(--muted)}
+
+footer{
+  margin-top:46px;
+  border-top:2px solid var(--accent);
+  padding-top:16px;
+  font-size:14.5px;
+  line-height:1.55;
+  color:var(--muted);
+}
+footer p{margin:0 0 8px}
+footer b{color:var(--ink);font-weight:700}
+footer code{white-space:normal}
+
+@media (max-width: 860px){
+  .stats{grid-template-columns:repeat(2, 1fr)}
+  .stat{border-right:0;border-bottom:1px solid var(--line);padding:12px 12px 12px 0}
+  .stat + .stat{padding-left:0}
+  .stat:last-child{border-bottom:0}
+  .pair{grid-template-columns:1fr}
+}
+@media (max-width: 720px){
+  .wrap{padding:24px 16px 40px}
+  .layer{display:block;padding:14px 0}
+  .layer-head{display:none}
+  .layer::before{
+    content:attr(data-label);
+    display:block;
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin-bottom:8px;
+    line-height:1.4;
+  }
+  table, thead, tbody, tr, td, th{display:block}
+  thead{display:none}
+  table{border-top:0}
+  tr{border-top:1px solid var(--accent);padding:8px 0}
+  tr:last-child{border-bottom:1px solid var(--accent)}
+  tr.group{background:transparent;padding:10px 0 2px;border-top:0}
+  tr.group td{background:var(--line);border-radius:3px}
+  td{border-bottom:0;padding:5px 0}
+  td::before{
+    content:attr(data-label);
+    display:block;
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:.07em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin-bottom:2px;
+  }
+  tr.group td::before{display:none}
+  .verdict{white-space:normal}
+}
+
+@media print{
+  @page{margin:14mm}
+  body{font-size:13px;line-height:1.45}
+  .wrap{max-width:none;padding:0;animation:none}
+  .stats{grid-template-columns:repeat(5, 1fr)}
+  .layer{display:grid;grid-template-columns:220px 1fr}
+  .layer-head{display:block}
+  .layer::before{display:none}
+  .pair{grid-template-columns:1fr 1fr}
+  h2,h3,.phase,.graph-card,.checklist .item,table,.say,.dont{break-inside:avoid}
+  .item{cursor:default}
+  input[type="checkbox"]{accent-color:var(--accent)}
+  a{text-decoration:none;color:var(--ink)}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="kicker">Рабочий план · Langs/Convulsions</div>
+  <h1>IO и бинарные данные в stdlib Convulsions</h1>
+  <p class="lead"><span class="q">«нужен план внедрения работы с бинарными данными, чтения и записи… нечто подобное как сделано в языке Crystal, IO из которого можно писать и читать и процедуры чтения и записи, бинарных данных, строк, объектов»</span><br><span class="q">«core/io нужно наверное всё таки переименовать во что то типа console… Иначе будет путаница между stream и io»</span></p>
+  <div class="meta">
+    <span>Кому: инженеру, который добавляет IO и бинарные процедуры в <code>stdlib</code></span>
+    <span>Основа: чтение <code>stdlib</code>, <code>LANGUAGE.md</code>, <code>CHANGELOG.md</code> и две пробы <code>cvn check</code> — 17.12.2026</span>
+    <span>Владелец stdlib (принимает имя и API): <span class="fill" aria-label="не заполнено"></span></span>
+  </div>
+
+  <div class="stats" role="list">
+    <div class="stat" role="listitem">
+      <div class="n">0</div>
+      <div class="l">модулей бинарного чтения и записи в <code>stdlib</code> сейчас: <code>binary</code>, <code>writer</code>, <code>zlib</code> не перенесены</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">7 <em>строк</em> → console</div>
+      <div class="l"><code>println</code>/<code>eprintln</code> переезжают из <code>core/io</code> в <code>core/console</code>; <code>import core/io</code> — в 322 файлах examples/tests</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">2</div>
+      <div class="l">конвенции конца потока: 0 байт у файла и сокета против <code>error.Eof</code> у обхода каталогов</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">3</div>
+      <div class="l">транспорта, которые должен покрыть один тип IO: память, файл, сокет</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">— <em>дн.</em></div>
+      <div class="l">срок ответа владельца stdlib по имени модуля; вписать, когда придёт</div>
+    </div>
+  </div>
+
+  <h2>Куда что идёт</h2>
+  <p class="sub">Что войдёт в новый слой, а что останется на месте. «Вердикт» — предложение; окончательное имя и место модуля решает владелец stdlib.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:17%">Компонент</th>
+        <th style="width:28%">Что это на самом деле</th>
+        <th style="width:20%">Кому нужно</th>
+        <th style="width:15%">Вердикт</th>
+        <th style="width:20%">Что решать</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr class="group"><td colspan="5">Ядро — IO-слой в <code>core/io</code> (имя освобождается этапом 0)</td></tr>
+      <tr>
+        <td data-label="Компонент"><code>IO</code> + адаптеры</td>
+        <td data-label="Что это">Объект с <code>state: pointer</code> и полями-proc <code>read</code>/<code>write</code>/<code>close</code>. Роль абстрактного класса <code>IO</code> из Crystal выполняет вручную собранная таблица методов: в v0.31 нет <code>class</code>/<code>interface</code>.</td>
+        <td data-label="Кому нужно">Всему, что принимает «любой поток»: копирование, HTTP-тело, память, файл, сокет</td>
+        <td data-label="Вердикт"><span class="verdict yes">в stdlib · <code>core/io</code></span></td>
+        <td data-label="Что решать">Имя <code>core/io</code> освобождает переезд печати в <code>core/console</code>. Решить, видны ли <code>println</code>/<code>eprintln</code> через новый <code>core/io</code> как реэкспорт для внешних пользователей.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент"><code>ByteReader</code></td>
+        <td data-label="Что это">Курсор по невладеющему <code>Slice[byte]</code>: позиция, остаток, чтение примитивов. Без аллокатора и <code>destroy</code>.</td>
+        <td data-label="Кому нужно">PNG, ZIP, TTF в Cassets; пять парсеров шрифтов Cotext; тесты</td>
+        <td data-label="Вердикт"><span class="verdict yes">в stdlib</span></td>
+        <td data-label="Что решать">За границей — <code>error.Bounds</code>, а не <code>ok</code>-флаг. Это ядро можно делать до выбора формы IO.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент"><code>ByteWriter</code></td>
+        <td data-label="Что это">Владеет растущим <code>Seq[byte]</code> и <code>Allocator</code>; <code>finish()</code> отдаёт <code>Seq[byte]</code>.</td>
+        <td data-label="Кому нужно">PNG, ZIP, BMP в Cassets; ручные <code>writeU16/writeU32</code> в <code>Cotext/base/image</code></td>
+        <td data-label="Вердикт"><span class="verdict yes">в stdlib</span></td>
+        <td data-label="Что решать">Заменяет <code>core/writer</code> из плана переноса: не переносить <code>ByteWriter</code> Cassets копией.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент">Примитивы</td>
+        <td data-label="Что это">Процедуры <code>readU16Le/Be</code>, <code>readI32…</code>, <code>readF32/F64</code> (через <code>cast[uint32]</code>), <code>write…</code>; байтовые блоки.</td>
+        <td data-label="Кому нужно">Все бинарные форматы</td>
+        <td data-label="Вердикт"><span class="verdict yes">в stdlib</span></td>
+        <td data-label="Что решать">Имена с суффиксом <code>Le</code>/<code>Be</code>: в языке нет перегрузки по сигнатуре, а порядок байт у PNG/TTF и ZIP/BMP разный.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент">Строки и текст</td>
+        <td data-label="Что это"><code>writeString</code>/<code>readString</code> с префиксом длины, <code>readCString</code> до нуля, <code>readLine</code>/<code>writeLine</code> поверх IO.</td>
+        <td data-label="Кому нужно">Таблица <code>name</code> шрифта, XML, конфиги и логи поверх любого IO</td>
+        <td data-label="Вердикт"><span class="verdict yes">в stdlib</span></td>
+        <td data-label="Что решать">Бинарные данные с нулями — в <code>Seq[byte]</code>, не в <code>string</code> (NUL-инвариант). Текстовый слой — отдельно от байтового ядра.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент">Объекты</td>
+        <td data-label="Что это">Соглашение <code>encodeX(w, x)</code> / <code>decodeX(r): !X</code> в модуле типа; порядок полей — порядок чтения.</td>
+        <td data-label="Кому нужно">Прикладному коду, а не stdlib</td>
+        <td data-label="Вердикт"><span class="verdict mid">не stdlib · соглашение</span></td>
+        <td data-label="Что решать">В v0.31 нет рефлексии и макросов: автоматического <code>writeObject</code> не будет. Это последний по важности слой.</td>
+      </tr>
+      <tr class="group"><td colspan="5">Остаётся как есть</td></tr>
+      <tr>
+        <td data-label="Компонент"><code>core/console</code> (из <code>core/io</code>)</td>
+        <td data-label="Что это">Те же 7 строк <code>println</code>/<code>eprintln</code> с теми же <code>importc</code>-символами <code>cvn_io_println</code>/<code>cvn_io_eprintln</code> и <code>&lt;cvnrt.h&gt;</code>; меняется только имя модуля. Ввода с клавиатуры и терминала там нет.</td>
+        <td data-label="Кому нужно">Всем, кто печатает в консоль; в stdlib потребитель один — <code>core/args</code> (2 вызова), ещё 322 файла examples/tests импортируют <code>core/io</code></td>
+        <td data-label="Вердикт"><span class="verdict yes">в stdlib · новый модуль</span></td>
+        <td data-label="Что решать">Переименование — этап 0. C-символы не трогать; <code>import core/io</code> в 322 файлах правится механически.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент"><code>core/file</code>, <code>core/fiber/net</code>, <code>core/fs</code></td>
+        <td data-label="Что это"><code>File</code> с <code>readIntoFile</code>/<code>writeFile</code> (0 байт — конец); <code>Socket</code> с <code>readInto</code>/<code>write</code> (только fiber-режим); обход каталогов с <code>error.Eof</code>.</td>
+        <td data-label="Кому нужно">Существующим программам и HTTP</td>
+        <td data-label="Вердикт"><span class="verdict mid">не переписывать</span></td>
+        <td data-label="Что решать">Новый слой встаёт рядом и вызывает их. Адаптер <code>Socket</code> живёт в fiber-слое.</td>
+      </tr>
+      <tr>
+        <td data-label="Компонент"><code>core/binary</code>, <code>core/writer</code> из плана переноса</td>
+        <td data-label="Что это">Пункты волн 1–2 в <code>chto-perenesti-v-stdlib.html</code> (Cotext — смещения и <code>ok</code>; Cassets — курсор, <code>!T</code>, подпись <code>what</code>).</td>
+        <td data-label="Кому нужно">Тем же потребителям</td>
+        <td data-label="Что решать">Не переносить копией, а реализовать этим API; иначе в stdlib будет три чтения байтов.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2>Порядок: граф зависимостей</h2>
+  <p class="sub">Слой можно брать, только когда готово то, на что он опирается. Пунктирная рамка — уже есть в языке или stdlib; алый — ограничение, которое нельзя обойти кодом.</p>
+
+  <div class="graph-card" role="figure" aria-label="Граф зависимостей IO-слоя">
+    <div class="graph-title">Что от чего зависит</div>
+    <div class="graph-note">Единственный узел, который может идти параллельно решениям, — байтовое ядро по памяти: оно не знает о транспортах и <code>IO</code>.</div>
+    <div class="legend" aria-hidden="true">
+      <i><span class="sw ext"></span>вне плана, уже есть</i>
+      <i><span class="sw dec"></span>решение</i>
+      <i><span class="sw"></span>работа плана</i>
+      <i><span class="sw block"></span>ограничение</i>
+    </div>
+
+    <div class="layer" data-label="Слой 0 · вне плана · уже в языке и stdlib">
+      <div class="layer-head"><b>Слой 0</b>вне плана · уже есть</div>
+      <div class="nodes">
+        <div class="node ext"><b>core/mem · slice · seq</b><i>Allocator · Slice · Buffer · Seq</i></div>
+        <div class="node ext"><b>core/file</b><i>readIntoFile · writeFile · 0 = конец</i></div>
+        <div class="node ext"><b>core/fiber/net</b><i>Socket.readInto/write · threads: fiber</i></div>
+        <div class="node ext"><b>core/fs</b><i>nextDir → error.Eof</i></div>
+        <div class="node ext"><b>core/string</b><i>NUL-инвариант · validate · fromBytePtr</i></div>
+        <div class="node ext"><b>&amp; | ^ ~ &lt;&lt; &gt;&gt;</b><i>приняты cvn 0.31.0 (проба check)</i></div>
+        <div class="node block"><b>core/io</b><i>занят печатью: 7 строк; освобождается этапом 0</i></div>
+        <div class="node ext"><b>core/args</b><i>импортирует core/io · 2 вызова println</i></div>
+      </div>
+    </div>
+
+    <div class="layer" data-label="Слой 1 · решения · 0,5–1 день · блокируют всё">
+      <div class="layer-head"><b>Слой 1</b>решения · блокируют</div>
+      <div class="nodes">
+        <div class="node dec"><b>Печать → core/console, IO → core/io</b><i>← 322 файла examples/tests · реэкспорт</i></div>
+        <div class="node dec"><b>Форма IO</b><i>← vtable-объект или generic-процедуры</i></div>
+        <div class="node dec"><b>Конец и ошибки</b><i>← 0 = EOF · readExact → Eof · память → Bounds</i></div>
+      </div>
+    </div>
+
+    <div class="layer" data-label="Слой 2 · байтовое ядро · 1–2 дня · параллельно слою 1">
+      <div class="layer-head"><b>Слой 2</b>байтовое ядро</div>
+      <div class="nodes">
+        <div class="node w1"><b>ByteReader</b><i>← Slice[byte] · ошибки из слоя 1</i></div>
+        <div class="node w1"><b>ByteWriter</b><i>← Seq[byte] · Allocator</i></div>
+        <div class="node w1"><b>Примитивы Le/Be</b><i>← битовые операторы</i></div>
+        <div class="node w1"><b>golden-тесты</b><i>← байты, не только round-trip</i></div>
+      </div>
+    </div>
+
+    <div class="layer" data-label="Слой 3 · IO и транспорты · 1–3 дня · после слоёв 1–2">
+      <div class="layer-head"><b>Слой 3</b>IO и транспорты</div>
+      <div class="nodes">
+        <div class="node w2"><b>IO vtable + ioReadSome/ioWrite</b><i>← форма IO · контракт ошибок</i></div>
+        <div class="node w2"><b>адаптер памяти</b><i>← IO · Seq[byte]</i></div>
+        <div class="node w2"><b>адаптер File</b><i>← IO · readIntoFile/writeFile</i></div>
+        <div class="node w3"><b>адаптер Socket</b><i>← IO · только fiber-модуль</i></div>
+      </div>
+    </div>
+
+    <div class="layer" data-label="Слой 4 · данные · 2–3 дня · после слоёв 2–3">
+      <div class="layer-head"><b>Слой 4</b>данные</div>
+      <div class="nodes">
+        <div class="node w2"><b>Строки</b><i>← ByteReader/Writer · префикс длины</i></div>
+        <div class="node w2"><b>Текстовый слой</b><i>← IO · readLine/writeLine</i></div>
+        <div class="node w3"><b>Массивы</b><i>← решить: helpers или цикл</i></div>
+        <div class="node keep"><b>Объекты</b><i>← соглашение encodeX/decodeX, не stdlib</i></div>
+      </div>
+    </div>
+
+    <div class="layer" data-label="Слой 5 · шов и миграция · 2–4 дня · после слоёв 2–4">
+      <div class="layer-head"><b>Слой 5</b>шов и миграция</div>
+      <div class="nodes">
+        <div class="node w3"><b>Core/binary + writer</b><i>← вместо пунктов плана переноса</i></div>
+        <div class="node w3"><b>Cotext: адаптер ok</b><i>← ByteReader · 20–30 строк</i></div>
+        <div class="node w3"><b>Cassets: переключение</b><i>← binary · writer</i></div>
+        <div class="node w3"><b>zlib · zip · image · font</b><i>← волны 2–3 плана переноса</i></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>Три развилки</h2>
+  <p class="sub">Каждая таблица — один выбор. Рекомендация одна на таблицу; всё, что помечено «отсеять», закрыто до начала кода.</p>
+
+  <div class="dec-title">1. Как устроить единый IO</div>
+  <p class="dec-note">Ограничение языка: <code>class</code>/<code>interface</code> нет (LANGUAGE.md §13), concepts только compile-time и без runtime-представления (§5), function values — C-указатели на top-level non-generic процедуры.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:19%">Вариант</th>
+        <th style="width:38%">Что это на самом деле</th>
+        <th style="width:24%">Кому подходит</th>
+        <th style="width:19%">Вердикт</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Вариант"><code>IO</code> как vtable-объект</td>
+        <td data-label="Что это">object с <code>state: pointer</code> и полями-proc <code>read</code>/<code>write</code>. Ручной runtime-полиморфизм, как vtable Direct3D в Comedia. Один косвенный вызов на операцию. Проба <code>cvn check</code>: proc-поле и вызов через него компилируются; линковка не проверялась.</td>
+        <td data-label="Кому подходит">Функциям, принимающим «любой поток», и хранению потока в поле или <code>Seq</code></td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется для IO-ядра</span></td>
+      </tr>
+      <tr>
+        <td data-label="Вариант">Конкретные типы + generic-процедуры</td>
+        <td data-label="Что это"><code>proc readU16Le[T](r: var T)</code>: мономорфизация на каждый тип, копий кода нет, но общей переменной нет — <code>File</code> и <code>Socket</code> нельзя положить в одно поле.</td>
+        <td data-label="Кому подходит">Байтовому ядру по памяти (<code>ByteReader</code>/<code>ByteWriter</code>), где тип известен на компиляции</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется для ядра</span></td>
+      </tr>
+      <tr>
+        <td data-label="Вариант">Обёртка с тегом источника</td>
+        <td data-label="Что это"><code>kind</code>: память / файл / сокет, три поля в объекте и <code>case</code> в каждой процедуре — <code>union</code> в языке нет.</td>
+        <td data-label="Кому подходит">Никому: каждый новый источник — правка всех ветвей</td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять</span></td>
+      </tr>
+      <tr>
+        <td data-label="Вариант"><code>concept</code> как IO</td>
+        <td data-label="Что это">Matcher только с zero-arg методами и возвратом <code>Option[T]</code> или именованного типа; <code>read(buf): !int</code> им не выразить, значения во время выполнения нет.</td>
+        <td data-label="Кому подходит">Только <code>for x in …</code></td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять</span></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="dec-title">2. Куда положить модуль: печать и IO должны разойтись по разным именам</div>
+  <p class="dec-note">Факт: <code>stdlib/core/io.conv</code> — 7 строк <code>println</code>/<code>eprintln</code> с <code>importc</code> в <code>cvnrt.h</code>; ввода и терминала там нет. В stdlib его импортирует только <code>core/args</code> (2 вызова), в <code>examples/</code> и <code>tests/</code> — 322 файла. Имени <code>console</code> среди 37 файлов <code>stdlib/core</code> нет. Вывод: <code>console</code> — имя консольного вывода, <code>io</code> — имя потока; расширение до <code>readln</code>/stdin/терминала в этот план не входит.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:19%">Вариант</th>
+        <th style="width:38%">Что это на самом деле</th>
+        <th style="width:24%">Кому подходит</th>
+        <th style="width:19%">Вердикт</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Вариант">Освободить <code>core/io</code>: печать → <code>core/console</code>, IO-слой → <code>core/io</code></td>
+        <td data-label="Что это">Печать — 7 строк, переносится в <code>core/console.conv</code> без смены C-символов <code>cvn_io_println</code>/<code>cvn_io_eprintln</code>. Освободившееся <code>core/io</code> занимают тип <code>IO</code>, <code>ByteReader</code>/<code>ByteWriter</code>, примитивы и адаптеры — как в Crystal: модуль <code>io</code>, тип <code>IO</code>. Цена: <code>core/args</code> (1 импорт) и 322 файла examples/tests.</td>
+        <td data-label="Кому подходит">Тем, кому нужно одно слово для одного понятия и модель как в Crystal; <code>console</code> перестаёт значить «поток»</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется</span> · решение пользователя; санкция владельца stdlib</td>
+      </tr>
+      <tr>
+        <td data-label="Вариант">Новый <code>core/stream</code>, печать остаётся в <code>core/io</code></td>
+        <td data-label="Что это">Второе имя для того же слоя: <code>stream</code> и <code>io</code> — два слова об одном, а модуль с именем <code>io</code> продолжает печатать в консоль. В <code>stdlib/core</code> 37 <code>.conv</code>-файлов, <code>stream.conv</code> среди них нет.</td>
+        <td data-label="Кому подходит">Запасной ход, если <code>core/io</code> освободить нельзя: подтверждённые внешние потребители и реэкспорт не работает</td>
+        <td data-label="Вердикт"><span class="verdict mid">запасной ход</span></td>
+      </tr>
+      <tr>
+        <td data-label="Вариант">Расширить <code>core/io</code> типами IO, не трогая <code>println</code></td>
+        <td data-label="Что это">Модуль становится и консолью, и бинарным IO сразу — та самая путаница, от которой уходим. Вдобавок в семистрочный модуль потянутся <code>core/mem</code>, <code>core/slice</code>, <code>core/seq</code>, и его потребители получат лишние зависимости.</td>
+        <td data-label="Кому подходит">Никому</td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять</span></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <div class="dec-title">3. Конец потока и ошибки</div>
+  <p class="dec-note">В stdlib уже живут две конвенции: <code>readIntoFile</code> и <code>Socket.readInto</code> возвращают 0 байт на конце без ошибки; <code>core/fs</code> (<code>nextDir</code>) на конце отдаёт <code>error.Eof</code>.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:19%">Вариант</th>
+        <th style="width:38%">Что это на самом деле</th>
+        <th style="width:24%">Кому подходит</th>
+        <th style="width:19%">Вердикт</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Вариант">0 = конец у <code>readSome</code>; <code>readExact</code> → <code>error.Eof</code>; память → <code>error.Bounds</code></td>
+        <td data-label="Что это">Совпадает с <code>readIntoFile</code>/<code>Socket.readInto</code> и с <code>!T</code> всего stdlib. Код ошибки различает «обрыв потока» (<code>Eof</code>) и «вышли за границу буфера/формата» (<code>Bounds</code>).</td>
+        <td data-label="Кому подходит">Файл, сокет, память, HTTP</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется</span></td>
+      </tr>
+      <tr>
+        <td data-label="Вариант">Всё через <code>error.Eof</code>, как в <code>core/fs</code></td>
+        <td data-label="Что это">Единый код конца, но каждый адаптер File и Socket обязан переводить 0 в <code>Eof</code>; операция «прочитай сколько есть» на конце — не ошибка, и её придётся исключать.</td>
+        <td data-label="Кому подходит">Только обходчикам каталогов</td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять для потока</span></td>
+      </tr>
+      <tr>
+        <td data-label="Вариант">Флаг <code>ok</code>, как в Cotext</td>
+        <td data-label="Что это">Возврат значения вместе с флагом успеха; расходится с <code>!T</code> и не работает с <code>try</code>/<code>catch:</code>.</td>
+        <td data-label="Кому подходит">Пяти парсерам шрифтов Cotext без переписывания</td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять в stdlib</span> · остаётся адаптеру Cotext</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2><span class="num">0</span>Решения и проба — до первой строки API</h2>
+  <div class="phase">
+    <div class="phase-label">до первой строки API · 0,5–1 день (оценка)</div>
+    <h3>Решения, переименование и проба — до первой строки IO-слоя</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Освободить имя <code>core/io</code>: завести <code>core/console</code> с семью строками <code>println</code>/<code>eprintln</code>, переключить <code>core/args</code> и 322 файла examples/tests; освободившееся <code>core/io</code> занять IO-слоем<span class="badge">блокирует</span></span>
+          <span class="why">В <code>core/io</code> только вывод — ни ввода, ни терминала; имя <code>console</code> точнее, а <code>core/io</code> повторяет модель Crystal (<code>io</code> и тип <code>IO</code>) и снимает путаницу stream/io. C-символы <code>cvn_io_println</code>/<code>cvn_io_eprintln</code> и <code>&lt;cvnrt.h&gt;</code> не менять: переименование только на уровне исходников языка. Срок ответа владельца stdlib на переименование: <span class="fill" aria-label="не заполнено"></span>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Проверить одним временным файлом, работает ли реэкспорт: <code>import core/console</code> внутри <code>core/io.conv</code></span>
+          <span class="why">Синтаксис реэкспорта в плане переноса не сверялся. От ответа зависит обратная совместимость: можно ли оставить внешним пользователям <code>println</code>/<code>eprintln</code> видимыми через новый <code>core/io</code> один минор, или объявлять ломающее переименование сразу. Внешние потребители <code>core/io</code> неизвестны: <span class="fill" aria-label="не заполнено"></span>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Зафиксировать границу имени <code>console</code>: только <code>println</code>/<code>eprintln</code>; <code>readln</code>, stdin и управление терминалом в этот план не входят</span>
+          <span class="why">В <code>io.conv</code> сейчас нет ни одной процедуры ввода, а имя «консоль» легко раздувает объём до терминального API. Понадобится ввод — отдельная задача со своим API и тестами.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Зафиксировать письменно контракт конца и ошибок: <code>readSome</code> → 0 на конце, <code>readExact</code> → <code>error.Eof</code>, выход за границу памяти → <code>error.Bounds</code><span class="badge">блокирует</span></span>
+          <span class="why">Иначе адаптеры начнут переводить коды туда-обратно, а <code>readExact</code> на пустом файле зациклится: <code>readIntoFile</code> возвращает 0, а не ошибку.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Прототипировать vtable-объект на 30 строках и собрать его <code>cvn build</code> на C и на <code>--backend=native</code></span>
+          <span class="why"><code>cvn check</code> 0.31.0 принял proc-поле и вызов через него, но <code>check</code> не линкует и не запускает. На native float в параметрах и возврате не поддержан (<code>E-NATIVE-FLOAT</code> в CHANGELOG) — это ударит по <code>readF32</code>/<code>writeF64</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Выяснить на опыте, принимает ли <code>string</code> байт <code>0x00</code> (<code>fromBytePtr</code>, <code>fromCStringLen</code>, <code>concat</code>)</span>
+          <span class="why"><code>string</code> в языке NUL-инвариант. От ответа зависит, можно ли вообще читать бинарные данные в <code>string</code>, или строковый слой — только для UTF-8 текста, а бинарь живёт в <code>Seq[byte]</code> и <code>Slice[byte]</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Снять baseline: прогнать тесты <code>core/file</code>, <code>core/fiber/net</code>, <code>core/fiber/http</code>, <code>core/fiber/asyncfile</code>; записать команды и вывод</span>
+          <span class="why">Новый слой встанет рядом с этими модулями и будет звать <code>readIntoFile</code>, <code>writeFile</code>, <code>readInto</code>, <code>write</code>. Без записанного «до» регрессия не отличима от старого долга.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> по каждой из трёх таблиц выбран вариант; <code>core/console</code> создан, <code>core/args</code> и 322 файла переключены на него; известен ответ про реэкспорт; прототип собирается на C (и на native, если он нужен); известен ответ про NUL; baseline записан.</p>
+  </div>
+
+  <h2><span class="num">1</span>Байтовое ядро: <code>ByteReader</code> и <code>ByteWriter</code> по памяти</h2>
+  <div class="phase">
+    <div class="phase-label">1–2 дня (оценка) · можно начинать до выбора формы IO</div>
+    <h3>То, что не зависит от транспортов и нужно всем форматам</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Сделать <code>ByteReader</code>: невладеющий <code>Slice[byte]</code> + позиция; <code>position</code>, <code>remaining</code>, <code>seek</code>, <code>readBytes(dst): !void</code></span>
+          <span class="why">На памяти читают PNG, ZIP, TTF и оба парсера шрифтов Cotext и Cassets. <code>Slice</code> невладеющий и не требует аллокатора, поэтому ядро не ждёт решений владельца stdlib, кроме имени файла.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Примитивы чтения: <code>readU8/U16/U32/U64</code>, <code>readI8…I64</code>, <code>readF32/F64</code> (побитово через <code>cast[uint32]</code>/<code>cast[uint64]</code>), <code>readBool</code>; порядок байт — суффиксом <code>Le</code>/<code>Be</code></span>
+          <span class="why">В языке нет перегрузки по сигнатуре, поэтому порядок байт не может быть перегрузкой. Форматы его знают: PNG и TTF — big-endian, ZIP и BMP — little-endian. Явный суффикс в имени не даёт перепутать.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Сделать <code>ByteWriter</code>: владеет растущим <code>Seq[byte]</code> и <code>Allocator</code>; <code>writeBytes</code>, <code>writeU8…U64Le/Be</code>, <code>writeI…</code>, <code>writeF32/F64</code>, <code>writeZeros(n)</code>, <code>finish(): Seq[byte]</code>, <code>asSlice()</code></span>
+          <span class="why">Заменяет <code>ByteWriter</code> из Cassets и ручные <code>writeU16/writeU32</code> из <code>Cotext/base/image</code>. <code>Seq</code> умеет <code>reserve</code> и <code>add</code>, но записи целых в stdlib нет, поэтому без этого слоя каждый формат собирает байты руками.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Убрать сдвиги и маски внутрь модуля: наружу — только имена на языке форматов</span>
+          <span class="why">Битовые операторы <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> в <code>cvn.exe</code> 0.31.0 есть (проба <code>check</code> прошла), поэтому табличная эмуляция не нужна; но и заставлять потребителя собирать <code>u16</code> из двух байт незачем.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Golden-тесты: <code>u16 0x1234</code> → <code>34 12</code> (LE) и <code>12 34</code> (BE); <code>f32 1.0</code> → <code>00 00 80 3F</code> (LE); <code>i32 -1</code> → <code>FF FF FF FF</code>; round-trip; чтение за границей → <code>error.Bounds</code>; рост Writer с нуля</span>
+          <span class="why">Round-trip ловит перепутанный порядок байт, только если чтение и запись ошиблись зеркально; golden-байты ловят всегда.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> <code>ByteReader</code> и <code>ByteWriter</code> проходят golden и round-trip; на чтении за границей возвращается <code>error.Bounds</code>; тесты лежат в <code>tests</code> Convulsions, а не в проектах-источниках.</p>
+  </div>
+
+  <h2><span class="num">2</span>Единый IO и три транспорта</h2>
+  <div class="phase">
+    <div class="phase-label">1–3 дня (оценка) · после решений этапа 0 и байтового ядра</div>
+    <h3>Один тип, из которого читают и в который пишут</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Завести тип <code>IO</code> (object: <code>state: pointer</code>, поля-proc <code>read</code>, <code>write</code>, опционально <code>close</code>, <code>flush</code>) и обёртки <code>ioReadSome</code>, <code>ioWrite</code>, <code>ioFlush</code>, <code>ioClose</code></span>
+          <span class="why">В v0.31 нет <code>class</code>/<code>interface</code>, поэтому единый тип для File, Socket и памяти без потерь даёт только vtable-объект. Это единственный узел, которого ждут и адаптеры, и строки, и объекты.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Адаптер памяти: IO поверх владеющего <code>Seq[byte]</code> с позицией чтения и записи — двойник <code>IO::Memory</code> из Crystal</span>
+          <span class="why">Нужен тестам, форматам, собираемым в памяти (PNG, ZIP), и чтению строк. Без него каждый тест IO будет зависеть от файлов на диске.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Адаптер <code>File</code>: процедуры-переходники поверх <code>readIntoFile</code>, <code>writeFile</code>, <code>flushFile</code>, <code>closeFile</code>. Файл <code>core/file.conv</code> не менять</span>
+          <span class="why"><code>core/file</code> уже используют <code>core/fiber/asyncfile</code> и HTTP-путь; переписывание <code>File</code> ради IO задело бы async-фиберы. Адаптер — 20–30 строк.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Адаптер <code>Socket</code> держать в fiber-слое, а не в общем модуле</span>
+          <span class="why"><code>core/fiber/net</code> помечен <code>{.threads: fiber.}</code>: threads-программа, импортирующая общий модуль с адаптером сокета, получит <code>E-THREADS-CONFLICT</code>. Это не видно, пока все тесты гоняются в fiber-режиме.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Записать правило владения для <code>ioClose</code>: закрывает только то, что создал сам IO (память), но не чужой <code>File</code> с его destructor <code>fileDestroy</code></span>
+          <span class="why">Двойное закрытие <code>File</code> или освобождение чужого <code>state</code> — тихая порча памяти, а не ошибка <code>!T</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Сквозной тест: одна процедура копирования <code>readSome</code> → <code>write</code> гоняется через память, временный файл и loopback-сокет; байты сверяются</span>
+          <span class="why">Проверяет, что абстракция не протекает на конкретный транспорт.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> один и тот же код читает и пишет через все три адаптера; <code>readIntoFile</code>, <code>writeFile</code> и <code>Socket.readInto</code> не изменились; threads-режим собирается без <code>E-THREADS-CONFLICT</code>.</p>
+  </div>
+
+  <h2><span class="num">3</span>Строки, коллекции, объекты</h2>
+  <div class="phase">
+    <div class="phase-label">2–3 дня (оценка) · строки — после байтового ядра, текст — после IO</div>
+    <h3>Что пишут и читают поверх байтов</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Строки: <code>writeString</code>/<code>readString</code> — префикс длины (u8/u16/u32, LE/BE — разными процедурами или одной с параметром-перечислением) + байты UTF-8; <code>writeCString</code>/<code>readCString</code> до нуля</span>
+          <span class="why">Читатель не знает границу строки, а <code>string.len</code> — байты. Для бинарных данных с нулями <code>string</code> не подходит (NUL-инвариант): их место — <code>Seq[byte]</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Текстовый слой поверх IO: <code>readLine(io, a): !string</code> (или <code>!Option[string]</code>) с переводом CRLF/LF и <code>writeLine(io, s)</code></span>
+          <span class="why">Сейчас <code>readFile</code> отдаёт <code>Seq[byte]</code>, а печать умеет только stdout. Держать текстовый слой отдельно от байтового ядра: у текста свои правила — кодировка и переводы строк.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Решить и записать, есть ли helpers для коллекций (<code>readU32Seq</code>, <code>writeSeq</code>) или потребитель пишет цикл сам</span>
+          <span class="why">Function values в языке — только non-generic top-level процедуры, поэтому «кодек элемента» в обобщённую <code>writeSeq[T]</code> не передать. Либо фиксированный набор для примитивов, либо цикл на месте.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Объекты: зафиксировать соглашение «кодек пишет пользователь» — <code>encodeX(w: var ByteWriter, x: X)</code> и <code>decodeX(r: var ByteReader): !X</code> в модуле типа; порядок полей = порядок чтения; первым полем версия формата</span>
+          <span class="why">В v0.31 нет ни рефлексии, ни макросов, ни <code>class</code>/<code>interface</code>, поэтому автоматического <code>writeObject</code> не будет. В Crystal объекты сериализуются не через <code>IO::ByteFormat</code>, а через JSON/YAML с макросами — аналога макросов здесь нет. Это последний и наименее обязательный слой.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Тесты: кириллица (двухбайтовый UTF-8), пустая строка, строка с переводом строки, объект из 3–4 полей; round-trip; вход, обрезанный на каждом байте, → <code>error.Eof</code>/<code>error.Bounds</code>, а не мусор в полях</span>
+          <span class="why">Обрезанный и битый вход — обычное дело для PNG, ZIP и TTF. Главное свойство кодека — отказаться, а не вернуть полу-объект.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> строки и объект проходят round-trip; обрезанный вход даёт код ошибки; соглашение <code>encodeX</code>/<code>decodeX</code> записано в документации stdlib.</p>
+  </div>
+
+  <h2><span class="num">4</span>Шов с планом переноса и миграция</h2>
+  <div class="phase">
+    <div class="phase-label">2–4 дня (оценка) · после этапов 1–3</div>
+    <h3>Один Reader вместо трёх</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Заменить в <code>chto-perenesti-v-stdlib.html</code> пункты <code>core/binary</code> (волна 1) и <code>core/writer</code> (волна 2): они реализуются этим API, а не переносятся копией из Cotext/Cassets<span class="badge">блокирует</span></span>
+          <span class="why">Иначе в stdlib окажутся три чтения байтов — перенесённое из Cassets, смещения с <code>ok</code> из Cotext и новый Reader: ровно тот дубль, от которого избавлялись. Зафиксировать до первой строки в <code>stdlib</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Cotext (смещения + флаг <code>ok</code>): не переписывать пять парсеров шрифтов, а оставить в проекте адаптер над <code>ByteReader</code> — <code>u16At(view, off, ok)</code> на 20–30 строк</span>
+          <span class="why">Так уже рекомендовал план переноса. Адаптер дешевле переписывания 1 270 строк шрифтов и сохраняет зелёные пробы.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Cassets (курсор + <code>!T</code> + подпись поля <code>what</code>): заменить локальные <code>binary</code> и <code>writer</code> на stdlib-модули; решить судьбу подписи <code>what</code></span>
+          <span class="why"><code>fail</code> принимает только строковый литерал сообщения (<code>E-FAIL-MESSAGE</code>), поэтому динамическую подпись поля stdlib не даёт: <code>what</code> либо остаётся в адаптере Cassets, либо подпись теряется. <code>errorDetail()</code> и <code>errorOrigin()</code> показывают место, но не имя поля.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Пересадить на новый слой <code>zlib</code>, <code>zip</code>, <code>image</code>, <code>font</code> по мере их переноса (волны 2–3 плана переноса)</span>
+          <span class="why">Это ради них всё делается; каждый перенос мимо нового Reader добавляет ещё один контракт чтения байтов.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Дописать в <code>docs/LANGUAGE.md</code> (§8) и README: новое в stdlib, имя модуля, пример <code>encodeX</code>/<code>decodeX</code>; в раздел «Не выпущено» CHANGELOG — строки о переименовании <code>core/io</code> → <code>core/console</code> и о новом <code>core/io</code></span>
+          <span class="why">Без записи в LANGUAGE.md следующий автор снова объявит <code>readU16</code> сам — ровно так и появились две копии <code>binary</code> и <code>writer</code>.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> план переноса отсылает к этому API, локальных <code>binary</code>/<code>writer</code> в проектах не осталось, документация описывает новые имена.</p>
+  </div>
+
+  <h2><span class="num">5</span>Закрытие</h2>
+  <div class="phase">
+    <div class="phase-label">0,5–1 день · после шва</div>
+    <h3>Проверить целиком, а не по частям</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Прогнать полный набор тестов и сравнить с baseline этапа 0</span>
+          <span class="why">Отдельно проверить <code>core/file</code>, <code>core/fiber/net</code>, <code>core/fiber/http</code> и <code>core/fiber/asyncfile</code>: они соседи нового слоя и первыми поймают регрессию.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Собрать на C и на native (если native заявлен); записать ограничения, которые всплыли</span>
+          <span class="why"><code>E-NATIVE-FLOAT</code> на float-кодеках — ограничение сборки, а не ошибка API; оно должно быть в doc-строке, а не открытием пользователя.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Отметить в <code>chto-perenesti-v-stdlib.html</code>, какие его пункты закрыты, а какие остались</span>
+          <span class="why">Два документа про один stdlib не должны расходиться в том, что уже сделано.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> тесты зелёные против baseline; ограничения записаны; план переноса обновлён.</p>
+  </div>
+
+  <h2>Сколько это стоит</h2>
+  <p class="sub">Вилы для одного инженера, знакомого с языком. Это оценка по объёму работы, а не замер по трекеру.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:44%">Ресурс</th>
+        <th class="num" style="width:14%">Экономно</th>
+        <th class="num" style="width:14%">Комфортно</th>
+        <th style="width:28%">Примечание</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Ресурс">Этап 0: решения, переименование <code>core/io</code> → <code>core/console</code>, прототип vtable, baseline</td>
+        <td class="num" data-label="Экономно">0,5–1 день</td>
+        <td class="num" data-label="Комфортно">1–2 дня</td>
+        <td data-label="Примечание">Включая механическую правку 322 файлов; упирается в ответ владельца stdlib</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Этап 1: <code>ByteReader</code>, <code>ByteWriter</code>, примитивы, golden</td>
+        <td class="num" data-label="Экономно">1–2 дня</td>
+        <td class="num" data-label="Комфортно">3–4 дня</td>
+        <td data-label="Примечание">Не ждёт решений, кроме имени файла</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Этап 2: <code>IO</code> и три адаптера</td>
+        <td class="num" data-label="Экономно">1–3 дня</td>
+        <td class="num" data-label="Комфортно">4–5 дней</td>
+        <td data-label="Примечание">+1–2 дня, если расширять <code>core/io</code> вместо нового модуля</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Этап 3: строки, текст, коллекции, объекты</td>
+        <td class="num" data-label="Экономно">2–3 дня</td>
+        <td class="num" data-label="Комфортно">4–6 дней</td>
+        <td data-label="Примечание">Объекты — по минимуму, соглашением</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Этап 4: шов и миграция</td>
+        <td class="num" data-label="Экономно">2–4 дня</td>
+        <td class="num" data-label="Комфортно">5–8 дней</td>
+        <td data-label="Примечание">Зависит от доступа к исходникам Cotext и Cassets</td>
+      </tr>
+      <tr class="total">
+        <td data-label="Ресурс">Итого этапы 0–5</td>
+        <td class="num" data-label="Экономно">6,5–13 дней</td>
+        <td class="num" data-label="Комфортно">17–25 дней</td>
+        <td data-label="Примечание">Оценка, не замер</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Ваш труд: решения на трёх развилках и ревью имён API</td>
+        <td class="num" data-label="Экономно">0,5–1 день</td>
+        <td class="num" data-label="Комфортно">1–2 дня</td>
+        <td data-label="Примечание">Имя модуля, форма IO, судьба объектов</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Деньги</td>
+        <td class="num" data-label="Экономно">0 ₽</td>
+        <td class="num" data-label="Комфортно">0 ₽</td>
+        <td data-label="Примечание">Внешних закупок и сервисов нет</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Внешние зависимости и подрядчики</td>
+        <td class="num" data-label="Экономно">0</td>
+        <td class="num" data-label="Комфортно">0</td>
+        <td data-label="Примечание">Только <code>bin/cvn.exe</code> и компилятор C для <code>cvn build</code></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="est-tag">Оценка от 17.12.2026. Не замер: в человеко-днях одного инженера. Деньги здесь не главный ресурс — главный срок ответа владельца stdlib по имени модуля и доступ к исходникам проектов-потребителей.</p>
+
+  <h2>Что ломается и что тогда делать</h2>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:22%">Что ломается</th>
+        <th style="width:24%">Признак</th>
+        <th style="width:30%">Что делать</th>
+        <th style="width:24%">Порог: сам / эскалирую</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Что ломается">Vtable-объект не собирается или падает на native</td>
+        <td data-label="Признак">Ошибка <code>cvn build</code> на косвенном вызове; на C работает, на native — нет</td>
+        <td data-label="Что делать">Не трогая этап 1, перейти на вариант «конкретные типы + generic-процедуры»: <code>ByteReader</code> и <code>ByteWriter</code> от него не зависят. IO-ядро оставить на C-бэкенде, пока native не починят.</td>
+        <td data-label="Порог">Больше 1 часа на воспроизведение — переключать вариант, новую задачу на починку native заводить отдельно.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Float-кодеки не собираются на native</td>
+        <td data-label="Признак">Сборка останавливается на <code>readF32</code>/<code>writeF64</code> с <code>E-NATIVE-FLOAT</code></td>
+        <td data-label="Что делать">На native хранить float как <code>uint32</code>/<code>uint64</code> побитово и конвертировать на границе; либо задокументировать, что float-кодеки требуют C-бэкенда.</td>
+        <td data-label="Порог">Если native обязателен для продукта — решать до этапа 1; иначе записать ограничение в doc-строку и не расширять задачу.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Threads-программа ловит <code>E-THREADS-CONFLICT</code></td>
+        <td data-label="Признак">Ошибка после импорта общего модуля с адаптером <code>Socket</code></td>
+        <td data-label="Что делать">Адаптер сокета живёт в <code>core/fiber/net</code> или в отдельном fiber-модуле; общий модуль знает только о <code>File</code> и памяти.</td>
+        <td data-label="Порог">Если адаптер сокета нужен threads-программе — это отдельная задача; в текущую не тащить.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Строка с байтом <code>0x00</code> отвергается или обрезается</td>
+        <td data-label="Признак"><code>readString</code> на данных с нулём даёт <code>error.Invalid</code> или строку короче префикса</td>
+        <td data-label="Что делать">Строки — только валидный UTF-8 без NUL; бинарные данные — <code>Seq[byte]</code> и <code>Slice[byte]</code>. Ограничение записать в doc-строку <code>readString</code>/<code>writeString</code>.</td>
+        <td data-label="Порог">Если потребитель (XML, шрифт) требует строку с NUL — это задача формата, а не расширение строкового API.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается"><code>readExact</code> зацикливается на пустом файле</td>
+        <td data-label="Признак"><code>readIntoFile</code> вернул 0, а цикл ждёт больше байт</td>
+        <td data-label="Что делать">При первом же 0 в <code>readExact</code> возвращать <code>error.Eof</code>; добавить тесты на пустом файле и на файле короче запрошенного.</td>
+        <td data-label="Порог">Не эскалируется; тест обязателен до слияния.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Двойное закрытие <code>File</code> через <code>ioClose</code></td>
+        <td data-label="Признак">Падение после <code>defer: f.destroy()</code></td>
+        <td data-label="Что делать"><code>ioClose</code> для адаптера <code>File</code> — no-op; владелец закрывает файл разрушителем <code>fileDestroy</code>; адаптер не получает прав на закрытие.</td>
+        <td data-label="Порог">Любое падение на закрытии — убрать <code>close</code> из адаптера <code>File</code> немедленно.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Внешние потребители <code>core/io</code> сломались после переименования</td>
+        <td data-label="Признак">Жалоба на «модуль <code>core/io</code> не найден» или пропавший <code>println</code></td>
+        <td data-label="Что делать">Если реэкспорт работает — новый <code>core/io</code> реэкспортирует <code>println</code>/<code>eprintln</code> из <code>core/console</code> один минор. Если нет — заметка о миграции в CHANGELOG и возврат старого поведения на решение владельца stdlib.</td>
+        <td data-label="Порог">Подтверждённый внешний пользователь без реэкспорта — решает владелец stdlib; сам не латаю.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Переходное окно: <code>core/io</code> означает и печать, и IO</td>
+        <td data-label="Признак">Переименование и IO-слой выходят в разных версиях или <code>core/io</code> переписан наполовину</td>
+        <td data-label="Что делать">Не дробить: создание <code>core/console</code>, правка 322 файлов и первый кусок IO-слоя — в одном миноре. Между коммитами работоспособность держит компилятор, а не релиз.</td>
+        <td data-label="Порог">Любое дробление релиза — эскалировать владельцу stdlib.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Имя <code>console</code> обещает ввод, которого нет</td>
+        <td data-label="Признак">Просьбы добавить <code>readln</code>, stdin или терминал в рамках этой задачи</td>
+        <td data-label="Что делать">Ответить границей из этапа 0: <code>console</code> — консольный вывод; ввод — отдельная задача со своим API.</td>
+        <td data-label="Порог">Не расширять; если ввод нужен продукту — новая задача.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Владелец stdlib не согласует переименование <code>core/io</code></td>
+        <td data-label="Признак">Ответ «нет» или молчание дольше 2 рабочих дней</td>
+        <td data-label="Что делать">Печать остаётся в <code>core/io</code>, IO-слой называется <code>core/stream</code> (или выпускается пакетом); этапы 1–3 от имени не зависят — меняется только путь импорта.</td>
+        <td data-label="Порог">Ответа нет 2 рабочих дня — выпускать IO-слой под запасным именем, не ждать.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="small"><span class="alarm"><b>Общий порог эскалации:</b></span> сами решаете всё, что не меняет публичный API существующих модулей и укладывается в 2 часа на адаптер. Выносите владельцу stdlib: имя и место модуля, изменение <code>core/file</code> или <code>core/io</code>, любую правку компилятора (например, починку косвенных вызовов на native).</p>
+
+  <h2>Если в проекте есть владелец stdlib и соавторы проектов</h2>
+  <p class="sub">Новый слой касается и stdlib, и четырёх потребителей. От того, как объявить шов, зависит, встретят его как замену дублям или как ещё один конкурирующий контракт.</p>
+
+  <div class="pair-title">Владельцу stdlib</div>
+  <div class="pair">
+    <div class="say">
+      <span class="tag">Сработает</span>
+      <p><q><code>core/io</code> сейчас — семь строк <code>println</code>/<code>eprintln</code>, ввода там нет, и в stdlib его импортирует только <code>core/args</code>. Предлагаю перенести печать в <code>core/console</code> с теми же C-символами, а освободившееся <code>core/io</code> занять IO-слоем — как в Crystal: модуль <code>io</code>, тип <code>IO</code>. В 322 файлах examples/tests <code>import core/io</code> правим сами. Если есть внешние потребители <code>core/io</code> — скажите до <span class="fill" aria-label="дата не заполнена"></span>; иначе выходим одним минором с заметкой в CHANGELOG.</q></p>
+      <p class="small">Почему: называет факт и цену, показывает план миграции и оставляет решение владельцу, но с явным сроком ответа.</p>
+    </div>
+    <div class="dont">
+      <span class="tag">Тихо портит</span>
+      <p><q>Переименую <code>core/io</code> в <code>console</code>, имя неудачное</q> или <q>в Crystal <code>IO</code>, поэтому беру <code>core/io</code> без спроса</q>.</p>
+      <p class="small">Почему: решение меняет публичное имя модуля и 322 файла примеров; без явного согласия и срока ответа его откатят или встретят как самовольство.</p>
+    </div>
+  </div>
+
+  <div class="pair-title">Соавторам Cotext и Cassets</div>
+  <div class="pair">
+    <div class="say">
+      <span class="tag">Сработает</span>
+      <p><q>Новый Reader возвращает <code>!T</code> и коды <code>Bounds</code>/<code>Eof</code>. Локальные обёртки и парсеры не трогаю, пока твои пробы не позеленеют; старый импорт продолжает работать, удаление локальной копии — после сравнения с baseline.</q></p>
+      <p class="small">Почему: снимает страх чужой миграции и заранее называет проверяемый критерий.</p>
+    </div>
+    <div class="dont">
+      <span class="tag">Тихо портит</span>
+      <p><q>Я переписал <code>binary</code> на stdlib, поправь свои парсеры</q> или <q>подпись поля <code>what</code> больше не нужна</q>.</p>
+      <p class="small">Почему: перекладывает проверку на другого и заранее выбрасывает его диагностику; удаление копии без baseline — риск сломать проект молча.</p>
+    </div>
+  </div>
+
+  <p class="small">Если владелец stdlib не согласует переименование — не спорить: печать остаётся в <code>core/io</code>, а IO-слой выпускается как <code>core/stream</code> или отдельным пакетом с тем же API. Этапы 1–3 от имени не зависят; перенос под <code>core/io</code> позже не потребует переписывания, только смены пути импорта.</p>
+
+  <footer>
+    <p><b>Что проверено, 17.12.2026.</b> Прочитаны <code>stdlib/core/io.conv</code> (7 строк, только <code>println</code>/<code>eprintln</code>, <code>cvn_io_println</code>/<code>cvn_io_eprintln</code>, <code>&lt;cvnrt.h&gt;</code>), <code>core/file.conv</code>, <code>core/string.conv</code>, <code>core/slice.conv</code>, <code>core/seq.conv</code>, <code>core/mem.conv</code>, <code>core/fiber/net.conv</code> (список процедур, <code>{.threads: fiber.}</code>), <code>core/fiber/asyncfile.conv</code>; по <code>docs/LANGUAGE.md</code> — §5 концепты, §6 ошибки и коды, §8 строки и <code>Seq</code>, §8.1 <code>core/fs</code> (<code>nextDir</code> → <code>error.Eof</code>), §13 ограничения (<code>class</code>/<code>interface</code> нет, рефлексии нет); <code>CHANGELOG.md</code> — раздел «Не выпущено» (битовые операторы, <code>cvn check</code>, native float); список <code>stdlib/core</code> — 37 <code>.conv</code>-файлов, имён <code>console</code>, <code>term</code>, <code>stdout</code>, <code>print</code> и файла <code>stream.conv</code> нет. Поиском по stdlib: <code>core/io</code> импортирует только <code>core/args</code> (2 вызова <code>println</code>/<code>eprintln</code>); <code>import core/io</code> встречается в 322 файлах <code>examples/</code> и <code>tests/</code> (без <code>tests/tmp</code>). <code>bin/cvn.exe</code> — 0.31.0. Пробы компилятором: <code>cvn check</code> принял <code>0xAA &amp; 0x55</code> и объект с proc-полем и вызовом через него; обе — только front-end, без линковки и запуска.</p>
+    <p><b>Что не проверено.</b> <code>cvn build</code> и запуск прототипов; принимает ли <code>string</code> байт <code>0x00</code>; сборка на <code>--backend=native</code>; скорость и объём кода vtable-вызова. Синтаксис реэкспорта (<code>import core/console</code> внутри другого модуля) не сверялся; неизвестно, есть ли внешние потребители <code>core/io</code> (прочерк); жёсткая привязка компилятора или рантайма к пути <code>core/io</code> вне <code>stdlib/core</code> не искалась. Исходников Cotext, Cassets, Comedia и Cowindow нет в <code>C:\Workspace\Lang</code> (там только <code>Convulsions</code> и <code>Nimbecile</code>) — факты о них взяты из <code>chto-perenesti-v-stdlib.html</code> от 16.12.2026 и не перепроверялись. Модель Crystal IO описана по общему знанию, без сверки с документацией Crystal.</p>
+    <p><b>Перепроверить до траты времени:</b> (1) согласие владельца stdlib на <code>core/console</code> и срок ответа; (2) работает ли реэкспорт из временного файла и есть ли внешние потребители <code>core/io</code>; (3) не ссылается ли код компилятора или рантайма на путь <code>core/io</code>; (4) <code>cvn build</code> vtable-объекта на C и native; (5) принимает ли <code>string</code> байт <code>0x00</code>; (6) доступны ли исходники Cotext и Cassets для этапа 4.</p>
+    <p><b>Ход выполнения, 17.12.2026.</b> Создан <code>stdlib/core/console.conv</code> (те же 7 строк и C-символы); <code>import core/io</code> и <code>from core/io</code> заменены в 322 файлах. Реэкспорт проверен на временном модуле (<code>export from</code> работает); новый <code>core/io</code> реэкспортирует <code>println</code>/<code>eprintln</code> из <code>core/console</code> на один минор. Реализованы <code>stdlib/core/io.conv</code> (<code>ByteReader</code>/<code>ByteWriter</code>, примитивы <code>Le</code>/<code>Be</code>, строки, <code>IO</code>/<code>MemIO</code>/<code>fileIO</code>/<code>makeIO</code>) и <code>stdlib/core/fiber/netio.conv</code> (<code>netIO</code>). Фикстуры <code>io_binary</code>, <code>io_stream</code>, <code>io_net</code> собираются и проходят (<code>io-binary-ok</code>, <code>io-stream-ok</code>, <code>io-net-ok</code>); регрессия <code>hello</code>, <code>file_io</code>, <code>cast_basic</code>, <code>string_helpers</code>, <code>file_helpers</code> зелёная. На <code>--backend=native</code> <code>io_check</code> работает, а <code>io_binary</code> останавливается с <code>E-NATIVE-FLOAT</code> на <code>writeF32Le</code> — как записано в отказах. Не сделано: полный <code>nimble test</code> не запускался; миграция Cotext/Cassets и пересадка <code>zlib</code>/<code>zip</code>/<code>image</code>/<code>font</code> не выполнялись — исходников этих проектов в <code>C:\Workspace\Lang</code> нет; согласие владельца stdlib и внешние потребители <code>core/io</code> остаются прочерками. Проверено на опыте: <code>fromBytePtr</code> принимает байт <code>0x00</code> (строка с NUL не отклоняется), поэтому запрет NUL держит наш строковый слой <code>core/io</code>.</p>    <p><b>Отметки не сохраняются.</b> Предпросмотр открывает файл в iframe с непрозрачным origin — <code>localStorage</code> и <code>sessionStorage</code> здесь недоступны. Файл рассчитан на печать в PDF или открытие в обычном браузере; галочки ставятся заново при каждом открытии.</p>
+  </footer>
+
+</div>
+</body>
+</html>

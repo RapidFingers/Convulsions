@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 const Big = 9223372036854775807
 const TooBig = Big + 1

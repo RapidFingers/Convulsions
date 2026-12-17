@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/crypto
-import core/io
+import core/console
 import core/mem
 import core/seq
 import core/slice

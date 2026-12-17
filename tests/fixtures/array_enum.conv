@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # array[Enum, T]: индекс — член enum (ординалы 0..N-1), for по массиву,
 # раскладка и sizeof.

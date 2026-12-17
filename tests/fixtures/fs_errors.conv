@@ -5,7 +5,7 @@ import core/mem
 import core/slice
 import core/seq
 import core/string
-import core/io
+import core/console
 
 # Коды ошибок и защитные проверки каталогов.
 

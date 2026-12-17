@@ -2,7 +2,7 @@
 import core/sqlite
 import core/mem
 import core/string
-import core/io
+import core/console
 
 proc probeBadSql(db: Db): !int =
   let s = try prepare(db, "SELEC")

@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # cast[T](x) — побитовая реинтерпретация равного размера (P0-4).
 # Не C-преобразование значения: float-биты и указатели сохраняются как есть.

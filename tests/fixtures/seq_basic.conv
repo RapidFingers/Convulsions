@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/seq
 import core/mem
-import core/io
+import core/console
 
 proc total(xs: seq[int]): int =
   var i = 0

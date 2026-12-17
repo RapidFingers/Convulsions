@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/time
 import core/mem
-import core/io
+import core/console
 
 # Календарь, Time <-> DateTime, арифметика и границы.
 

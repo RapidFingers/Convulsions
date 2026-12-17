@@ -2,7 +2,7 @@
 import core/json
 import core/mem
 import core/option
-import core/io
+import core/console
 
 type
   Maybe* = object {.derive: json.}

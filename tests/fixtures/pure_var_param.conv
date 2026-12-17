@@ -1,4 +1,4 @@
-import core/io
+import core/console
 
 proc bad(x: var int): !int {.pure.} =
   return 0

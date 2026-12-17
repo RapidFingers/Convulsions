@@ -7,7 +7,7 @@ import core/string
 import core/panic
 import core/threads/thread
 import core/threads/sync
-import core/io
+import core/console
 
 # Ошибки и паники ОС-потоков без планировщика.
 #

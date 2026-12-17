@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Библиотека загружается, но символа нет: panic с именем символа.
 proc missing(a: int32): int32

@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # Аллокаторы и диагностика утечек в одном примере.
 #

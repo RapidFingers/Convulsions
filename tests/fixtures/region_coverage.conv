@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Ожидается E-CATCH-COVERAGE: регион в процедуре без !T требует else.
 proc f(): void =

@@ -2,7 +2,7 @@
 import core/mem
 import core/args
 import core/string
-import core/io
+import core/console
 
 # Ошибки разбора: неизвестная опция, отсутствие значения, значение у флага.
 # Каждый случай — отдельный прогон tester-а с аргументами.

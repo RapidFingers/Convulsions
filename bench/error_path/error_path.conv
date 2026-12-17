@@ -30,7 +30,7 @@
 import core/fiber/concurrency
 import core/mem
 import core/string
-import core/io
+import core/console
 import core/fmt
 import core/time
 import kernels

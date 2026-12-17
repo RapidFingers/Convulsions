@@ -24,7 +24,7 @@ import core/atomic
 import core/time
 import core/log
 import core/fs
-import core/io
+import core/console
 import core/args
 import core/panic
 import core/html

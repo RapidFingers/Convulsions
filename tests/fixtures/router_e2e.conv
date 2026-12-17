@@ -6,7 +6,7 @@ import core/seq
 import core/slice
 import core/mem
 import core/string
-import core/io
+import core/console
 
 proc hHello(req: Request, res: var Response): !void =
   res.status = 200

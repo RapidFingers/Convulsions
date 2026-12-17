@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/seq
-import core/io
+import core/console
 
 # float64: литералы, арифметика, сравнения, конверсии, поля/Seq/ABI.
 

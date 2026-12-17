@@ -3,7 +3,7 @@ import core/json
 import core/mem
 import core/seq
 import core/string
-import core/io
+import core/console
 
 type
   User* = object {.derive: json.}

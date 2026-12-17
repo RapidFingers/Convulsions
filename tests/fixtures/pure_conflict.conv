@@ -1,4 +1,4 @@
-import core/io
+import core/console
 
 proc bad(n: int): !int {.pure, lockfree.} =
   return n

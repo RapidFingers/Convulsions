@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Вызов {.dynlib.}-процедуры из отсутствующей библиотеки: panic на первом
 # обращении (без recover — exit 2 и текст в stderr).

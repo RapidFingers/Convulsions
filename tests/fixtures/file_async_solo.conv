@@ -3,7 +3,7 @@ import core/mem
 import core/file
 import core/fiber/asyncfile
 import core/slice
-import core/io
+import core/console
 
 # Асинхронный файл без spawn: fiber-рантайм поднимается из-за openFileAsync.
 

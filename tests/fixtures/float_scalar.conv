@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 import core/fmt
 
 # Регресс К1: float-арифметика, сравнения и конверсии должны идти через SSE,

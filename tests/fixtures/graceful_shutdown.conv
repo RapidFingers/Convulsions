@@ -5,7 +5,7 @@ import core/fiber/net
 import core/fiber/sync
 import core/slice
 import core/mem
-import core/io
+import core/console
 
 # Graceful shutdown без глобальных переменных:
 # WaitGroup считает handlers, SocketSet shutdownAll будит keep-alive reads.

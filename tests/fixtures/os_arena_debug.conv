@@ -6,7 +6,7 @@
 # (CVN_THREADS_RUNTIME), поэтому тест дополнительно смотрит на --verbose.
 
 import core/mem
-import core/io
+import core/console
 
 proc main(): !void =
   let d = initDebug(cAllocator())

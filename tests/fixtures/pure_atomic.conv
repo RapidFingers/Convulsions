@@ -1,5 +1,5 @@
 import core/atomic
-import core/io
+import core/console
 
 proc bad(p: AtomicInt): !int {.pure.} =
   return atomicIntLoad(p)

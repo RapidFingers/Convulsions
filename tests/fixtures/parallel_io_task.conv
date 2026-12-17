@@ -4,7 +4,7 @@
 import core/mem
 import core/seq
 import core/slice
-import core/io
+import core/console
 
 proc noisy(s: Slice[int], tag: string): !int =
   try println(tag)

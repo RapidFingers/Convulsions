@@ -5,7 +5,7 @@
 # теряется и что задачи действительно парковались (по CVN_STATS в тестере).
 import core/mem
 import core/string
-import core/io
+import core/console
 import core/fiber/concurrency
 
 proc producer(ch: Channel, n: int): !int =

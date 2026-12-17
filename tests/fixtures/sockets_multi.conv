@@ -4,7 +4,7 @@ import core/fiber/concurrency
 import core/slice
 import core/mem
 import core/string
-import core/io
+import core/console
 
 proc handle(c: Socket): !void =
   defer: c.close()

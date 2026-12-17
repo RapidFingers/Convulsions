@@ -1,4 +1,4 @@
-import core/io
+import core/console
 
 proc bad(p: ptr int): !int {.pure.} =
   return 0

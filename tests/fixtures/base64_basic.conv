@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/base64
-import core/io
+import core/console
 import core/mem
 import core/seq
 import core/string

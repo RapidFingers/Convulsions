@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/json
 import core/mem
-import core/io
+import core/console
 
 type
   Point* = object {.derive: json.}

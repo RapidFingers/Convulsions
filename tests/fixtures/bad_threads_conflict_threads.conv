@@ -2,7 +2,7 @@
 
 # Программа threads импортирует явно fiber модуль — конфликт режимов.
 import threadsmod/fiber_helper
-import core/io
+import core/console
 
 proc main(): !void =
   try println("never")

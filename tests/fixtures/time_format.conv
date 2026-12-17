@@ -2,7 +2,7 @@
 import core/time
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # ISO/RFC3339 форматирование и разбор.
 

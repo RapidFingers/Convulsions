@@ -6,7 +6,7 @@ import core/fiber/net
 import core/seq
 import core/slice
 import core/string
-import core/io
+import core/console
 
 # E2E WebSocket: сервер на core/fiber/http + независимый raw-клиент.
 # Проверяем handshake (вектор RFC 6455), text/binary, фрагменты, ping/pong,

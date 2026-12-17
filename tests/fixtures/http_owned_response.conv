@@ -4,7 +4,7 @@ import core/mem
 import core/slice
 import core/seq
 import core/string
-import core/io
+import core/console
 
 proc tryOldAdd(res: var Response): !int =
   try res.addHeader("x", "y")

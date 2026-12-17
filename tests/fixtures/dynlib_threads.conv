@@ -1,6 +1,6 @@
 {.profile: system.}
 {.threads: threads.}
-import core/io
+import core/console
 
 # {.dynlib.} не зависит от fiber-исполнителя: работает и в режиме OS-потоков.
 proc dynlib_add(a: int32, b: int32): int32

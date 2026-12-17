@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Н15: падение одной очистки не обрывает остальные. Ожидается: cleanup-last,
 # cleanup-first, orig-bounds — все очистки выполнены, исходная ошибка Bounds

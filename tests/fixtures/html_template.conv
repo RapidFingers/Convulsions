@@ -2,7 +2,7 @@
 import core/mem
 import core/table
 import core/string
-import core/io
+import core/console
 import core/html
 
 proc compileBad(a: Allocator, src: string): !int =

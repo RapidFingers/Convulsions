@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/string
-import core/io
+import core/console
 
 proc bad(): !int =
   let q = try rune(0xD800)

@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/regex
-import core/io
+import core/console
 
 # Ошибки компиляции: error.Invalid и позиция через regexErrorAt.
 

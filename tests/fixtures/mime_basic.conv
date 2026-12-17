@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mime
 import core/string
-import core/io
+import core/console
 
 proc main(): !void =
   assert(equal(mimeForPath("index.html"), "text/html; charset=utf-8"))

@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/string
-import core/io
+import core/console
 
 proc strtol(s: pointer, end: var pointer, base: int): int
   {.importc: "strtol", header: "<stdlib.h>", cdecl.}

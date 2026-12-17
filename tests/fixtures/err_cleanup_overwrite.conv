@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Н15: ошибка очистки не затирает исходную. Тело work падает с Bounds;
 # очистка closeIt падает с Io. Ожидается: cleanup-3, cleanup-1 (LIFO, тело

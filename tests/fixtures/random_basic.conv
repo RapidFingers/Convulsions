@@ -3,7 +3,7 @@ import core/mem
 import core/seq
 import core/string
 import core/slice
-import core/io
+import core/console
 import core/random
 
 # CSPRNG: байты, числа без modulo bias, строки, ошибки аргументов.

@@ -25,7 +25,7 @@ $ bin/cvn build app.conv --cflags="-IC:/lib" --ldflags="-LC:/lib -lmylib"
 
 ```conv
 {.profile: system.}
-import core/io
+import core/console
 
 proc add(a: int, b: int): int =
   return a + b
@@ -82,7 +82,7 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
   `{.threads: fiber.}` / `{.threads: threads.}` (модуль), `{.pure.}` и
   `{.lockfree.}` (процедуры).
 - Модуль — файл с `{.profile: system.}`; циклические импорты запрещены.
-- `import core/io` вносит все экспорты; `from core/mem import Allocator` —
+- `import core/console` вносит все экспорты; `from core/mem import Allocator` —
   только перечисленные. Приватные имена не импортируются; конфликт —
   `E-DUP-SYMBOL`.
 - `import path as alias` вносит только пространство имён: `alias.Client`,
@@ -96,7 +96,7 @@ JSON), `--strict-propagate` превращает их в ошибку `E-PROPAGA
   Каноническое имя модуля включает имя библиотеки, поэтому одинаковые
   внутренние модули разных библиотек не конфликтуют. Одинаковые имена
   разрешаются алиасами; unqualified-коллизия — `E-DUP-SYMBOL`.
-- Стандартные модули: общие — `core/mem`, `core/string`, `core/io`,
+- Стандартные модули: общие — `core/mem`, `core/string`, `core/console`, `core/io`,
   `core/slice`, `core/seq`, `core/table`, `core/option`, `core/iter`,
   `core/json`, `core/sqlite`, `core/fs`, `core/time`, `core/random`,
   `core/html`, `core/fmt`, `core/log`, `core/panic`, `core/atomic`,
@@ -1076,6 +1076,44 @@ try print("{{debug}} = {}", debug)
   проверяются на компиляции (`E-ARG-COUNT`).
 - Возврат — `!void`: ошибку записи обрабатывают через `try`, как у `println`.
 
+### 8.12. Потоки и бинарные данные: `core/io`
+
+Печать в консоль живёт в `core/console` (`println`, `eprintln`). На один
+минор `core/io` реэкспортирует их через `export from core/console`.
+
+`core/io` — единый поток в духе Crystal `IO` и процедуры чтения/записи
+бинарных данных поверх памяти.
+
+- `ByteReader` — курсор по невладеющему `Slice[byte]`: `newByteReader`,
+  `readerPos`, `readerRemaining`, `readerEof`, `readerSeek`, `readerSkip`,
+  `readerReadBytes`. Чтение за границей — `error.Bounds`.
+- `ByteWriter` — владеет растущим `Seq[byte]` и аллокатором: `newByteWriter`,
+  `writerLen`, `writerAsSlice`, `writerReserve`, `writeBytes`, `writeZeros`,
+  `writerTake`, `writerReset`, `.destroy()`. `writerTake` забирает владение
+  `Seq[byte]`; после него writer не используется.
+- Примитивы: `readU8/U16/U32/U64`, `readI8/I16/I32/I64`, `readF32/F64`,
+  `readBool` и парные `write…`; порядок байт задаёт суффикс `Le`/`Be`
+  (`readU16Le`, `writeU32Be`). Неверный `bool` (не 0/1) — `error.Invalid`.
+- Строки: `writeStringU16Le/Be`, `writeStringU32Le/Be`, `writeCString`,
+  `readStringU16Le/Be`, `readStringU32Le/Be`, `readCString` (префикс длины
+  или нуль-терминатор). Строки — валидный UTF-8 без байта `0x00`; бинарные
+  данные с нулями хранятся в `Seq[byte]`/`Slice[byte]`.
+- `IO` — объект с полями-указателями на процедуры (`readFn`, `writeFn`,
+  `flushFn`, `closeFn`) и `state`; конструктор `makeIO(state, readFn,
+  writeFn)`. Обёртки: `ioReadSome` (возвращает 0 на конце потока — не
+  ошибка), `ioWrite`, `ioFlush`, `ioClose`, `ioReadExact` (недобор —
+  `error.Eof`), `ioReadAll`, `ioReadLine` (конец без данных — `error.Eof`,
+  CRLF/LF снимаются), `ioWriteString`, `ioWriteLine`.
+- Адаптеры: `newMemIO`/`memIO` (память; `memIOReset`, `memIOSeek`,
+  `memIOBytes`, `memIOLen`, `memIOPos`) и `fileIO(f)` (файл; `closeFn` не
+  задан — файл закрывает владелец через `closeFile`/`destroy`). Адаптер
+  сокета — `core/fiber/netio`: `netIO(s)` в fiber-режиме.
+- `IO.state` — невладеющий указатель на объект вызывающего; объект должен
+  жить дольше потока и не копироваться, пока поток используется.
+- Объекты сериализуются явными кодеками в модуле типа:
+  `encodeX(w: var ByteWriter, x: X)` и `decodeX(r: var ByteReader): !X`;
+  порядок полей — порядок чтения, первое поле — версия формата. Рефлексии и
+  макросов в языке нет. Коллекции пишет и читает цикл потребителя.
 ## 9. Конкурентность и сеть
 
 ```conv

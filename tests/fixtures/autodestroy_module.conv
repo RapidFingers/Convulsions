@@ -2,7 +2,7 @@
 {.autodestroy.}
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # Политика модуля: все процедуры ниже освобождают владеющие локалы сами.
 

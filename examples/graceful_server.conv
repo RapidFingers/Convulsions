@@ -6,7 +6,7 @@ import core/fiber/sync
 import core/slice
 import core/mem
 import core/log
-import core/io
+import core/console
 
 # Эхо-сервер с graceful shutdown.
 #

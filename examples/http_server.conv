@@ -6,7 +6,7 @@ import core/seq
 import core/slice
 import core/string
 import core/mem
-import core/io
+import core/console
 
 proc handleRoot(req: Request, res: var Response): !void {.propagate.} =
   res.status = 200

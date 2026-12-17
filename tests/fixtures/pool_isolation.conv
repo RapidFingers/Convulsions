@@ -7,7 +7,7 @@
 {.pool: "db".}
 
 import core/atomic
-import core/io
+import core/console
 import core/mem
 
 proc dbBlocking(flag: AtomicInt): !bool =

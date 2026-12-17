@@ -4,7 +4,7 @@ import core/file
 import core/fiber/asyncfile
 import core/slice
 import core/fiber/concurrency
-import core/io
+import core/console
 
 # Асинхронный файл: операции паркуют фиберу в event loop.
 

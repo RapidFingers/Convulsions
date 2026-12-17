@@ -2,6 +2,19 @@
 
 ## Не выпущено
 
+### core/console и core/io: потоки и бинарные данные
+
+- Печать в консоль вынесена из `core/io` в `core/console` (`println`,
+  `eprintln`, те же C-символы `cvn_io_println`/`cvn_io_eprintln`);
+  импорты в `stdlib`, `examples`, `tests` и `projects` переключены.
+- Новый `core/io` — IO в духе Crystal: `ByteReader`/`ByteWriter` с примитивами
+  `…Le/Be`, строками с префиксом длины и C-строками; `IO` (vtable-объект,
+  `makeIO`), `ioReadSome`/`ioWrite`/`ioReadExact`/`ioReadAll`/`ioReadLine`;
+  адаптеры памяти (`newMemIO`/`memIO`) и файла (`fileIO`); на один минор
+  `core/io` реэкспортирует `println`/`eprintln` из `core/console`.
+- Адаптер сокета — `core/fiber/netio` (`netIO`), только fiber-режим.
+- Тесты: `tests/fixtures/io_binary.conv`, `io_stream.conv`, `io_net.conv`.
+
 ### Битовые операторы `& | ^ ~ << >>`
 
 - В язык добавлены побитовые операторы `& | ^ ~ << >>` (C-синтаксис):

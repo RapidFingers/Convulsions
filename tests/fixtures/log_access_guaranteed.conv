@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 import core/log
 
 # Access-log по умолчанию в block-режиме: даже при маленьком кольце

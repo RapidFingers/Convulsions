@@ -44,7 +44,7 @@ fiber-модели и доменам — `docs/LANGUAGE.md` §9.
 Разрешено: все общие модули — `core/mem`, `core/string`, `core/seq`,
 `core/slice`, `core/table`, `core/option`, `core/iter`, `core/fmt`,
 `core/json`, `core/base64`, `core/crypto`, `core/regex`, `core/random`,
-`core/atomic`, `core/time`, `core/log`, `core/fs`, `core/io`, `core/args`,
+`core/atomic`, `core/time`, `core/log`, `core/fs`, `core/console`, `core/io`, `core/args`,
 `core/panic`, `core/html`, `core/mime`, `core/query`, `core/file`,
 `core/sqlite`. Асинхронный файл (`openFileAsync`) живёт в fiber-модуле
 `core/fiber/asyncfile`, поэтому в threads-программе его нет — используйте

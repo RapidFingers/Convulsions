@@ -1,6 +1,6 @@
 {.threads: threads.}
 
-import core/io
+import core/console
 
 proc work(): !void =
   try println("work")

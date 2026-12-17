@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # {.autodestroy.}: локальные владеющие значения освобождаются на выходе.
 

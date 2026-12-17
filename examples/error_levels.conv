@@ -3,7 +3,7 @@ import core/fmt
 import core/mem
 import core/string
 import core/panic
-import core/io
+import core/console
 
 # Ошибки как значения: `!T`, try, catch/else, propagate и восстановление
 # после panic. Ошибка — не исключение: её видно в типе и нельзя «проглотить»

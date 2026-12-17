@@ -2,7 +2,7 @@
 # Ожидается E-POOL: имя пула задаётся строкой из латиницы, цифр и '_'.
 {.pool: "db pool".}
 
-import core/io
+import core/console
 
 proc main(): !void =
   try println("nope")

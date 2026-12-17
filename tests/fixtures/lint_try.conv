@@ -2,7 +2,7 @@
 # Линт --lint: лишние try внутри {.propagate.} и внутри try:-региона.
 # Оба места дают W-TRY-REDUNDANT и W-TRY-NESTED, сборка/проверка проходят.
 
-import core/io
+import core/console
 
 proc f(): !int =
   return fail[int](error.Invalid)

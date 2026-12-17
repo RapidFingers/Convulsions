@@ -1,7 +1,7 @@
 {.threads: threads.}
 
 import core/mem
-import core/io
+import core/console
 import core/threads/thread
 import core/threads/sync
 

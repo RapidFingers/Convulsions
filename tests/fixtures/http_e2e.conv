@@ -5,7 +5,7 @@ import core/slice
 import core/mem
 import core/seq
 import core/string
-import core/io
+import core/console
 
 proc contains(hay: Slice[byte], needle: string): bool =
   let n = needle.bytes()

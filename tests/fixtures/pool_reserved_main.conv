@@ -3,7 +3,7 @@
 # получает остаток воркеров, чтобы программы без прагм не теряли воркеров.
 {.pool: "main", poolsize: 2.}
 
-import core/io
+import core/console
 
 proc main(): !void =
   try println("nope")

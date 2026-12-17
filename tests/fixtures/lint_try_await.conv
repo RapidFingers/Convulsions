@@ -4,7 +4,7 @@
 
 import core/mem
 import core/string
-import core/io
+import core/console
 import core/fiber/concurrency
 
 proc job(n: int): !int =

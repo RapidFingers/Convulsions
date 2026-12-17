@@ -2,7 +2,7 @@
 import core/time
 import core/mem
 import core/string
-import core/io
+import core/console
 
 # Span: единицы, нормализация, арифметика, форматирование и разбор ISO.
 

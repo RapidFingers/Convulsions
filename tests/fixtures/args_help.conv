@@ -2,7 +2,7 @@
 import core/mem
 import core/args
 import core/string
-import core/io
+import core/console
 
 # Встроенный help и сырой доступ к аргументам.
 

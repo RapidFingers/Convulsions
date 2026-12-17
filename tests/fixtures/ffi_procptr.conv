@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # P0-3 на границе C: функция по указателю (GetProcAddress-сценарий),
 # vtable по указателю и по слоту, importc-процедура как значение,

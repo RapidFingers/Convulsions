@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/mem
 import core/file
-import core/io
+import core/console
 
 # Коды ошибок файлового API: IO и CLOSED.
 

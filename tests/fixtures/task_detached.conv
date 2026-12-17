@@ -3,7 +3,7 @@
 # рантайм освобождает запись сам по завершении. Обе задачи impure и потому
 # идут в serial lane по FIFO, поэтому порядок вывода детерминирован.
 import core/fiber/concurrency
-import core/io
+import core/console
 
 proc worker(n: int): !void =
   try println("detached-ran")

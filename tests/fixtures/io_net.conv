@@ -1,0 +1,37 @@
+{.profile: system.}
+import core/fiber/net
+import core/fiber/concurrency
+import core/fiber/netio
+import core/io
+import core/mem
+import core/slice
+import core/console
+
+proc serve(l: Socket): !void =
+  var c = try l.accept()
+  defer: c.close()
+  var io = netIO(c)
+  let a = cAllocator()
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = try ioReadSome(io, buf.slice())
+  if n > 0:
+    try ioWrite(io, buf.view(n))
+
+proc main(): !void =
+  let l = try listen("127.0.0.1", 0)
+  defer: l.close()
+  let srv = spawn serve(l)
+  var s = try connect("127.0.0.1", l.localPort())
+  defer: s.close()
+  var io = netIO(s)
+  try ioWrite(io, "echo!".bytes())
+  let a = cAllocator()
+  let buf = try newBuffer(a, 64)
+  defer: buf.destroy()
+  let n = try ioReadSome(io, buf.slice())
+  assert(n == 5)
+  let got = buf.view(n)
+  assert(got.at(0) == 'e')
+  try await srv
+  try println("io-net-ok")

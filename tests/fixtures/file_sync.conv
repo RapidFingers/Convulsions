@@ -2,7 +2,7 @@
 import core/mem
 import core/file
 import core/slice
-import core/io
+import core/console
 
 # Синхронный файловый путь: работает без fiber-рантайма.
 

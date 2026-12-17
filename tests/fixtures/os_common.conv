@@ -11,7 +11,7 @@ import core/iter
 import core/atomic
 import core/time
 import core/file
-import core/io
+import core/console
 
 proc main(): !void =
   let a = cAllocator()

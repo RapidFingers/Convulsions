@@ -5,7 +5,7 @@ import core/seq
 import core/string
 import core/option
 import core/query
-import core/io
+import core/console
 
 proc badInt(a: Allocator, raw: string): !int =
   var q = try parseQuery(a, raw)

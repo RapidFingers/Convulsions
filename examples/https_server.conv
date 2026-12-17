@@ -9,7 +9,7 @@ import core/string
 import core/fiber/signals
 import core/mem
 import core/fiber/tls
-import core/io
+import core/console
 
 # HTTPS-сервер: HTTP/1.1 поверх TLS (mbedtls).
 #

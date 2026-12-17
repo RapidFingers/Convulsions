@@ -3,7 +3,7 @@ import core/mem
 import core/slice
 import core/seq
 import core/string
-import core/io
+import core/console
 
 proc badSubstring(a: Allocator): !int =
   let s = try substring(a, "abc", 2, 5)

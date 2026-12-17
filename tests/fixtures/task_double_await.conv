@@ -1,4 +1,4 @@
-import core/io
+import core/console
 
 proc work(x: int): !int =
   return x + 1

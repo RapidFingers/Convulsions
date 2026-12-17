@@ -1,7 +1,7 @@
 {.profile: system.}
 # Линт --lint: процедура без обработки ошибок → W-TRY-PROPAGATE.
 
-import core/io
+import core/console
 
 proc f(): !int =
   return 41

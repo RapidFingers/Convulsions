@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/fiber/concurrency
-import core/io
+import core/console
 
 # Н10: ошибка задачи. Происхождение и сообщение хранятся в статической
 # таблице, поэтому переживают spawn/await и не зависят от потока-исполнителя.

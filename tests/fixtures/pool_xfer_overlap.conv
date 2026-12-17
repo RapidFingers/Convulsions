@@ -4,7 +4,7 @@
 # что пересечение — гонка.
 {.pool: "db".}
 
-import core/io
+import core/console
 
 proc dbA(s: string): !int =
   return s.len

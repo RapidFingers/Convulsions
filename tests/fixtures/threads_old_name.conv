@@ -2,7 +2,7 @@
 
 # Старое имя режима переименовано без alias: E-THREADS-MODE с подсказкой.
 
-import core/io
+import core/console
 
 proc main(): !void =
   try println("never")

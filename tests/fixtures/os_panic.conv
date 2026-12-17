@@ -2,7 +2,7 @@
 
 import core/mem
 import core/string
-import core/io
+import core/console
 import core/panic
 import core/threads/thread
 

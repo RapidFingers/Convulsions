@@ -1,6 +1,6 @@
 {.profile: system.}
 from core/mem import cAllocator, Allocator
-from core/io import println
+from core/console import println
 
 type
   Ctx* = object

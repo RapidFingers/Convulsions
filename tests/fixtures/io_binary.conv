@@ -1,0 +1,151 @@
+{.profile: system.}
+import core/mem
+import core/slice
+import core/seq
+import core/string
+import core/io
+import core/console
+
+# ByteReader/ByteWriter: golden-байты, порядок байт, round-trip, границы.
+
+proc expectByte(sl: Slice[byte], i: int, v: byte): void =
+  assert(ptrAt[byte](cast[pointer](sl.data), i) == v)
+
+proc probeBounds(): !bool =
+  let raw = b"\x01\x02"
+  var r = newByteReader(raw.bytes())
+  let v = readU32Le(r) catch:
+    error.Bounds => return true
+    else => return false
+  return false
+
+proc probeBadBool(): !bool =
+  let raw = b"\x02"
+  var r = newByteReader(raw.bytes())
+  let v = readBool(r) catch:
+    error.Invalid => return true
+    else => return false
+  return false
+
+proc main(): !void =
+  let a = cAllocator()
+  var w = try newByteWriter(a, 8)
+  defer: w.destroy()
+
+  # --- u16 golden --------------------------------------------------------
+  try writeU16Le(w, uint16(0x1234))
+  let g1 = writerAsSlice(w)
+  assert(g1.len == 2)
+  expectByte(g1, 0, byte(0x34))
+  expectByte(g1, 1, byte(0x12))
+  writerReset(w)
+
+  try writeU16Be(w, uint16(0x1234))
+  let g2 = writerAsSlice(w)
+  expectByte(g2, 0, byte(0x12))
+  expectByte(g2, 1, byte(0x34))
+  var r = newByteReader(g2)
+  let u16rt = try readU16Be(r)
+  assert(u16rt == uint16(0x1234))
+  assert(readerEof(r))
+  writerReset(w)
+
+  # --- u32 golden --------------------------------------------------------
+  try writeU32Le(w, uint32(0x04030201))
+  let g3 = writerAsSlice(w)
+  expectByte(g3, 0, byte(1))
+  expectByte(g3, 1, byte(2))
+  expectByte(g3, 2, byte(3))
+  expectByte(g3, 3, byte(4))
+  writerReset(w)
+
+  try writeU32Be(w, uint32(0x04030201))
+  let g4 = writerAsSlice(w)
+  expectByte(g4, 0, byte(4))
+  expectByte(g4, 3, byte(1))
+  writerReset(w)
+
+  # --- u64 golden --------------------------------------------------------
+  try writeU64Le(w, uint64(0x0102030405060708))
+  let g5 = writerAsSlice(w)
+  expectByte(g5, 0, byte(0x08))
+  expectByte(g5, 7, byte(0x01))
+  writerReset(w)
+
+  try writeU64Be(w, uint64(0x0102030405060708))
+  let g6 = writerAsSlice(w)
+  expectByte(g6, 0, byte(0x01))
+  expectByte(g6, 7, byte(0x08))
+  writerReset(w)
+
+  # --- float golden и round-trip ----------------------------------------
+  try writeF32Le(w, float32(1.0))
+  let g7 = writerAsSlice(w)
+  expectByte(g7, 0, byte(0x00))
+  expectByte(g7, 1, byte(0x00))
+  expectByte(g7, 2, byte(0x80))
+  expectByte(g7, 3, byte(0x3F))
+  var rf = newByteReader(g7)
+  let f32rt = try readF32Le(rf)
+  assert(f32rt == float32(1.0))
+  writerReset(w)
+
+  try writeF64Le(w, float64(1.0))
+  let g8 = writerAsSlice(w)
+  expectByte(g8, 0, byte(0x00))
+  expectByte(g8, 6, byte(0xF0))
+  expectByte(g8, 7, byte(0x3F))
+  var rf8 = newByteReader(g8)
+  let f64rt = try readF64Le(rf8)
+  assert(f64rt == float64(1.0))
+  writerReset(w)
+
+  # --- знаковые и bool ---------------------------------------------------
+  try writeI32Le(w, int32(0 - 1))
+  let g9 = writerAsSlice(w)
+  expectByte(g9, 0, byte(0xFF))
+  expectByte(g9, 3, byte(0xFF))
+  var rs = newByteReader(g9)
+  let i32rt = try readI32Le(rs)
+  assert(i32rt == int32(0 - 1))
+  writerReset(w)
+
+  try writeI8(w, int8(0 - 5))
+  try writeI16Be(w, int16(0 - 300))
+  let gs = writerAsSlice(w)
+  var rgs = newByteReader(gs)
+  assert((try readI8(rgs)) == int8(0 - 5))
+  assert((try readI16Be(rgs)) == int16(0 - 300))
+  writerReset(w)
+
+  try writeBool(w, true)
+  try writeBool(w, false)
+  let gb = writerAsSlice(w)
+  expectByte(gb, 0, byte(1))
+  expectByte(gb, 1, byte(0))
+  var rb = newByteReader(gb)
+  assert(try readBool(rb))
+  assert(not (try readBool(rb)))
+  writerReset(w)
+
+  # --- байты, skip, seek, конец -----------------------------------------
+  try writeU8(w, uint8(0xAA))
+  try writeU8(w, uint8(0xBB))
+  try writeU8(w, uint8(0xCC))
+  let g10 = writerAsSlice(w)
+  var r10 = newByteReader(g10)
+  try readerSkip(r10, 1)
+  let buf = try newBuffer(a, 2)
+  defer: buf.destroy()
+  try readerReadBytes(r10, buf.slice())
+  let bsl = buf.slice()
+  expectByte(bsl, 0, byte(0xBB))
+  expectByte(bsl, 1, byte(0xCC))
+  try readerSeek(r10, 0)
+  assert((try readU8(r10)) == uint8(0xAA))
+  assert(readerRemaining(r10) == 2)
+
+  # --- ошибки границ и bool ---------------------------------------------
+  assert(try probeBounds())
+  assert(try probeBadBool())
+  try println("io-binary-ok")

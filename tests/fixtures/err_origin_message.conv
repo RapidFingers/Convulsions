@@ -1,5 +1,5 @@
 {.profile: system.}
-import core/io
+import core/console
 
 # Н10 (ERROR_HANDLE_PLAN.md §7.3): ошибка несёт происхождение (file:line) и
 # пользовательское сообщение сайта fail. Внутри catch-ветви доступны

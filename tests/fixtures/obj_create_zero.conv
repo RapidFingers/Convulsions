@@ -1,7 +1,7 @@
 {.profile: system.}
 from core/mem import pageAllocator
 from core/string import validate
-from core/io import println
+from core/console import println
 
 type
   Node* = object

@@ -6,7 +6,7 @@
 import core/mem
 import core/seq
 import core/slice
-import core/io
+import core/console
 
 proc readAt(s: Slice[int], k: int): !int =
   return ptrOffset(s.data, k)[]

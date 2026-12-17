@@ -5,7 +5,7 @@ import core/mem
 import core/seq
 import core/threads/thread
 import core/threads/sync
-import core/io
+import core/console
 
 # Ручные ОС-потоки: Mutex + CondVar + Once — ограниченная очередь (4 элемента).
 #

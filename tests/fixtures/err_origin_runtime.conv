@@ -1,7 +1,7 @@
 {.profile: system.}
 import core/file
 import core/mem
-import core/io
+import core/console
 
 # Н10: ошибку создал рантайм (open несуществующего файла), а не сайт fail.
 # detail несёт errno/WinError, сообщение стандартное, происхождения нет —

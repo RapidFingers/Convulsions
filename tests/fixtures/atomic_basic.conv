@@ -1,5 +1,5 @@
 import core/atomic
-import core/io
+import core/console
 import core/mem
 
 proc main(): !void =

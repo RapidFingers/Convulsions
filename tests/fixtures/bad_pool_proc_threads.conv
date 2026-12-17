@@ -1,6 +1,6 @@
 {.threads: threads.}
 
-import core/io
+import core/console
 
 proc dbWork(): !void {.pool: "db".} =
   try println("db")

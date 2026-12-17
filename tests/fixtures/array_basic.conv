@@ -1,6 +1,6 @@
 {.profile: system.}
 import core/mem
-import core/io
+import core/console
 
 # array[N, T]: литералы, индексация, len, for, раскладка как у C-массива,
 # значение-семантика (копия), поля объектов, параметры/возврат, ptr-основание.
