@@ -477,28 +477,28 @@ footer code{white-space:normal}
     <h3>Записать правила один раз, до правки компилятора</h3>
     <div class="checklist">
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Записать таблицу приоритетов в <code>docs/LANGUAGE.md</code> §4<span class="badge">блокирует</span></span>
           <span class="why">Сейчас §4 перечисляет только <code>+ - * / %</code>, сравнения и <code>and/or</code>. Парсер строится по этой таблице; без неё уровни расставят «по интуиции», и <code>flags &amp; mask == 0</code> разберётся иначе, чем ожидал автор.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Записать контракт сдвига: маска <code>count &amp; (bits-1)</code>, знаковый <code>&gt;&gt;</code> — арифметический, <code>&lt;&lt;</code> через беззнаковый тип</span>
           <span class="why">В C <code>&lt;&lt;</code> отрицательного — UB, <code>&gt;&gt;</code> отрицательного — implementation-defined; native уже эмитит <code>sar</code>. Контракт должен жить в спеке и тестах, а не в одном из бэкендов.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Записать матрицу типов: только <code>int</code> и <code>intN/uintN</code> до 64 бит; 128-битные — <code>E-UNSUPPORTED</code></span>
           <span class="why">В языке есть <code>int128/uint128</code> (<code>tests/fixtures/types_int.conv</code>). Молчаливая поддержка на C и отказ на native — ровно тот класс расхождений, который этот план закрывает.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Зафиксировать шесть опорных выражений: <code>a &amp; b == c</code>, <code>1 &lt;&lt; 1 + 2</code>, <code>uint8(1) &lt;&lt; 8</code>, <code>-1 &gt;&gt; 1</code>, <code>~uint8(0)</code>, <code>1.0 &amp; 2</code></span>
           <span class="why">Они одновременно проверяют приоритет, маску, знак, усечение и негатив. Для каждого записать ожидаемый результат: <code>(a &amp; b) == c</code>; 8; 1; −1; 255; <code>E-TYPE</code>.</span>
@@ -512,7 +512,7 @@ footer code{white-space:normal}
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Зафиксировать судьбу <code>kwXor</code> и <code>core/bits</code> из прошлого плана stdlib</span>
           <span class="why"><code>xor</code> уже в списке <code>versionFor</code> с пометкой «v0.2»; если его не трогать — он остаётся мёртвым ключом. <code>core/bits</code> с табличной эмуляцией после этой работы не нужен — решить до старта, чтобы не мигрировать дважды.</span>
@@ -529,35 +529,35 @@ footer code{white-space:normal}
     <h3>Только разбор и проверка типов — бэкенды ещё не трогаем</h3>
     <div class="checklist">
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task"><code>parser.nim</code>: добавить <code>parseShift</code>, <code>parseBitAnd</code>, <code>parseBitXor</code>, <code>parseBitOr</code>; перенаправить <code>parseCmp</code> на <code>parseBitOr</code>; <code>~</code> — в <code>parseUnary</code><span class="badge">блокирует</span></span>
           <span class="why">Сейчас <code>parseCmp</code> вызывает <code>parseAdd</code>, а <code>parseMul</code>/<code>parseAdd</code> знают только <code>+ - * / %</code>. Токены <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> уже приходят из лексера, поэтому правка локальна в парсере.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task"><code>sema.nim</code>, <code>nkBinary</code>: ветка <code>&amp; | ^ &lt;&lt; &gt;&gt;</code> с проверкой одинакового целого типа; <code>nkUnary</code>: ветка <code>~</code></span>
           <span class="why">Ветка <code>+ - * / %</code> уже делает <code>sameType</code>, запрет <code>distinct</code> и приведение <code>nkIntLit</code> к типу второго операнда — переиспользовать её проверки, а не писать свои. Всё, что не попало в <code>case</code>, уходит в <code>E-UNSUPPORTED</code>.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task"><code>sema.nim</code>, <code>evalConstExpr</code>: те же операторы в <code>nkBinary</code> и <code>~</code> в <code>nkUnary</code><span class="badge">блокирует</span></span>
           <span class="why">Это второе место, где живёт семантика: <code>evalConstExpr</code> сейчас знает только арифметику, сравнения и <code>and/or</code>. Без него <code>const Mask = 0xFF</code> и <code>const S = 1 &lt;&lt; 4</code> не скомпилируются, хотя рантайм-выражения заработают. Отдельный случай — <code>case</code>-паттерны и длины массивов.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task"><code>lower.nim</code>, <code>nkUnary</code>: <code>~</code> получает <code>imm = 4</code> (сейчас 1=<code>not</code>, 2=<code>-</code>, 3=<code>+</code>, иначе 0)</span>
           <span class="why">Без нового кода <code>~</code> дойдёт до обоих бэкендов как «иначе 0» и молча превратится в no-op. Для <code>nkBinary</code> правка не нужна: <code>ins.text = n.op</code> уже несёт <code>&lt;&lt;</code> и остальные.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Проверить, что <code>effects.nim</code> и <code>isolation.nim</code> не разбирают <code>hiBinary</code> по тексту и не требуют правок</span>
           <span class="why">По исходникам они проверяют только <code>hiCall</code>, <code>hiSpawn</code>, <code>hiAwait</code>, <code>hiMov</code>, <code>hiPathGet</code>; оператор чист и в эффектах не участвует. Проверка нужна, чтобы не искать несуществующую точку правки.</span>
@@ -574,28 +574,28 @@ footer code{white-space:normal}
     <h3>Одна семантика, два генератора, один вывод</h3>
     <div class="checklist">
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task"><code>cgen.nim</code>: для <code>&lt;&lt;</code> и <code>&gt;&gt;</code> — выражение с беззнаковым приведением, маской count и переносимым арифметическим сдвигом; <code>hiUnary</code> — imm=4 → <code>~x</code><span class="badge">блокирует</span></span>
           <span class="why">Сейчас <code>binOp</code> отдаёт оператор в C как есть (<code>&amp;&amp;</code>/<code>||</code> для <code>and/or</code>, остальное — текст). Для <code>&lt;&lt;</code> отрицательного, <code>&gt;&gt;</code> отрицательного и сдвига на ширину и больше это UB или implementation-defined. Одна вставка с приведением не оставляет компилятору C выбора.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task"><code>native.nim</code>: маска count по ширине типа перед <code>shl/shr/sar</code>; <code>hiUnary</code> imm=4 → <code>not rax</code>; <code>sar/shr</code> выбирать по <code>classify</code><span class="badge">блокирует</span></span>
           <span class="why">В <code>hiBinary</code> уже есть готовые ветки <code>&amp; | ^ &lt;&lt; &gt;&gt;</code> (shl 0xE0, shr 0xE8, sar 0xF8), но без маски <code>uint8(1)&lt;&lt;8</code> в native даст 0, а в C по контракту — 1. В <code>hiUnary</code> сейчас только imm 1, 2, 3 — <code>~</code> без новой ветки молчит.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Проверить <code>int128/uint128</code> в обоих бэкендах до того, как обещать их поддержку</span>
           <span class="why"><code>types_int.conv</code> подтверждает их наличие в языке; битовые операции над ними не обязаны работать в native. Если не работают — <code>E-UNSUPPORTED</code> в семе и строка в docs, а не «работает на C, падает на native».</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Прогнать <code>nimble test</code> в обычном режиме и <code>CVN_TEST_BACKEND=native</code>, затем матрицу C↔native</span>
           <span class="why">Это единственный способ увидеть расхождение до релиза. В <code>docs/TESTING.md</code> описан <code>nimble test</code> и переменная <code>CVN_TEST_BACKEND=native</code>; в <code>tools/native/native-diff.ps1</code> — матрица C↔native — посмотреть usage скрипта, а не вызывать с выдуманными флагами.</span>
@@ -612,35 +612,35 @@ footer code{white-space:normal}
     <h3>Спека становится регрессией</h3>
     <div class="checklist">
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Добавить позитивную фикстуру <code>tests/fixtures/bits_ops.conv</code> на все ширины: <code>int</code>, <code>int8/16/32/64</code>, <code>uint8/16/32/64</code></span>
           <span class="why">Одного <code>int</code> мало: узкие типы проверяют усечение результата и маску count (<code>uint8(1)&lt;&lt;8 == 1</code>). В фикстуру — <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>, границы (0, max, −1, width−1, width), const-значения.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Добавить негативы в список <code>negatives</code> в <code>tests/tester.nim</code>: float, bool, distinct, mixed width, строка, <code>~</code> на bool, 128-битные</span>
           <span class="why">Для каждого — ожидаемый <code>E-TYPE</code> или <code>E-UNSUPPORTED</code>; иначе ошибку легко «починить» до <code>E-UNSUPPORTED</code> и потерять диагностику. Негативы в этом репозитории — строки списка, а не отдельная папка.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Убедиться, что фикстура исполняется и в C-, и в native-прогоне тестера</span>
           <span class="why">Тест, прошедший только на C, ничего не говорит о native — а именно там уже лежит расходящийся <code>sar</code>. Проверить, как новая фикстура попадает в оба прогона.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Обновить <code>docs/LANGUAGE.md</code> §4, <code>CHANGELOG.md</code> и таблицу возможностей в README</span>
           <span class="why">Пользователь угадает приоритет и семантику сдвига по аналогии с C и получит другое поведение на <code>uint8(1)&lt;&lt;8</code> и <code>flags &amp; mask == 0</code>. Документация — часть контракта, а не приложение.</span>
         </span>
       </label>
       <label class="item">
-        <input type="checkbox">
+        <input type="checkbox" checked>
         <span>
           <span class="task">Пересмотреть волну 1 прошлого плана stdlib: <code>core/bits</code> без таблиц <code>band/bor/bxor/shl/shr</code></span>
           <span class="why">После релиза операторов табличная эмуляция в stdlib — мёртвый вес. Если <code>core/bits</code> не перенесён до релиза языка — не переносить его в табличном виде; оставить только <code>bitAt/lowBits/signed8/signed16</code>, если они ещё нужны.</span>

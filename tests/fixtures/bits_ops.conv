@@ -1,0 +1,99 @@
+{.profile: system.}
+import core/mem
+import core/io
+
+# Битовая фикстура: приоритеты, маска count, знаковый >>, унарный ~,
+# узкие типы (усечение), границы и const-вычисления.
+
+const
+  Mask8: uint8 = 0xF0
+  Shift4 = 1 << 4
+  HighBit = 1 << 7
+  Inv0 = ~0
+
+proc main(): !void =
+  # Шесть опорных выражений спеки.
+  let a: int = 6
+  let b: int = 3
+  let c: int = 2
+  assert(a & b == c)                 # приоритет: (a & b) == c
+  assert(1 << 1 + 2 == 8)            # приоритет: 1 << (1 + 2)
+  let u8one: uint8 = 1
+  assert(u8one << 8 == uint8(1))     # маска count: 8 & 7 == 0
+  assert(-1 >> 1 == -1)              # арифметический сдвиг
+  let u8zero: uint8 = 0
+  assert(~u8zero == uint8(255))      # инверсия по ширине типа
+
+  # Приоритеты: & выше ^ выше |; сравнения ниже битовых.
+  assert((6 & 3) == 2)
+  assert((5 & 3 ^ 1) == ((5 & 3) ^ 1))
+  assert((1 | 2 & 0) == (1 | (2 & 0)))
+  assert((4 ^ 1 | 2) == ((4 ^ 1) | 2))
+  assert(3 & 1 == 1)
+  assert(1 << 3 == 8)
+  assert(8 >> 1 == 4)
+
+  # int64 / uint64.
+  let i64: int64 = 1
+  assert(i64 << 63 == int64(0 - 9223372036854775807 - 1))
+  assert(i64 << 64 == i64)
+  assert(int64(-1) >> 1 == -1)
+  assert(int64(-8) >> 2 == -2)
+  assert(int64(-1) >> 63 == -1)
+  let u64: uint64 = 1
+  assert(u64 << 63 == uint64(9223372036854775808))
+  assert(u64 << 64 == u64)
+  assert(uint64(18446744073709551615) >> 1 == uint64(9223372036854775807))
+  assert(uint64(1) >> 1 == 0)
+
+  # int32 / uint32: усечение и маска.
+  let i32: int32 = int32(1)
+  assert(i32 << 31 == int32(0 - 2147483647 - 1))
+  assert(i32 << 32 == i32)
+  assert(int32(0 - 8) >> 2 == int32(0 - 2))
+  let u32: uint32 = 1
+  assert(u32 << 32 == u32)
+  assert(u32 << 31 == uint32(2147483648))
+  assert(uint32(0 - 1) >> 1 == uint32(2147483647))
+
+  # int16 / uint16.
+  let i16: int16 = int16(1)
+  assert(i16 << 15 == int16(0 - 32767 - 1))
+  assert(i16 << 16 == i16)
+  assert(int16(0 - 8) >> 2 == int16(0 - 2))
+  let u16: uint16 = 1
+  assert(u16 << 16 == u16)
+  assert(u16 << 15 == uint16(32768))
+  assert(u16 << 15 >> 15 == u16)
+
+  # int8 / uint8.
+  let i8: int8 = int8(1)
+  assert(i8 << 7 == int8(0 - 127 - 1))
+  assert(i8 << 8 == i8)
+  assert(int8(0 - 8) >> 2 == int8(0 - 2))
+  assert(int8(-1) >> 1 == int8(-1))
+  let max8: uint8 = 255
+  assert(max8 & Mask8 == uint8(0xF0))
+  assert(max8 | uint8(0) == max8)
+  assert(max8 ^ max8 == uint8(0))
+  assert(max8 << 8 == max8)
+  assert(max8 >> 7 == uint8(1))
+
+  # Унарный ~ по всем ширинам.
+  assert(~int64(0) == -1)
+  assert(~uint64(0) == uint64(18446744073709551615))
+  assert(~int32(0) == int32(0 - 1))
+  assert(~uint32(0) == uint32(4294967295))
+  assert(~int16(0) == int16(0 - 1))
+  assert(~uint16(0) == uint16(65535))
+  assert(~int8(0) == int8(0 - 1))
+  assert(~uint8(255) == uint8(0))
+
+  # const-вычисления.
+  assert(Shift4 == 16)
+  assert(HighBit == 128)
+  assert(Inv0 == -1)
+  assert(Mask8 & uint8(0xFF) == Mask8)
+  assert(HighBit >> 7 == 1)
+
+  try println("bits-ops-ok")

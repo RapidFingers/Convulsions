@@ -6,30 +6,30 @@
       "kind": "error",
       "count": 24,
       "sites": [
-        "sema.nim:2083",
-        "sema.nim:2145",
-        "sema.nim:2174",
-        "sema.nim:2272",
-        "sema.nim:2300",
-        "sema.nim:2314",
-        "sema.nim:2363",
-        "sema.nim:2445",
-        "sema.nim:2488",
-        "sema.nim:2503",
-        "sema.nim:2514",
-        "sema.nim:2531",
-        "sema.nim:2537",
-        "sema.nim:2553",
-        "sema.nim:2564",
-        "sema.nim:2586",
-        "sema.nim:2606",
+        "sema.nim:2212",
+        "sema.nim:2274",
+        "sema.nim:2303",
+        "sema.nim:2401",
+        "sema.nim:2429",
+        "sema.nim:2443",
+        "sema.nim:2492",
+        "sema.nim:2574",
+        "sema.nim:2617",
         "sema.nim:2632",
-        "sema.nim:2644",
-        "sema.nim:2664",
-        "sema.nim:2688",
-        "sema.nim:2707",
-        "sema.nim:2723",
-        "sema.nim:2736"
+        "sema.nim:2643",
+        "sema.nim:2660",
+        "sema.nim:2666",
+        "sema.nim:2682",
+        "sema.nim:2693",
+        "sema.nim:2715",
+        "sema.nim:2735",
+        "sema.nim:2761",
+        "sema.nim:2773",
+        "sema.nim:2793",
+        "sema.nim:2817",
+        "sema.nim:2836",
+        "sema.nim:2852",
+        "sema.nim:2865"
       ],
       "description": ""
     },
@@ -38,7 +38,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3387"
+        "sema.nim:3551"
       ],
       "description": "литеральный индекс за границей массива; используйте индекс в пределах длины"
     },
@@ -66,8 +66,8 @@
       "kind": "error",
       "count": 4,
       "sites": [
-        "sema.nim:3376",
-        "sema.nim:3383",
+        "sema.nim:3540",
+        "sema.nim:3547",
         "sema.nim:452",
         "sema.nim:475"
       ],
@@ -78,9 +78,9 @@
       "kind": "error",
       "count": 6,
       "sites": [
-        "sema.nim:1314",
+        "sema.nim:1443",
         "sema.nim:173",
-        "sema.nim:2922",
+        "sema.nim:3051",
         "sema.nim:472",
         "sema.nim:482",
         "sema.nim:485"
@@ -92,12 +92,12 @@
       "kind": "error",
       "count": 6,
       "sites": [
-        "sema.nim:1320",
-        "sema.nim:1326",
-        "sema.nim:1332",
-        "sema.nim:2928",
-        "sema.nim:3393",
-        "sema.nim:3400"
+        "sema.nim:1449",
+        "sema.nim:1455",
+        "sema.nim:1461",
+        "sema.nim:3057",
+        "sema.nim:3557",
+        "sema.nim:3564"
       ],
       "description": "[1, \"x\"] без аннотации или элемент не совпал с типом массива; let a: array[2, int] = [1, 2]"
     },
@@ -106,8 +106,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:1464",
-        "sema.nim:1534"
+        "sema.nim:1593",
+        "sema.nim:1663"
       ],
       "description": "тело/generic/{.propagate.}/{.pure.}/{.pool.}/{.autodestroy.} у динамической процедуры; те же правила, что у importc: оставьте объявление без тела и без несовместимых прагм"
     },
@@ -116,7 +116,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:4139"
+        "sema.nim:4303"
       ],
       "description": ""
     },
@@ -125,8 +125,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:4148",
-        "sema.nim:4158"
+        "sema.nim:4312",
+        "sema.nim:4322"
       ],
       "description": ""
     },
@@ -135,8 +135,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:4109",
-        "sema.nim:4114"
+        "sema.nim:4273",
+        "sema.nim:4278"
       ],
       "description": ""
     },
@@ -145,9 +145,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:3104",
-        "sema.nim:3731",
-        "sema.nim:4252"
+        "sema.nim:3233",
+        "sema.nim:3895",
+        "sema.nim:4416"
       ],
       "description": ""
     },
@@ -156,7 +156,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3092"
+        "sema.nim:3221"
       ],
       "description": "await в {.threads: threads.}; join из core/threads/thread"
     },
@@ -176,7 +176,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1417"
+        "sema.nim:1546"
       ],
       "description": "обе прагмы у одной процедуры; оставьте одну: {.stdcall.} нужен только для 32-битного Win32 API"
     },
@@ -185,7 +185,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3807"
+        "sema.nim:3971"
       ],
       "description": "в of стоит переменная или вызов !T; литерал, const, член enum или T(<константа>)"
     },
@@ -194,8 +194,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:3785",
-        "sema.nim:3803"
+        "sema.nim:3949",
+        "sema.nim:3967"
       ],
       "description": "селектор case — float64/объект/Seq, либо тип паттерна не совпал; брать int/char/bool/string/enum, паттерн того же типа"
     },
@@ -204,7 +204,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3425"
+        "sema.nim:3589"
       ],
       "description": "cast[T](x) при разных известных размерах; cast — побитовая реинтерпретация; для преобразования значения используйте T(x)"
     },
@@ -213,7 +213,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3994"
+        "sema.nim:4158"
       ],
       "description": "в void-функции не все коды покрыты; else => panic(...) или вернуть !T"
     },
@@ -222,7 +222,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3945"
+        "sema.nim:4109"
       ],
       "description": ""
     },
@@ -231,7 +231,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3964"
+        "sema.nim:4128"
       ],
       "description": ""
     },
@@ -305,7 +305,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1940"
+        "sema.nim:2069"
       ],
       "description": ""
     },
@@ -314,9 +314,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:1958",
-        "sema.nim:1961",
-        "sema.nim:1965"
+        "sema.nim:2087",
+        "sema.nim:2090",
+        "sema.nim:2094"
       ],
       "description": ""
     },
@@ -325,7 +325,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1936"
+        "sema.nim:2065"
       ],
       "description": ""
     },
@@ -334,9 +334,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:1943",
-        "sema.nim:1951",
-        "sema.nim:1954"
+        "sema.nim:2072",
+        "sema.nim:2080",
+        "sema.nim:2083"
       ],
       "description": ""
     },
@@ -345,7 +345,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1969"
+        "sema.nim:2098"
       ],
       "description": ""
     },
@@ -354,7 +354,7 @@
       "kind": "error",
       "count": 4,
       "sites": [
-        "sema.nim:3250",
+        "sema.nim:3414",
         "sema.nim:411",
         "sema.nim:427",
         "sema.nim:654"
@@ -364,32 +364,40 @@
     {
       "code": "E-CONST-EXPR",
       "kind": "error",
-      "count": 24,
+      "count": 32,
       "sites": [
-        "sema.nim:1010",
-        "sema.nim:1017",
-        "sema.nim:1030",
-        "sema.nim:1036",
-        "sema.nim:1040",
-        "sema.nim:1048",
-        "sema.nim:1057",
-        "sema.nim:1062",
-        "sema.nim:1089",
+        "sema.nim:1008",
+        "sema.nim:1035",
+        "sema.nim:1039",
+        "sema.nim:1051",
+        "sema.nim:1054",
+        "sema.nim:1073",
+        "sema.nim:1080",
         "sema.nim:1093",
         "sema.nim:1099",
-        "sema.nim:1129",
-        "sema.nim:1136",
-        "sema.nim:1145",
-        "sema.nim:1157",
-        "sema.nim:1161",
-        "sema.nim:1289",
-        "sema.nim:1338",
-        "sema.nim:910",
-        "sema.nim:945",
-        "sema.nim:972",
-        "sema.nim:976",
-        "sema.nim:988",
-        "sema.nim:991"
+        "sema.nim:1104",
+        "sema.nim:1111",
+        "sema.nim:1120",
+        "sema.nim:1128",
+        "sema.nim:1137",
+        "sema.nim:1142",
+        "sema.nim:1169",
+        "sema.nim:1173",
+        "sema.nim:1179",
+        "sema.nim:1209",
+        "sema.nim:1216",
+        "sema.nim:1220",
+        "sema.nim:1227",
+        "sema.nim:1243",
+        "sema.nim:1251",
+        "sema.nim:1265",
+        "sema.nim:1274",
+        "sema.nim:1286",
+        "sema.nim:1290",
+        "sema.nim:1418",
+        "sema.nim:1467",
+        "sema.nim:3322",
+        "sema.nim:910"
       ],
       "description": "вызов процедуры/неподдержанная операция в const, деление на ноль, переполнение int64; оставить литералы, арифметику, другие const/enum"
     },
@@ -398,15 +406,15 @@
       "kind": "error",
       "count": 9,
       "sites": [
-        "sema.nim:1230",
-        "sema.nim:1244",
-        "sema.nim:1249",
-        "sema.nim:1257",
-        "sema.nim:1262",
-        "sema.nim:1267",
-        "sema.nim:1271",
-        "sema.nim:1275",
-        "sema.nim:1310"
+        "sema.nim:1359",
+        "sema.nim:1373",
+        "sema.nim:1378",
+        "sema.nim:1386",
+        "sema.nim:1391",
+        "sema.nim:1396",
+        "sema.nim:1400",
+        "sema.nim:1404",
+        "sema.nim:1439"
       ],
       "description": "const с типом object/seq/ptr/!T; объявлять скаляр или enum"
     },
@@ -415,8 +423,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:3822",
-        "sema.nim:3831"
+        "sema.nim:3986",
+        "sema.nim:3995"
       ],
       "description": "defer внутри управляющей конструкции; вынести на уровень процедуры"
     },
@@ -425,7 +433,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3857"
+        "sema.nim:4021"
       ],
       "description": ""
     },
@@ -445,10 +453,10 @@
       "kind": "error",
       "count": 4,
       "sites": [
-        "sema.nim:1597",
-        "sema.nim:1600",
-        "sema.nim:1604",
-        "sema.nim:1607"
+        "sema.nim:1726",
+        "sema.nim:1729",
+        "sema.nim:1733",
+        "sema.nim:1736"
       ],
       "description": ""
     },
@@ -457,7 +465,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3900"
+        "sema.nim:4064"
       ],
       "description": ""
     },
@@ -475,7 +483,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3955"
+        "sema.nim:4119"
       ],
       "description": ""
     },
@@ -484,8 +492,8 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:2115",
-        "sema.nim:2424",
+        "sema.nim:2244",
+        "sema.nim:2553",
         "sema.nim:815"
       ],
       "description": ""
@@ -507,20 +515,20 @@
       "count": 16,
       "sites": [
         "parser.nim:229",
-        "sema.nim:1186",
-        "sema.nim:1194",
-        "sema.nim:1299",
-        "sema.nim:1399",
-        "sema.nim:1585",
-        "sema.nim:1711",
-        "sema.nim:1732",
-        "sema.nim:1770",
-        "sema.nim:1788",
-        "sema.nim:1807",
-        "sema.nim:3607",
-        "sema.nim:3694",
-        "sema.nim:3724",
-        "sema.nim:4226",
+        "sema.nim:1315",
+        "sema.nim:1323",
+        "sema.nim:1428",
+        "sema.nim:1528",
+        "sema.nim:1714",
+        "sema.nim:1840",
+        "sema.nim:1861",
+        "sema.nim:1899",
+        "sema.nim:1917",
+        "sema.nim:1936",
+        "sema.nim:3771",
+        "sema.nim:3858",
+        "sema.nim:3888",
+        "sema.nim:4390",
         "sema.nim:667"
       ],
       "description": ""
@@ -530,9 +538,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:1426",
-        "sema.nim:1430",
-        "sema.nim:1523"
+        "sema.nim:1555",
+        "sema.nim:1559",
+        "sema.nim:1652"
       ],
       "description": "{.dynlib.} без значения, с пустой строкой или NUL в имени; укажите {.dynlib: \"mylib\".}; для опциональной загрузки — core/dynlib и error.Invalid"
     },
@@ -541,7 +549,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1189"
+        "sema.nim:1318"
       ],
       "description": ""
     },
@@ -550,12 +558,12 @@
       "kind": "error",
       "count": 6,
       "sites": [
-        "sema.nim:1169",
-        "sema.nim:1173",
-        "sema.nim:1200",
-        "sema.nim:1217",
-        "sema.nim:1237",
-        "sema.nim:2855"
+        "sema.nim:1298",
+        "sema.nim:1302",
+        "sema.nim:1329",
+        "sema.nim:1346",
+        "sema.nim:1366",
+        "sema.nim:2984"
       ],
       "description": "int-литерал в позиции enum не совпал ни с одним членом; дубль ординала; использовать имя члена/уникальные ординалы"
     },
@@ -564,8 +572,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:3275",
-        "sema.nim:3951"
+        "sema.nim:3439",
+        "sema.nim:4115"
       ],
       "description": "опечатка или удалённый алиас (error.invalid, invalidArgument); каноническое имя из таблицы §9 (регистр и алиасы не принимаются)"
     },
@@ -585,7 +593,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1719"
+        "sema.nim:1848"
       ],
       "description": ""
     },
@@ -594,7 +602,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1743"
+        "sema.nim:1872"
       ],
       "description": ""
     },
@@ -603,7 +611,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:2744"
+        "sema.nim:2873"
       ],
       "description": "числовой код в fail (номер кода больше не принимается); имя из таблицы §9: fail[void](error.Invalid)"
     },
@@ -612,7 +620,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:2749"
+        "sema.nim:2878"
       ],
       "description": "второй аргумент fail — переменная/выражение; литерал: fail[void](error.Io, \"open failed\"); динамический текст логируйте до fail"
     },
@@ -621,13 +629,13 @@
       "kind": "error",
       "count": 7,
       "sites": [
-        "sema.nim:1006",
-        "sema.nim:2124",
-        "sema.nim:2375",
-        "sema.nim:2417",
-        "sema.nim:3269",
-        "sema.nim:3300",
-        "sema.nim:3313"
+        "sema.nim:1069",
+        "sema.nim:2253",
+        "sema.nim:2504",
+        "sema.nim:2546",
+        "sema.nim:3433",
+        "sema.nim:3464",
+        "sema.nim:3477"
       ],
       "description": ""
     },
@@ -645,9 +653,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:1920",
-        "sema.nim:1925",
-        "sema.nim:3767"
+        "sema.nim:2049",
+        "sema.nim:2054",
+        "sema.nim:3931"
       ],
       "description": ""
     },
@@ -656,14 +664,14 @@
       "kind": "error",
       "count": 10,
       "sites": [
-        "sema.nim:1618",
-        "sema.nim:2075",
-        "sema.nim:2388",
-        "sema.nim:2601",
-        "sema.nim:2629",
-        "sema.nim:2661",
-        "sema.nim:2685",
-        "sema.nim:2733",
+        "sema.nim:1747",
+        "sema.nim:2204",
+        "sema.nim:2517",
+        "sema.nim:2730",
+        "sema.nim:2758",
+        "sema.nim:2790",
+        "sema.nim:2814",
+        "sema.nim:2862",
         "sema.nim:436",
         "sema.nim:536"
       ],
@@ -674,8 +682,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:2101",
-        "sema.nim:2137"
+        "sema.nim:2230",
+        "sema.nim:2266"
       ],
       "description": ""
     },
@@ -684,7 +692,7 @@
       "kind": "error",
       "count": 4,
       "sites": [
-        "sema.nim:3007",
+        "sema.nim:3136",
         "sema.nim:417",
         "sema.nim:621",
         "sema.nim:660"
@@ -696,10 +704,10 @@
       "kind": "error",
       "count": 7,
       "sites": [
-        "sema.nim:1615",
-        "sema.nim:2352",
-        "sema.nim:2400",
-        "sema.nim:2778",
+        "sema.nim:1744",
+        "sema.nim:2481",
+        "sema.nim:2529",
+        "sema.nim:2907",
         "sema.nim:433",
         "sema.nim:533",
         "sema.nim:634"
@@ -711,10 +719,10 @@
       "kind": "error",
       "count": 4,
       "sites": [
-        "sema.nim:2995",
-        "sema.nim:3014",
-        "sema.nim:3253",
-        "sema.nim:3336"
+        "sema.nim:3124",
+        "sema.nim:3143",
+        "sema.nim:3417",
+        "sema.nim:3500"
       ],
       "description": ""
     },
@@ -723,9 +731,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:2167",
-        "sema.nim:3453",
-        "sema.nim:3851"
+        "sema.nim:2296",
+        "sema.nim:3617",
+        "sema.nim:4015"
       ],
       "description": "let x = 1, затем addr x; value-параметр или поле let-объекта; объявите место var или используйте unsafeAddr x (запись через него — на ваш риск)"
     },
@@ -771,18 +779,18 @@
       "count": 14,
       "sites": [
         "diag.nim:129",
-        "lower.nim:1198",
-        "lower.nim:1512",
-        "lower.nim:1519",
-        "lower.nim:1603",
+        "lower.nim:1199",
+        "lower.nim:1513",
+        "lower.nim:1520",
+        "lower.nim:1604",
         "lower.nim:341",
         "lower.nim:361",
         "lower.nim:543",
         "lower.nim:658",
-        "lower.nim:840",
-        "lower.nim:988",
-        "sema.nim:1629",
-        "sema.nim:4217",
+        "lower.nim:841",
+        "lower.nim:989",
+        "sema.nim:1758",
+        "sema.nim:4381",
         "sema.nim:558"
       ],
       "description": ""
@@ -812,9 +820,9 @@
       "count": 4,
       "sites": [
         "sema.nim:221",
-        "sema.nim:2652",
-        "sema.nim:2676",
-        "sema.nim:2692"
+        "sema.nim:2781",
+        "sema.nim:2805",
+        "sema.nim:2821"
       ],
       "description": ""
     },
@@ -1018,12 +1026,12 @@
       "kind": "error",
       "count": 6,
       "sites": [
-        "sema.nim:1252",
-        "sema.nim:2461",
-        "sema.nim:2467",
-        "sema.nim:2868",
-        "sema.nim:2970",
-        "sema.nim:950"
+        "sema.nim:1013",
+        "sema.nim:1381",
+        "sema.nim:2590",
+        "sema.nim:2596",
+        "sema.nim:2997",
+        "sema.nim:3099"
       ],
       "description": ""
     },
@@ -1032,7 +1040,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3816"
+        "sema.nim:3980"
       ],
       "description": ""
     },
@@ -1041,9 +1049,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:4294",
-        "sema.nim:4297",
-        "sema.nim:4300"
+        "sema.nim:4458",
+        "sema.nim:4461",
+        "sema.nim:4464"
       ],
       "description": "обычной сборке нужна точка входа main(): !void; добавьте main или собирайте библиотеку с --lib"
     },
@@ -1052,8 +1060,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:3867",
-        "sema.nim:3878"
+        "sema.nim:4031",
+        "sema.nim:4042"
       ],
       "description": ""
     },
@@ -1062,7 +1070,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:1622"
+        "sema.nim:1751"
       ],
       "description": ""
     },
@@ -1087,7 +1095,7 @@
         "native.nim:1729",
         "native.nim:174",
         "native.nim:1815",
-        "native.nim:1867",
+        "native.nim:1871",
         "native.nim:423"
       ],
       "description": ""
@@ -1124,13 +1132,13 @@
         "native.nim:1343",
         "native.nim:1738",
         "native.nim:1808",
-        "native.nim:1844",
-        "native.nim:1966",
-        "native.nim:1982",
-        "native.nim:2007",
-        "native.nim:2047",
-        "native.nim:2127",
-        "native.nim:2203"
+        "native.nim:1848",
+        "native.nim:1978",
+        "native.nim:1994",
+        "native.nim:2019",
+        "native.nim:2059",
+        "native.nim:2139",
+        "native.nim:2215"
       ],
       "description": ""
     },
@@ -1159,8 +1167,8 @@
       "count": 3,
       "sites": [
         "native.nim:1336",
-        "native.nim:2566",
-        "native.nim:2592"
+        "native.nim:2578",
+        "native.nim:2604"
       ],
       "description": ""
     },
@@ -1178,14 +1186,14 @@
       "kind": "error",
       "count": 8,
       "sites": [
-        "sema.nim:2162",
-        "sema.nim:2185",
-        "sema.nim:2326",
-        "sema.nim:2699",
-        "sema.nim:3436",
-        "sema.nim:3445",
-        "sema.nim:3449",
-        "sema.nim:3846"
+        "sema.nim:2291",
+        "sema.nim:2314",
+        "sema.nim:2455",
+        "sema.nim:2828",
+        "sema.nim:3600",
+        "sema.nim:3609",
+        "sema.nim:3613",
+        "sema.nim:4010"
       ],
       "description": "addr (1 + 2), addr f() — временное значение; сохраните значение в переменной и берите addr у неё"
     },
@@ -1205,7 +1213,7 @@
       "sites": [
         "isolation.nim:572",
         "isolation.nim:583",
-        "sema.nim:1460"
+        "sema.nim:1589"
       ],
       "description": ""
     },
@@ -1216,19 +1224,19 @@
       "sites": [
         "parser.nim:1000",
         "parser.nim:103",
-        "parser.nim:1198",
         "parser.nim:123",
-        "parser.nim:1238",
-        "parser.nim:1249",
-        "parser.nim:1322",
-        "parser.nim:1340",
-        "parser.nim:1352",
-        "parser.nim:1354",
+        "parser.nim:1246",
+        "parser.nim:1286",
+        "parser.nim:1297",
         "parser.nim:136",
-        "parser.nim:1414",
+        "parser.nim:1370",
+        "parser.nim:1388",
+        "parser.nim:1400",
+        "parser.nim:1402",
         "parser.nim:142",
-        "parser.nim:1420",
-        "parser.nim:1439",
+        "parser.nim:1462",
+        "parser.nim:1468",
+        "parser.nim:1487",
         "parser.nim:155",
         "parser.nim:162",
         "parser.nim:183",
@@ -1266,11 +1274,11 @@
         "parser.nim:884",
         "parser.nim:886",
         "parser.nim:908",
-        "sema.nim:1295",
-        "sema.nim:3359",
-        "sema.nim:3458",
-        "sema.nim:3793",
-        "sema.nim:3798",
+        "sema.nim:1424",
+        "sema.nim:3523",
+        "sema.nim:3622",
+        "sema.nim:3957",
+        "sema.nim:3962",
         "sema.nim:522"
       ],
       "description": ""
@@ -1287,24 +1295,24 @@
         "pools.nim:101",
         "pools.nim:218",
         "pools.nim:232",
-        "sema.nim:1444",
-        "sema.nim:1448",
-        "sema.nim:1452",
-        "sema.nim:1542",
-        "sema.nim:2987",
-        "sema.nim:3026",
-        "sema.nim:3030",
-        "sema.nim:3547",
-        "sema.nim:3557",
-        "sema.nim:3571",
-        "sema.nim:3587",
-        "sema.nim:3624",
-        "sema.nim:3638",
-        "sema.nim:3642",
-        "sema.nim:3649",
-        "sema.nim:3653",
-        "sema.nim:3656",
-        "sema.nim:3672"
+        "sema.nim:1573",
+        "sema.nim:1577",
+        "sema.nim:1581",
+        "sema.nim:1671",
+        "sema.nim:3116",
+        "sema.nim:3155",
+        "sema.nim:3159",
+        "sema.nim:3711",
+        "sema.nim:3721",
+        "sema.nim:3735",
+        "sema.nim:3751",
+        "sema.nim:3788",
+        "sema.nim:3802",
+        "sema.nim:3806",
+        "sema.nim:3813",
+        "sema.nim:3817",
+        "sema.nim:3820",
+        "sema.nim:3836"
       ],
       "description": "пустое имя, символ вне латиницы/цифр/_, длина > 31, poolsize вне 1..63, poolsize без pool или на процедуре; {.pool: \"db\", poolsize: 2.} у модуля; выбирайте пул на процедуре без размера"
     },
@@ -1322,7 +1330,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3052"
+        "sema.nim:3181"
       ],
       "description": ""
     },
@@ -1331,8 +1339,8 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:1435",
-        "sema.nim:4351"
+        "sema.nim:1564",
+        "sema.nim:4515"
       ],
       "description": "{.pool.}/{.poolsize.} в {.threads: threads.}; домены — механизм fiber-исполнителя; синхронизация — core/threads/sync"
     },
@@ -1361,13 +1369,13 @@
       "kind": "error",
       "count": 7,
       "sites": [
-        "sema.nim:1686",
-        "sema.nim:1703",
-        "sema.nim:1812",
-        "sema.nim:2256",
-        "sema.nim:2421",
-        "sema.nim:3304",
-        "sema.nim:3317"
+        "sema.nim:1815",
+        "sema.nim:1832",
+        "sema.nim:1941",
+        "sema.nim:2385",
+        "sema.nim:2550",
+        "sema.nim:3468",
+        "sema.nim:3481"
       ],
       "description": ""
     },
@@ -1397,7 +1405,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:4243"
+        "sema.nim:4407"
       ],
       "description": ""
     },
@@ -1408,8 +1416,8 @@
       "sites": [
         "effects.nim:277",
         "effects.nim:286",
-        "sema.nim:1456",
-        "sema.nim:1538"
+        "sema.nim:1585",
+        "sema.nim:1667"
       ],
       "description": "alloc/I/O/ptr/addr/string/Slice/atomic/spawn или вызов impure-процедуры в теле; убрать эффект или объявить {.lockfree.} (с внешней синхронизацией)"
     },
@@ -1418,9 +1426,9 @@
       "kind": "error",
       "count": 3,
       "sites": [
-        "sema.nim:3066",
-        "sema.nim:3073",
-        "sema.nim:3077"
+        "sema.nim:3195",
+        "sema.nim:3202",
+        "sema.nim:3206"
       ],
       "description": ""
     },
@@ -1429,7 +1437,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3085"
+        "sema.nim:3214"
       ],
       "description": ""
     },
@@ -1438,7 +1446,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3061"
+        "sema.nim:3190"
       ],
       "description": "spawn в {.threads: threads.}; core/threads/thread: start/join"
     },
@@ -1447,7 +1455,7 @@
       "kind": "error",
       "count": 1,
       "sites": [
-        "sema.nim:3081"
+        "sema.nim:3210"
       ],
       "description": ""
     },
@@ -1496,82 +1504,87 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:3224",
-        "sema.nim:3911"
+        "sema.nim:3388",
+        "sema.nim:4075"
       ],
       "description": ""
     },
     {
       "code": "E-TYPE",
       "kind": "error",
-      "count": 76,
+      "count": 81,
       "sites": [
-        "sema.nim:2093",
-        "sema.nim:2129",
-        "sema.nim:2156",
-        "sema.nim:2180",
-        "sema.nim:2208",
-        "sema.nim:2231",
-        "sema.nim:2276",
-        "sema.nim:2288",
-        "sema.nim:2305",
-        "sema.nim:2334",
-        "sema.nim:2369",
-        "sema.nim:2372",
-        "sema.nim:2429",
-        "sema.nim:2480",
-        "sema.nim:2492",
-        "sema.nim:2507",
-        "sema.nim:2543",
-        "sema.nim:2557",
-        "sema.nim:2590",
-        "sema.nim:2594",
-        "sema.nim:2610",
-        "sema.nim:2614",
-        "sema.nim:2622",
-        "sema.nim:2637",
-        "sema.nim:2649",
-        "sema.nim:2668",
+        "sema.nim:2222",
+        "sema.nim:2258",
+        "sema.nim:2285",
+        "sema.nim:2309",
+        "sema.nim:2337",
+        "sema.nim:2360",
+        "sema.nim:2405",
+        "sema.nim:2417",
+        "sema.nim:2434",
+        "sema.nim:2463",
+        "sema.nim:2498",
+        "sema.nim:2501",
+        "sema.nim:2558",
+        "sema.nim:2609",
+        "sema.nim:2621",
+        "sema.nim:2636",
         "sema.nim:2672",
-        "sema.nim:2696",
-        "sema.nim:2711",
-        "sema.nim:2768",
-        "sema.nim:3009",
-        "sema.nim:3048",
-        "sema.nim:3097",
-        "sema.nim:3116",
-        "sema.nim:3119",
-        "sema.nim:3124",
-        "sema.nim:3149",
-        "sema.nim:3153",
-        "sema.nim:3156",
-        "sema.nim:3159",
-        "sema.nim:3166",
-        "sema.nim:3199",
-        "sema.nim:3221",
-        "sema.nim:3243",
-        "sema.nim:3246",
-        "sema.nim:3321",
-        "sema.nim:3326",
-        "sema.nim:3406",
-        "sema.nim:3413",
-        "sema.nim:3419",
+        "sema.nim:2686",
+        "sema.nim:2719",
+        "sema.nim:2723",
+        "sema.nim:2739",
+        "sema.nim:2743",
+        "sema.nim:2751",
+        "sema.nim:2766",
+        "sema.nim:2778",
+        "sema.nim:2797",
+        "sema.nim:2801",
+        "sema.nim:2825",
+        "sema.nim:2840",
+        "sema.nim:2897",
+        "sema.nim:3138",
+        "sema.nim:3177",
+        "sema.nim:3226",
+        "sema.nim:3245",
+        "sema.nim:3248",
+        "sema.nim:3253",
+        "sema.nim:3261",
+        "sema.nim:3264",
+        "sema.nim:3290",
+        "sema.nim:3294",
+        "sema.nim:3297",
+        "sema.nim:3300",
+        "sema.nim:3310",
+        "sema.nim:3314",
+        "sema.nim:3317",
+        "sema.nim:3330",
+        "sema.nim:3363",
+        "sema.nim:3385",
+        "sema.nim:3407",
+        "sema.nim:3410",
+        "sema.nim:3485",
+        "sema.nim:3490",
+        "sema.nim:3570",
+        "sema.nim:3577",
         "sema.nim:3583",
-        "sema.nim:3711",
-        "sema.nim:3718",
-        "sema.nim:3738",
-        "sema.nim:3749",
-        "sema.nim:3842",
-        "sema.nim:3863",
-        "sema.nim:3873",
-        "sema.nim:3884",
-        "sema.nim:3973",
-        "sema.nim:3984",
-        "sema.nim:3988",
-        "sema.nim:4029",
+        "sema.nim:3747",
+        "sema.nim:3875",
+        "sema.nim:3882",
+        "sema.nim:3902",
+        "sema.nim:3913",
+        "sema.nim:4006",
+        "sema.nim:4027",
+        "sema.nim:4037",
+        "sema.nim:4048",
+        "sema.nim:4137",
         "sema.nim:414",
+        "sema.nim:4148",
+        "sema.nim:4152",
+        "sema.nim:4193",
         "sema.nim:430",
-        "sema.nim:4315",
+        "sema.nim:4479",
         "sema.nim:507",
         "sema.nim:514",
         "sema.nim:615",
@@ -1590,15 +1603,15 @@
       "kind": "error",
       "count": 9,
       "sites": [
-        "sema.nim:1690",
-        "sema.nim:1706",
-        "sema.nim:1816",
-        "sema.nim:2338",
-        "sema.nim:2762",
-        "sema.nim:2985",
+        "sema.nim:1032",
+        "sema.nim:1819",
+        "sema.nim:1835",
+        "sema.nim:1945",
+        "sema.nim:2467",
+        "sema.nim:2891",
+        "sema.nim:3114",
         "sema.nim:408",
-        "sema.nim:424",
-        "sema.nim:969"
+        "sema.nim:424"
       ],
       "description": ""
     },
@@ -1607,56 +1620,60 @@
       "kind": "error",
       "count": 2,
       "sites": [
-        "sema.nim:3890",
-        "sema.nim:3897"
+        "sema.nim:4054",
+        "sema.nim:4061"
       ],
       "description": "!T-вызов использован как оператор в функции без !T/региона/propagate; добавить try, catch: или пометить функцию {.propagate.}"
     },
     {
       "code": "E-UNSUPPORTED",
       "kind": "error",
-      "count": 46,
+      "count": 50,
       "sites": [
-        "parser.nim:1257",
-        "parser.nim:1342",
+        "parser.nim:1305",
+        "parser.nim:1390",
         "parser.nim:252",
         "parser.nim:74",
         "parser.nim:846",
-        "sema.nim:1474",
-        "sema.nim:1477",
-        "sema.nim:1482",
-        "sema.nim:1527",
-        "sema.nim:1531",
-        "sema.nim:1549",
-        "sema.nim:2112",
-        "sema.nim:2198",
-        "sema.nim:2280",
-        "sema.nim:2323",
-        "sema.nim:2403",
-        "sema.nim:2412",
-        "sema.nim:2476",
-        "sema.nim:2495",
-        "sema.nim:2518",
-        "sema.nim:2576",
-        "sema.nim:2719",
-        "sema.nim:2765",
-        "sema.nim:2785",
-        "sema.nim:3003",
-        "sema.nim:3127",
-        "sema.nim:3172",
-        "sema.nim:3187",
-        "sema.nim:3193",
-        "sema.nim:3203",
-        "sema.nim:3296",
-        "sema.nim:3309",
-        "sema.nim:3343",
-        "sema.nim:3347",
+        "sema.nim:1107",
+        "sema.nim:1223",
+        "sema.nim:1603",
+        "sema.nim:1606",
+        "sema.nim:1611",
+        "sema.nim:1656",
+        "sema.nim:1660",
+        "sema.nim:1678",
+        "sema.nim:2241",
+        "sema.nim:2327",
+        "sema.nim:2409",
+        "sema.nim:2452",
+        "sema.nim:2532",
+        "sema.nim:2541",
+        "sema.nim:2605",
+        "sema.nim:2624",
+        "sema.nim:2647",
+        "sema.nim:2705",
+        "sema.nim:2848",
+        "sema.nim:2894",
+        "sema.nim:2914",
+        "sema.nim:3132",
+        "sema.nim:3257",
+        "sema.nim:3268",
+        "sema.nim:3306",
+        "sema.nim:3336",
         "sema.nim:3351",
-        "sema.nim:3355",
-        "sema.nim:3370",
+        "sema.nim:3357",
+        "sema.nim:3367",
+        "sema.nim:3460",
+        "sema.nim:3473",
+        "sema.nim:3507",
+        "sema.nim:3511",
+        "sema.nim:3515",
         "sema.nim:3519",
-        "sema.nim:3590",
-        "sema.nim:3660",
+        "sema.nim:3534",
+        "sema.nim:3683",
+        "sema.nim:3754",
+        "sema.nim:3824",
         "sema.nim:677",
         "sema.nim:703",
         "sema.nim:716",

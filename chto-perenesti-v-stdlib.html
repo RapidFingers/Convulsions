@@ -492,7 +492,7 @@ footer code{white-space:normal}
         <td data-label="Что это">Битовые операции через арифметику: в языке v0.31 нет инфиксных <code>shl/shr/band</code>. Cassets — таблицы на полубайт для uint8/16/32, Cotext — деление и остаток.</td>
         <td data-label="Кому нужно">Cotext: <code>font/cmap</code>, <code>font/glyf</code>; Cassets: <code>binary</code>, <code>writer</code>, <code>zlib</code>, <code>png</code>, <code>zip</code>, <code>bmp</code></td>
         <td data-label="Вердикт"><span class="verdict w1">stdlib · core/bits</span></td>
-        <td data-label="Что решать">Один набор: табличные <code>band/bor/bxor/shl/shr/bit</code> + <code>bitAt/lowBits/signed8/signed16</code>. Это не «удобство», а обязательный слой, пока в языке нет операторов.</td>
+        <td data-label="Что решать"><b>Обновлено:</b> в языке появились операторы <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> (план <code>vnedrenie-bitovyh-operaciy.html</code>), поэтому табличные <code>band/bor/bxor/shl/shr</code> в stdlib не переносить. В <code>core/bits</code> оставлять только <code>bitAt/lowBits/signed8/signed16</code>, если они ещё нужны.</td>
       </tr>
       <tr>
         <td data-label="Кандидат"><code>base/binary</code><span class="src">Cotext 86 стр. · Cassets 157 стр.</span></td>
@@ -728,8 +728,8 @@ footer code{white-space:normal}
       <label class="item">
         <input type="checkbox">
         <span>
-          <span class="task">Перенести в <code>core/bits</code> табличные операции Cassets и <code>bitAt/lowBits/signed8/signed16</code> из Cotext</span>
-          <span class="why">В языке v0.31 нет инфиксных битовых операторов. Сейчас в двух проектах два несовместимых набора (6 и 22 функции): Cassets оперирует <code>uint8/16/32</code> таблицами, Cotext проверяет биты <code>int</code> делением.</span>
+          <span class="task">Перенести в <code>core/bits</code> только <code>bitAt/lowBits/signed8/signed16</code> (табличные <code>band/bor/bxor/shl/shr</code> не переносить — в языке есть операторы)</span>
+          <span class="why">В языке появились битовые операторы <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>, поэтому табличная эмуляция Cassets/CoText в stdlib — мёртвый вес; оставлять имеет смысл только то, чего нет в языке.</span>
         </span>
       </label>
       <label class="item">

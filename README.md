@@ -400,6 +400,7 @@ proc main(): !void =
 | `Slice[T]`, `Slice[byte]`, `Buffer` | да |
 | `seq[T]`, `Table[K,V]` (хеш-таблица с цепочками) | да |
 | `int8..uint128`, `float64`, `distinct`-типы | да |
+| Битовые операторы `& | ^ ~ << >>` (int и intN/uintN до 64 бит) | да |
 | `Option[T]`, концепт `Iterator[T]`, `for` по коллекциям | да |
 | HTTP/1.1 (keep-alive, pipelining, chunked, router) | да |
 | `{.derive: json.}`, `toJson`/`fromJson` | да |

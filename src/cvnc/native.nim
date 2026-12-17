@@ -1840,6 +1840,10 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
         e.code.add 0x0F'u8
         e.code.add 0xB6'u8
         e.code.add 0xC0'u8
+      of 4:
+        e.rex(true, 0, int(rax))
+        e.code.add 0xF7'u8
+        e.code.add 0xD0'u8            # not rax
       else:
         nativeFail("E-NATIVE-OP", "унарная операция #" & $ins.imm &
                    " не поддержана", "этап 5: батч hiUnary")
@@ -1924,6 +1928,14 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
           e.movRR(rax, rdx)
       of "<<", ">>":
         e.movRR(rcx, rdx)
+        let shiftBits = if t.kind == tyInt: 64
+                        elif t.kind == tyIntN: max(1, t.intBits)
+                        elif t.kind == tyChar: 8
+                        else: 64
+        e.rex(true, 0, int(rcx))
+        e.code.add 0x83'u8
+        e.code.add 0xE1'u8
+        e.code.add uint8(shiftBits - 1)
         e.rex(true, 0, int(rax))
         e.code.add 0xD3'u8
         if ins.text == "<<":

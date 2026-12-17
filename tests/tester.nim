@@ -1858,6 +1858,14 @@ let negatives = [
   # этап 3 (Н10): builtin'ы ошибки только в catch; сообщение — литерал.
   ("err_error_builtin_outside.conv", "E-UNSUPPORTED"),
   ("err_fail_message_dynamic.conv", "E-FAIL-MESSAGE"),
+  # битовые операторы: типы и 128-битные
+  ("bits_bad_float.conv", "E-TYPE"),
+  ("bits_bad_bool.conv", "E-TYPE"),
+  ("bits_bad_mixed.conv", "E-TYPE"),
+  ("bits_bad_distinct.conv", "E-TYPE"),
+  ("bits_bad_string.conv", "E-TYPE"),
+  ("bits_bad_not_bool.conv", "E-TYPE"),
+  ("bits_bad_128.conv", "E-UNSUPPORTED"),
 ]
 
 for item in negatives:
@@ -2642,6 +2650,7 @@ for item in [("types_int.conv", "types_int", "types-int-ok\n"),
              ("types_float.conv", "types_float", "types-float-ok\n"),
              ("types_float32.conv", "types_float32", "types-float32-ok\n"),
              ("types_wide.conv", "types_wide", "types-wide-ok\n"),
+             ("bits_ops.conv", "bits_ops", "bits-ops-ok\n"),
              ("distinct_basic.conv", "distinct_basic", "distinct-basic-ok\n")]:
   let b = buildFixture(item[0], item[1], @["--debug"])
   checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"

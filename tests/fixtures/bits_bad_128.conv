@@ -1,0 +1,4 @@
+{.profile: system.}
+proc main(): !void =
+  let a: int128 = int128(1)
+  let x = a << 1

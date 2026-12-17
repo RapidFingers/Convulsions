@@ -717,6 +717,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     of "not": ins.imm = 1
     of "-": ins.imm = 2
     of "+": ins.imm = 3
+    of "~": ins.imm = 4
     else: ins.imm = 0
     l.emit(ins)
   of nkBinary:

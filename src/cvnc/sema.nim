@@ -840,7 +840,7 @@ proc resolveTypeFields(s: Sema; n: AstNode) =
 proc constIntResult(cv: var ConstValue; v: int64; typ: Type) =
   cv.kind = ckInt
   cv.intVal = v
-  cv.uintVal = uint64(v)
+  cv.uintVal = cast[uint64](v)
   cv.typ = typ
 
 proc constCopy(cv: var ConstValue; sym: Symbol) =
@@ -936,6 +936,69 @@ proc commonConstType(l, r: ConstValue): Type =
   if r.typ != nil:
     return r.typ
   nil
+
+proc isBitwiseInteger(t: Type): bool =
+  ## Целые, допустимые для `& | ^ ~ << >>`: int, intN/uintN до 64 бит.
+  ## uint8/byte в этом компиляторе представлены как tyChar; char и Rune — нет.
+  if t == nil:
+    return false
+  if t.kind == tyInt:
+    return true
+  if t.kind == tyIntN:
+    return t.intBits in {8, 16, 32, 64}
+  if t.kind == tyChar:
+    return t.name in ["uint8", "byte"]
+  false
+
+proc bitwiseBits(t: Type): int =
+  if t == nil or t.kind == tyInt:
+    return 64
+  if t.kind == tyIntN:
+    return t.intBits
+  if t.kind == tyChar:
+    return 8
+  64
+
+proc bitwiseSigned(t: Type): bool =
+  if t == nil or t.kind == tyInt:
+    return true
+  if t.kind == tyIntN:
+    return t.intSigned
+  if t.kind == tyChar:
+    return false
+  true
+
+proc constIntBitsSigned(ct: Type; bits: var int; signed: var bool) =
+  ## Разрядность и знаковость целого const-типа; необработанные литералы — int64.
+  if ct == nil or ct.kind == tyInt:
+    bits = 64
+    signed = true
+  elif ct.kind == tyIntN or ct.kind == tyChar:
+    bits = bitwiseBits(ct)
+    signed = bitwiseSigned(ct)
+  else:
+    bits = 64
+    signed = true
+
+proc canonConstInt(u: uint64; bits: int; signed: bool): int64 =
+  ## Привести битовый результат к значению ширины типа (усечение + знак).
+  if bits >= 64:
+    return cast[int64](u)
+  let mask = (1'u64 shl bits) - 1'u64
+  var x = u and mask
+  if signed and (x and (1'u64 shl (bits - 1))) != 0:
+    x = x or (not mask)
+  cast[int64](x)
+
+proc arShiftConst(value: int64; cnt: int): int64 =
+  ## Арифметический сдвиг вправо (без зависимости от знаковости `shr`).
+  if cnt <= 0:
+    return value
+  if cnt >= 63:
+    return (if value < 0: -1 else: 0)
+  if value >= 0:
+    return int64(uint64(value) shr cnt)
+  -int64((uint64(-(value + 1)) shr cnt) + 1'u64)
 
 proc coerceConstValue(s: Sema; cv: var ConstValue; target: Type;
                       where: AstNode)
@@ -1036,6 +1099,23 @@ proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue) =
         fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
              "'not' в const требует bool")
       cv.boolVal = not cv.boolVal
+    of "~":
+      if cv.kind != ckInt:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "'~' в const требует целое значение")
+      if cv.typ != nil and cv.typ.kind == tyIntN and cv.typ.intBits > 64:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "битовые операции над " & typeName(cv.typ) & " не поддерживаются",
+             "поддержаны int и intN/uintN до 64 бит")
+      if cv.typ != nil and not isBitwiseInteger(cv.typ):
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "'~' в const требует int или intN/uintN, получен " & typeName(cv.typ))
+      var bits: int
+      var signed: bool
+      constIntBitsSigned(cv.typ, bits, signed)
+      let mask = if bits >= 64: high(uint64) else: (1'u64 shl bits) - 1'u64
+      let u = (not cast[uint64](cv.intVal)) and mask
+      constIntResult(cv, canonConstInt(u, bits, signed), cv.typ)
     else:
       fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
            "унарный оператор '" & n.op & "' в const не поддерживается")
@@ -1131,6 +1211,55 @@ proc evalConstExpr(s: Sema; n: AstNode; cv: var ConstValue) =
       cv.kind = ckBool
       cv.boolVal = res
       cv.typ = s.builtins["bool"]
+    of "&", "|", "^", "<<", ">>":
+      if l.kind != ckInt or r.kind != ckInt:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "битовая операция '" & n.op & "' в const требует целые значения")
+      let ct = commonConstType(l, r)
+      if ct != nil and (ct.kind == tyEnum or ct.kind == tyDistinct):
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "битовая операция над " & typeName(ct) & " запрещена")
+      if ct != nil and ct.kind == tyIntN and ct.intBits > 64:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "битовые операции над " & typeName(ct) & " не поддерживаются",
+             "поддержаны int и intN/uintN до 64 бит")
+      if ct != nil and not isBitwiseInteger(ct):
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "битовая операция в const требует int или intN/uintN, получен " &
+             typeName(ct))
+      var bits: int
+      var signed: bool
+      constIntBitsSigned(ct, bits, signed)
+      var resU: uint64
+      case n.op
+      of "&":
+        resU = cast[uint64](l.intVal) and cast[uint64](r.intVal)
+      of "|":
+        resU = cast[uint64](l.intVal) or cast[uint64](r.intVal)
+      of "^":
+        resU = cast[uint64](l.intVal) xor cast[uint64](r.intVal)
+      of "<<":
+        if r.intVal < 0:
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "отрицательное количество сдвига в const",
+               "count сдвига должен быть неотрицательным")
+        let cnt = cast[uint64](r.intVal) and (if bits >= 64: 63'u64
+                                        else: uint64(bits - 1))
+        resU = cast[uint64](l.intVal) shl int(cnt)
+      else:
+        if r.intVal < 0:
+          fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+               "отрицательное количество сдвига в const",
+               "count сдвига должен быть неотрицательным")
+        let cnt = int(cast[uint64](r.intVal) and (if bits >= 64: 63'u64
+                                            else: uint64(bits - 1)))
+        if signed:
+          resU = cast[uint64](arShiftConst(canonConstInt(
+                   cast[uint64](l.intVal), bits, true), cnt))
+        else:
+          resU = (cast[uint64](l.intVal) and (if bits >= 64: high(uint64)
+                                        else: (1'u64 shl bits) - 1'u64)) shr cnt
+      constIntResult(cv, canonConstInt(resU, bits, signed), ct)
     of "and", "or":
       if l.kind != ckBool or r.kind != ckBool:
         fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
@@ -3123,6 +3252,18 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       if t.kind != tyBool:
         fail("E-TYPE", s.curMod.file, n.line, n.col, "'not' требует bool")
       n.typ = t
+    of "~":
+      if t.kind == tyIntN and t.intBits > 64:
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "унарный '~' над " & typeName(t) & " не поддерживается",
+             "поддержаны int и intN/uintN до 64 бит")
+      if t.kind == tyDistinct:
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "битовая операция над distinct запрещена; разверните значение")
+      if not isBitwiseInteger(t):
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "унарный '~' требует int или intN/uintN, получен " & typeName(t))
+      n.typ = t
     else:
       fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
            "унарный оператор '" & n.op & "' не поддерживается в v0.1")
@@ -3158,6 +3299,29 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
       if ta.kind == tyFloat and n.op == "%":
         fail("E-TYPE", s.curMod.file, n.line, n.col,
              "'%' не поддерживается для float64")
+      n.typ = ta
+    of "&", "|", "^", "<<", ">>":
+      if (ta.kind == tyIntN and ta.intBits > 64) or
+         (tb.kind == tyIntN and tb.intBits > 64):
+        fail("E-UNSUPPORTED", s.curMod.file, n.line, n.col,
+             "битовые операции над int128/uint128 не поддерживаются",
+             "поддержаны int и intN/uintN до 64 бит")
+      if not sameType(ta, tb):
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "битовая операция требует одинаковый тип, получено " &
+             typeName(ta) & " и " & typeName(tb))
+      if ta.kind == tyDistinct:
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "битовая операция над distinct запрещена; разверните значение")
+      if not (isBitwiseInteger(ta) and isBitwiseInteger(tb)):
+        fail("E-TYPE", s.curMod.file, n.line, n.col,
+             "битовая операция требует int или intN/uintN, получен " &
+             typeName(ta))
+      if n.op in ["<<", ">>"] and n.b.kind == nkUnary and n.b.op == "-" and
+         n.b.a.kind == nkIntLit:
+        fail("E-CONST-EXPR", s.curMod.file, n.line, n.col,
+             "отрицательное количество сдвига",
+             "count сдвига должен быть неотрицательным")
       n.typ = ta
     of "==", "!=", "<", "<=", ">", ">=":
       if not sameType(ta, tb):

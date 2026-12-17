@@ -170,6 +170,24 @@ proc binOp(op: string): string =
   of "or": "||"
   else: op
 
+proc shiftMask(t: Type): int =
+  if t.kind == tyInt: 63
+  elif t.kind == tyIntN: max(1, t.intBits) - 1
+  elif t.kind == tyChar: 7
+  else: 63
+
+proc isUnsignedShiftType(t: Type): bool =
+  if t.kind == tyIntN: not t.intSigned
+  elif t.kind == tyChar: true
+  else: false
+
+proc unsignedCType(bits: int): string =
+  case bits
+  of 8: "uint8_t"
+  of 16: "uint16_t"
+  of 32: "uint32_t"
+  else: "uint64_t"
+
 proc localName(slot: int): string =
   "v" & $slot
 
@@ -377,8 +395,36 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiMov:
     acc.add "  " & localName(ins.dst) & " = " & localName(ins.a) & ";\n"
   of hiBinary:
-    acc.add "  " & localName(ins.dst) & " = (" & localName(ins.a) & " " &
-            binOp(ins.text) & " " & localName(ins.b) & ");\n"
+    let ta = hp.slotTypes[ins.a]
+    if ins.text in ["<<", ">>"] and ta != nil and
+       (ta.kind == tyInt or ta.kind == tyIntN or ta.kind == tyChar):
+      let bits = if ta.kind == tyInt: 64
+                 elif ta.kind == tyIntN: max(1, ta.intBits)
+                 else: 8
+      let mask = shiftMask(ta)
+      let a = localName(ins.a)
+      let b = localName(ins.b)
+      let dst = localName(ins.dst)
+      let dct = cType(hp.slotTypes[ins.dst])
+      let uct = unsignedCType(bits)
+      let cnt = "(((uint64_t)(" & b & ")) & " & $mask & "u)"
+      if ins.text == "<<":
+        # Сдвиг влево — через uint64: без UB для отрицательных и count >= bits.
+        acc.add "  " & dst & " = (" & dct & ")((" & uct &
+                ")(((uint64_t)(" & a & ")) << " & cnt & "));\n"
+      elif isUnsignedShiftType(ta):
+        acc.add "  " & dst & " = (" & dct & ")(((uint64_t)(" & a &
+                ")) >> " & cnt & ");\n"
+      else:
+        # Арифметический сдвиг вправо переносимо: отрицательное значение
+        # сдвигается через инверсию uint64, положительное — логически.
+        let x = "((int64_t)(" & a & "))"
+        acc.add "  " & dst & " = (" & dct & ")((" & x & " >= 0) ? " &
+                "(int64_t)(((uint64_t)" & x & ") >> " & cnt &
+                ") : (int64_t)~((~(uint64_t)" & x & ") >> " & cnt & "));\n"
+    else:
+      acc.add "  " & localName(ins.dst) & " = (" & localName(ins.a) & " " &
+              binOp(ins.text) & " " & localName(ins.b) & ");\n"
   of hiStrEqual:
     acc.add "  " & localName(ins.dst) & " = cvn_str_equal(" &
             localName(ins.a) & ", " & localName(ins.b) & ");\n"
@@ -407,6 +453,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
       acc.add "  " & localName(ins.dst) & " = -" & localName(ins.a) & ";\n"
     of 3:
       acc.add "  " & localName(ins.dst) & " = " & localName(ins.a) & ";\n"
+    of 4:
+      acc.add "  " & localName(ins.dst) & " = ~" & localName(ins.a) & ";\n"
     else:
       discard
   of hiConv:

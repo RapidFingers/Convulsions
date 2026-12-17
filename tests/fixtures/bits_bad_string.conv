@@ -1,0 +1,3 @@
+{.profile: system.}
+proc main(): !void =
+  let x = "a" & "b"

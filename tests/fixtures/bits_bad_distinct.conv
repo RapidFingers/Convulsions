@@ -1,0 +1,6 @@
+{.profile: system.}
+type
+  Id = distinct uint64
+proc main(): !void =
+  let a = Id(1)
+  let x = a & a

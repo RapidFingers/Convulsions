@@ -1,0 +1,5 @@
+{.profile: system.}
+proc main(): !void =
+  let a: uint8 = 1
+  let b: uint16 = 2
+  let x = a & b

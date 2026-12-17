@@ -851,7 +851,7 @@ proc parseAtom(p: var Parser): AstNode =
     p.failTok("E-PARSE", "ожидалось выражение, а получено '" & t.text & "'")
 
 proc parseUnary(p: var Parser): AstNode =
-  if p.atOp("-") or p.atOp("+"):
+  if p.atOp("-") or p.atOp("+") or p.atOp("~"):
     let t = p.cur
     let op = t.text
     discard p.advance()
@@ -1075,11 +1075,11 @@ proc parsePostfix(p: var Parser): AstNode =
       break
 
 proc parseMul(p: var Parser): AstNode =
-  result = p.parsePostfix()
+  result = p.parseUnary()
   while p.atOp("*") or p.at(tkStar) or p.atOp("/") or p.atOp("%"):
     let t = p.cur
     discard p.advance()
-    let rhs = p.parsePostfix()
+    let rhs = p.parseUnary()
     var n = newNode(nkBinary, t.line, t.col)
     n.op = t.text
     n.a = result
@@ -1098,14 +1098,62 @@ proc parseAdd(p: var Parser): AstNode =
     n.b = rhs
     result = n
 
-proc parseCmp(p: var Parser): AstNode =
+proc parseShift(p: var Parser): AstNode =
   result = p.parseAdd()
+  while p.atOp("<<") or p.atOp(">>"):
+    let t = p.cur
+    discard p.advance()
+    let rhs = p.parseAdd()
+    var n = newNode(nkBinary, t.line, t.col)
+    n.op = t.text
+    n.a = result
+    n.b = rhs
+    result = n
+
+proc parseBitAnd(p: var Parser): AstNode =
+  result = p.parseShift()
+  while p.atOp("&"):
+    let t = p.cur
+    discard p.advance()
+    let rhs = p.parseShift()
+    var n = newNode(nkBinary, t.line, t.col)
+    n.op = t.text
+    n.a = result
+    n.b = rhs
+    result = n
+
+proc parseBitXor(p: var Parser): AstNode =
+  result = p.parseBitAnd()
+  while p.atOp("^"):
+    let t = p.cur
+    discard p.advance()
+    let rhs = p.parseBitAnd()
+    var n = newNode(nkBinary, t.line, t.col)
+    n.op = t.text
+    n.a = result
+    n.b = rhs
+    result = n
+
+proc parseBitOr(p: var Parser): AstNode =
+  result = p.parseBitXor()
+  while p.atOp("|"):
+    let t = p.cur
+    discard p.advance()
+    let rhs = p.parseBitXor()
+    var n = newNode(nkBinary, t.line, t.col)
+    n.op = t.text
+    n.a = result
+    n.b = rhs
+    result = n
+
+proc parseCmp(p: var Parser): AstNode =
+  result = p.parseBitOr()
   while true:
     if p.atOp("==") or p.atOp("!=") or p.atOp("<") or p.atOp("<=") or
        p.atOp(">") or p.atOp(">="):
       let t = p.cur
       discard p.advance()
-      let rhs = p.parseAdd()
+      let rhs = p.parseBitOr()
       var n = newNode(nkBinary, t.line, t.col)
       n.op = t.text
       n.a = result
