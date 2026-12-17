@@ -1,0 +1,631 @@
+{.profile: system.}
+
+# Минимальный разборщик XML (подмножество для SVG).
+#
+# * Дерево хранится ареной в XmlDocument (Seq[XmlNode]); дети — индексы
+#   Seq[int]. destroyXmlDocument() освобождает всё разом.
+# * Сообщения fail в v0.31 — только строковые литералы, поэтому позиция
+#   ошибки не попадает в текст; line/column сохраняются в узлах и в
+#   XmlDocument для успешного разбора.
+# * elements() возвращает Seq[int] индексов дочерних элементов.
+# * Поддерживается только подмножество XML: декларация, PI, комментарии,
+#   DOCTYPE (пропускается), CDATA, 5 базовых XML-сущностей и 8 именованных
+#   SVG-сущностей, числовые ссылки. DTD, пространства имён и произвольные
+#   именованные сущности не разворачиваются.
+
+import core/mem
+import core/seq
+import core/slice
+import core/string
+
+type
+  XmlAttribute* = object
+    name*: string
+    value*: string
+
+  XmlNodeKind* = enum
+    xnElement
+    xnText
+    xnComment
+
+  XmlNode* = object
+    kind*: XmlNodeKind
+    name*: string
+    attributes*: Seq[XmlAttribute]
+    children*: Seq[int]
+    text*: string
+    line*, column*: int
+
+  XmlDocument* = object
+    alloc*: Allocator
+    nodes*: Seq[XmlNode]
+    rootIdx*: int
+    line*, column*: int
+
+  Cursor = object
+    data: string
+    bytes: Slice[byte]
+    pos: int
+    line: int
+    column: int
+
+proc sliceEqStr(sl: Slice[byte], s: string): bool =
+  if sl.len != s.len:
+    return false
+  let sb = s.bytes()
+  var i = 0
+  while i < sl.len:
+    if sl.at(i) != sb.at(i):
+      return false
+    i = i + 1
+  return true
+
+proc curAtEnd(c: Cursor): bool =
+  return c.pos >= c.bytes.len
+
+proc curPeek(c: Cursor): byte =
+  if c.pos < c.bytes.len:
+    return c.bytes.at(c.pos)
+  return byte(0)
+
+proc curPeekAt(c: Cursor, offset: int): byte =
+  let p = c.pos + offset
+  if p >= 0 and p < c.bytes.len:
+    return c.bytes.at(p)
+  return byte(0)
+
+proc curAdvance(c: var Cursor): byte =
+  let b = c.bytes.at(c.pos)
+  c.pos = c.pos + 1
+  if b == '\n':
+    c.line = c.line + 1
+    c.column = 1
+  else:
+    c.column = c.column + 1
+  return b
+
+proc curSkipWhitespace(c: var Cursor): void =
+  while not curAtEnd(c):
+    let b = curPeek(c)
+    if b == ' ' or b == '\t' or b == '\r' or b == '\n':
+      discard curAdvance(c)
+    else:
+      break
+
+proc curStartsWith(c: Cursor, prefix: string): bool =
+  let pb = prefix.bytes()
+  if c.pos + pb.len > c.bytes.len:
+    return false
+  var i = 0
+  while i < pb.len:
+    if c.bytes.at(c.pos + i) != pb.at(i):
+      return false
+    i = i + 1
+  return true
+
+proc nodeAt(doc: XmlDocument, idx: int): ptr XmlNode =
+  assert(idx >= 0 and idx < doc.nodes.len)
+  let sl = doc.nodes.asSlice()
+  return ptrOffset(sl.data, idx)
+
+proc appendBytes(out: var Seq[byte], src: Slice[byte]): !void {.propagate.} =
+  var i = 0
+  while i < src.len:
+    let b = src.at(i)
+    out.add(b)
+    i = i + 1
+
+proc appendLit(out: var Seq[byte], lit: string): !void {.propagate.} =
+  appendBytes(out, lit.bytes())
+
+proc appendUtf8(out: var Seq[byte], code: int): !void {.propagate.} =
+  if code < 0 or code > 1114111:
+    fail[void](error.Invalid, "XML: неверная числовая сущность")
+  if code >= 55296 and code <= 57343:
+    fail[void](error.Invalid, "XML: суррогатная числовая сущность")
+  if code < 128:
+    out.add(uint8(code))
+    return
+  if code < 2048:
+    out.add(uint8(192 + code / 64))
+    out.add(uint8(128 + code % 64))
+    return
+  if code < 65536:
+    out.add(uint8(224 + code / 4096))
+    out.add(uint8(128 + (code / 64) % 64))
+    out.add(uint8(128 + code % 64))
+    return
+  out.add(uint8(240 + code / 262144))
+  out.add(uint8(128 + (code / 4096) % 64))
+  out.add(uint8(128 + (code / 64) % 64))
+  out.add(uint8(128 + code % 64))
+
+proc namedEntitySlice(body: Slice[byte]): string =
+  if sliceEqStr(body, "amp"):
+    return "&"
+  if sliceEqStr(body, "lt"):
+    return "<"
+  if sliceEqStr(body, "gt"):
+    return ">"
+  if sliceEqStr(body, "quot"):
+    return "\""
+  if sliceEqStr(body, "apos"):
+    return "'"
+  if sliceEqStr(body, "nbsp"):
+    return "\xc2\xa0"
+  if sliceEqStr(body, "ndash"):
+    return "–"
+  if sliceEqStr(body, "mdash"):
+    return "—"
+  if sliceEqStr(body, "hellip"):
+    return "…"
+  if sliceEqStr(body, "copy"):
+    return "©"
+  if sliceEqStr(body, "reg"):
+    return "®"
+  if sliceEqStr(body, "trade"):
+    return "™"
+  if sliceEqStr(body, "deg"):
+    return "°"
+  return ""
+
+proc decodeEntities(a: Allocator, raw: Slice[byte]): !string {.propagate.} =
+  var hasAmp = false
+  var i = 0
+  while i < raw.len:
+    if raw.at(i) == '&':
+      hasAmp = true
+      break
+    i = i + 1
+  if not hasAmp:
+    if raw.len == 0:
+      return ""
+    return fromBytePtr(a, raw.data, raw.len)
+  var out = newSeq[byte](a, 0)
+  defer: out.destroy()
+  i = 0
+  while i < raw.len:
+    let b = raw.at(i)
+    if b != '&':
+      out.add(b)
+      i = i + 1
+      continue
+    var close = 0 - 1
+    var j = i + 1
+    while j < raw.len:
+      if raw.at(j) == ';':
+        close = j
+        break
+      j = j + 1
+    if close < 0:
+      fail[void](error.Invalid, "XML: незакрытая сущность")
+    let body = raw.sub(i + 1, close - i - 1)
+    if body.len == 0:
+      fail[void](error.Invalid, "XML: пустая сущность")
+    if body.at(0) == '#':
+      var code = 0
+      var ok = false
+      var hexPrefix = false
+      if body.len > 1:
+        if body.at(1) == 'x' or body.at(1) == 'X':
+          hexPrefix = true
+      if hexPrefix:
+        var k = 2
+        while k < body.len:
+          let ch = body.at(k)
+          var digit = 0 - 1
+          if ch >= '0' and ch <= '9':
+            digit = int(ch) - int('0')
+          elif ch >= 'a' and ch <= 'f':
+            digit = int(ch) - int('a') + 10
+          elif ch >= 'A' and ch <= 'F':
+            digit = int(ch) - int('A') + 10
+          if digit < 0:
+            ok = false
+            break
+          code = code * 16 + digit
+          ok = true
+          k = k + 1
+      else:
+        ok = body.len > 1
+        var k = 1
+        while k < body.len:
+          let ch = body.at(k)
+          if ch < '0' or ch > '9':
+            ok = false
+            break
+          code = code * 10 + (int(ch) - int('0'))
+          k = k + 1
+      if not ok or code <= 0 or code > 1114111:
+        fail[void](error.Invalid, "XML: неверная числовая сущность")
+      appendUtf8(out, code)
+    else:
+      let lit = namedEntitySlice(body)
+      if lit.len == 0:
+        fail[void](error.Invalid, "XML: неизвестная сущность")
+      appendLit(out, lit)
+    i = close + 1
+  if out.len == 0:
+    return ""
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc decodeBuffer(a: Allocator, raw: var Seq[byte]): !string {.propagate.} =
+  defer: raw.destroy()
+  let sl = raw.asSlice()
+  return decodeEntities(a, sl)
+
+proc decodeAttrValue(a: Allocator, raw: var Seq[byte], attrName: var string): !string {.propagate.} =
+  defer: raw.destroy()
+  errdefer: attrName.destroy()
+  let sl = raw.asSlice()
+  return decodeEntities(a, sl)
+
+proc skipComment(c: var Cursor): !void {.propagate.} =
+  if not curStartsWith(c, "<!--"):
+    fail[void](error.Invalid, "XML: ожидался комментарий")
+  var k = 0
+  while k < 4:
+    discard curAdvance(c)
+    k = k + 1
+  while not curAtEnd(c):
+    if curStartsWith(c, "-->"):
+      k = 0
+      while k < 3:
+        discard curAdvance(c)
+        k = k + 1
+      return
+    discard curAdvance(c)
+  fail[void](error.Invalid, "XML: незакрытый комментарий")
+
+proc readName(a: Allocator, c: var Cursor): !string {.propagate.} =
+  let start = c.pos
+  while not curAtEnd(c):
+    let b = curPeek(c)
+    let ok = (b >= 'a' and b <= 'z') or (b >= 'A' and b <= 'Z') or (b >= '0' and b <= '9') or b == '-' or b == '_' or b == ':' or b == '.'
+    if not ok:
+      break
+    discard curAdvance(c)
+  let count = c.pos - start
+  if count == 0:
+    return ""
+  return substring(a, c.data, start, count)
+
+proc skipDoctype(c: var Cursor): !void {.propagate.} =
+  if not curStartsWith(c, "<!DOCTYPE"):
+    fail[void](error.Invalid, "XML: ожидался DOCTYPE")
+  var depth = 0
+  while not curAtEnd(c):
+    let ch = curAdvance(c)
+    if ch == '[':
+      depth = depth + 1
+    elif ch == ']':
+      depth = depth - 1
+    elif ch == '>' and depth <= 0:
+      return
+  fail[void](error.Invalid, "XML: незакрытый DOCTYPE")
+
+proc addNode(doc: var XmlDocument, kind: XmlNodeKind, text: string,
+             line: int, column: int): !int {.propagate.} =
+  var attrs = newSeq[XmlAttribute](doc.alloc, 0)
+  var kids = newSeq[int](doc.alloc, 0)
+  let n = XmlNode(kind: kind, name: "", attributes: attrs, children: kids,
+                  text: text, line: line, column: column)
+  doc.nodes.add(n)
+  return doc.nodes.len - 1
+
+proc parseElement(doc: var XmlDocument, c: var Cursor): !int {.propagate.} =
+  if curPeek(c) != '<':
+    fail[void](error.Invalid, "XML: ожидался элемент")
+  let line = c.line
+  let column = c.column
+  discard curAdvance(c)
+  if curPeek(c) == '/':
+    fail[void](error.Invalid, "XML: неожиданный закрывающий тег")
+  var attrs0 = newSeq[XmlAttribute](doc.alloc, 0)
+  var kids0 = newSeq[int](doc.alloc, 0)
+  let idx = doc.nodes.len
+  doc.nodes.add(XmlNode(kind: xnElement, name: "", attributes: attrs0,
+                        children: kids0, text: "", line: line,
+                        column: column))
+  let name = readName(doc.alloc, c)
+  if name.len == 0:
+    fail[void](error.Invalid, "XML: пустое имя элемента")
+  let np = nodeAt(doc, idx)
+  np.name = name
+
+  var selfClosing = false
+  var closedTag = false
+  while not closedTag:
+    curSkipWhitespace(c)
+    if curAtEnd(c):
+      fail[void](error.Invalid, "XML: незакрытый тег")
+    if curPeek(c) == '>':
+      discard curAdvance(c)
+      closedTag = true
+      break
+    if curStartsWith(c, "/>"):
+      discard curAdvance(c)
+      discard curAdvance(c)
+      selfClosing = true
+      closedTag = true
+      break
+    var attrName = readName(doc.alloc, c)
+    if attrName.len == 0:
+      fail[void](error.Invalid, "XML: ожидалось имя атрибута")
+    curSkipWhitespace(c)
+    if curPeek(c) != '=':
+      attrName.destroy()
+      fail[void](error.Invalid, "XML: у атрибута нет значения")
+    discard curAdvance(c)
+    curSkipWhitespace(c)
+    let quote = curPeek(c)
+    if quote != byte(34) and quote != byte(39):
+      attrName.destroy()
+      fail[void](error.Invalid, "XML: значение атрибута без кавычек")
+    discard curAdvance(c)
+    var raw = newSeq[byte](doc.alloc, 0)
+    while not curAtEnd(c) and curPeek(c) != quote:
+      let b = curAdvance(c)
+      raw.add(b)
+    if curAtEnd(c):
+      raw.destroy()
+      attrName.destroy()
+      fail[void](error.Invalid, "XML: незакрытые кавычки атрибута")
+    discard curAdvance(c)
+    let value = decodeAttrValue(doc.alloc, raw, attrName)
+    let np2 = nodeAt(doc, idx)
+    var seen = false
+    var k = 0
+    while k < np2.attributes.len:
+      let existing = np2.attributes.get(k)
+      if equal(existing.name, attrName):
+        seen = true
+        break
+      k = k + 1
+    if not seen:
+      np2.attributes.add(XmlAttribute(name: attrName, value: value))
+    else:
+      attrName.destroy()
+      value.destroy()
+
+  if selfClosing:
+    return idx
+
+  while not curAtEnd(c):
+    if curStartsWith(c, "</"):
+      break
+    if curStartsWith(c, "<!--"):
+      let cl = c.line
+      let cc = c.column
+      let start = c.pos + 4
+      skipComment(c)
+      let end = c.pos - 3
+      let text = substring(doc.alloc, c.data, start, end - start)
+      let ci = addNode(doc, xnComment, text, cl, cc)
+      let np3 = nodeAt(doc, idx)
+      np3.children.add(ci)
+      continue
+    if curStartsWith(c, "<![CDATA["):
+      var k = 0
+      while k < 9:
+        discard curAdvance(c)
+        k = k + 1
+      var buf = newSeq[byte](doc.alloc, 0)
+      while not curAtEnd(c) and not curStartsWith(c, "]]>"):
+        let b = curAdvance(c)
+        buf.add(b)
+      if curAtEnd(c):
+        buf.destroy()
+        fail[void](error.Invalid, "XML: незакрытый CDATA")
+      k = 0
+      while k < 3:
+        discard curAdvance(c)
+        k = k + 1
+      let sl = buf.asSlice()
+      var text = ""
+      if sl.len > 0:
+        text = fromBytePtr(doc.alloc, sl.data, sl.len)
+      buf.destroy()
+      let ti = addNode(doc, xnText, text, c.line, c.column)
+      let np3 = nodeAt(doc, idx)
+      np3.children.add(ti)
+      continue
+    if curPeek(c) == '<':
+      let child = parseElement(doc, c)
+      let np3 = nodeAt(doc, idx)
+      np3.children.add(child)
+      continue
+    let tl = c.line
+    let tc = c.column
+    var rawText = newSeq[byte](doc.alloc, 0)
+    while not curAtEnd(c) and curPeek(c) != '<':
+      let b = curAdvance(c)
+      rawText.add(b)
+    let text = decodeBuffer(doc.alloc, rawText)
+    let ti = addNode(doc, xnText, text, tl, tc)
+    let np3 = nodeAt(doc, idx)
+    np3.children.add(ti)
+
+  if not curStartsWith(c, "</"):
+    fail[void](error.Invalid, "XML: элемент не закрыт")
+  discard curAdvance(c)
+  discard curAdvance(c)
+  let closing = readName(doc.alloc, c)
+  defer: closing.destroy()
+  curSkipWhitespace(c)
+  if curPeek(c) != '>':
+    fail[void](error.Invalid, "XML: незакрытый закрывающий тег")
+  discard curAdvance(c)
+  let npf = nodeAt(doc, idx)
+  if not equal(closing, npf.name):
+    fail[void](error.Invalid, "XML: несовпадение закрывающего тега")
+  return idx
+
+proc parseXml*(a: Allocator, source: string): !XmlDocument {.propagate.} =
+  var nodes = newSeq[XmlNode](a, 0)
+  var doc = XmlDocument(alloc: a, nodes: nodes, rootIdx: 0 - 1,
+                        line: 1, column: 1)
+  errdefer: destroyXmlDocument(doc)
+  var c = Cursor(data: source, bytes: source.bytes(), pos: 0,
+                 line: 1, column: 1)
+  var hasBom = false
+  if c.bytes.len >= 3:
+    if c.bytes.at(0) == byte(239) and c.bytes.at(1) == byte(187) and c.bytes.at(2) == byte(191):
+      hasBom = true
+  if hasBom:
+    c.pos = 3
+  curSkipWhitespace(c)
+  while not curAtEnd(c):
+    if curStartsWith(c, "<?xml"):
+      while not curAtEnd(c) and not curStartsWith(c, "?>"):
+        discard curAdvance(c)
+      if curAtEnd(c):
+        fail[void](error.Invalid, "XML: незакрытая декларация XML")
+      discard curAdvance(c)
+      discard curAdvance(c)
+      curSkipWhitespace(c)
+      continue
+    if curStartsWith(c, "<?"):
+      while not curAtEnd(c) and not curStartsWith(c, "?>"):
+        discard curAdvance(c)
+      if curAtEnd(c):
+        fail[void](error.Invalid, "XML: незакрытая инструкция обработки")
+      discard curAdvance(c)
+      discard curAdvance(c)
+      curSkipWhitespace(c)
+      continue
+    if curStartsWith(c, "<!--"):
+      skipComment(c)
+      curSkipWhitespace(c)
+      continue
+    if curStartsWith(c, "<!DOCTYPE"):
+      skipDoctype(c)
+      curSkipWhitespace(c)
+      continue
+    break
+  if curAtEnd(c):
+    fail[void](error.Invalid, "XML: нет ни одного элемента")
+  if curPeek(c) != '<':
+    fail[void](error.Invalid, "XML: ожидался корневой элемент")
+  let rootIdx = parseElement(doc, c)
+  doc.rootIdx = rootIdx
+  let rp = nodeAt(doc, rootIdx)
+  doc.line = rp.line
+  doc.column = rp.column
+  while not curAtEnd(c):
+    curSkipWhitespace(c)
+    if curAtEnd(c):
+      break
+    if curStartsWith(c, "<!--"):
+      skipComment(c)
+      continue
+    fail[void](error.Invalid, "XML: лишние данные после корневого элемента")
+  return doc
+
+proc destroyXmlDocument*(doc: var XmlDocument): void =
+  doc.nodes.destroy()
+  doc.rootIdx = 0 - 1
+
+proc xmlAttribute*(doc: XmlDocument, idx: int, name: string): string =
+  let n = nodeAt(doc, idx)
+  var i = 0
+  while i < n.attributes.len:
+    let attr = n.attributes.get(i)
+    if equal(attr.name, name):
+      return attr.value
+    i = i + 1
+  return ""
+
+proc xmlHasAttribute*(doc: XmlDocument, idx: int, name: string): bool =
+  let n = nodeAt(doc, idx)
+  var i = 0
+  while i < n.attributes.len:
+    let attr = n.attributes.get(i)
+    if equal(attr.name, name):
+      return true
+    i = i + 1
+  return false
+
+proc xmlAttrCount*(doc: XmlDocument, idx: int): int =
+  let n = nodeAt(doc, idx)
+  return n.attributes.len
+
+proc xmlAttrName*(doc: XmlDocument, idx: int, k: int): string =
+  let n = nodeAt(doc, idx)
+  let attr = n.attributes.get(k)
+  return attr.name
+
+proc xmlAttrValue*(doc: XmlDocument, idx: int, k: int): string =
+  let n = nodeAt(doc, idx)
+  let attr = n.attributes.get(k)
+  return attr.value
+
+proc xmlNodeName*(doc: XmlDocument, idx: int): string =
+  let n = nodeAt(doc, idx)
+  return n.name
+
+proc xmlNodeKindOf*(doc: XmlDocument, idx: int): XmlNodeKind =
+  let n = nodeAt(doc, idx)
+  return n.kind
+
+proc xmlNodeLine*(doc: XmlDocument, idx: int): int =
+  let n = nodeAt(doc, idx)
+  return n.line
+
+proc xmlNodeColumn*(doc: XmlDocument, idx: int): int =
+  let n = nodeAt(doc, idx)
+  return n.column
+
+proc xmlChildCount*(doc: XmlDocument, idx: int): int =
+  let n = nodeAt(doc, idx)
+  return n.children.len
+
+proc xmlChildIndex*(doc: XmlDocument, idx: int, k: int): int =
+  let n = nodeAt(doc, idx)
+  return n.children.get(k)
+
+proc elements*(a: Allocator, doc: XmlDocument, idx: int): !Seq[int] {.propagate.} =
+  var out = newSeq[int](a, 0)
+  errdefer: out.destroy()
+  let n = nodeAt(doc, idx)
+  var i = 0
+  while i < n.children.len:
+    let ci = n.children.get(i)
+    let cn = nodeAt(doc, ci)
+    if cn.kind == xnElement:
+      out.add(ci)
+    i = i + 1
+  return out
+
+proc textContent*(a: Allocator, doc: XmlDocument, idx: int): !string {.propagate.} =
+  var out = newSeq[byte](a, 0)
+  defer: out.destroy()
+  let n = nodeAt(doc, idx)
+  var i = 0
+  while i < n.children.len:
+    let ci = n.children.get(i)
+    let cn = nodeAt(doc, ci)
+    if cn.kind == xnText:
+      appendBytes(out, cn.text.bytes())
+    i = i + 1
+  if out.len == 0:
+    return ""
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc describe*(a: Allocator, doc: XmlDocument, idx: int): !string {.propagate.} =
+  let n = nodeAt(doc, idx)
+  let head = concat(a, "<", n.name)
+  if n.attributes.len > 0:
+    let first = n.attributes.get(0)
+    let mid = concat(a, head, " ")
+    let nm = concat(a, mid, first.name)
+    let res = concat(a, nm, "=…>")
+    head.destroy()
+    mid.destroy()
+    nm.destroy()
+    return res
+  let res = concat(a, head, ">")
+  head.destroy()
+  return res

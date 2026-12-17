@@ -2792,6 +2792,7 @@ group("e2e-lang"):
                ("core_math_vec2.conv", "core_math_vec2", "math-vec2-ok\n"),
                ("core_math_mat.conv", "core_math_mat", "math-mat-ok\n"),
                ("core_math_quat.conv", "core_math_quat", "math-quat-ok\n"),
+               ("core_xml.conv", "core_xml", "core-xml-ok\n"),
                ("distinct_basic.conv", "distinct_basic", "distinct-basic-ok\n")]:
     let b = buildFixture(item[0], item[1], @["--debug"])
     checkEq b.code, 0, item[0] & ": собирается (" & b.output & ")"

@@ -1,0 +1,111 @@
+{.profile: system.}
+import core/mem
+import core/seq
+import core/string
+import core/console
+import core/xml
+
+proc badParse(a: Allocator, source: string): !int =
+  var doc = try parseXml(a, source)
+  destroyXmlDocument(doc)
+  return 0
+
+proc parseStatus(a: Allocator, source: string): !int =
+  let r = badParse(a, source) catch:
+    error.Invalid => 1
+    else => propagate
+  return r
+
+proc main(): !void =
+  let a = cAllocator()
+  let sample = "<?xml version=\"1.0\"?>\n<!-- top -->\n<!DOCTYPE svg [ <!ENTITY x \"y\"> ]>\n<svg width=\"100\" height=\"50\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n  <text id=\"t1\" x=\"5\" y=\"6\">A &amp; B &#x41; &#66; &nbsp;</text>\n  <!-- inside -->\n  <g><rect id=\"r1\" xlink:href=\"#t1\" opacity=\"0.5\"/><![CDATA[raw <tag> &]]></g>\n  <empty a=\"dup\" a=\"second\" b='single'/>\n</svg>"
+  var doc = try parseXml(a, sample)
+  defer: destroyXmlDocument(doc)
+
+  let root = doc.rootIdx
+  assert(root >= 0)
+  assert(xmlNodeKindOf(doc, root) == xnElement)
+  assert(equal(xmlNodeName(doc, root), "svg"))
+  assert(xmlNodeLine(doc, root) == 4)
+  assert(xmlNodeColumn(doc, root) == 1)
+  assert(xmlHasAttribute(doc, root, "width"))
+  assert(not xmlHasAttribute(doc, root, "missing"))
+  assert(equal(xmlAttribute(doc, root, "width"), "100"))
+  assert(equal(xmlAttribute(doc, root, "height"), "50"))
+  assert(equal(xmlAttribute(doc, root, "missing"), ""))
+  assert(xmlAttrCount(doc, root) == 3)
+  assert(equal(xmlAttrName(doc, root, 0), "width"))
+  assert(equal(xmlAttrValue(doc, root, 0), "100"))
+  assert(equal(xmlAttrName(doc, root, 2), "xmlns:xlink"))
+  assert(equal(xmlAttrValue(doc, root, 2), "http://www.w3.org/1999/xlink"))
+
+  var rootEls = try elements(a, doc, root)
+  defer: rootEls.destroy()
+  assert(rootEls.len == 3)
+  let textEl = rootEls.get(0)
+  let gEl = rootEls.get(1)
+  let emptyEl = rootEls.get(2)
+  assert(equal(xmlNodeName(doc, textEl), "text"))
+  assert(xmlNodeLine(doc, textEl) == 5)
+  assert(xmlNodeColumn(doc, textEl) == 3)
+  assert(equal(xmlAttribute(doc, textEl, "id"), "t1"))
+  assert(equal(xmlAttribute(doc, textEl, "y"), "6"))
+
+  let textVal = try textContent(a, doc, textEl)
+  defer: textVal.destroy()
+  assert(startsWith(textVal, "A & B A B "))
+  assert(textVal.len == 12)
+
+  assert(equal(xmlNodeName(doc, gEl), "g"))
+  assert(xmlAttrCount(doc, gEl) == 0)
+  var gEls = try elements(a, doc, gEl)
+  defer: gEls.destroy()
+  assert(gEls.len == 1)
+  let rectEl = gEls.get(0)
+  assert(equal(xmlNodeName(doc, rectEl), "rect"))
+  assert(equal(xmlAttribute(doc, rectEl, "xlink:href"), "#t1"))
+  assert(equal(xmlAttribute(doc, rectEl, "opacity"), "0.5"))
+  let gText = try textContent(a, doc, gEl)
+  defer: gText.destroy()
+  assert(equal(gText, "raw <tag> &"))
+
+  assert(equal(xmlNodeName(doc, emptyEl), "empty"))
+  assert(xmlAttrCount(doc, emptyEl) == 2)
+  assert(equal(xmlAttribute(doc, emptyEl, "a"), "dup"))
+  assert(equal(xmlAttribute(doc, emptyEl, "b"), "single"))
+  assert(xmlChildCount(doc, emptyEl) == 0)
+  var emptyEls = try elements(a, doc, emptyEl)
+  defer: emptyEls.destroy()
+  assert(emptyEls.len == 0)
+
+  let comments = xmlChildCount(doc, root)
+  var commentCount = 0
+  var elementCount = 0
+  var ci = 0
+  while ci < comments:
+    let child = xmlChildIndex(doc, root, ci)
+    if xmlNodeKindOf(doc, child) == xnComment:
+      commentCount = commentCount + 1
+    elif xmlNodeKindOf(doc, child) == xnElement:
+      elementCount = elementCount + 1
+    ci = ci + 1
+  assert(commentCount == 1)
+  assert(elementCount == 3)
+
+  let desc = try describe(a, doc, root)
+  defer: desc.destroy()
+  assert(startsWith(desc, "<svg width="))
+  assert(endsWith(desc, ">"))
+
+  assert(try parseStatus(a, "<svg>") == 1)
+  assert(try parseStatus(a, "<svg></g>") == 1)
+  assert(try parseStatus(a, "<svg>&bogus;</svg>") == 1)
+  assert(try parseStatus(a, "<svg>&#0;</svg>") == 1)
+  assert(try parseStatus(a, "<svg width=100/>") == 1)
+  assert(try parseStatus(a, "<svg/>tail") == 1)
+  assert(try parseStatus(a, "") == 1)
+  assert(try parseStatus(a, "<svg><!-- unclosed") == 1)
+  assert(try parseStatus(a, "<svg><![CDATA[x</svg>") == 1)
+  assert(try parseStatus(a, "<svg a=\"x>") == 1)
+
+  try println("core-xml-ok")
