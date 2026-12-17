@@ -15,4 +15,4 @@ proc main(): !void =
     p.id = i
     a.free(p)
     i = i + 1
-  println("reuse-ok")
+  try println("reuse-ok")

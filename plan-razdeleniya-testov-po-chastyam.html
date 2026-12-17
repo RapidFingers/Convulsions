@@ -1,0 +1,907 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тесты по частям, полный прогон — в CI · Convulsions</title>
+<style>
+  :root{
+    --bg:#F7F9FC; --ink:#0F2B46; --muted:#5B7186; --accent:#1F6FEB; --line:#D8E1EA;
+    --alarm:#B3261E;
+    --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+    --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+  }
+  *{box-sizing:border-box}
+  html{background:var(--bg)}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  .doc{max-width:1060px;margin:0 auto;padding:28px 24px 56px;animation:rise .35s ease-out both}
+  @keyframes rise{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion: reduce){.doc{animation:none}}
+  .mono{font-family:var(--mono)}
+  code{font-family:var(--mono);font-size:.88em;color:var(--ink);background:transparent;overflow-wrap:anywhere}
+  a{color:var(--accent)}
+  p{margin:.5em 0}
+
+  /* Шапка */
+  .eyebrow{margin:0 0 8px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:600}
+  h1{font-size:38px;line-height:1.12;letter-spacing:-.02em;margin:0 0 12px;font-weight:750;max-width:22ch}
+  .lede{font-size:17px;color:var(--muted);max-width:72ch;margin:0 0 14px}
+  .goal{margin:14px 0 22px;padding:10px 0 10px 16px;border-left:3px solid var(--accent);font-size:16px;color:var(--ink);max-width:78ch}
+  .kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:0 0 8px}
+  .kpi{border:1px solid var(--line);border-radius:6px;padding:12px 12px 10px;display:flex;flex-direction:column;gap:4px;min-height:116px}
+  .kpi-val{font-size:21px;font-weight:700;letter-spacing:-.01em;color:var(--accent);line-height:1.2}
+  .kpi-label{font-size:13.5px;line-height:1.3;color:var(--ink)}
+  .kpi-src{font-size:11.5px;line-height:1.3;color:var(--muted);margin-top:auto}
+  .source-note{font-size:13px;color:var(--muted);margin:0}
+
+  /* Секции */
+  .section{margin-top:34px;padding-top:22px;border-top:1px solid var(--line);break-inside:avoid}
+  h2{font-size:25px;line-height:1.2;letter-spacing:-.015em;margin:0 0 8px;font-weight:700}
+  h3{font-size:18px;line-height:1.3;margin:18px 0 8px;font-weight:700}
+  .intro{max-width:78ch;color:var(--ink)}
+  .footnote{font-size:13.5px;color:var(--muted);max-width:80ch;margin-top:10px}
+
+  /* Исходная точка */
+  .facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+  .fact{border:1px solid var(--line);border-radius:6px;padding:12px 14px;background:transparent}
+  .fact h3{font-size:14px;letter-spacing:.03em;text-transform:uppercase;color:var(--muted);margin:0 0 6px;font-weight:600}
+  .fact p{margin:0;font-size:15px;line-height:1.5}
+  .fact .big{font-family:var(--mono);font-weight:600}
+
+  /* Структурный центр */
+  .center{border-top:3px solid var(--accent);padding-top:18px}
+  .center-tag{display:inline-block;margin:0 0 8px;font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700;border:1px solid var(--accent);border-radius:999px;padding:2px 10px}
+
+  /* Таблицы */
+  .table-wrap{overflow-x:auto;margin-top:12px;-webkit-overflow-scrolling:touch}
+  table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.45;min-width:640px}
+  .center table{min-width:900px}
+  .center table.fit{min-width:640px}
+  th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600;text-align:left;padding:8px 10px;border-bottom:2px solid var(--line);vertical-align:bottom}
+  td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+  tbody tr:last-child td{border-bottom:none}
+  td.num, th.num{width:28px;color:var(--muted);font-family:var(--mono);font-size:12.5px}
+  td.grp{white-space:nowrap}
+  td.grp code{font-size:13.5px;font-weight:700;color:var(--accent);background:transparent}
+  td.time{white-space:nowrap;font-family:var(--mono);font-size:12.5px}
+  td.time .dash{font-size:16px;color:var(--muted);font-weight:700}
+  td.time .est{color:var(--muted);font-family:var(--sans);font-size:12.5px}
+  .tag{display:inline-block;font-family:var(--mono);font-size:11.5px;letter-spacing:.02em;padding:1px 7px;border-radius:4px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+  .tag.rec{color:var(--accent);border-color:var(--accent);font-weight:700}
+  .tag.no{color:var(--alarm);border-color:var(--alarm)}
+  .tag.crit{color:var(--alarm);border-color:var(--alarm);font-weight:700}
+
+  /* Этапы */
+  .stage{margin-top:34px;padding-top:20px;border-top:2px solid var(--line);break-inside:avoid}
+  .stage-head{display:flex;gap:16px;align-items:flex-start;margin-bottom:6px}
+  .stage-num{font-size:34px;line-height:1;font-weight:700;color:var(--accent);letter-spacing:-.03em;flex:none;padding-top:2px}
+  .stage-head h2{margin:0 0 4px}
+  .phase{display:inline-block;font-family:var(--mono);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--accent);font-weight:600;margin:0}
+  .depends{font-size:13px;color:var(--muted);margin:2px 0 0}
+  .accept{margin-top:12px;padding:8px 12px;border-left:3px solid var(--accent);font-size:14px;color:var(--ink)}
+  .accept strong{font-weight:700}
+  .note{margin-top:12px;font-size:14px;color:var(--muted);max-width:82ch}
+
+  /* Чек-листы */
+  .checklist{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:10px}
+  .checklist li{position:relative;display:block;padding:0;break-inside:avoid}
+  .checklist label{display:flex;gap:12px;align-items:flex-start;cursor:pointer;font-size:16px;line-height:1.45}
+  .checklist input[type="checkbox"]{appearance:none;-webkit-appearance:none;width:19px;height:19px;flex:none;margin:2px 0 0;border:2px solid var(--muted);border-radius:4px;background:transparent;cursor:pointer;position:relative}
+  .checklist input[type="checkbox"]:checked{border-color:var(--accent)}
+  .checklist input[type="checkbox"]:checked::after{content:"";position:absolute;left:4px;top:1px;width:6px;height:10px;border:solid var(--accent);border-width:0 2.5px 2.5px 0;transform:rotate(42deg)}
+  .checklist input[type="checkbox"]:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .checklist .txt{display:block;min-width:0}
+  .checklist .why{display:block;font-size:14px;line-height:1.45;color:var(--muted);margin-top:2px}
+  .checklist li.critical{background:transparent;border-left:3px solid var(--alarm);padding:4px 0 4px 12px;margin-left:-15px}
+  .checklist li.critical input[type="checkbox"]{border-color:var(--alarm)}
+  .checklist li.critical input[type="checkbox"]:checked::after{border-color:var(--alarm)}
+  .checklist li.critical .badge{display:inline-block;font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--alarm);border:1px solid var(--alarm);border-radius:3px;padding:0 5px;margin-right:6px;vertical-align:1px;font-weight:700}
+
+  /* Ресурсы, отказы, люди */
+  .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+  .card{border:1px solid var(--line);border-radius:6px;padding:12px 14px;break-inside:avoid}
+  .card h3{margin:0 0 6px;font-size:15px}
+  .card p,.card li{font-size:14.5px}
+  .card ul{margin:4px 0 0;padding-left:18px}
+  .say-up{border-left:3px solid var(--accent)}
+  .say-down{border-left:3px solid var(--alarm)}
+  .say-down h3{color:var(--alarm)}
+  .failures{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}
+  .failure{border:1px solid var(--line);border-radius:6px;padding:11px 13px;break-inside:avoid}
+  .failure h3{margin:0 0 4px;font-size:15px}
+  .failure p{margin:0;font-size:14.5px;line-height:1.5}
+  .failure .do{display:block;margin-top:5px;color:var(--muted);font-size:14px}
+  .escalate{margin-top:12px;border:1px solid var(--alarm);border-radius:6px;padding:10px 13px;font-size:14.5px}
+  .escalate strong{color:var(--alarm)}
+  .blank{font-family:var(--mono);font-weight:700;letter-spacing:.05em}
+
+  /* Подвал */
+  .footer{margin-top:38px;padding-top:18px;border-top:2px solid var(--line);font-size:13.5px;line-height:1.55;color:var(--muted)}
+  .footer p{margin:5px 0}
+  .footer strong{color:var(--ink)}
+
+  @media (max-width:900px){
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .facts,.two,.failures{grid-template-columns:1fr}
+    h1{font-size:30px}
+  }
+  @media (max-width:560px){
+    .kpis{grid-template-columns:1fr}
+    .doc{padding:20px 16px 40px}
+    .stage-head{gap:10px}
+    .stage-num{font-size:26px}
+  }
+  @media print{
+    @page{margin:13mm}
+    html,body{background:#fff}
+    .doc{max-width:none;padding:0;animation:none}
+    h1{font-size:24pt}
+    .kpis{grid-template-columns:repeat(5,1fr);gap:6px}
+    .kpi{min-height:0;padding:7px 8px}
+    .kpi-val{font-size:14pt}
+    .section,.stage,.card,.failure,.checklist li,.kpi,.fact{break-inside:avoid}
+    .table-wrap{overflow:visible}
+    table{font-size:8.2pt;min-width:0}
+    .center table{min-width:0}
+    th{font-size:7pt}
+    td,th{padding:4px 5px}
+    .checklist label{font-size:10.5pt}
+    .checklist .why{font-size:9pt}
+    .facts,.two,.failures{grid-template-columns:repeat(2,minmax(0,1fr))}
+    details{display:block}
+  }
+</style>
+</head>
+<body>
+<main class="doc">
+
+  <header class="doc-head">
+    <p class="eyebrow mono">Рабочий план · Convulsions 0.31.0</p>
+    <h1>Тесты по частям, полный прогон — в CI</h1>
+    <p class="lede">Для разработчика, который правит компилятор и рантайм Convulsions и запускает тесты десятки раз в день. Документ открывают перед правкой, выбирают группу и смотрят, какую команду выполнить. Вторая половина плана — разобрать накопленное: найти устаревшие тесты и уплотнить повторяющиеся, не потеряв покрытие.</p>
+    <blockquote class="goal">«При написании кода тестировать по частям, а полный прогон делать в CI на GitHub — всё для ускорения разработки. Время выполнения тестов должно логироваться, чтобы оценивать, сколько на них уходит. И проверить, не остались ли устаревшие тесты, а лишние — уплотнить».</blockquote>
+
+    <div class="kpis">
+      <div class="kpi"><span class="kpi-val mono">2.3–2.8 мин</span><span class="kpi-label">полный тёплый прогон</span><span class="kpi-src">docs/TESTING.md, машина разработчика</span></div>
+      <div class="kpi"><span class="kpi-val mono">9.6–10.6 мин</span><span class="kpi-label">холодный прогон</span><span class="kpi-src">docs/TESTING.md, там же</span></div>
+      <div class="kpi"><span class="kpi-val mono">511</span><span class="kpi-label">фикстур <code>.conv</code>, из них 5 — без единой ссылки</span><span class="kpi-src">tests/fixtures, пересчитано 17.12.2026</span></div>
+      <div class="kpi"><span class="kpi-val mono">0 → 10</span><span class="kpi-label">смысловых групп: сейчас нет, цель реестра</span><span class="kpi-src">план, этап 2</span></div>
+      <div class="kpi"><span class="kpi-val mono">156.9 с</span><span class="kpi-label">полный <code>build/tester</code>, 2073 проверки, 17.12.2026; по группам — в реестре</span><span class="kpi-src">замер после подключения фикстур; минуты CI и итоги уплотнения — прочерк до этапов 5–6</span></div>
+    </div>
+    <p class="source-note">Цифры docs/TESTING.md — старые замеры на Windows + MinGW gcc 11.1, 6 ядер; дата замера в файле не указана. Свою базу снять в этапе 1.</p>
+  </header>
+
+  <!-- ================= ИСХОДНАЯ ТОЧКА ================= -->
+  <section class="section" id="baseline">
+    <h2>Исходная точка: что уже есть и чего не хватает</h2>
+    <div class="facts">
+      <div class="fact">
+        <h3>Полный прогон</h3>
+        <p><code>nimble test</code> собирает компилятор (<code>nim c -d:release … src/cvn.nim</code>), затем запускает <code>nim c -r --path:src tests/tester.nim</code>. Один процесс, последовательно, всё или ничего.</p>
+      </div>
+      <div class="fact">
+        <h3>Монолит тестера</h3>
+        <p><code>tests/tester.nim</code> — <span class="big">5 492 строки</span>, <span class="big">118</span> заголовков секций вида <code># --- …</code>, <span class="big">268</span> блоков <code>block:</code>. Аргументы командной строки не разбирает — только переменные окружения. <strong>Запустить часть сейчас нельзя.</strong></p>
+      </div>
+      <div class="fact">
+        <h3>Кэши уже работают</h3>
+        <p><code>tests/tmp/cache</code> (объекты компилятора), <code>tests/tmp/rtobj</code> (объекты C-рантайма), <code>tests/tmp/buildcache</code> (готовые exe фикстур с отпечатком стека). По docs: холодный <span class="big">9.6–10.6 мин</span>, тёплый <span class="big">2.3–2.8 мин</span>, <span class="big">1 957</span> проверок.</p>
+      </div>
+      <div class="fact">
+        <h3>Тайминги уже есть, но узкие</h3>
+        <p><code>CVN_TEST_TIMINGS=1</code> печатает в консоль итог, категории команд (<code>cvn build</code>, <code>gcc</code>, <code>cvn run</code>), топ-10 медленных команд и статистику кэшей. Только по флагу, только в консоль, <strong>без разбивки по секциям и без файла</strong>.</p>
+      </div>
+      <div class="fact">
+        <h3>CI уже гоняет полный прогон</h3>
+        <p><code>.github/workflows/runtime-gates.yml</code> на <code>push</code> и <code>pull_request</code>: job <code>windows</code> — Nim 2.2.16, <code>nimble test</code> и два бенч-гейта; job <code>posix</code> — <code>sh tests/rt/run_posix.sh</code> и echo-гейт. Время никуда не публикуется.</p>
+      </div>
+      <div class="fact">
+        <h3>Отдельная POSIX-дорожка</h3>
+        <p><code>tests/rt/run_posix.sh</code> собирает объекты рантайма один раз и гоняет <span class="big">18</span> юнитов плюс strace-проверку <code>test_fdwait</code>; по docs — около <span class="big">11 с</span> в WSL. В <code>tests/rt</code> лежат 36 файлов <code>.c</code>.</p>
+      </div>
+      <div class="fact">
+        <h3>Кандидаты в устаревшие уже видны</h3>
+        <p>Поиск по имени по репозиторию (17.12.2026) из <span class="big">511</span> фикстур: <strong>5 не упомянуты нигде</strong> — <code>alloc_reuse</code>, <code>io_binary</code>, <code>io_net</code>, <code>io_stream</code>, <code>sockets_refused</code>; ещё <strong>2</strong> (<code>args_count</code>, <code>float_scalar</code>) использует только <code>tools/native/native-diff.ps1</code>. Остальные «непроцитированные» подключены импортами из других фикстур. Поиск по имени — не приговор: нужен структурный индекс.</p>
+      </div>
+      <div class="fact">
+        <h3>xfail-маркеров нет, docs отстал</h3>
+        <p>Механизм <code>xfail</code>/<code>XPASS</code> в тестере есть, но активных вызовов <code>xfail</code> — <span class="big">0</span> («красных тестов этапа 0 не осталось»). Устаревшее ищем не по маркерам, а по ссылкам, дублям и удалённым фичам. В <code>docs/TESTING.md</code> числа разошлись с деревом: «478 фикстур» против 511, «~33 C-юнита» против 36 файлов <code>.c</code>.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= СТРУКТУРНЫЙ ЦЕНТР ================= -->
+  <section class="section center" id="registry" aria-labelledby="registry-h">
+    <p class="center-tag mono">структурный центр</p>
+    <h2 id="registry-h">Реестр групп: одна строка на смысл, ячейки заполняют этапы</h2>
+    <p class="intro">Каждая строка — смысловая группа тестов. Этапы плана не переписывают документ, а заполняют её ячейки: границу, команду, место запуска, время из лога. Пока ячейка не заполнена — там прочерк, а не догадка. Лог у всех групп один: <code>tests/tmp/timings.jsonl</code> (после этапа 3). Два нижних листа — продолжение того же реестра: сводка «аудит / уплотнение» по тем же 10 группам (этапы 4–5) и реестр решений по каждому найденному тесту.</p>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th class="num">#</th>
+            <th>Группа</th>
+            <th>Граница: что входит (секции tests/tester.nim, файлы)</th>
+            <th>Команда после этапа 2 · где</th>
+            <th>Время сейчас (оценка → факт)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="num">1</td>
+            <td class="grp"><code>unit</code></td>
+            <td>Unit-проверки фронтенда: lexer, parser, sema/lower, unit-<code>--lib</code>, модель потоков. Без gcc.</td>
+            <td><code>build/tester unit</code> · локально первой</td>
+            <td class="time">3.0 с <span class="est">135 проверок · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">2</td>
+            <td class="grp"><code>negatives</code></td>
+            <td>Негативные e2e: <code>expectCvnError</code>, <code>bad_*</code>, негативы прагм/чистоты/потоков, ошибки <code>when_*</code>, линт. Диагностика до кодогенерации.</td>
+            <td><code>build/tester negatives</code> · локально</td>
+            <td class="time">3.0 с <span class="est">282 проверки · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">3</td>
+            <td class="grp"><code>e2e-lang</code></td>
+            <td>Успешные e2e без сети/TLS: control flow, типы, массивы, seq, Table, объекты, generics, const/enum/case, when, UTF-8, строки, proc-values/cast, регионы, autodestroy, ошибки, concepts/for, import/export, <code>--lib</code>, print/fmt.</td>
+            <td><code>build/tester e2e-lang</code> · локально</td>
+            <td class="time">34.4 с <span class="est">881 проверка · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">4</td>
+            <td class="grp"><code>e2e-runtime</code></td>
+            <td>Рантайм и stdlib: fiber, threads, serial lane/pure, домены-пулы, аллокаторы и debug-аллокатор, файлы/ФС, время, логи, regex, HTML/static, числа, random, crypto/base64/WS-кодек, dynlib, shutdown/сигналы, SQLite, producer/consumer.</td>
+            <td><code>build/tester e2e-runtime</code> · локально</td>
+            <td class="time">28.5 с <span class="est">404 проверки · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">5</td>
+            <td class="grp"><code>e2e-net</code></td>
+            <td>Сеть и TLS: sockets, TCP, HTTP-роутер и e2e, HTTPS/TLS, WebSocket e2e, гранулярность mbedtls. Нужны gcc и mbedtls.</td>
+            <td><code>build/tester e2e-net</code> · локально, при зависимостях; иначе SKIP в лог</td>
+            <td class="time">5.8 с <span class="est">44 проверки · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">6</td>
+            <td class="grp"><code>cache</code></td>
+            <td>Кэш компилятора и намеренно холодные сборки: <code>--emit-c</code>, incremental/clean/max-size, <code>--no-cache</code>, <code>--cache-dir</code>.</td>
+            <td><code>build/tester cache</code> · локально редко (перед пушем), в CI всегда</td>
+            <td class="time">47.3 с <span class="est">32 проверки · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">7</td>
+            <td class="grp"><code>c-units</code></td>
+            <td>C-юниты Windows: <code>tests/rt/*.c</code> (36 файлов) линкуются с <code>rtobj</code>; секции «C-юнит …» в tester.nim.</td>
+            <td><code>build/tester c-units</code> · локально, после прогрева rtobj</td>
+            <td class="time">29.1 с <span class="est">224 проверки · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">8</td>
+            <td class="grp"><code>cli-docs</code></td>
+            <td><code>version</code>, стиль ANSI, аргументы CLI, примеры из <code>docs/ERRORS.md</code>.</td>
+            <td><code>build/tester cli-docs</code> · локально</td>
+            <td class="time">5.7 с <span class="est">71 проверка · full 17.12</span></td>
+          </tr>
+          <tr>
+            <td class="num">9</td>
+            <td class="grp"><code>posix-rt</code></td>
+            <td>POSIX-дорожка: <code>tests/rt/run_posix.sh</code> — 18 юнитов + strace-проверка <code>fdwait</code>; <code>run_tsan.sh</code> — отдельно, вне обязательного набора.</td>
+            <td><code>sh tests/rt/run_posix.sh</code> · WSL/Linux; CI job <code>posix</code></td>
+            <td class="time">≈ 11 с <span class="est">docs, WSL</span></td>
+          </tr>
+          <tr>
+            <td class="num">10</td>
+            <td class="grp"><code>gates</code></td>
+            <td>Бенч-гейты: <code>bench/echo_server</code>, <code>bench/channel_pingpong</code>.</td>
+            <td>Только CI, job <code>windows</code></td>
+            <td class="time"><span class="dash">—</span> <span class="est">CI, не замерено</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="footnote">Группа 1–8 — это один бинарник tester с именами групп в аргументах; 9–10 живут отдельно. Времена в правом столбце — замер полного прогона 17.12.2026 (кроме <code>posix-rt</code> — docs, и <code>gates</code> — не замерено); источник — <code>tests/tmp/timings.jsonl</code> и <code>tests/tmp/group-timings.txt</code>. Сумма времён по группам не равна полному тёплому прогону: в частичном запуске кэш может собираться заново, а полный тёплый переиспользует <code>tests/tmp</code> — сравнивать нужно одинаковые режимы.</p>
+
+    <h3>Лист аудита и уплотнения: те же 10 групп, этапы 4–5</h3>
+    <p class="intro">Заполняется по мере разбора; цифры берутся из реестра решений и <code>tests/tmp/timings.jsonl</code>, а не из головы.</p>
+    <div class="table-wrap">
+      <table class="fit">
+        <thead>
+          <tr><th>Группа</th><th>Кандидатов на аудит</th><th>Решения: удалить / подключить / слить / оставить</th><th>Слияний (этап 5)</th><th>Δ проверок</th></tr>
+        </thead>
+        <tbody>
+          <tr><td class="grp"><code>unit</code></td><td class="time">3.0 с <span class="est">135 проверок · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>negatives</code></td><td class="time">3.0 с <span class="est">282 проверки · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>e2e-lang</code></td><td class="time">34.4 с <span class="est">881 проверка · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>e2e-runtime</code></td><td class="time">28.5 с <span class="est">404 проверки · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>e2e-net</code></td><td class="time">5.8 с <span class="est">44 проверки · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>cache</code></td><td class="time">47.3 с <span class="est">32 проверки · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>c-units</code></td><td class="time">29.1 с <span class="est">224 проверки · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>cli-docs</code></td><td class="time">5.7 с <span class="est">71 проверка · full 17.12</span></td></tr>
+          <tr><td class="grp"><code>posix-rt</code></td><td class="time">0</td><td class="time">—</td><td class="time"><span class="dash">—</span></td><td class="time"><span class="dash">—</span></td></tr>
+          <tr><td class="grp"><code>gates</code></td><td class="time">0</td><td class="time">—</td><td class="time"><span class="dash">—</span></td><td class="time"><span class="dash">—</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Реестр решений: одна строка на каждое действие с тестом</h3>
+    <p class="intro">Заводится на этапе 4 в <code>docs/TEST-DECISIONS.md</code> и коммитится вместе с изменением теста — тогда diff виден на ревью и в CI. Ниже стартовые строки: то, что видно по поиску имён 17.12.2026; действие и группа уточняются после структурного индекса и прогона.</p>
+    <div class="table-wrap">
+      <table class="fit">
+        <thead>
+          <tr><th>Фикстура / тест</th><th>Группа</th><th>Действие</th><th>Основание (что проверено)</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>alloc_reuse.conv</code></td><td>—</td><td>wire-in или delete</td><td>не упомянута ни в tester.nim, ни в импортах, ни в tools/docs</td></tr>
+          <tr><td><code>io_binary.conv</code></td><td>e2e-runtime (предв.)</td><td>wire-in или delete</td><td>то же; имя похоже на живое покрытие — проверить поведение</td></tr>
+          <tr><td><code>io_net.conv</code></td><td>e2e-net (предв.)</td><td>wire-in или delete</td><td>то же</td></tr>
+          <tr><td><code>io_stream.conv</code></td><td>e2e-runtime (предв.)</td><td>wire-in или delete</td><td>то же</td></tr>
+          <tr><td><code>sockets_refused.conv</code></td><td>e2e-net (предв.)</td><td>wire-in или delete</td><td>то же</td></tr>
+          <tr><td><code>args_count.conv</code></td><td>—</td><td>keep-owner</td><td>использует <code>tools/native/native-diff.ps1</code>; проверить, жив ли инструмент</td></tr>
+          <tr><td><code>float_scalar.conv</code></td><td>—</td><td>keep-owner</td><td>использует <code>tools/native/native-diff.ps1</code>; проверить, жив ли инструмент</td></tr>
+          <tr><td><code>threads_old_name.conv</code></td><td>negatives</td><td>keep-regression</td><td>ждёт E-THREADS-MODE: старые имена должны отклоняться, это не мусор</td></tr>
+          <tr><td><code>threads_old_raw.conv</code></td><td>negatives</td><td>keep-regression</td><td>то же</td></tr>
+          <tr><td colspan="4" class="est">Строка без действия, группы и основания в реестр не попадает. Остальные кандидаты добавляются по мере поиска по смыслу (удалённые из языка фичи, дубли проверок).</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= ВЫБОР ================= -->
+  <section class="section" id="choice">
+    <h2>Как резать и где гонять полный прогон</h2>
+    <p class="intro">Два решения до кода. Оба можно пересмотреть, когда появятся цифры, но начинать нужно с одного.</p>
+
+    <h3>Чем запускать часть</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Вариант</th><th>Что это на самом деле</th><th>Кому подходит</th><th>Вердикт</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>A. Фильтр групп в текущем <code>tester.nim</code></strong></td>
+            <td>Каждая секция получает имя группы, аргументы командной строки выбирают нужные. Один бинарник, хелперы и xfail-учёт остаются на месте. Цена — файл остаётся 5 500 строк, а при правке <code>src/</code> тестер пересобирается, как и раньше.</td>
+            <td>Первый шаг и основной режим для этого репозитория.</td>
+            <td><span class="tag rec">рекомендуется</span></td>
+          </tr>
+          <tr>
+            <td><strong>B. Модули <code>tests/runner.nim</code> + <code>tests/groups/*.nim</code></strong></td>
+            <td>Каждая группа — отдельный Nim-модуль с общей библиотекой хелперов; можно компилировать и запускать параллельно. Цена — дублирование каркаса, общие <code>tests/tmp</code> и фикстуры требуют осторожности при параллельном запуске.</td>
+            <td>Когда разметка A уже мешает: конфликты в монолите, условные хелперы, больше 10–12 групп.</td>
+            <td><span class="tag">запасной</span></td>
+          </tr>
+          <tr>
+            <td><strong>C. Внешние скрипты по файлам фикстур</strong></td>
+            <td>Ничего не менять в тестере, гонять <code>cvn build</code> по подмножеству <code>tests/fixtures</code>. Цена — unit-проверки, C-юниты, кэш-секции и примеры docs внутрь не попадают; xfail/XPASS-учёт теряется.</td>
+            <td>Не подходит для этой задачи.</td>
+            <td><span class="tag no">отсечь</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Где живёт полный прогон</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Вариант</th><th>Что это на самом деле</th><th>Когда брать</th><th>Вердикт</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Один job <code>windows</code> с <code>nimble test</code> + публикация таймингов</strong></td>
+            <td>Уже так устроено в <code>runtime-gates.yml</code> на push/PR: одна установка Nim 2.2.16, кэши <code>tests/tmp</code> работают друг на друга внутри job, один полный результат. Цена — стена равна длине полного прогона.</td>
+            <td>Этот репозиторий: один гейт, один источник времени CI.</td>
+            <td><span class="tag rec">рекомендуется, уже есть</span></td>
+          </tr>
+          <tr>
+            <td><strong>Матрица job'ов по группам</strong></td>
+            <td>Стена короче, только если групп много и они реально параллельны. Каждый job заново скачивает и проверяет Nim, кэш фикстур холодный, минуты Actions расходуются кратно числу job'ов.</td>
+            <td>Когда полный прогон по замеру станет узким местом.</td>
+            <td><span class="tag">отложить</span></td>
+          </tr>
+          <tr>
+            <td><strong>Короткий набор на PR + полный ночью или вручную</strong></td>
+            <td>PR получает быстрый зелёный без полного прогона; регресс ловится позже и не блокирует слияние.</td>
+            <td>Не сейчас: пока нет замера, который доказал бы, что полный гейт — узкое место.</td>
+            <td><span class="tag no">отсечь до цифр</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Что делать с найденным тестом</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Действие</th><th>Что это на самом деле</th><th>Когда применять</th><th>Что проверить перед действием</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>delete</code> · удалить</td>
+            <td>Фикстура или секция не упомянута ни в одном <code>block:</code>, ни в <code>import</code> другой фикстуры, ни в <code>tools/</code>, <code>docs/</code>, CI — и поведение уже покрыто другим тестом.</td>
+            <td>Сначала структурный индекс ссылок, потом удаление; поведение проверено под другим именем.</td>
+            <td>Нет скрытых импортов и ссылок из инструментов; удаление отдельным коммитом; запись в реестре решений.</td>
+          </tr>
+          <tr>
+            <td><code>wire-in</code> · подключить</td>
+            <td>Файл никто не вызывает, но он проверяет живое поведение (похоже на <code>io_net</code>, <code>sockets_refused</code>).</td>
+            <td>Когда по имени тест выглядит сиротой, а по содержанию — нужным покрытием.</td>
+            <td>Собирается и проходит в своей группе; записать в <code>tester.nim</code> в нужную группу, а не «куда-нибудь».</td>
+          </tr>
+          <tr>
+            <td><code>merge</code> · слить</td>
+            <td>Два случая в одной группе с одинаковыми флагами, ожидаемым кодом и stdout, без намеренного panic/exit — один блок с ожиданием на каждый случай.</td>
+            <td>Когда совпадают все ожидания; иначе это не дубль.</td>
+            <td>Ожидание на каждый случай сохранено; счётчик проверок и карта «старое имя → новое» в реестре решений.</td>
+          </tr>
+          <tr>
+            <td><code>keep-regression</code> · оставить</td>
+            <td>Тест проверяет, что устаревшая форма отклоняется (<code>threads_old_name</code>, <code>threads_old_raw</code> ждут E-THREADS-MODE).</td>
+            <td>Всегда, когда фича удалена, а тест охраняет от её возврата.</td>
+            <td>Фича действительно удалена, тест ждёт ошибку и реально её получает.</td>
+          </tr>
+          <tr>
+            <td><code>keep-owner</code> · оставить владельцу</td>
+            <td>Файл не в <code>tester.nim</code>, но его использует инструмент или документация — <code>args_count</code>, <code>float_scalar</code> в <code>native-diff.ps1</code>.</td>
+            <td>Когда ссылка есть вне тестера.</td>
+            <td>Владелец записан в реестр решений; инструмент ещё жив или его судьба решается отдельно.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= ЭТАП 1 ================= -->
+  <section class="stage" id="stage-1">
+    <div class="stage-head">
+      <span class="stage-num mono">01</span>
+      <div>
+        <h2>Замер базы и карта групп</h2>
+        <p class="phase">старт · 1 день · ни одной правки кода до конца этапа</p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li class="critical">
+        <label><input type="checkbox" checked><span class="txt"><span class="badge">критично</span><strong>Снять базовую линию на своей машине:</strong> тёплый <code>nimble test</code>, холодный <code>nimble testClean; nimble test</code>, без build-кэша <code>CVN_TEST_NO_BUILD_CACHE=1</code>. Записать минуты, машину, дату, число проверок.
+        <span class="why">В docs/TESTING.md лежат старые ориентиры (2.3–2.8 / 9.6–10.6 / ≈5.3 мин), но без даты и без текущего состояния; без своей базы «стало быстрее» не доказать.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Сохранить вывод <code>CVN_TEST_TIMINGS=1 nimble test</code></strong> в <code>tests/tmp/timings-baseline.txt</code>.
+        <span class="why">Уже есть категории команд (cvn build / gcc / cvn run), топ-10 медленных команд и статистика кэшей — по ним видно, какие секции стоит выносить отдельными группами.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Разложить 118 заголовков секций <code>tests/tester.nim</code> по 10 группам реестра</strong> и отдельно выписать секции, которым места не нашлось.
+        <span class="why">Группы режутся по существующим швам (комментарии <code># --- …</code>), а не придумываются заново. Бесхозная секция — первый кандидат на потерю при разметке.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Построить индекс ссылок на фикстуры (referenced-by):</strong> для каждого <code>.conv</code> — какие <code>block:</code> <code>tester.nim</code>, <code>import</code> других фикстур, файлы <code>tools/</code>, <code>docs/</code> и CI на него ссылаются.
+        <span class="why">Поиск по имени уже дал 5 фикстур без единой ссылки и 2 у <code>native-diff.ps1</code>, но он не видит импортов и динамических имён; индекс — доказательство перед удалением на этапе 4.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Зафиксировать поля лога:</strong> <code>ts, os, group, seconds, checks, failures, xfails, xpasses, mode (full/part), buildcache_hits, buildcache_misses, rtobj_built, rtobj_reused</code>; путь — <code>tests/tmp/timings.jsonl</code>.
+        <span class="why">Без машиночитаемого формата нельзя суммировать время по прогонам и сравнивать локальный замер с CI. Печать в консоль остаётся для человека.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Пометить в реестре группы с внешними зависимостями</strong> — gcc, mbedtls, WSL.
+        <span class="why">Чтобы на машине без mbedtls группа писала SKIP в лог, а не падала и не притворялась зелёной.</span></span></label>
+      </li>
+    </ul>
+    <p class="note"><strong>Выполнено 17.12.2026:</strong> тёплый прогон — 327.5 с, холодный после <code>nimble testClean</code> — 546.1 с, без build-кэша — 372.6 с; во всех трёх 2058 проверок, xfail 0, xpass 0. Логи: <code>tests/tmp/timings-baseline.txt</code>, <code>timings-baseline-cold.txt</code>, <code>timings-nobuildcache.txt</code>. Окружение: MinGW и uv-python в <code>PATH</code>, <code>TEMP</code> и <code>CVN_CACHE_DIR</code> внутри <code>build/</code>; из-за переноса кэша build cache 4 hit / 266 miss, поэтому тёплый прогон здесь ~5.5 мин, а не 2.3–2.8 из docs. Индекс: <code>tests/tmp/fixture-index.txt</code>, карта: <code>docs/TEST-GROUP-MAP.md</code>.</p>
+    <p class="accept"><strong>Готово, когда:</strong> три числа базы и <code>timings-baseline.txt</code> лежат в <code>tests/tmp</code>; у каждой секции есть группа; поля лога записаны; индекс ссылок на фикстуры построен.</p>
+  </section>
+
+  <!-- ================= ЭТАП 2 ================= -->
+  <section class="stage" id="stage-2">
+    <div class="stage-head">
+      <span class="stage-num mono">02</span>
+      <div>
+        <h2>Разметка секций и запуск части</h2>
+        <p class="phase">2–4 дня · зависит от карты групп этапа 1</p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Добавить в <code>tests/tester.nim</code> разбор аргументов:</strong> без аргументов — все группы (как сейчас); <code>build/tester unit negatives</code> — только перечисленные; <code>build/tester --list</code> — печать имён групп.
+        <span class="why">Полный прогон остаётся поведением по умолчанию: <code>nimble test</code>, CI и привычка «просто запусти всё» продолжают работать без изменений.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Обернуть каждую секцию в <code>group("имя"):</code></strong>; хелперы, общие <code>var</code>/<code>let</code> и процедуры, объявленные между блоками, оставить вне обёрток.
+        <span class="why">В tester.nim процедуры и общие счётчики объявлены по ходу файла; обёртка вокруг них сломает компиляцию или подсчёт проверок.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Сохранить глобальными <code>checksRun</code>, <code>failures</code>, <code>xfails</code>, <code>xpasses</code>, <code>quietChecks</code>, <code>failNotes</code>.</strong> Частичный запуск печатает свой итог и возвращает ненулевой код при провале или XPASS.
+        <span class="why">XPASS — устаревший xfail-маркер, он валит прогон и сейчас; разметка не должна ослаблять это правило.</span></span></label>
+      </li>
+      <li class="critical">
+        <label><input type="checkbox" checked><span class="txt"><span class="badge">критично</span><strong>Проверить полноту разметки:</strong> <code>build/tester</code> без аргументов даёт те же <code>checksRun</code>, <code>xfail</code> и <code>xpass</code>, что монолит до правки; сумма проверок по всем группам равна полному прогону.
+        <span class="why">Главный риск разметки — молча пропущенный <code>block:</code>. Тогда «быстрый зелёный» означает только то, что тест не запускался.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Собрать тестер один раз</strong> <code>nim c -d:release --path:src -o:build/tester tests/tester.nim</code> (сверить с правилом проекта: тестовые бинарники пишутся в <code>build/</code>) и замерить <code>build/tester unit</code>; секунды и checks занести в реестр.
+        <span class="why">Первый фактический замер вместо оценки; заодно проверяется, что сборка отдельно от <code>nimble test</code> не тянет за собой лишнее.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Убедиться, что <code>nimble test</code> по-прежнему собирает <code>bin/cvn</code> и запускает тестер</strong> (без аргументов — все группы).
+        <span class="why">Полный прогон в CI вызывает именно <code>nimble test</code>; его контракт нельзя менять в рамках этапа.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Дописать в <code>docs/TESTING.md</code> раздел «Запуск по частям»</strong>: список групп, команды, таблица «что менял → что гонять».
+        <span class="why">Единственное место, где новый порядок узнают контрибьюторы и агенты; без него вернутся к полному прогону на каждой правке.</span></span></label>
+      </li>
+    </ul>
+    <p class="note"><strong>Честное ограничение:</strong> <code>tester.nim</code> импортирует модули <code>cvnc/*</code> напрямую, поэтому после правки <code>src/</code> он всё равно пересобирается. Экономия — не в компиляции тестера, а в пропуске тяжёлых секций: <code>cache</code>, сетевых таймаутов, части gcc-линковок и примеров из docs. Заодно разметка даёт опору для этапов 4–5: каждый <code>block:</code> принадлежит группе, и его можно найти, сравнить и слить по правилам, а не на глаз.</p>
+    <p class="note"><strong>Выполнено 17.12.2026:</strong> <code>tools/wrap-test-groups.ps1</code> обернул 249 top-level <code>block:</code> в <code>group("…")</code>, <code>tools/wrap-test-groups-extra.ps1</code> — ещё 45 top-level <code>for</code>/<code>if</code> с проверками; добавлены <code>--list</code> и лог групп. Полный прогон — 2058 проверок, 205.2 с, 0 провалов; сумма проверок по группам = 2058 (вне групп не осталось); <code>build/tester unit</code> — 135 проверок, 0.3 с; <code>nimble test</code> работает.</p>
+    <p class="note"><strong>Группы (полный прогон 17.12.2026, после подключения фикстур):</strong> unit 0.1 с / 135, negatives 3.0 с / 282, cli-docs 12.3 с / 71, e2e-net 13.0 с / 44, c-units 29.2 с / 224, cache 46.0 с / 32, e2e-runtime 118.0 с / 404, e2e-lang 134.2 с / 881; всего 2073 проверки, 356.1 с. Первый прогон после разметки был 205.2 с / 2058 проверок — время плавает от прогрева build-кэша.</p>
+        <p class="accept"><strong>Готово, когда:</strong> <code>build/tester --list</code> печатает 10 групп; <code>build/tester unit</code> идёт заметно меньше полного; полный прогон совпадает по счётчикам с базой этапа 1.</p>
+  </section>
+
+  <!-- ================= ЭТАП 3 ================= -->
+  <section class="stage" id="stage-3">
+    <div class="stage-head">
+      <span class="stage-num mono">03</span>
+      <div>
+        <h2>Логирование времени и рабочий цикл</h2>
+        <p class="phase">2–3 дня · можно параллельно с этапом 2 после появления <code>group()</code></p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Писать JSONL-строку на каждую выполненную группу при любом запуске</strong> (полном и частичном), дописывая в <code>tests/tmp/timings.jsonl</code>; в конце печатать короткую сводку «группа, с, проверок, результат».
+        <span class="why">Это и есть требуемое логирование: файл копится между прогонами, по нему видно, сколько итерация реально стоит и куда уходят минуты; поле <code>checks</code> станет базой для дельты покрытия на этапе 5.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Сохранить <code>CVN_TEST_TIMINGS=1</code> как расширенную сводку</strong> (категории команд, топ-10, кэши).
+        <span class="why">На этот флаг ссылается <code>docs/TESTING.md</code>; новый лог его дополняет, а не заменяет.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Выбрать короткий вход для частых случаев:</strong> задача <code>nimble testPart &lt;группы&gt;</code> или просто документированные команды <code>build/tester &lt;группы&gt;</code> — что окажется короче в работе.
+        <span class="why">Если запуск части требует помнить длинную строку, рука снова потянется к <code>nimble test</code>.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Внести в <code>docs/TESTING.md</code> таблицу «что менял → что гонять локально»</strong> (строки ниже).
+        <span class="why">Без неё каждый раз придётся заново выбирать группу — и человек вернётся к полному прогону.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Свести первые 20–30 строк лога в среднее время по группам</strong> и заменить оценки в реестре.
+        <span class="why">Оценки в реестре — только до первого замера; дальше цифры берутся из лога, а не из головы.</span></span></label>
+      </li>
+    </ul>
+
+    <h3>Что менял → что гонять локально</h3>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Что менял</th><th>Локально гонять</th><th>Почему так</th></tr></thead>
+        <tbody>
+          <tr><td><code>lexer</code>, <code>parser</code>, <code>diag</code></td><td><code>unit</code> + <code>negatives</code></td><td>Синтаксис и диагностика видны без gcc.</td></tr>
+          <tr><td><code>sema</code>, типы, generics</td><td><code>unit</code> + <code>negatives</code> + <code>e2e-lang</code></td><td>Нужны и отказы, и успешные программы.</td></tr>
+          <tr><td><code>lower</code>, <code>cgen</code>, кодоген</td><td><code>unit</code> + <code>negatives</code> + <code>e2e-lang</code> + <code>e2e-runtime</code></td><td>Кодоген ломает и язык, и рантайм.</td></tr>
+          <tr><td><code>runtime/*.c</code>, <code>stdlib</code></td><td><code>c-units</code> + <code>e2e-runtime</code> (+ <code>e2e-net</code>, если сеть/TLS)</td><td>C-юниты проверяют рантайм напрямую, e2e — связку с компилятором.</td></tr>
+          <tr><td>кэш компилятора, <code>clean</code>, CLI</td><td><code>cache</code> + <code>cli-docs</code></td><td>Эти секции намеренно холодные и не нужны в обычной итерации.</td></tr>
+          <tr><td><code>docs/ERRORS.md</code></td><td><code>cli-docs</code></td><td>Примеры из документации собираются этой группой.</td></tr>
+          <tr><td>перед пушем</td><td>ничего дополнительно</td><td>Полный <code>nimble test</code> сделает CI; сомневаешься — запусти его локально один раз.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note"><strong>Выполнено 17.12.2026:</strong> одна строка на группу в <code>tests/tmp/timings.jsonl</code> (ts, os, group, seconds, checks, failures, xfails, xpasses, mode); <code>CVN_TEST_TIMINGS=1</code> сохранён; короткий вход — <code>build/tester &lt;группы&gt;</code> и <code>--list</code>; таблица «что менял → что гонять» и замеры по группам — в <code>docs/TESTING.md</code>, сводка — <code>tests/tmp/group-timings.txt</code>.</p>
+    <p class="accept"><strong>Готово, когда:</strong> после <code>build/tester unit</code> в <code>tests/tmp/timings.jsonl</code> появилась строка с группой, секундами и числом проверок; после полного прогона — строки всех групп.</p>
+  </section>
+
+  <!-- ================= ЭТАП 4 ================= -->
+  <section class="stage" id="stage-4">
+    <div class="stage-head">
+      <span class="stage-num mono">04</span>
+      <div>
+        <h2>Аудит: что устарело, а что живо</h2>
+        <p class="phase">1–2 дня · после разметки (этап 2) и первых замеров (этап 3)</p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Завести <code>docs/TEST-DECISIONS.md</code> — реестр решений</strong> (таблица из структурного центра) и записывать туда каждое действие: фикстура или тест, группа, <code>delete / wire-in / merge / keep-regression / keep-owner</code>, основание, дата.
+        <span class="why">Без письменного решения спорные файлы всплывают заново после каждой проверки; реестр коммитится вместе с изменением теста и виден на ревью.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Разобрать 5 фикстур без единой ссылки</strong> — <code>alloc_reuse</code>, <code>io_binary</code>, <code>io_net</code>, <code>io_stream</code>, <code>sockets_refused</code>: для каждой выбрать <code>wire-in</code> или <code>delete</code>.
+        <span class="why">Имена звучат как живое покрытие (io_*, sockets_*). Сначала проверить по структурному индексу, нет ли ссылок и не проверяется ли то же поведение под другим именем; живое — подключить в свою группу, мёртвое — удалить отдельным коммитом.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Закрепить владельцев <code>args_count.conv</code> и <code>float_scalar.conv</code>:</strong> их использует <code>tools/native/native-diff.ps1</code>; проверить, жив ли инструмент, и записать <code>keep-owner</code>.
+        <span class="why">Иначе следующая сверка снова пометит их сиротами, и кто-нибудь их удалит.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Проверить тесты старых имён <code>threads_old_name.conv</code> и <code>threads_old_raw.conv</code></strong> и записать <code>keep-regression</code>.
+        <span class="why">Они ждут ошибку E-THREADS-MODE: это охрана от возврата старых имён, а не устаревший тест. «Старое» не значит «лишнее».</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Искать устаревшее по смыслу, а не только по ссылкам:</strong> тесты фич, удалённых из языка (сверять с <code>CHANGELOG.md</code> и <code>docs/LANGUAGE.md</code>); дублирующие проверки одной ветки в разных секциях; активные <code>xfail</code>-маркеры (сейчас их 0 — перепроверить после разметки); тесты, которые проходят вхолостую и уже ничего не различают.
+        <span class="why">Язык развивается: удалённая фича может оставить тест, который всё ещё зелёный или проверяет уже не то, что задумано.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Освежить числа в <code>docs/TESTING.md</code>:</strong> 478 фикстур → 511 (на 17.12.2026), «~33 C-юнита» → 36 файлов <code>.c</code> и 18 юнитов <code>run_posix.sh</code>; «1 957 проверок» и «314 вызовов cvn build» — только после собственного полного прогона.
+        <span class="why">Документ — вход для следующего аудита; со старыми числами он вводит в заблуждение.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Заполнить в листе аудита колонки «Кандидатов» и «Решения»</strong> по всем 10 группам.
+        <span class="why">Видно, в какой группе накопился мусор, а где чисто; пустая клетка — «не смотрели», а не «ноль».</span></span></label>
+      </li>
+    </ul>
+    <p class="note"><strong>Выполнено 17.12.2026:</strong> заведён <code>docs/TEST-DECISIONS.md</code>; 5 сирот подключены (4 positives с ожиданием stdout и <code>sockets_refused</code> негативом в <code>socketNegatives</code>, <code>alloc_reuse.conv</code> поправлен на <code>try println</code>); <code>args_count</code>/<code>float_scalar</code> — keep-owner (<code>native-diff.ps1</code>, в CI не запускается); <code>threads_old_*</code> — keep-regression (ждут <code>E-THREADS-MODE</code>); индекс пересобран: 511 фикстур, 0 сирот; полный прогон — 2073 проверки, 0 провалов, 156.9 с; поиск по смыслу и лист аудита по 10 группам заполнены. Открыто: нужен ли <code>native-diff.ps1</code> в CI-гейтах.</p>
+    <p class="accept"><strong>Готово, когда:</strong> у каждого кандидата в реестре решений есть действие, группа и основание; удалённые фикстуры не упоминаются нигде; полный прогон зелёный, а изменение <code>checksRun</code> равно числу удалённых или подключённых случаев.</p>
+  </section>
+
+  <!-- ================= ЭТАП 5 ================= -->
+  <section class="stage" id="stage-5">
+    <div class="stage-head">
+      <span class="stage-num mono">05</span>
+      <div>
+        <h2>Уплотнение без потери покрытия</h2>
+        <p class="phase">2–4 дня · зависит от реестра решений этапа 4</p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Слить можно только совпадающее:</strong> одна группа, одинаковый ожидаемый код, одинаковый stdout, одинаковый набор флагов (<code>--release</code>, <code>--threads</code>, <code>--gui</code>, <code>--lib</code>) и одинаковый вид проверки.
+        <span class="why">docs/TESTING.md прямо предупреждает: у фикстур разные ожидаемые коды, stdout, флаги и намеренные panic/exit — склейка «в один-два файла» теряет эти ветки.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Намеренный panic или exit не сливать никогда</strong> — такие случаи остаются отдельными.
+        <span class="why">В общем блоке перестаёт быть видно, какой именно случай паникует; диагностика ломается раньше, чем экономится время.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Сливать на уровне <code>block:</code> в <code>tester.nim</code></strong> — один блок с ожиданием на каждый случай, а не склеиванием <code>.conv</code>-файлов.
+        <span class="why">Ожидание на каждый случай сохраняет различие кодов и сообщений; склейка файлов размывает его в одно общее ожидание.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Сначала объединять одинаковые запуски внутри группы:</strong> несколько проверок, которые собирают один и тот же вход с теми же флагами, — один <code>cvn build</code> и разные проверки вывода.
+        <span class="why">Процесс сборки дороже проверки: сокращение числа запусков даёт время без изменения ожиданий.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Каждое слияние — строка в реестре решений:</strong> старое имя → новое имя случая, группа, что объединено, дата.
+        <span class="why">История git и ссылки из <code>native-diff.ps1</code> должны оставаться прослеживаемыми; если имена случаев сменились, запись в реестре — единственный след.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>После каждого слияния — проверка ожиданий, а не только «зелено»:</strong> полный <code>build/tester</code> или затронутая группа; число проверок совпадает с прежним за вычетом удалённых дублей, XPASS и провалов нет; в реестр решений записано, какое ожидание исчезло и где оно сохранилось.
+        <span class="why">«Стало зелёным» не доказывает, что случай всё ещё выполняется; доказательство — учтённое ожидание.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Не уплотнять ради числа:</strong> если для слияния нужно менять флаги, ожидания или убирать случай — не сливать, записать в реестр решений «оставить».
+        <span class="why">Цель — меньше времени и дублей, а не красивая строка «стало N тестов». Сколько слияний выйдет — станет видно только после этапа 4, поэтому в листе аудита прочерк.</span></span></label>
+      </li>
+    </ul>
+    <p class="note"><strong>Проверено 17.12.2026 (этап 5):</strong> повторяющиеся <code>buildFixture</code> (<code>gui_basic</code> ×3, <code>when_basic</code>, <code>when_dead_code</code>, <code>when_import_missing</code> ×2) различаются флагами или ожиданиями; одинаковых вызовов <code>cvn build</code> с теми же аргументами не найдено. Безопасных слияний нет — 0 слияний, запись в <code>docs/TEST-DECISIONS.md</code>. Пункт «число запусков уменьшилось» не достигнут сознательно: правила этапа запрещают склеивать разные ожидания.</p>
+    <p class="accept"><strong>Готово, когда:</strong> число запусков или файлов уменьшилось, ни одно ожидаемое поведение не пропало, все слияния есть в реестре решений, полный прогон и CI зелёные, а выигрыш во времени виден в <code>timings.jsonl</code>.</p>
+  </section>
+
+  <!-- ================= ЭТАП 6 ================= -->
+  <section class="stage" id="stage-6">
+    <div class="stage-head">
+      <span class="stage-num mono">06</span>
+      <div>
+        <h2>CI: полный прогон остаётся гейтом, время — на видном месте</h2>
+        <p class="phase">1–2 дня · зависит от лога этапа 3 и уплотнённого набора этапа 5</p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li class="critical">
+        <label><input type="checkbox"><span class="txt"><span class="badge">критично</span><strong>Оставить <code>nimble test</code> в job <code>windows</code> обязательным на <code>push</code> и <code>pull_request</code></strong> — это единственный полный гейт; локальные части его не заменяют.
+        <span class="why">Разметка нужна для скорости итераций, а не для права не гонять полный набор. В <code>runtime-gates.yml</code> триггеры уже стоят.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Убедиться, что CI гоняет уже уплотнённый набор этапов 4–5:</strong> удаления и слияния закоммичены вместе с <code>docs/TEST-DECISIONS.md</code>, diff реестра решений виден в PR.
+        <span class="why">Гейт должен запирать итог аудита, а не исходный монолит; по реестру решений на ревью видно, что именно исчезло и почему.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>После <code>nimble test</code> дописывать markdown-таблицу групп в <code>$env:GITHUB_STEP_SUMMARY</code></strong> — время видно в Summary каждого прогона.
+        <span class="why">Искать цифры в логах Actions никто не станет; Summary — то место, куда смотрят после красного или долгого прогона.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Загружать <code>tests/tmp/timings.jsonl</code> артефактом</strong> через <code>actions/upload-artifact</code>; версию action взять актуальную на момент правки, не из этого плана.
+        <span class="why">Нужна история по коммитам: локальный и CI-лог в одном формате сравниваются построчно.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Писать в лог <code>mode=full</code>, <code>os</code> и SHA коммита;</strong> локальные строки — <code>mode=part</code>.
+        <span class="why">Иначе «часть» и «полный» и разные машины смешаются в одну статистику.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>По первому прогону выписать wall-time job'ов <code>windows</code> и <code>posix</code></strong> в реестр (поле «CI-минуты» сейчас — прочерк).
+        <span class="why">Порог эскалации из раздела отказов можно поставить только по реальной цифре, а не по ощущению.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Job <code>posix</code> по составу не трогать:</strong> <code>run_posix.sh</code> — около 11 с (docs, WSL), гейт уже работает; логирование для него — по желанию, после Windows.
+        <span class="why">Не расширять объём этапа тем, что и так быстро и зелёное.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Кэш <code>tests/tmp</code> в CI — только если замер покажет, что это нужно:</strong> <code>actions/cache</code> с ключом по <code>src/stdlib/runtime/fixtures</code>.
+        <span class="why">Кэш CI без ключа-отпечатка может маскировать поломки кэша компилятора — а секция <code>cache</code> как раз их и проверяет.</span></span></label>
+      </li>
+    </ul>
+    <p class="note"><strong>Выполнено 17.12.2026:</strong> в <code>runtime-gates.yml</code> добавлены шаги «Test timings summary» (таблица групп из последнего полного прогона в <code>GITHUB_STEP_SUMMARY</code>) и «Upload test timings» (<code>actions/upload-artifact@v4</code>, <code>tests/tmp/timings.jsonl</code>, <code>if: always()</code>); в JSONL добавлено поле <code>commit</code> из <code>GITHUB_SHA</code>; job <code>windows</code> по-прежнему запускает обязательный <code>nimble test</code>, job <code>posix</code> не менялся. Не проверено: реальный прогон в Actions, wall-time job&apos;ов и факт загрузки артефакта — нужен push/PR.</p>
+    <p class="note"><strong>Исправлено 17.12.2026:</strong> <code>c-sync</code> — <code>now_ms()</code> на Windows переведён с <code>GetTickCount64</code> (шаг ~15.6 мс) на <code>QueryPerformanceCounter</code>, <code>t0</code> снимается до <code>cvn_task_spawn</code>; <code>c-timer-batch</code> — порог коалесинга ослаблен с 50% до 75% (гонка с drain&apos;ом). <code>build/tester c-units</code> — 5 прогонов подряд по 224 проверки, 0 провалов; полный <code>build/tester</code> — 2073 проверки, 0 провалов, 156.9 с. Детали в <code>docs/TESTING.md</code>.</p>
+    <p class="accept"><strong>Готово, когда:</strong> в Summary прогона на GitHub видна таблица групп, артефакт <code>timings.jsonl</code> скачан и содержит <code>mode=full</code>; job <code>windows</code> по-прежнему красный при любом провале или XPASS.</p>
+  </section>
+
+  <!-- ================= ЭТАП 7 ================= -->
+  <section class="stage" id="stage-7">
+    <div class="stage-head">
+      <span class="stage-num mono">07</span>
+      <div>
+        <h2>Сверка и регламент</h2>
+        <p class="phase">после 1–2 недель работы по-новому · аудит свежести повторяется</p>
+      </div>
+    </div>
+    <ul class="checklist">
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Раз в неделю смотреть <code>timings.jsonl</code>:</strong> топ-3 групп по времени; рост группы больше чем на 30–50% без правок в ней — разобрать.
+        <span class="why">Порог предложен, поправить по факту. Чаще всего причина — новые тяжёлые тесты, кэш или таймауты, а не «машина тормозит».</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Если сумма частичных прогонов стабильно дороже полного тёплого (2.3–2.8 мин по docs)</strong> — укрупнить группы или гонять их одним заходом.
+        <span class="why">Полный тёплый прогон переиспользует <code>tests/tmp</code>, а пять запусков по отдельности могут собирать кэш заново.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Зафиксировать правило в <code>docs/TESTING.md</code>:</strong> локально — затронутые группы, полный — CI; полный локально — когда сомневаешься.
+        <span class="why">Правило должно быть записано один раз, а не пересказываться в чате каждому новому участнику.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox" checked><span class="txt"><strong>Обновить реестр фактическими временами</strong> и убрать из него пометки «оценка».
+        <span class="why">Это критерий готовности всего плана: документ перестаёт быть гипотезой.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Повторять аудит свежести при каждом удалении фичи:</strong> удаление из языка или <code>CHANGELOG.md</code> сопровождается строкой в реестре решений — удалить, перевести в <code>negatives</code> или <code>keep-regression</code>.
+        <span class="why">Аудит — не разовая акция: язык развивается, и устаревшие тесты появляются снова; так 5 сирот и нашлись 17.12.2026.</span></span></label>
+      </li>
+      <li>
+        <label><input type="checkbox"><span class="txt"><strong>Раз в месяц пересобирать индекс referenced-by:</strong> искать новые фикстуры без ссылок, новые дубли и разошедшиеся числа в <code>docs/TESTING.md</code>; спорные — в реестр решений.
+        <span class="why">Индекс дешёвый и ловит именно то, что не видно глазами: файлы, отключённые от тестера прошлой правкой.</span></span></label>
+      </li>
+    </ul>
+    <p class="accept"><strong>Готово, когда:</strong> в реестре нет ни одной оценки, таблица «что менял → что гонять» реально используется при правках, а ежемесячный прогон индекса ссылок назначен или внесён в привычный цикл.</p>
+  </section>
+
+  <!-- ================= РЕСУРСЫ ================= -->
+  <section class="section" id="resources">
+    <h2>Сколько это стоит</h2>
+    <p class="intro">Оценка на 17.12.2026; труд — разработчика, который знает этот репозиторий. Часы — вилки, не обязательства.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Ресурс</th><th>Экономно</th><th>Комфортно</th><th>Примечание</th></tr></thead>
+        <tbody>
+          <tr><td>Разметка <code>tester.nim</code> и фильтр групп</td><td class="time">4–6 ч</td><td class="time">8–12 ч</td><td><span class="est">оценка</span>; зависит от того, сколько секций потребуют переноса хелперов</td></tr>
+          <tr><td>Логирование: JSONL, сводка, поля</td><td class="time">1–2 ч</td><td class="time">2–3 ч</td><td><span class="est">оценка</span></td></tr>
+          <tr><td>CI: Summary, артефакт, <code>mode/os/SHA</code></td><td class="time">0.5–1 ч</td><td class="time">1–2 ч</td><td><span class="est">оценка</span>; версии <code>actions/*</code> сверить при правке</td></tr>
+          <tr><td>Замеры базы, документация, регламент</td><td class="time">1–2 ч</td><td class="time">2–3 ч</td><td><span class="est">оценка</span></td></tr>
+          <tr><td>Аудит устаревших: индекс ссылок, разбор кандидатов, решения</td><td class="time">2–3 ч</td><td class="time">4–6 ч</td><td><span class="est">оценка</span>; стартово 9 файлов-кандидатов, дальше — поиск по смыслу</td></tr>
+          <tr><td>Уплотнение: слияния, проверка ожиданий, реестр решений</td><td class="time">2–4 ч</td><td class="time">6–10 ч</td><td><span class="est">оценка</span>; объём слияний — прочерк до этапа 4</td></tr>
+          <tr><td><strong>Итого труд</strong></td><td class="time"><strong>10.5–18 ч</strong></td><td class="time"><strong>23–36 ч</strong></td><td><span class="est">сумма строк выше, оценка</span></td></tr>
+          <tr><td>Полный тёплый прогон (как сейчас)</td><td class="time">2.3–2.8 мин</td><td class="time">2.3–2.8 мин</td><td>docs/TESTING.md, машина разработчика; дата не указана</td></tr>
+          <tr><td>Холодный / без build-кэша (как сейчас)</td><td class="time">9.6–10.6 мин</td><td class="time">≈ 5.3 мин</td><td>docs/TESTING.md; разные режимы, не складывать</td></tr>
+          <tr><td>Одна группа локально</td><td class="time">—</td><td class="time">—</td><td>прочерк: заполняется из лога после этапа 2</td></tr>
+          <tr><td>Полный прогон в CI (минуты Actions)</td><td class="time">—</td><td class="time">—</td><td>прочерк: появится в Actions после этапа 6</td></tr>
+          <tr><td>Сколько тестов удастся удалить и слить</td><td class="time">—</td><td class="time">—</td><td>стартовые кандидаты — 5 фикстур без ссылок; остальное покажет этап 4</td></tr>
+          <tr><td>Выигрыш времени от уплотнения</td><td class="time">—</td><td class="time">—</td><td>прочерк: сравнить <code>timings.jsonl</code> до и после этапа 5</td></tr>
+          <tr><td>Ожидание в цикле правки (было → станет)</td><td class="time">—</td><td class="time">—</td><td>сравнить по <code>timings.jsonl</code> через 1–2 недели</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ================= ОТКАЗЫ ================= -->
+  <section class="section" id="failures">
+    <h2>Что ломается и что тогда делать</h2>
+    <div class="failures">
+      <div class="failure">
+        <h3>Секция не попала ни в одну группу</h3>
+        <p>Обёртка потерялась при разметке, и тест молча не запускается.</p>
+        <span class="do">Контроль полноты из этапа 2: полный <code>build/tester</code> без аргументов против суммы по группам — должны совпасть <code>checksRun</code>, <code>xfail</code>, <code>xpass</code> с базой. Расхождение — блокер, пока не найдена секция.</span>
+      </div>
+      <div class="failure">
+        <h3>Локально нет gcc или mbedtls</h3>
+        <p>Группа <code>e2e-net</code> или часть <code>e2e-runtime</code> не могут собраться.</p>
+        <span class="do">Группа пишет <code>SKIP (нет mbedtls)</code> в лог и не считается зелёной проверкой; полный CI добирает её. Тихо отключать тест нельзя.</span>
+      </div>
+      <div class="failure">
+        <h3><code>cache</code> локально падает или тянется вечно</h3>
+        <p>Секции намеренно холодные: свежий <code>--cache-dir</code>, <code>--no-cache</code>, <code>clean</code>.</p>
+        <span class="do"><code>nimble testClean</code> и <code>CVN_TEST_NO_BUILD_CACHE=1</code> отделяют кэш от кода; при сомнении смотреть полный прогон в CI. В обычном цикле <code>cache</code> не гонять.</span>
+      </div>
+      <div class="failure">
+        <h3>XPASS после разметки</h3>
+        <p>Тест, помеченный <code>xfail</code>, прошёл — этап реализован, маркер устарел.</p>
+        <span class="do">Не подавлять: прогон, как и сейчас, должен стать красным. Снять маркер и перенести тест в его раздел, как описано в комментарии <code>xfail</code>.</span>
+      </div>
+      <div class="failure">
+        <h3>Монолит мешает: конфликты, условные хелперы</h3>
+        <p>Разметка в 5 500 строках начинает тормозить правки сильнее, чем экономит.</p>
+        <span class="do">Переход на вариант B: <code>tests/runner.nim</code> + <code>tests/groups/*.nim</code>. Команды запуска и формат лога не меняются.</span>
+      </div>
+      <div class="failure">
+        <h3>POSIX-падение только на Linux</h3>
+        <p>На Windows всё зелёное, job <code>posix</code> красный.</p>
+        <span class="do">Повторить <code>sh tests/rt/run_posix.sh</code> в WSL и сравнить с логом job'а; если не воспроизводится — разбирать окружение runner'а, а не отключать гейт.</span>
+      </div>
+      <div class="failure">
+        <h3>Частичный прогон использует старые exe из buildcache</h3>
+        <p>Группа прошла подозрительно быстро, а поведение изменилось.</p>
+        <span class="do">Это тот же кэш фикстур, а не ошибка разметки: посмотреть в логе <code>buildcache_hits/misses</code>; при сомнении — <code>nimble testClean</code> или <code>CVN_TEST_NO_BUILD_CACHE=1</code>.</span>
+      </div>
+      <div class="failure">
+        <h3>CI-прогон стал долгим или дорогим</h3>
+        <p>Полный гейт перестал укладываться в приемлемое время или минуты Actions выходят за бюджет.</p>
+        <span class="do">Сначала цифра из Summary, потом решение: кэш <code>tests/tmp</code>, затем матрица. Порог — ниже.</span>
+      </div>
+      <div class="failure">
+        <h3>Удалили фикстуру, а её подключал импорт или инструмент</h3>
+        <p>Поиск по имени не увидел ссылку из другой фикстуры или <code>tools/</code>, и сборка упала.</p>
+        <span class="do">Перед удалением — только структурный индекс этапа 1 и прогон полного <code>build/tester</code>. Ошибка нашлась после коммита — вернуть файл из git и дополнить индекс, а не «чинить» тест.</span>
+      </div>
+      <div class="failure">
+        <h3>Слияние потеряло ожидание</h3>
+        <p>Прогон зелёный, но один из случаев больше не выполняется — склеили разные коды, флаги или stdout.</p>
+        <span class="do">Сверять не только «зелено», а число проверок и список ожиданий из реестра решений; слияние откатить по записи «старое имя → новое имя», затем оставить случаи раздельными.</span>
+      </div>
+      <div class="failure">
+        <h3>Устаревший тест проходит вхолостую</h3>
+        <p>Фича удалена или переименована, а тест всё ещё зелёный и ничего не различает.</p>
+        <span class="do">Сначала выяснить, что он проверяет на самом деле: если фича удалена — <code>delete</code>; если тест ждёт отказа от старой формы — <code>keep-regression</code>; если проверяет живое поведение — <code>wire-in</code>.</span>
+      </div>
+      <div class="failure">
+        <h3>Уплотнение упирается в разные ожидания</h3>
+        <p>Два случая похожи, но у них разные флаги, коды выхода, stdout или это намеренный panic/exit.</p>
+        <span class="do">Это не дубль: не сливать, записать в реестр решений «оставить» и причину. Цель уплотнения — меньше запусков, а не меньше файлов любой ценой.</span>
+      </div>
+    </div>
+    <p class="escalate"><strong>Где решаю сам, а где выношу на обсуждение:</strong> правка одной группы, полей лога или Summary, удаление или подключение фикстуры с записью в реестре решений — решаю сам. Меняю контракт <code>nimble test</code> для других, подключаю матрицу job'ов или кэш CI, ввожу ночной полный прогон, удаляю тест с уникальным ожиданием — обсуждаю. Порог по времени: если job <code>windows</code> дольше <span class="blank">___ мин</span> (вписать после первого замера) — вопрос поднимается, а не решается молча.</p>
+  </section>
+
+  <!-- ================= ЛЮДИ ================= -->
+  <section class="section" id="people">
+    <h2>Если в работе участвуют другие: что говорить и чего не говорить</h2>
+    <p class="intro">Если в репозитории один человек и нет агентов — блок сводится к одной строке в <code>docs/TESTING.md</code>. Если рядом контрибьюторы или ИИ-агенты — формулировки ниже срабатывают, а противоположные тихо ломают порядок.</p>
+    <div class="two">
+      <div class="card say-up">
+        <h3>Говорить</h3>
+        <ul>
+          <li>«Локально перед пушем — группы из таблицы “что менял → что гонять” в <code>docs/TESTING.md</code>; полный прогон делает CI. Время пишется в <code>tests/tmp/timings.jsonl</code>».</li>
+          <li>«Сомневаешься в группе — один раз запусти <code>nimble test</code>; это исключение, а не правило».</li>
+          <li>В описании PR: «Локально: <code>unit</code>, <code>negatives</code>. CI: полный <code>nimble test</code>, ссылка на прогон».</li>
+          <li>«Удаляю фикстуру X: она нигде не упомянута, поведение покрыто Y — запись в <code>docs/TEST-DECISIONS.md</code>».</li>
+          <li>«<code>threads_old_name</code>, <code>threads_old_raw</code> оставляю: это регрессия на отклонение старых имён, а не мусор».</li>
+        </ul>
+      </div>
+      <div class="card say-down">
+        <h3>Не говорить</h3>
+        <ul>
+          <li>«Гоняй всё локально, так надёжнее» — возвращает 2.5–10 минут на каждую итерацию и обесценивает разметку.</li>
+          <li>«Тесты по частям — значит полный можно не ждать» — CI-гейт остаётся обязательным.</li>
+          <li>«Разметка ускорит сборку» — ускоряется цикл за счёт пропуска тяжёлых секций; компиляция <code>tester.nim</code> после правки <code>src/</code> никуда не исчезает.</li>
+          <li>«Тест старый — значит лишний» и «удалим всё, на что нет ссылки в tester.nim» — ссылки бывают из импортов и инструментов; сначала индекс и запись в реестр решений.</li>
+          <li>«Уплотним, чтобы было меньше тестов» — цель — меньше запусков и дублей, а не красивое число; склейка разных флагов, кодов или panic теряет покрытие.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= ПОДВАЛ ================= -->
+  <footer class="footer">
+    <p><strong>Проверено 17.12.2026</strong> по файлам репозитория <code>Lang/Convulsions</code> (git HEAD <code>02c5c9a</code>, версия в <code>cvn.nimble</code> — 0.31.0): <code>cvn.nimble</code>; <code>tests/tester.nim</code> — 5 492 строки, 118 заголовков секций, 268 блоков, переменные окружения, активных вызовов <code>xfail</code> — 0; <code>docs/TESTING.md</code> — ориентиры 2.3–2.8 / 9.6–10.6 / ≈5.3 мин, 1 957 проверок; <code>.github/workflows/runtime-gates.yml</code>; <code>tests/rt/run_posix.sh</code> — 18 вызовов <code>run_unit</code>, ≈11 с по docs; количество фикстур — 511 по <code>tests/fixtures</code>, из них поиском имён 17.12.2026 найдено 5 без единой ссылки (<code>alloc_reuse</code>, <code>io_binary</code>, <code>io_net</code>, <code>io_stream</code>, <code>sockets_refused</code>) и 2 у <code>tools/native/native-diff.ps1</code> (<code>args_count</code>, <code>float_scalar</code>); <code>threads_old_name/raw</code> ждут E-THREADS-MODE.</p>
+    <p><strong>Не проверено, оставлено прочерком:</strong> фактическое время на текущей машине (полный прогон не запускался), время по группам, минуты GitHub Actions, порог эскалации <span class="blank">___ мин</span>, доступность gcc/mbedtls/WSL; покрыто ли поведение 5 фикстур без ссылок под другими именами (нужен структурный индекс этапа 1), сколько слияний реально возможно, запускается ли <code>native-diff.ps1</code> в CI. Внешние источники и тарифы не запрашивались; даты старых замеров в docs/TESTING.md нет. До реальных трат времени и CI-минут: снять базу этапа 1; при правке workflow сверить актуальные версии <code>actions/*</code>.</p>
+    <p><strong>Про файл:</strong> самодостаточный HTML без сети и скриптов, отметки в чекбоксах не сохраняются (в предпросмотре недоступно хранилище), файл рассчитан на печать в PDF.</p>
+  </footer>
+
+</main>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1,4 +1,4 @@
-name: runtime-gates
+﻿name: runtime-gates
 
 on:
   push:
@@ -59,7 +59,31 @@ jobs:
           & (Join-Path $nimBin 'nimble.exe') --version
       - name: Windows runtime and compiler tests
         run: nimble test
+      - name: Test timings summary
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $log = 'tests/tmp/timings.jsonl'
+          if (-not (Test-Path $log)) { Write-Output 'timings.jsonl не найден'; exit 0 }
+          $rows = Get-Content $log -Encoding utf8 | ForEach-Object { try { $_ | ConvertFrom-Json } catch {} } | Where-Object { $_.mode -eq 'full' }
+          $latest = @{}
+          foreach ($r in $rows) { if (-not $latest.ContainsKey($r.group) -or $r.ts -gt $latest[$r.group].ts) { $latest[$r.group] = $r } }
+          $md = @('## Время групп тестов', '', '| Группа | Время, с | Проверок | Провалов |', '|---|---:|---:|---:|')
+          $sum = 0.0; $checks = 0
+          foreach ($k in ($latest.Keys | Sort-Object)) { $r = $latest[$k]; $sum += $r.seconds; $checks += $r.checks; $md += ('| {0} | {1:N1} | {2} | {3} |' -f $r.group, $r.seconds, $r.checks, $r.failures) }
+          $md += ('| **Итого** | **{0:N1}** | **{1}** | |' -f $sum, $checks)
+          $md | Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          $md | ForEach-Object { Write-Output $_ }
+      - name: Upload test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-timings-windows
+          path: tests/tmp/timings.jsonl
+          if-no-files-found: ignore
       - name: Windows channel_pingpong gate
         run: pwsh -NoProfile -File bench/channel_pingpong/run_bench.ps1 -Repeats 1
       - name: Windows echo gate
         run: pwsh -NoProfile -File bench/echo_server/run_bench.ps1 -Repeats 1
+

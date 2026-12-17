@@ -52,7 +52,12 @@ static int64_t cpu_ms(void) {
 
 static int64_t now_ms(void) {
 #ifdef _WIN32
-  return (int64_t)GetTickCount64();
+  static LARGE_INTEGER freq;
+  LARGE_INTEGER c;
+  if (freq.QuadPart == 0)
+    QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&c);
+  return (int64_t)(c.QuadPart * 1000 / freq.QuadPart);
 #else
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -127,9 +132,9 @@ static cvn_error run_tests(void) {
       de.wg = g;
       de.delay_ms = 20;
       cvn_waitgroup_add(g, 1);
+      t0 = now_ms();
       t = cvn_task_spawn(done_later, &de, (int64_t)sizeof de,
                          (int64_t)sizeof(int));
-      t0 = now_ms();
       CHECK(cvn_waitgroup_wait(g, -1), "blocking wait returned true");
       elapsed = now_ms() - t0;
       CHECK(elapsed >= 20, "blocking wait took at least the delay");
