@@ -1,0 +1,40 @@
+{.profile: system.}
+import core/math
+import core/console
+
+# Скаляры core/math: C-обёртки float32, min/max/clamp, Pi32.
+
+const
+  Zero32: float32 = 0.0
+  Half32: float32 = 0.5
+
+proc near(a: float32, b: float32): bool =
+  return fabsf(a - b) < 0.00001
+
+proc main(): !void =
+  assert(sqrtf(4.0) == 2.0)
+  assert(fabsf(Zero32 - 2.5) == 2.5)
+  assert(floorf(1.9) == 1.0)
+  assert(floorf(Zero32 - 1.1) == Zero32 - 2.0)
+  assert(ceilf(1.1) == 2.0)
+  assert(ceilf(Zero32 - 1.9) == Zero32 - 1.0)
+  assert(roundf(2.5) == 3.0)
+  assert(roundf(Zero32 - 2.5) == Zero32 - 3.0)
+  assert(near(sinf(Zero32), Zero32))
+  assert(near(cosf(Zero32), 1.0))
+  assert(near(tanf(Zero32), Zero32))
+  assert(near(acosf(1.0), Zero32))
+  assert(minF(2.0, 3.0) == 2.0)
+  assert(maxF(2.0, 3.0) == 3.0)
+  assert(clampF(5.0, Zero32, 1.0) == 1.0)
+  assert(clampF(Zero32 - 1.0, Zero32, 1.0) == Zero32)
+  assert(clampF(0.25, Zero32, 1.0) == 0.25)
+  assert(clamp01(Half32) == Half32)
+  assert(clamp01(2.0) == 1.0)
+  assert(minI(2, 3) == 2)
+  assert(maxI(2, 3) == 3)
+  assert(clampI(5, 0, 1) == 1)
+  assert(clampI(0 - 1, 0, 1) == 0)
+  assert(Pi32 > 3.14)
+  assert(Pi32 < 3.15)
+  try println("math-scalars-ok")

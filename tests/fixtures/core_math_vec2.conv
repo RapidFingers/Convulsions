@@ -1,0 +1,33 @@
+{.profile: system.}
+import core/math
+import core/console
+
+# Vec2 core/math: арифметика, длина, нормализация (включая нулевой вектор).
+
+const Zero32: float32 = 0.0
+
+proc near(a: float32, b: float32): bool =
+  return fabsf(a - b) < 0.00001
+
+proc main(): !void =
+  let a = vec2(1.0, 2.0)
+  let b = vec2(3.0, 4.0)
+  let s = addV2(a, b)
+  assert(s.x == 4.0 and s.y == 6.0)
+  let d = subV2(b, a)
+  assert(d.x == 2.0 and d.y == 2.0)
+  let m = mulV2(a, 3.0)
+  assert(m.x == 3.0 and m.y == 6.0)
+  let n = negV2(a)
+  assert(n.x == Zero32 - 1.0 and n.y == Zero32 - 2.0)
+  assert(dotV2(a, b) == 11.0)
+  assert(lengthV2(vec2(3.0, 4.0)) == 5.0)
+  let z = zeros()
+  assert(z.x == Zero32 and z.y == Zero32)
+  let nz = normalizeV2(z)
+  assert(nz.x == Zero32 and nz.y == Zero32)
+  let u = normalizeV2(vec2(3.0, 4.0))
+  assert(near(u.x, 0.6) and near(u.y, 0.8))
+  let p = perpendicular(a)
+  assert(p.x == Zero32 - 2.0 and p.y == 1.0)
+  try println("math-vec2-ok")

@@ -1,0 +1,45 @@
+{.profile: system.}
+import core/math
+import core/console
+
+# Mat4 core/math: column-major, порядок matMul, transpose, matMulVec4, rotationZ.
+
+const Zero32: float32 = 0.0
+
+proc near(a: float32, b: float32): bool =
+  return fabsf(a - b) < 0.00001
+
+proc main(): !void =
+  let t = translation(vec3(1.0, 2.0, 3.0))
+  let s = scaling(vec3(2.0, 3.0, 4.0))
+  let m = matMul(t, s)
+  # column-major: масштаб умножает столбцы, перенос остаётся в столбце 3
+  assert(m.m[0][0] == 2.0)
+  assert(m.m[1][1] == 3.0)
+  assert(m.m[2][2] == 4.0)
+  assert(m.m[3][0] == 1.0)
+  assert(m.m[3][1] == 2.0)
+  assert(m.m[3][2] == 3.0)
+  assert(m.m[0][1] == Zero32)
+  assert(m.m[0][3] == Zero32)
+  # порядок matMul: s*t != t*s
+  let st = matMul(s, t)
+  assert(st.m[3][0] == 2.0)
+  assert(st.m[3][1] == 6.0)
+  assert(st.m[3][2] == 12.0)
+  # transpose
+  let tt = transpose(t)
+  assert(tt.m[0][3] == 1.0)
+  assert(tt.m[3][0] == Zero32)
+  # matMulVec4: перенос точки
+  let p = matMulVec4(t, vec4(1.0, 0.0, 0.0, 1.0))
+  assert(p.x == 2.0 and p.y == 2.0 and p.z == 3.0 and p.w == 1.0)
+  # поворот Z на 90 градусов: (1,0,0,1) -> (0,1,0,1)
+  let rz = rotationZ(radians(90.0))
+  let v = matMulVec4(rz, vec4(1.0, 0.0, 0.0, 1.0))
+  assert(near(v.x, Zero32) and near(v.y, 1.0) and near(v.z, Zero32) and near(v.w, 1.0))
+  # identity не меняет точку
+  let id = identity()
+  let same = matMulVec4(id, vec4(1.0, 2.0, 3.0, 1.0))
+  assert(same.x == 1.0 and same.y == 2.0 and same.z == 3.0 and same.w == 1.0)
+  try println("math-mat-ok")

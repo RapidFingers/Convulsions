@@ -1,0 +1,36 @@
+{.profile: system.}
+import core/math
+import core/console
+
+# Quat core/math: quatToMat4 совпадает с rotationZ, нулевой кватернион,
+# порядок quatMul(a, b) = сначала b, затем a.
+
+const Zero32: float32 = 0.0
+
+proc near(a: float32, b: float32): bool =
+  return fabsf(a - b) < 0.0001
+
+proc main(): !void =
+  let q = quatFromAxisAngle(vec3(0.0, 0.0, 1.0), radians(90.0))
+  let m = quatToMat4(q)
+  let rz = rotationZ(radians(90.0))
+  var c = 0
+  while c < 4:
+    var r = 0
+    while r < 4:
+      assert(near(m.m[c][r], rz.m[c][r]))
+      r = r + 1
+    c = c + 1
+  # нулевой кватернион нормализуется в тождественный
+  let z = normalizeQuat(Quat(x: 0.0, y: 0.0, z: 0.0, w: 0.0))
+  assert(z.x == Zero32 and z.y == Zero32 and z.z == Zero32 and z.w == 1.0)
+  # композиция: quatMul(a, b) = сначала b, затем a
+  let qx = quatFromAxisAngle(vec3(1.0, 0.0, 0.0), radians(90.0))
+  let qz = quatFromAxisAngle(vec3(0.0, 0.0, 1.0), radians(90.0))
+  let firstXThenZ = quatMul(qz, qx)
+  let mv = matMulVec4(quatToMat4(firstXThenZ), vec4(0.0, 1.0, 0.0, 1.0))
+  assert(near(mv.x, Zero32) and near(mv.y, Zero32) and near(mv.z, 1.0) and near(mv.w, 1.0))
+  let firstZThenX = quatMul(qx, qz)
+  let mv2 = matMulVec4(quatToMat4(firstZThenX), vec4(0.0, 1.0, 0.0, 1.0))
+  assert(near(mv2.x, Zero32 - 1.0) and near(mv2.y, Zero32) and near(mv2.z, Zero32) and near(mv2.w, 1.0))
+  try println("math-quat-ok")

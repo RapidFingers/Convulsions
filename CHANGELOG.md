@@ -2,6 +2,27 @@
 
 ## Не выпущено
 
+### core/math: скаляры, векторы, матрицы и кватернионы
+
+- Новый `core/math`: float32-обёртки `<math.h>` (`sqrtf`, `fabsf`, `floorf`,
+  `ceilf`, `roundf`, `sinf`, `cosf`, `tanf`, `acosf`), `minF/maxF/clampF/`
+  `clamp01/minI/maxI/clampI`, константа `Pi32`.
+- Типы и операции: `Vec2` (`vec2`, `zeros`, `addV2/subV2/mulV2/negV2`,
+  `dotV2`, `lengthV2`, `normalizeV2`, `perpendicular`), `Vec3`, `Vec4`
+  (`vec3/vec4`, `addV3/subV3/mulV3/negV3`, `dotV3`, `crossV3`, `lengthV3`,
+  `normalizeV3`, `addV4/subV4/mulV4`), `Mat4` (column-major, `identity`,
+  `matMul`, `matMulVec4`, `transpose`, `translation`, `scaling`, `rotation`,
+  `rotationX/Y/Z`), `Quat` (`quatFromAxisAngle`, `normalizeQuat`, `quatMul`,
+  `quatToMat4`), `radians`/`degrees`.
+- Проекции `lookAt`, `perspective`, `orthographic` остались в `Comedia/math`
+  (depth range `[0, 1]`, один потребитель); `Rect`/`Affine2` остаются в
+  Cotext до `core/geom`.
+- Cotext `base/math`, `base/geometry` и Cassets `svg/geometry` переведены на
+  `core/math` через адаптеры старых имён; `Comedia/math` реэкспортирует
+  `core/math` и оставляет проекции.
+- Тесты: `tests/fixtures/core_math_scalars.conv`, `core_math_vec2.conv`,
+  `core_math_mat.conv`, `core_math_quat.conv` в `group("e2e-lang")`.
+
 ### core/console и core/io: потоки и бинарные данные
 
 - Печать в консоль вынесена из `core/io` в `core/console` (`println`,
