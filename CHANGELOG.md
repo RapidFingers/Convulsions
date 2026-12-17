@@ -2,6 +2,27 @@
 
 ## Не выпущено
 
+### core/zlib и core/zip: deflate, контрольные суммы и ZIP-архивы
+
+- Новый `core/zlib`: распаковка deflate по RFC 1951 (stored, fixed и dynamic
+  Huffman), `inflateRaw`/`zlibDecompress` (RFC 1950 с проверкой Adler-32),
+  запись `deflateRaw`/`zlibCompress` только stored-блоками (валидно, без сжатия;
+  LZ77 — отдельная задача), а также `crc32Update`/`crc32`/`crc32String` и
+  `adler32`/`adler32String`. Табличные вызовы `cassets/base/bits` заменены
+  операторами `& | ^ ~ << >>`.
+- Новый `core/zip`: чтение и запись ZIP (store и deflate, UTF-8 имена, CRC-32),
+  безопасная распаковка `extractZip`, `ZipLimits` с прежними лимитами
+  (`4096` записей / `64 МиБ` на запись / `256 МиБ` всего), явный отказ ZIP64,
+  шифрования, multi-disk и неподдерживаемых методов. Импорты Cassets заменены
+  на `core/io`, `core/file`, `core/fs` и `core/zlib`; добавлены приватные
+  offset-хелперы поверх `ByteReader`.
+- Cassets: `base/zlib.conv`, `base/checksums.conv` и `zip.conv` оставлены
+  совместимыми обёртками (`import` + `export from`) над `core/zlib` и `core/zip`.
+- Тесты: `tests/fixtures/core_zlib.conv` и `tests/fixtures/core_zip.conv` в
+  `group("e2e-lang")` — контрольные суммы, внешние потоки fixed/dynamic,
+  отказы inflate, roundtrip ZIP, внешний deflate-архив, безопасность имён,
+  дубликаты, лимиты, CRC mismatch и отклонение неподдерживаемых заголовков.
+
 ### core/math: скаляры, векторы, матрицы и кватернионы
 
 - Новый `core/math`: float32-обёртки `<math.h>` (`sqrtf`, `fabsf`, `floorf`,

@@ -1,0 +1,452 @@
+{.profile: system.}
+
+# ZIP-архивы: чтение, запись и безопасная распаковка.
+#
+# Поддерживается обычный ZIP: store (0) и deflate (8), UTF-8 имена, CRC-32.
+# ZIP64, шифрование и multi-disk отвергаются явно. Запись идёт через
+# zlib.deflateRaw (stored-блоки): поток валиден, но данные не сжимает,
+# поэтому encodeZip кладёт запись методом store, если deflate не уменьшил
+# размер (сейчас — всегда store). Распаковка deflate использует
+# zlib.inflateRaw (полный RFC 1951).
+#
+# В Convulsions нет исключений: ошибки возвращаются как !T с кодом
+# error.Invalid (неверный архив/опасное имя), error.Bounds (чтение за
+# границей буфера — хелперы offset-чтения) или error.Io (файл).
+# Ошибки содержат статические префиксные сообщения "ZIP: ...".
+#
+# Упрощения:
+# - нет ZIP64 (размеры/смещения 32-битные);
+# - нет data descriptor с неизвестными размерами (читаются размеры из
+#   центрального каталога);
+# - extractZip проверяет имена строго лексически (isSafeEntryName отклоняет
+#   абсолютные пути, '..', '.', пустые компоненты, '\\', ':' и NUL), без
+#   канонизации absolutePath; симлинки не распознаются — атрибуты читаются
+#   только на флаг каталога (0x10), запись идёт как обычного файла;
+#   дубликаты ищутся линейно в Seq[string] без учёта ASCII-регистра.
+
+import core/mem
+import core/string
+import core/slice
+import core/seq
+import core/fs as fs
+import core/io
+import core/file
+import core/zlib as zlib
+
+const
+  LocalSignature: uint32 = 0x04034B50
+  CentralSignature: uint32 = 0x02014B50
+  EndSignature: uint32 = 0x06054B50
+
+type
+  ZipLimits* = object
+    ## Ограничения, защищающие от бомб и гигантских архивов.
+    maxEntries*: int
+    maxEntryBytes*: int
+    maxTotalBytes*: int
+
+  ZipEntry* = object
+    name*: string
+    data*: string
+    directory*: bool
+
+  ZipArchive* = object
+    entries*: Seq[ZipEntry]
+
+proc zipArchiveDestroy(ar: var ZipArchive): void {.destructor.} =
+  ar.entries.destroy()
+  ar = ZipArchive()
+
+proc defaultZipLimits*(): ZipLimits =
+  return ZipLimits(maxEntries: 4096, maxEntryBytes: 67108864,
+                   maxTotalBytes: 268435456)
+
+proc zipLimitsValid(limits: ZipLimits): ZipLimits =
+  var result = limits
+  if result.maxEntries <= 0:
+    result.maxEntries = 4096
+  if result.maxEntryBytes <= 0:
+    result.maxEntryBytes = 67108864
+  if result.maxTotalBytes <= 0:
+    result.maxTotalBytes = 268435456
+  return result
+
+proc zipRequire(data: string, offset: int, count: int): !void {.propagate.} =
+  if offset < 0 or count < 0 or offset + count > data.len:
+    fail[void](error.Bounds, "ZIP: read out of bounds")
+
+proc zipU16LeAt(data: string, offset: int): !uint16 {.propagate.} =
+  zipRequire(data, offset, 2)
+  var br = newByteReader(data.bytes())
+  readerSeek(br, offset)
+  return readU16Le(br)
+
+proc zipU32LeAt(data: string, offset: int): !uint32 {.propagate.} =
+  zipRequire(data, offset, 4)
+  var br = newByteReader(data.bytes())
+  readerSeek(br, offset)
+  return readU32Le(br)
+
+proc zipBytesAt(a: Allocator, data: string, offset: int, count: int): !string {.propagate.} =
+  zipRequire(data, offset, count)
+  return substring(a, data, offset, count)
+
+proc isSafeEntryName*(name: string): bool =
+  ## Относительный путь без `..`, абсолютных корней, дисков Windows,
+  ## обратных слэшей и NUL.
+  let b = name.bytes()
+  if b.len == 0:
+    return false
+  let first = b.at(0)
+  if first == '/' or first == '\\':
+    return false
+  var i = 0
+  while i < b.len:
+    let ch = b.at(i)
+    if ch == '\\' or ch == ':' or ch == uint8(0):
+      return false
+    i = i + 1
+  var n = b.len
+  if b.at(n - 1) == '/':
+    n = n - 1
+  if n == 0:
+    return false
+  var start = 0
+  var j = 0
+  while j <= n:
+    var isEnd = false
+    if j == n:
+      isEnd = true
+    else:
+      if b.at(j) == '/':
+        isEnd = true
+    if isEnd:
+      let partLen = j - start
+      if partLen == 0:
+        return false
+      if partLen == 1:
+        if b.at(start) == '.':
+          return false
+      if partLen == 2:
+        if b.at(start) == '.' and b.at(start + 1) == '.':
+          return false
+      start = j + 1
+    j = j + 1
+  return true
+
+proc normalizeEntryName*(a: Allocator, name: string): !string {.propagate.} =
+  ## Проверяет имя и возвращает его владеющую копию (прямые слэши).
+  if not isSafeEntryName(name):
+    return fail[string](error.Invalid, "ZIP: unsafe entry name")
+  return concat(a, name, "")
+
+proc decodeZip*(a: Allocator, data: string,
+                limits: ZipLimits): !ZipArchive {.propagate.} =
+  ## Разбирает ZIP из строки. Все размеры проверяются до распаковки.
+  let lim = zipLimitsValid(limits)
+  if data.len < 22:
+    return fail[ZipArchive](error.Invalid, "ZIP: archive too short")
+  var eocd = 0 - 1
+  let start = data.len - 22
+  var stop = data.len - 22 - 65535
+  if stop < 0:
+    stop = 0
+  var pos = start
+  while pos >= stop:
+    let sig = zipU32LeAt(data, pos)
+    if sig == EndSignature:
+      eocd = pos
+      break
+    pos = pos - 1
+  if eocd < 0:
+    return fail[ZipArchive](error.Invalid, "ZIP: end of central directory not found")
+
+  let disk = zipU16LeAt(data, eocd + 4)
+  let cdDisk = zipU16LeAt(data, eocd + 6)
+  if disk != uint16(0) or cdDisk != uint16(0):
+    return fail[ZipArchive](error.Invalid, "ZIP: multi-disk archives are not supported")
+  let countRaw = zipU16LeAt(data, eocd + 10)
+  let count = int(countRaw)
+  let centralSizeRaw = zipU32LeAt(data, eocd + 12)
+  let centralSize = int(centralSizeRaw)
+  let centralOffsetRaw = zipU32LeAt(data, eocd + 16)
+  let centralOffset = int(centralOffsetRaw)
+  if count > lim.maxEntries:
+    return fail[ZipArchive](error.Invalid, "ZIP: too many entries")
+  if centralOffset < 0 or centralSize < 0 or centralOffset + centralSize > data.len:
+    return fail[ZipArchive](error.Invalid, "ZIP: central directory out of bounds")
+  if centralOffsetRaw == uint32(0xFFFFFFFF) or centralSizeRaw == uint32(0xFFFFFFFF):
+    return fail[ZipArchive](error.Invalid, "ZIP: ZIP64 is not supported")
+
+  var entries = newSeq[ZipEntry](a, 0)
+  errdefer: entries.destroy()
+  var p = centralOffset
+  var total = 0
+  var idx = 0
+  while idx < count:
+    let csig = zipU32LeAt(data, p)
+    if csig != CentralSignature:
+      return fail[ZipArchive](error.Invalid, "ZIP: bad central directory signature")
+    let flags = zipU16LeAt(data, p + 8)
+    let compression = zipU16LeAt(data, p + 10)
+    let crc = zipU32LeAt(data, p + 16)
+    let compSizeRaw = zipU32LeAt(data, p + 20)
+    let compSize = int(compSizeRaw)
+    let uncompSizeRaw = zipU32LeAt(data, p + 24)
+    let uncompSize = int(uncompSizeRaw)
+    let nameLenRaw = zipU16LeAt(data, p + 28)
+    let nameLen = int(nameLenRaw)
+    let extraLenRaw = zipU16LeAt(data, p + 30)
+    let extraLen = int(extraLenRaw)
+    let commentLenRaw = zipU16LeAt(data, p + 32)
+    let commentLen = int(commentLenRaw)
+    let localOffsetRaw = zipU32LeAt(data, p + 42)
+    let localOffset = int(localOffsetRaw)
+    if (flags & uint16(1)) != uint16(0):
+      return fail[ZipArchive](error.Invalid, "ZIP: encrypted archives are not supported")
+    if compression != uint16(0) and compression != uint16(8):
+      return fail[ZipArchive](error.Invalid, "ZIP: unsupported compression method")
+    if uncompSize > lim.maxEntryBytes:
+      return fail[ZipArchive](error.Invalid, "ZIP: entry exceeds size limit")
+    if compSize < 0 or compSize > lim.maxEntryBytes * 2 + 1024:
+      return fail[ZipArchive](error.Invalid, "ZIP: invalid compressed size")
+    total = total + uncompSize
+    if total > lim.maxTotalBytes:
+      return fail[ZipArchive](error.Invalid, "ZIP: archive exceeds total limit")
+    let namePos = p + 46
+    p = p + 46 + nameLen + extraLen + commentLen
+
+    let lsig = zipU32LeAt(data, localOffset)
+    if lsig != LocalSignature:
+      return fail[ZipArchive](error.Invalid, "ZIP: bad local header signature")
+    let localNameLenRaw = zipU16LeAt(data, localOffset + 26)
+    let localNameLen = int(localNameLenRaw)
+    let localExtraLenRaw = zipU16LeAt(data, localOffset + 28)
+    let localExtraLen = int(localExtraLenRaw)
+    let dataStart = localOffset + 30 + localNameLen + localExtraLen
+    if dataStart < 0 or dataStart + compSize > data.len:
+      return fail[ZipArchive](error.Invalid, "ZIP: entry data out of bounds")
+    let name = zipBytesAt(a, data, namePos, nameLen)
+    let payload = zipBytesAt(a, data, dataStart, compSize)
+
+    var content = ""
+    if compression == uint16(0):
+      content = payload
+    else:
+      var limitOut = uncompSize
+      if limitOut < 1:
+        limitOut = 1
+      var raw = zlib.inflateRaw(a, payload, limitOut)
+      payload.destroy()
+      let rawSl = raw.asSlice()
+      content = fromBytePtr(a, rawSl.data, rawSl.len)
+      raw.destroy()
+      if content.len != uncompSize:
+        content.destroy()
+        name.destroy()
+        return fail[ZipArchive](error.Invalid, "ZIP: inflated size mismatch")
+    if content.len > lim.maxEntryBytes:
+      content.destroy()
+      name.destroy()
+      return fail[ZipArchive](error.Invalid, "ZIP: entry exceeds limit after inflate")
+    let actualCrc = zlib.crc32String(content)
+    if actualCrc != crc:
+      content.destroy()
+      name.destroy()
+      return fail[ZipArchive](error.Invalid, "ZIP: CRC mismatch")
+    let isDir = endsWith(name, "/")
+    let entry = ZipEntry(name: name, data: content, directory: isDir)
+    add(entries, entry)
+    idx = idx + 1
+  return ZipArchive(entries: entries)
+
+proc encodeZip*(a: Allocator, entries: Slice[ZipEntry]): !string {.propagate.} =
+  ## Собирает ZIP. Имена проверяются, данные сжимаются deflate (или store).
+  let limits = defaultZipLimits()
+  if entries.len > limits.maxEntries:
+    return fail[string](error.Invalid, "ZIP: too many entries")
+  var body = try newByteWriter(a, 1024)
+  defer: body.destroy()
+  var central = try newByteWriter(a, 256)
+  defer: central.destroy()
+  var total = 0
+  var i = 0
+  while i < entries.len:
+    let entry = entries.at(i)
+    let name = normalizeEntryName(a, entry.name)
+    let dataLen = entry.data.len
+    if total + dataLen > limits.maxTotalBytes:
+      name.destroy()
+      return fail[string](error.Invalid, "ZIP: archive exceeds total limit")
+    total = total + dataLen
+    let crc = zlib.crc32String(entry.data)
+    var payload = zlib.deflateRaw(a, entry.data)
+    var compression = uint16(8)
+    if payload.len >= dataLen:
+      payload.destroy()
+      payload = concat(a, entry.data, "")
+      compression = uint16(0)
+    let offset = writerLen(body)
+    if name.len > 65535:
+      payload.destroy()
+      name.destroy()
+      return fail[string](error.Invalid, "ZIP: file name too long")
+    let flags = uint16(0x0800)
+    writeU32Le(body, LocalSignature)
+    writeU16Le(body, uint16(20))
+    writeU16Le(body, flags)
+    writeU16Le(body, compression)
+    writeU16Le(body, uint16(0))
+    writeU16Le(body, uint16(33))
+    writeU32Le(body, crc)
+    let compLen = uint32(payload.len)
+    writeU32Le(body, compLen)
+    let uncompLen = uint32(dataLen)
+    writeU32Le(body, uncompLen)
+    let nameLen = uint16(name.len)
+    writeU16Le(body, nameLen)
+    writeU16Le(body, uint16(0))
+    writeBytes(body, name.bytes())
+    writeBytes(body, payload.bytes())
+
+    writeU32Le(central, CentralSignature)
+    writeU16Le(central, uint16(20))
+    writeU16Le(central, uint16(20))
+    writeU16Le(central, flags)
+    writeU16Le(central, compression)
+    writeU16Le(central, uint16(0))
+    writeU16Le(central, uint16(33))
+    writeU32Le(central, crc)
+    writeU32Le(central, compLen)
+    writeU32Le(central, uncompLen)
+    writeU16Le(central, nameLen)
+    writeU16Le(central, uint16(0))
+    writeU16Le(central, uint16(0))
+    writeU16Le(central, uint16(0))
+    writeU16Le(central, uint16(0))
+    var attrs = uint32(0)
+    if entry.directory:
+      attrs = uint32(0x10)
+    writeU32Le(central, attrs)
+    let offset32 = uint32(offset)
+    writeU32Le(central, offset32)
+    writeBytes(central, name.bytes())
+    payload.destroy()
+    name.destroy()
+    i = i + 1
+
+  let centralOffset = writerLen(body)
+  let centralSize = writerLen(central)
+  let centralSl = writerAsSlice(central)
+  writeBytes(body, centralSl)
+  writeU32Le(body, EndSignature)
+  writeU16Le(body, uint16(0))
+  writeU16Le(body, uint16(0))
+  let count16 = uint16(entries.len)
+  writeU16Le(body, count16)
+  writeU16Le(body, count16)
+  let centralSize32 = uint32(centralSize)
+  writeU32Le(body, centralSize32)
+  let centralOffset32 = uint32(centralOffset)
+  writeU32Le(body, centralOffset32)
+  writeU16Le(body, uint16(0))
+  let sl = writerAsSlice(body)
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc readZip*(a: Allocator, path: string, limits: ZipLimits): !ZipArchive {.propagate.} =
+  ## Читает и разбирает ZIP-файл.
+  if not fs.pathExists(path):
+    return fail[ZipArchive](error.Io, "ZIP: file not found")
+  let bytes = readFile(a, path)
+  defer: bytes.destroy()
+  let sl = bytes.asSlice()
+  let data = fromBytePtr(a, sl.data, sl.len)
+  defer: data.destroy()
+  let archive = decodeZip(a, data, limits)
+  return archive
+
+proc writeZip*(a: Allocator, entries: Slice[ZipEntry], path: string): !void {.propagate.} =
+  ## Пишет ZIP-файл (родительский каталог должен существовать).
+  let data = encodeZip(a, entries)
+  defer: data.destroy()
+  let sl = data.bytes()
+  writeFileAll(a, path, sl)
+
+proc findEntry*(archive: ZipArchive, name: string): int =
+  ## Индекс файла по имени или −1.
+  var i = 0
+  while i < archive.entries.len:
+    let entry = archive.entries.get(i)
+    if entry.name == name:
+      return i
+    i = i + 1
+  return 0 - 1
+
+proc zipLowerAscii(a: Allocator, s: string): !string {.propagate.} =
+  let b = s.bytes()
+  var out = newSeq[uint8](a, b.len)
+  defer: out.destroy()
+  var i = 0
+  while i < b.len:
+    let ch = b.at(i)
+    var lo = ch
+    if ch >= 'A' and ch <= 'Z':
+      lo = uint8(int(ch) + 32)
+    out.set(i, lo)
+    i = i + 1
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc extractZip*(a: Allocator, archive: ZipArchive, destination: string,
+                 limits: ZipLimits): !void {.propagate.} =
+  ## Распаковывает архив, отвергая опасные пути и дубликаты.
+  let lim = zipLimitsValid(limits)
+  var seen = newSeq[string](a, 0)
+  defer: seen.destroy()
+  var total = 0
+  var i = 0
+  while i < archive.entries.len:
+    let entry = archive.entries.get(i)
+    let name = normalizeEntryName(a, entry.name)
+    let key = zipLowerAscii(a, name)
+    var duplicate = false
+    var j = 0
+    while j < seen.len:
+      let sk = seen.get(j)
+      if sk == key:
+        duplicate = true
+      j = j + 1
+    if duplicate:
+      key.destroy()
+      name.destroy()
+      fail[void](error.Invalid, "ZIP: duplicate entry name")
+    else:
+      add(seen, key)
+      total = total + entry.data.len
+      if total > lim.maxTotalBytes:
+        name.destroy()
+        fail[void](error.Invalid, "ZIP: archive exceeds total limit")
+      else:
+        let target = fs.pathJoin(a, destination, name)
+        if entry.directory:
+          fs.createDirs(target)
+          target.destroy()
+          name.destroy()
+        else:
+          var cut = 0 - 1
+          let tb = target.bytes()
+          var ti = 0
+          while ti < tb.len:
+            let ch = tb.at(ti)
+            if ch == '/' or ch == '\\':
+              cut = ti
+            ti = ti + 1
+          if cut > 0:
+            let parent = substring(a, target, 0, cut)
+            fs.createDirs(parent)
+            parent.destroy()
+          let dataSl = entry.data.bytes()
+          writeFileAll(a, target, dataSl)
+          target.destroy()
+          name.destroy()
+    i = i + 1

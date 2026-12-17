@@ -1,0 +1,455 @@
+{.profile: system.}
+
+# zlib: распаковка потока deflate и упаковка stored-блоками.
+# Чтение поддерживает stored, fixed и dynamic Huffman (полный RFC 1951).
+# Запись использует только stored-блоки: поток валиден по RFC 1950/1951 и
+# читается любым распаковщиком, но не сжимает данные.
+#
+# Контрольные суммы CRC-32 и Adler-32 живут в этом же модуле: их используют
+# zlib-обёртка и ZIP-архивы.
+
+import core/mem
+import core/string
+import core/slice
+import core/seq
+
+# --- Контрольные суммы: CRC-32 и Adler-32 ---
+
+proc crc32Update*(state: uint32, data: Slice[byte]): uint32 =
+  let poly: uint32 = 0xEDB88320
+  var crc: uint32 = state ^ uint32(4294967295)
+  for b in data:
+    crc = crc ^ uint32(b)
+    var k = 0
+    while k < 8:
+      if (crc % uint32(2)) != uint32(0):
+        crc = (crc >> 1) ^ poly
+      else:
+        crc = crc >> 1
+      k = k + 1
+  return crc ^ uint32(4294967295)
+
+proc crc32*(data: Slice[byte]): uint32 =
+  return crc32Update(uint32(0), data)
+
+proc crc32String*(s: string): uint32 =
+  return crc32Update(uint32(0), s.bytes())
+
+proc adler32*(data: Slice[byte]): uint32 =
+  let modulus: uint32 = 65521
+  var a: uint32 = 1
+  var b: uint32 = 0
+  for value in data:
+    a = (a + uint32(value)) % modulus
+    b = (b + a) % modulus
+  return (b << 16) | a
+
+proc adler32String*(s: string): uint32 =
+  return adler32(s.bytes())
+
+# --- Deflate ---
+
+const
+  MaxBits = 15
+  MaxLCodes = 286
+  MaxDCodes = 30
+  MaxCodeLengths = 19
+
+const
+  LengthBase: array[29, int] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258]
+  LengthExtra: array[29, int] = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0]
+  DistBase: array[30, int] = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577]
+  DistExtra: array[30, int] = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13]
+  CodeLengthOrder: array[19, int] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+
+type
+  BitReader = object
+    data: string
+    pos: int
+    bit: int
+
+proc readBit(br: var BitReader): !int =
+  if br.pos >= br.data.len:
+    return fail[int](error.Invalid, "zlib: stream truncated")
+  let bytes = br.data.bytes()
+  let ch = bytes.at(br.pos)
+  let shifted = ch >> uint8(br.bit)
+  let v = int(shifted % uint8(2))
+  br.bit = br.bit + 1
+  if br.bit == 8:
+    br.bit = 0
+    br.pos = br.pos + 1
+  return v
+
+proc readBits(br: var BitReader, count: int): !int {.propagate.} =
+  var value = 0
+  var mult = 1
+  var i = 0
+  while i < count:
+    let b = readBit(br)
+    if b != 0:
+      value = value + mult
+    mult = mult * 2
+    i = i + 1
+  return value
+
+proc alignToByte(br: var BitReader): void =
+  if br.bit != 0:
+    br.bit = 0
+    br.pos = br.pos + 1
+
+proc readByteAligned(br: var BitReader): !uint8 =
+  if br.pos >= br.data.len:
+    return fail[uint8](error.Invalid, "zlib: stream truncated")
+  let bytes = br.data.bytes()
+  let v = bytes.at(br.pos)
+  br.pos = br.pos + 1
+  return v
+
+type
+  Huffman = object
+    counts: array[16, int]
+    symbols: Seq[int]
+    alloc: Allocator
+
+proc huffmanDestroy(h: var Huffman): void {.destructor.} =
+  h.symbols.destroy()
+
+proc buildHuffman(a: Allocator, lengths: Seq[int]): !Huffman {.propagate.} =
+  var h = Huffman(alloc: a)
+  var i = 0
+  while i < 16:
+    h.counts[i] = 0
+    i = i + 1
+  var j = 0
+  while j < lengths.len:
+    let l = lengths.get(j)
+    if l < 0 or l > MaxBits:
+      return fail[Huffman](error.Invalid, "zlib: huffman code length out of range")
+    h.counts[l] = h.counts[l] + 1
+    j = j + 1
+  h.counts[0] = 0
+  var left = 1
+  var k = 1
+  while k <= MaxBits:
+    left = left * 2 - h.counts[k]
+    if left < 0:
+      return fail[Huffman](error.Invalid, "zlib: over-subscribed huffman tree")
+    k = k + 1
+  var offsets: array[16, int] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+  var total = 0
+  k = 1
+  while k <= MaxBits:
+    offsets[k] = total
+    total = total + h.counts[k]
+    k = k + 1
+  h.symbols = newSeq[int](a, total)
+  j = 0
+  while j < lengths.len:
+    let l = lengths.get(j)
+    if l != 0:
+      let pos = offsets[l]
+      h.symbols.set(pos, j)
+      offsets[l] = pos + 1
+    j = j + 1
+  return h
+
+proc decodeSymbol(br: var BitReader, h: Huffman): !int {.propagate.} =
+  var code = 0
+  var first = 0
+  var index = 0
+  var length = 1
+  while length <= MaxBits:
+    let b = readBit(br)
+    code = code + b
+    let count = h.counts[length]
+    if code - first < count:
+      let sym = h.symbols.get(index + (code - first))
+      return sym
+    index = index + count
+    first = (first + count) * 2
+    code = code * 2
+    length = length + 1
+  return fail[int](error.Invalid, "zlib: huffman code not found")
+
+type
+  Output = object
+    bytes: Seq[uint8]
+    limit: int
+
+proc outputDestroy(o: var Output): void {.destructor.} =
+  o.bytes.destroy()
+
+proc addByte(outp: var Output, value: uint8): !void {.propagate.} =
+  if outp.limit > 0 and outp.bytes.len >= outp.limit:
+    fail[void](error.Invalid, "zlib: inflated data exceeds expected size")
+  add(outp.bytes, value)
+
+proc copyMatch(outp: var Output, distance: int, length: int): !void {.propagate.} =
+  if distance <= 0 or distance > outp.bytes.len:
+    fail[void](error.Invalid, "zlib: distance beyond output")
+  var i = 0
+  while i < length:
+    let idx = outp.bytes.len - distance
+    let v = outp.bytes.get(idx)
+    addByte(outp, v)
+    i = i + 1
+
+proc inflateCodes(br: var BitReader, outp: var Output, lit: Huffman, dist: Huffman): !void {.propagate.} =
+  while true:
+    let symbol = decodeSymbol(br, lit)
+    if symbol < 256:
+      addByte(outp, uint8(symbol))
+    elif symbol == 256:
+      break
+    else:
+      let lengthIndex = symbol - 257
+      if lengthIndex < 0 or lengthIndex >= 29:
+        fail[void](error.Invalid, "zlib: invalid length code")
+      let extraLen = readBits(br, LengthExtra[lengthIndex])
+      let length = LengthBase[lengthIndex] + extraLen
+      let distSymbol = decodeSymbol(br, dist)
+      if distSymbol < 0 or distSymbol >= 30:
+        fail[void](error.Invalid, "zlib: invalid distance code")
+      let extraDist = readBits(br, DistExtra[distSymbol])
+      let distance = DistBase[distSymbol] + extraDist
+      copyMatch(outp, distance, length)
+
+proc fixedTrees(a: Allocator): !Seq[Huffman] {.propagate.} =
+  # [0] = lit, [1] = dist
+  var litLengths = newSeq[int](a, 288)
+  defer: litLengths.destroy()
+  var i = 0
+  while i < 288:
+    if i <= 143:
+      litLengths.set(i, 8)
+    elif i <= 255:
+      litLengths.set(i, 9)
+    elif i <= 279:
+      litLengths.set(i, 7)
+    else:
+      litLengths.set(i, 8)
+    i = i + 1
+  var distLengths = newSeq[int](a, 30)
+  defer: distLengths.destroy()
+  i = 0
+  while i < 30:
+    distLengths.set(i, 5)
+    i = i + 1
+  var trees = newSeq[Huffman](a, 2)
+  errdefer: trees.destroy()
+  let lit = buildHuffman(a, litLengths)
+  trees.set(0, lit)
+  let dist = buildHuffman(a, distLengths)
+  trees.set(1, dist)
+  return trees
+
+proc dynamicTrees(a: Allocator, br: var BitReader): !Seq[Huffman] {.propagate.} =
+  let numLit = readBits(br, 5) + 257
+  let numDist = readBits(br, 5) + 1
+  let numCodeLengths = readBits(br, 4) + 4
+  if numLit > MaxLCodes or numDist > MaxDCodes:
+    return fail[Seq[Huffman]](error.Invalid, "zlib: implausible code counts")
+  var codeLengths = newSeq[int](a, MaxCodeLengths)
+  defer: codeLengths.destroy()
+  var i = 0
+  while i < numCodeLengths:
+    let v = readBits(br, 3)
+    codeLengths.set(CodeLengthOrder[i], v)
+    i = i + 1
+  let codeTree = buildHuffman(a, codeLengths)
+  var codeTreeOwned = codeTree
+  defer: codeTreeOwned.destroy()
+
+  var lengths = newSeq[int](a, numLit + numDist)
+  defer: lengths.destroy()
+  var pos = 0
+  while pos < lengths.len:
+    let symbol = decodeSymbol(br, codeTreeOwned)
+    if symbol < 16:
+      lengths.set(pos, symbol)
+      pos = pos + 1
+    else:
+      var repeatCount = 0
+      var value = 0
+      if symbol == 16:
+        if pos == 0:
+          return fail[Seq[Huffman]](error.Invalid, "zlib: repeat before first length")
+        value = lengths.get(pos - 1)
+        repeatCount = 3 + readBits(br, 2)
+      elif symbol == 17:
+        repeatCount = 3 + readBits(br, 3)
+      elif symbol == 18:
+        repeatCount = 11 + readBits(br, 7)
+      else:
+        return fail[Seq[Huffman]](error.Invalid, "zlib: invalid code-length symbol")
+      if pos + repeatCount > lengths.len:
+        return fail[Seq[Huffman]](error.Invalid, "zlib: repeat overruns length list")
+      var r = 0
+      while r < repeatCount:
+        lengths.set(pos, value)
+        pos = pos + 1
+        r = r + 1
+
+  var litLengths = newSeq[int](a, numLit)
+  defer: litLengths.destroy()
+  var distLengths = newSeq[int](a, numDist)
+  defer: distLengths.destroy()
+  i = 0
+  while i < numLit:
+    let lv = lengths.get(i)
+    litLengths.set(i, lv)
+    i = i + 1
+  i = 0
+  while i < numDist:
+    let dv = lengths.get(numLit + i)
+    distLengths.set(i, dv)
+    i = i + 1
+  var trees = newSeq[Huffman](a, 2)
+  errdefer: trees.destroy()
+  let lit = buildHuffman(a, litLengths)
+  trees.set(0, lit)
+  let dist = buildHuffman(a, distLengths)
+  trees.set(1, dist)
+  return trees
+
+proc inflateBlock(a: Allocator, br: var BitReader, outp: var Output): !void {.propagate.} =
+  let kind = readBits(br, 2)
+  var trees = newSeq[Huffman](a, 0)
+  defer: trees.destroy()
+  if kind == 0:
+    alignToByte(br)
+    let lo1 = readByteAligned(br)
+    let hi1 = readByteAligned(br)
+    let length = int(lo1) + int(hi1) * 256
+    let lo2 = readByteAligned(br)
+    let hi2 = readByteAligned(br)
+    let check = int(lo2) + int(hi2) * 256
+    if 65535 - length != check:
+      fail[void](error.Invalid, "zlib: stored block length mismatch")
+    var i = 0
+    while i < length:
+      let v = readByteAligned(br)
+      addByte(outp, v)
+      i = i + 1
+  elif kind == 1:
+    trees = fixedTrees(a)
+    let lit = trees.get(0)
+    let dist = trees.get(1)
+    inflateCodes(br, outp, lit, dist)
+  elif kind == 2:
+    trees = dynamicTrees(a, br)
+    let lit = trees.get(0)
+    let dist = trees.get(1)
+    inflateCodes(br, outp, lit, dist)
+  else:
+    fail[void](error.Invalid, "zlib: reserved block type")
+
+proc inflateRaw*(a: Allocator, data: string, maxOutput: int): !Seq[uint8] {.propagate.} =
+  ## Распаковывает сырой deflate-поток (RFC 1951): stored, fixed и dynamic.
+  ## maxOutput == 0 — без ограничения на размер результата.
+  var br = BitReader(data: data, pos: 0, bit: 0)
+  var outp = Output(bytes: newSeq[uint8](a, 0), limit: maxOutput)
+  errdefer: outp.destroy()
+  var last = false
+  while not last:
+    if br.pos >= br.data.len:
+      return fail[Seq[uint8]](error.Invalid, "zlib: deflate stream truncated")
+    let bit = readBit(br)
+    last = bit == 1
+    inflateBlock(a, br, outp)
+  let result = outp.bytes
+  outp.bytes = Seq[uint8]()
+  return result
+
+proc zlibDecompress*(a: Allocator, data: string, maxOutput: int): !string {.propagate.} =
+  ## Распаковывает поток в формате zlib (RFC 1950): заголовок, deflate, Adler-32.
+  if data.len < 2:
+    return fail[string](error.Invalid, "zlib: stream shorter than header")
+  let bytes = data.bytes()
+  let cmf = int(bytes.at(0))
+  let flg = int(bytes.at(1))
+  if (cmf % 16) != 8:
+    return fail[string](error.Invalid, "zlib: compression method is not deflate")
+  if cmf / 16 > 7:
+    return fail[string](error.Invalid, "zlib: window larger than 32K")
+  if ((cmf * 256) + flg) % 31 != 0:
+    return fail[string](error.Invalid, "zlib: header check failed")
+  if (flg / 32) % 2 != 0:
+    return fail[string](error.Invalid, "zlib: preset dictionary not supported")
+  let rawEnd = data.len - 4
+  if rawEnd < 2:
+    return fail[string](error.Invalid, "zlib: missing deflate payload")
+  let payload = substring(a, data, 2, rawEnd - 2)
+  defer: payload.destroy()
+  var raw = inflateRaw(a, payload, maxOutput)
+  defer: raw.destroy()
+  if data.len >= 6:
+    let b0 = bytes.at(data.len - 4)
+    let b1 = bytes.at(data.len - 3)
+    let b2 = bytes.at(data.len - 2)
+    let b3 = bytes.at(data.len - 1)
+    let expected = (uint32(b0) << 24) | (uint32(b1) << 16) | (uint32(b2) << 8) | uint32(b3)
+    let sl = raw.asSlice()
+    let actual = adler32(sl)
+    if actual != expected:
+      return fail[string](error.Invalid, "zlib: Adler-32 mismatch")
+  let sl = raw.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc deflateRaw*(a: Allocator, data: string): !string {.propagate.} =
+  ## Пишет сырой deflate-поток только stored-блоками: валидно по RFC 1951,
+  ## но данные не сжимает (без LZ77).
+  var out = newSeq[uint8](a, 0)
+  defer: out.destroy()
+  var pos = 0
+  while true:
+    var chunk = data.len - pos
+    if chunk > 65535:
+      chunk = 65535
+    let last = pos + chunk >= data.len
+    if last:
+      add(out, uint8(1))
+    else:
+      add(out, uint8(0))
+    let lo = chunk % 256
+    let hi = chunk / 256
+    add(out, uint8(lo))
+    add(out, uint8(hi))
+    let inv = 65535 - chunk
+    add(out, uint8(inv % 256))
+    add(out, uint8(inv / 256))
+    let bytes = data.bytes()
+    var i = 0
+    while i < chunk:
+      let b = bytes.at(pos + i)
+      add(out, b)
+      i = i + 1
+    pos = pos + chunk
+    if last:
+      break
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc zlibCompress*(a: Allocator, data: string): !string {.propagate.} =
+  ## Оборачивает deflate-поток в формат zlib (RFC 1950) с Adler-32.
+  ## Данные пишутся stored-блоками и не сжимаются.
+  let body = deflateRaw(a, data)
+  defer: body.destroy()
+  let checksum = adler32String(data)
+  var out = newSeq[uint8](a, 0)
+  defer: out.destroy()
+  add(out, uint8(0x78))
+  add(out, uint8(0x9C))
+  let bb = body.bytes()
+  var i = 0
+  while i < body.len:
+    let b = bb.at(i)
+    add(out, b)
+    i = i + 1
+  add(out, uint8((checksum / uint32(16777216)) % uint32(256)))
+  add(out, uint8((checksum / uint32(65536)) % uint32(256)))
+  add(out, uint8((checksum / uint32(256)) % uint32(256)))
+  add(out, uint8(checksum % uint32(256)))
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)

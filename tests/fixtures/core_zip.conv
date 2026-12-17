@@ -1,0 +1,196 @@
+{.profile: system.}
+import core/mem
+import core/seq
+import core/slice
+import core/string
+import core/console
+import core/io
+import core/file
+import core/fs
+import core/zip
+
+# core/zip: чтение/запись ZIP, внешний deflate-архив, безопасная распаковка,
+# лимиты и отказы (CRC, опасные имена, дубликаты, multi-disk, шифрование, метод).
+
+proc centralOffset(data: string): !int =
+  let eocd = data.len - 22
+  var r = newByteReader(data.bytes())
+  try readerSeek(r, eocd + 16)
+  let v = try readU32Le(r)
+  return int(v)
+
+proc replaceAt(a: Allocator, data: string, offset: int, repl: string): !string {.propagate.} =
+  let head = substring(a, data, 0, offset)
+  defer: head.destroy()
+  let tail = substring(a, data, offset + repl.len, data.len - offset - repl.len)
+  defer: tail.destroy()
+  let mid = concat(a, head, repl)
+  defer: mid.destroy()
+  return concat(a, mid, tail)
+
+proc decodeFail(a: Allocator, data: string, limits: ZipLimits): !int =
+  var ar = try decodeZip(a, data, limits)
+  ar.destroy()
+  return 0
+
+proc decodeStatus(a: Allocator, data: string, limits: ZipLimits): !int =
+  let r = decodeFail(a, data, limits) catch:
+    error.Invalid => 1
+    error.Bounds => 1
+    else => propagate
+  return r
+
+proc extractFail(a: Allocator, archive: ZipArchive, dest: string): !int =
+  try extractZip(a, archive, dest, defaultZipLimits())
+  return 0
+
+proc extractStatus(a: Allocator, archive: ZipArchive, dest: string): !int =
+  let r = extractFail(a, archive, dest) catch:
+    error.Invalid => 1
+    else => propagate
+  return r
+
+proc main(): !void =
+  let a = cAllocator()
+
+  # --- Имена и пути ---
+  assert(isSafeEntryName("a.txt"))
+  assert(isSafeEntryName("dir/file.txt"))
+  assert(isSafeEntryName("dir/"))
+  assert(not isSafeEntryName(""))
+  assert(not isSafeEntryName("../x"))
+  assert(not isSafeEntryName("/abs"))
+  assert(not isSafeEntryName("a\\b"))
+  assert(not isSafeEntryName("C:x"))
+  assert(not isSafeEntryName("a//b"))
+  assert(not isSafeEntryName("./x"))
+  assert(not isSafeEntryName("a/./b"))
+
+  # --- Кодирование и декодирование ---
+  var entries = try newSeq[ZipEntry](a, 0)
+  defer: entries.destroy()
+  try add(entries, ZipEntry(name: "dir/", data: "", directory: true))
+  try add(entries, ZipEntry(name: "dir/hello.txt", data: "hello zip", directory: false))
+  try add(entries, ZipEntry(name: "empty.bin", data: "", directory: false))
+
+  let archiveData = try encodeZip(a, entries.asSlice())
+  defer: archiveData.destroy()
+  assert(archiveData.len > 22)
+
+  # Запись идёт методом store с UTF-8-флагом.
+  var br = newByteReader(archiveData.bytes())
+  try readerSeek(br, 6)
+  assert(try readU16Le(br) == uint16(0x0800))
+  try readerSeek(br, 8)
+  assert(try readU16Le(br) == uint16(0))
+
+  var ar = try decodeZip(a, archiveData, defaultZipLimits())
+  defer: ar.destroy()
+  assert(ar.entries.len == 3)
+  let idx = findEntry(ar, "dir/hello.txt")
+  assert(idx == 1)
+  let e1 = ar.entries.get(idx)
+  assert(e1.data == "hello zip")
+  let e0 = ar.entries.get(0)
+  assert(e0.directory)
+  let e2 = ar.entries.get(2)
+  assert(not e2.directory)
+  assert(findEntry(ar, "missing") == 0 - 1)
+
+  # --- Распаковка во временный каталог ---
+  let dest = "tests/tmp/core_zip_work"
+  if pathExists(dest):
+    try removeTree(dest)
+  try createDirs(dest)
+  defer:
+    if pathExists(dest):
+      try removeTree(dest)
+
+  let zipPath = try pathJoin(a, dest, "test.zip")
+  defer: zipPath.destroy()
+  try writeZip(a, entries.asSlice(), zipPath)
+  assert(pathExists(zipPath))
+
+  var rz = try readZip(a, zipPath, defaultZipLimits())
+  defer: rz.destroy()
+  assert(rz.entries.len == 3)
+
+  try extractZip(a, rz, dest, defaultZipLimits())
+  let helloPath = try pathJoin(a, dest, "dir/hello.txt")
+  defer: helloPath.destroy()
+  assert(pathExists(helloPath))
+  let fileBytes = try readFile(a, helloPath)
+  defer: fileBytes.destroy()
+  let fs1 = fileBytes.asSlice()
+  let fileStr = try fromBytePtr(a, fs1.data, fs1.len)
+  defer: fileStr.destroy()
+  assert(fileStr == "hello zip")
+
+  # --- Внешний ZIP с deflate (dynamic Huffman) ---
+  let extZip = b"\x50\x4B\x03\x04\x14\x00\x00\x00\x08\x00\x18\xB3\x91\x5D\x5F\x39\x92\x9C\x4D\x00\x00\x00\x80\x16\x00\x00\x08\x00\x00\x00\x64\x61\x74\x61\x2E\x74\x78\x74\xED\xCA\xB1\x09\x80\x40\x0C\x40\xD1\x55\x62\xEF\x52\xC1\x24\xE4\x20\x17\x1B\x05\xDD\x5E\x10\x6B\x27\xF8\xE5\x83\x97\x5E\xB5\x8B\x79\x94\x1E\xBE\x4A\xBE\x8C\x71\xB9\x89\xB6\x89\xDD\xAD\x73\x6C\x92\x67\xC4\xD4\x5E\xBE\xC0\xE7\xF3\xF9\x7C\x3E\x9F\xCF\xE7\xF3\xF9\x7C\x3E\x9F\xCF\xE7\xF3\xF9\x7C\xFE\xFF\x7F\x00\x50\x4B\x01\x02\x14\x00\x14\x00\x00\x00\x08\x00\x18\xB3\x91\x5D\x5F\x39\x92\x9C\x4D\x00\x00\x00\x80\x16\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x64\x61\x74\x61\x2E\x74\x78\x74\x50\x4B\x05\x06\x00\x00\x00\x00\x01\x00\x01\x00\x36\x00\x00\x00\x73\x00\x00\x00\x00\x00"
+  var ext = try decodeZip(a, extZip, defaultZipLimits())
+  defer: ext.destroy()
+  assert(ext.entries.len == 1)
+  let ee = ext.entries.get(0)
+  assert(ee.name == "data.txt")
+  assert(ee.data.len == 5760)
+  assert(startsWith(ee.data, "hello deflate, hello fixed"))
+
+  # --- Лимиты ---
+  assert(try decodeStatus(a, archiveData, ZipLimits(maxEntries: 1, maxEntryBytes: 100000, maxTotalBytes: 100000)) == 1)
+  assert(try decodeStatus(a, archiveData, ZipLimits(maxEntries: 10, maxEntryBytes: 4, maxTotalBytes: 100000)) == 1)
+  assert(try decodeStatus(a, archiveData, ZipLimits(maxEntries: 10, maxEntryBytes: 100000, maxTotalBytes: 5)) == 1)
+  assert(try decodeStatus(a, "x", defaultZipLimits()) == 1)
+
+  # --- CRC mismatch ---
+  var one = try newSeq[ZipEntry](a, 0)
+  defer: one.destroy()
+  try add(one, ZipEntry(name: "hello.txt", data: "hello zip", directory: false))
+  let oneZip = try encodeZip(a, one.asSlice())
+  defer: oneZip.destroy()
+  let badCrc = try replaceAt(a, oneZip, 39, "jello zip")
+  defer: badCrc.destroy()
+  assert(try decodeStatus(a, badCrc, defaultZipLimits()) == 1)
+
+  # --- Заголовки: multi-disk, шифрование, неподдерживаемый метод, сигнатура ---
+  let eocd = archiveData.len - 22
+  let multi = try replaceAt(a, archiveData, eocd + 4, b"\x01\x00")
+  defer: multi.destroy()
+  assert(try decodeStatus(a, multi, defaultZipLimits()) == 1)
+
+  let co = try centralOffset(archiveData)
+  let encrypted = try replaceAt(a, archiveData, co + 8, b"\x01\x00")
+  defer: encrypted.destroy()
+  assert(try decodeStatus(a, encrypted, defaultZipLimits()) == 1)
+
+  let method = try replaceAt(a, archiveData, co + 10, b"\x63\x00")
+  defer: method.destroy()
+  assert(try decodeStatus(a, method, defaultZipLimits()) == 1)
+
+  let badLocal = try replaceAt(a, archiveData, 0, b"\x00\x00\x00\x00")
+  defer: badLocal.destroy()
+  assert(try decodeStatus(a, badLocal, defaultZipLimits()) == 1)
+
+  # --- extractZip: опасное имя и дубликат без учёта регистра ---
+  let badDest = "tests/tmp/core_zip_bad"
+  if pathExists(badDest):
+    try removeTree(badDest)
+  try createDirs(badDest)
+  defer:
+    if pathExists(badDest):
+      try removeTree(badDest)
+
+  var unsafe = try newSeq[ZipEntry](a, 0)
+  defer: unsafe.destroy()
+  try add(unsafe, ZipEntry(name: "../evil.txt", data: "x", directory: false))
+  var unsafeArchive = ZipArchive(entries: unsafe)
+  assert(try extractStatus(a, unsafeArchive, badDest) == 1)
+
+  var dup = try newSeq[ZipEntry](a, 0)
+  defer: dup.destroy()
+  try add(dup, ZipEntry(name: "dup.txt", data: "a", directory: false))
+  try add(dup, ZipEntry(name: "DUP.txt", data: "b", directory: false))
+  var dupArchive = ZipArchive(entries: dup)
+  assert(try extractStatus(a, dupArchive, badDest) == 1)
+
+  try println("core-zip-ok")

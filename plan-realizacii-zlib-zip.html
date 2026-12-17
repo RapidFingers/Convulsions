@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>План реализации core/zlib и core/zip в stdlib Convulsions</title>
+<style>
+:root{
+  --bg:#F4F4F4;
+  --ink:#222222;
+  --muted:#6E6E6E;
+  --accent:#444444;
+  --line:#DCDCDC;
+  --alarm:#B3261E;
+  --sans:-apple-system, "Segoe UI", "Noto Sans", "DejaVu Sans", Arial, sans-serif;
+  --mono:"SF Mono", Consolas, "DejaVu Sans Mono", monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  margin:0;
+  background:var(--bg);
+  color:var(--ink);
+  font-family:var(--sans);
+  font-size:16px;
+  line-height:1.55;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:1100px;margin:0 auto;padding:38px 28px 56px;animation:rise .32s ease-out both}
+@keyframes rise{from{opacity:.01;transform:translateY(6px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.wrap{animation:none}}
+
+p{margin:0 0 12px}
+a{color:var(--accent);text-underline-offset:3px}
+code{
+  font-family:var(--mono);
+  font-size:.86em;
+  border:1px solid var(--line);
+  border-radius:3px;
+  padding:1px 4px;
+  white-space:nowrap;
+  background:var(--bg);
+}
+strong{font-weight:700}
+
+/* Шапка */
+.kicker{
+  font-family:var(--mono);
+  font-size:12px;
+  letter-spacing:.16em;
+  text-transform:uppercase;
+  color:var(--muted);
+  margin-bottom:14px;
+}
+h1{
+  font-size:clamp(28px, 4vw, 44px);
+  line-height:1.08;
+  letter-spacing:-.025em;
+  font-weight:800;
+  margin:0 0 16px;
+  max-width:980px;
+}
+h1 code{font-size:.72em;border:0;padding:0;white-space:normal}
+.lead{
+  font-size:18px;
+  line-height:1.5;
+  max-width:820px;
+  margin:0 0 16px;
+}
+.lead .q{font-style:normal;border-left:3px solid var(--accent);padding-left:12px;display:inline-block}
+.meta{
+  font-family:var(--mono);
+  font-size:12.5px;
+  color:var(--muted);
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 18px;
+  margin:0 0 22px;
+}
+.fill{display:inline-block;min-width:130px;border-bottom:1px dashed var(--muted);height:1.1em;vertical-align:bottom}
+
+/* Полоса ключевых цифр */
+.stats{
+  display:grid;
+  grid-template-columns:repeat(5, 1fr);
+  gap:0;
+  border-top:2px solid var(--accent);
+  border-bottom:1px solid var(--line);
+  margin:0 0 38px;
+}
+.stat{
+  padding:16px 16px 15px 0;
+  border-right:1px solid var(--line);
+}
+.stat:last-child{border-right:0;padding-right:0}
+.stat + .stat{padding-left:16px}
+.stat .n{
+  font-family:var(--mono);
+  font-size:clamp(20px, 2.3vw, 29px);
+  font-weight:700;
+  letter-spacing:-.02em;
+  line-height:1.1;
+  color:var(--ink);
+}
+.stat .n em{font-style:normal;color:var(--muted);font-weight:400;font-size:.6em;letter-spacing:.04em}
+.stat .n .dash{display:inline-block;width:70px;border-bottom:1px dashed var(--muted);height:.95em;vertical-align:bottom}
+.stat .l{
+  font-size:12.5px;
+  line-height:1.35;
+  color:var(--muted);
+  margin-top:6px;
+}
+
+/* Заголовки разделов */
+h2{
+  font-size:clamp(21px, 2.3vw, 27px);
+  line-height:1.18;
+  letter-spacing:-.015em;
+  font-weight:800;
+  margin:44px 0 12px;
+  padding-top:14px;
+  border-top:2px solid var(--accent);
+}
+h2 .num{
+  font-family:var(--mono);
+  font-size:.72em;
+  color:var(--accent);
+  margin-right:10px;
+  vertical-align:.08em;
+}
+h3{
+  font-size:17px;
+  font-weight:700;
+  margin:22px 0 8px;
+  letter-spacing:-.005em;
+}
+.sub{
+  color:var(--muted);
+  font-size:15px;
+  margin:-4px 0 14px;
+  max-width:850px;
+}
+
+/* Таблицы */
+.table-wrap{overflow-x:auto;margin:12px 0 8px}
+table{
+  width:100%;
+  border-collapse:collapse;
+  border-top:1px solid var(--accent);
+  border-bottom:1px solid var(--accent);
+  font-size:15px;
+  line-height:1.45;
+}
+th{
+  text-align:left;
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  font-weight:600;
+  color:var(--muted);
+  padding:9px 10px;
+  border-bottom:1px solid var(--accent);
+  vertical-align:bottom;
+}
+td{
+  padding:10px;
+  border-bottom:1px solid var(--line);
+  vertical-align:top;
+}
+tr:last-child td{border-bottom:0}
+tr.group td{
+  background:var(--line);
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.1em;
+  text-transform:uppercase;
+  color:var(--ink);
+  padding:6px 10px;
+  font-weight:700;
+}
+td .src{color:var(--muted);font-size:13px;display:block;margin-top:3px}
+.verdict{
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.03em;
+  white-space:nowrap;
+}
+.verdict.no{color:var(--alarm)}
+.verdict.yes{font-weight:700;color:var(--accent)}
+.verdict.later{color:var(--muted)}
+td.num, th.num{white-space:nowrap;font-family:var(--mono);font-size:13.5px}
+tr.total td{font-weight:700;border-top:1px solid var(--accent)}
+
+/* Структурный центр: две дорожки */
+.tracks-card{
+  border:1px solid var(--line);
+  border-top:3px solid var(--accent);
+  background:var(--bg);
+  padding:20px 22px 18px;
+  margin:14px 0 10px;
+  break-inside:avoid;
+}
+.graph-title{font-size:16px;font-weight:700;margin-bottom:4px}
+.graph-note{font-size:14px;color:var(--muted);margin-bottom:16px;line-height:1.45}
+.foundation{
+  border:1px solid var(--line);
+  border-left:3px solid var(--accent);
+  padding:11px 14px 12px;
+  margin-bottom:8px;
+}
+.foundation .flabel{
+  font-family:var(--mono);
+  font-size:11px;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  color:var(--muted);
+  display:block;
+  margin-bottom:4px;
+}
+.foundation b{font-size:14.5px;font-weight:600;line-height:1.5}
+.foundation code{white-space:normal}
+.stem{
+  text-align:center;
+  color:var(--muted);
+  font-family:var(--mono);
+  font-size:12px;
+  padding:4px 0 8px;
+}
+.tracks{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.track{
+  border:1px solid var(--line);
+  border-top:3px solid var(--accent);
+  padding:13px 15px 14px;
+  background:var(--bg);
+}
+.track.write{border-top-style:dashed}
+.track-label{
+  font-family:var(--mono);
+  font-size:11px;
+  letter-spacing:.09em;
+  text-transform:uppercase;
+  color:var(--accent);
+  margin-bottom:3px;
+}
+.track h4{font-size:16px;margin:0 0 10px;font-weight:700;line-height:1.3}
+.step{
+  border:1px solid var(--line);
+  border-radius:4px;
+  padding:8px 10px 9px;
+  background:var(--bg);
+}
+.step b{
+  display:block;
+  font-family:var(--sans);
+  font-size:14.5px;
+  font-weight:700;
+  line-height:1.35;
+  margin-bottom:2px;
+}
+.step i{
+  display:block;
+  font-style:normal;
+  color:var(--muted);
+  font-size:13px;
+  line-height:1.4;
+  font-family:var(--sans);
+}
+.arrow{
+  text-align:center;
+  color:var(--muted);
+  font-family:var(--mono);
+  font-size:12px;
+  padding:3px 0;
+  line-height:1;
+}
+.parked{
+  margin-top:12px;
+  border:1px dashed var(--muted);
+  border-radius:4px;
+  padding:10px 13px;
+  font-size:14px;
+  line-height:1.5;
+}
+.parked b{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-right:8px}
+.order{
+  margin-top:13px;
+  border-top:1px solid var(--line);
+  padding-top:11px;
+  font-size:14.5px;
+  line-height:1.55;
+  color:var(--muted);
+}
+.order b{color:var(--ink)}
+.order code{white-space:normal}
+
+/* Чек-листы */
+.phase{
+  border-left:3px solid var(--accent);
+  padding:2px 0 2px 18px;
+  margin:22px 0 26px;
+  break-inside:avoid;
+}
+.phase-label{
+  font-family:var(--mono);
+  font-size:11.5px;
+  letter-spacing:.1em;
+  text-transform:uppercase;
+  color:var(--accent);
+  margin:0 0 4px;
+}
+.phase h3{margin:0 0 12px;font-size:19px}
+.checklist{display:flex;flex-direction:column;gap:13px;margin:0}
+.item{
+  display:grid;
+  grid-template-columns:20px 1fr;
+  gap:0 11px;
+  align-items:start;
+  cursor:pointer;
+}
+.item input[type="checkbox"]{
+  width:18px;height:18px;margin:2px 0 0;
+  accent-color:var(--accent);
+  cursor:pointer;
+}
+.task{font-weight:600;line-height:1.4}
+.why{
+  display:block;
+  color:var(--muted);
+  font-size:14.5px;
+  line-height:1.45;
+  margin-top:2px;
+  font-weight:400;
+}
+.badge{
+  display:inline-block;
+  font-family:var(--mono);
+  font-size:10.5px;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:var(--alarm);
+  border:1px solid var(--alarm);
+  border-radius:3px;
+  padding:0 5px;
+  margin-left:7px;
+  vertical-align:1px;
+  white-space:nowrap;
+}
+.criterion{
+  margin:12px 0 0;
+  font-size:14.5px;
+  color:var(--muted);
+}
+.criterion b{color:var(--ink);font-weight:700}
+
+/* Ресурсы */
+.est-tag{
+  font-family:var(--mono);
+  font-size:11.5px;
+  color:var(--muted);
+  letter-spacing:.04em;
+  margin:6px 0 0;
+}
+.small{font-size:14px;color:var(--muted)}
+.alarm{color:var(--alarm)}
+
+/* Тревожные акценты */
+.pair{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:12px;
+  margin:10px 0 18px;
+}
+.say,.dont{
+  border:1px solid var(--line);
+  padding:12px 14px;
+  border-radius:4px;
+}
+.say{border-left:3px solid var(--accent)}
+.dont{border-left:3px solid var(--alarm)}
+.say .tag,.dont .tag{
+  font-family:var(--mono);
+  font-size:11px;
+  letter-spacing:.08em;
+  text-transform:uppercase;
+  display:block;
+  margin-bottom:5px;
+  color:var(--muted);
+}
+.dont .tag{color:var(--alarm)}
+.say q,.dont q{quotes:"«" "»";font-weight:600}
+.say p,.dont p{margin:0 0 6px;font-size:14.5px;line-height:1.45}
+.say p:last-child,.dont p:last-child{margin-bottom:0}
+
+/* Подвал */
+footer{
+  margin-top:46px;
+  border-top:2px solid var(--accent);
+  padding-top:16px;
+  font-size:14px;
+  line-height:1.55;
+  color:var(--muted);
+}
+footer p{margin:0 0 8px}
+footer b{color:var(--ink);font-weight:700}
+footer code{white-space:normal}
+
+@media (max-width: 860px){
+  .stats{grid-template-columns:repeat(2, 1fr)}
+  .stat{border-right:0;border-bottom:1px solid var(--line);padding:12px 12px 12px 0}
+  .stat + .stat{padding-left:0}
+  .stat:last-child{border-bottom:0}
+  .pair{grid-template-columns:1fr}
+  .tracks{grid-template-columns:1fr}
+}
+@media (max-width: 720px){
+  .wrap{padding:24px 16px 40px}
+  .track-label{display:none}
+  .track::before{
+    content:attr(data-track);
+    display:block;
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:.09em;
+    text-transform:uppercase;
+    color:var(--accent);
+    margin-bottom:5px;
+    line-height:1.4;
+  }
+  table, thead, tbody, tr, td, th{display:block}
+  thead{display:none}
+  table{border-top:0}
+  tr{border-top:1px solid var(--accent);padding:8px 0}
+  tr:last-child{border-bottom:1px solid var(--accent)}
+  tr.group{background:transparent;padding:10px 0 2px;border-top:0}
+  tr.group td{background:var(--line);border-radius:3px}
+  td{border-bottom:0;padding:5px 0}
+  td::before{
+    content:attr(data-label);
+    display:block;
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:.07em;
+    text-transform:uppercase;
+    color:var(--muted);
+    margin-bottom:2px;
+  }
+  tr.group td::before{display:none}
+  .verdict{white-space:normal}
+}
+
+@media print{
+  @page{margin:14mm}
+  body{font-size:13px;line-height:1.45}
+  .wrap{max-width:none;padding:0;animation:none}
+  .stats{grid-template-columns:repeat(5, 1fr)}
+  .tracks{grid-template-columns:1fr 1fr}
+  .track-label{display:block}
+  .track::before{display:none}
+  .pair{grid-template-columns:1fr 1fr}
+  h2,h3,.phase,.tracks-card,.checklist .item,table,.say,.dont,.track{break-inside:avoid}
+  .item{cursor:default}
+  input[type="checkbox"]{accent-color:var(--accent)}
+  a{text-decoration:none;color:var(--ink)}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ====== ШАПКА ====== -->
+  <div class="kicker">Рабочий план · Lang/Convulsions · core/zlib + core/zip</div>
+  <h1>План реализации <code>core/zlib</code> и <code>core/zip</code> в stdlib Convulsions</h1>
+  <p class="lead"><span class="q">«составь план реализации zlib, zip»</span></p>
+  <div class="meta">
+    <span>Кому: инженеру, который ведёт перенос в <code>Lang/Convulsions</code></span>
+    <span>Факты сверены 17.12.2026 по исходникам Cassets и stdlib</span>
+    <span>Ответ владельца stdlib по именам до: <span class="fill" aria-label="не заполнено"></span></span>
+  </div>
+
+  <div class="stats" role="list">
+    <div class="stat" role="listitem">
+      <div class="n">411 / 432</div>
+      <div class="l">строк в <code>base/zlib.conv</code> и <code>zip.conv</code> Cassets; плюс 38 строк <code>checksums</code></div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">4 / 12</div>
+      <div class="l">публичных имени у <code>zlib</code> и <code>zip</code>; ещё 5 — у <code>checksums</code></div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">0</div>
+      <div class="l">тестов на <code>inflate</code> fixed/dynamic и на ZIP: <code>zlib_probe</code> гоняет только stored-roundtrip</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n">stored</div>
+      <div class="l"><code>deflateRaw</code> пишет только stored-блоки и не сжимает; в ZIP запись поэтому всегда уходит в store</div>
+    </div>
+    <div class="stat" role="listitem">
+      <div class="n"><span class="dash" aria-label="не заполнено"></span></div>
+      <div class="l">срок ответа владельца stdlib на гейт, дней — заполнить до старта этапа 1</div>
+    </div>
+  </div>
+
+  <!-- ====== СТРУКТУРНЫЙ ЦЕНТР ====== -->
+  <h2>Две дорожки: чтение полное, запись валидная</h2>
+  <p class="sub">В обоих модулях граница проходит не между zlib и zip, а между чтением и записью. Чтение — полный RFC 1951 (stored, fixed и dynamic Huffman), оно нужно уже сейчас: PNG и ZIP в Cassets читают чужие файлы. Запись — валидный, но не сжимающий поток; ZIP-сборка от неё не зависит по существу. Дорожки сходятся только в ZIP: распаковке нужен <code>inflate</code>, сборке — <code>deflate</code>.</p>
+
+  <div class="tracks-card" role="figure" aria-label="Структурный центр: две параллельные дорожки чтения и записи zlib и zip">
+    <div class="graph-title">Две дорожки zlib и zip от общего фундамента</div>
+    <div class="graph-note">Стрелка «↓» — «следующий шаг опирается на предыдущий». Обе дорожки стартуют после <code>checksums</code>; дорожку записи можно вести параллельно чтению, но ZIP-запись — только после <code>deflateRaw</code> и <code>ByteWriter</code>.</div>
+
+    <div class="foundation">
+      <span class="flabel">Фундамент · уже в stdlib, переносить не нужно</span>
+      <b><code>core/mem</code> · <code>core/string</code> · <code>core/slice</code> · <code>core/seq</code> · <code>core/io</code> (<code>ByteReader</code>, <code>ByteWriter</code>) · <code>core/fs</code> (<code>pathJoin</code>, <code>createDirs</code>) · <code>core/file</code> (<code>readFile</code>, <code>writeFileAll</code>) · операторы <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code> вместо <code>cassets/base/bits</code></b>
+    </div>
+    <div class="stem">↓&nbsp;&nbsp; оба модуля начинаются с <code>checksums</code>: CRC-32 и Adler-32&nbsp;&nbsp;↓</div>
+
+    <div class="tracks">
+      <div class="track" data-track="Дорожка Ч · чтение · полный RFC 1951">
+        <div class="track-label">Дорожка Ч · чтение</div>
+        <h4>Полный RFC 1951 и безопасная распаковка</h4>
+
+        <div class="step"><b>checksums</b><i>crc32Update / crc32 / crc32String / adler32 / adler32String</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>inflateRaw</b><i>stored · fixed · dynamic Huffman; предел maxOutput; отказ на обрезанном потоке и битом дереве</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>zlibDecompress</b><i>заголовок RFC 1950: CMF/FLG, method 8, окно ≤ 32K, проверка Adler-32</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>decodeZip / readZip</b><i>EOCD → central directory → local header; store и deflate; CRC-32 после распаковки; отказ ZIP64, шифрования, multi-disk</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>extractZip</b><i>опасные имена, дубликаты, лимиты maxEntries / maxEntryBytes / maxTotalBytes</i></div>
+      </div>
+
+      <div class="track write" data-track="Дорожка З · запись · валидно, без LZ77">
+        <div class="track-label">Дорожка З · запись</div>
+        <h4>Валидный поток без сжатия</h4>
+
+        <div class="step"><b>checksums</b><i>тот же модуль: Adler-32 для zlib-обёртки, CRC-32 для ZIP</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>deflateRaw</b><i>только stored-блоки до 65 535 байт, финальный бит; байты не сжимаются</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>zlibCompress</b><i>заголовок 0x78 0x9C + stored-поток + Adler-32 большим концом</i></div>
+        <div class="arrow">↓</div>
+        <div class="step"><b>encodeZip / writeZip</b><i>UTF-8-флаг 0x0800, центральный каталог, EOCD; если deflate не уменьшил — метод store (сейчас всегда store)</i></div>
+      </div>
+    </div>
+
+    <div class="parked"><b>Вне плана</b>LZ77-сжатие (отдельная задача), ZIP64, шифрование, data descriptor с неизвестными размерами, симлинки, диски кроме первого.</div>
+
+    <div class="order">
+      <b>Порядок:</b> гейт и эталон → <code>core/zlib</code> (checksums → inflate → zlibDecompress → stored-запись → обёртка Cassets) → <code>core/zip</code> (чтение и extractZip → запись → обёртка Cassets).<br>
+      <b>Почему чтение первым:</b> <code>inflate</code> нужен PNG и ZIP уже сегодня и покрыт только stored-roundtrip; запись валидна с первого дня и не диктует API чтения.
+    </div>
+  </div>
+
+  <!-- ====== ФАКТЫ О МОДУЛЯХ ====== -->
+  <h2>Что в модулях на самом деле</h2>
+  <p class="sub">Сверено по <code>Graphics/Cassets/src/cassets</code> и <code>Lang/Convulsions/stdlib</code>, 17.12.2026. Обзорный документ <code>chto-perenesti-v-stdlib.html</code> называет zlib волной 2, zip — волной 3; фактическое состояние сдвинулось: <code>core/io</code>, <code>core/math</code>, <code>core/xml</code> и битовые операторы уже внедрены (коммиты <code>02c5c9a</code>, <code>4cc0fb6</code>, <code>7dbbd3b</code>, <code>5ccb4ea</code>).</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:17%">Файл</th>
+        <th style="width:10%">Строк</th>
+        <th style="width:29%">Что внутри</th>
+        <th style="width:22%">Публичные имена</th>
+        <th style="width:22%">Что меняется при переносе</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Файл"><code>cassets/base/zlib.conv</code></td>
+        <td class="num" data-label="Строк">411</td>
+        <td data-label="Что внутри">4 константы и 5 таблиц RFC 1951, <code>BitReader</code>, <code>Huffman</code> (счётчики + символы), <code>inflateBlock</code> для типов 0/1/2, <code>zlibDecompress</code> с проверкой заголовка и Adler-32, <code>deflateRaw</code> на stored-блоках, <code>zlibCompress</code>. Импорты: <code>core/mem</code>, <code>core/string</code>, <code>core/slice</code>, <code>core/seq</code>, <code>cassets/base/bits</code>, <code>cassets/base/checksums</code>.</td>
+        <td data-label="Публичные имена"><code>inflateRaw</code>, <code>zlibDecompress</code>, <code>deflateRaw</code>, <code>zlibCompress</code></td>
+        <td data-label="Что меняется"><code>shr8</code>, <code>bor32</code>, <code>shl32</code> → <code>&gt;&gt;</code>, <code>|</code>, <code>&lt;&lt;</code>; убрать импорт <code>bits</code>; сообщения с префиксом <code>"zlib: "</code> оставить; API не менять.</td>
+      </tr>
+      <tr>
+        <td data-label="Файл"><code>cassets/base/checksums.conv</code></td>
+        <td class="num" data-label="Строк">38</td>
+        <td data-label="Что внутри">CRC-32 (полином <code>0xEDB88320</code>, побитовый цикл, без таблицы) и Adler-32 (модуль <code>65521</code>). Импорты: <code>core/slice</code>, <code>cassets/base/bits</code>.</td>
+        <td data-label="Публичные имена"><code>crc32Update</code>, <code>crc32</code>, <code>crc32String</code>, <code>adler32</code>, <code>adler32String</code></td>
+        <td data-label="Что меняется"><code>bxor32</code>, <code>shr32</code>, <code>bor32</code>, <code>shl32</code> → <code>^</code>, <code>&gt;&gt;</code>, <code>|</code>, <code>&lt;&lt;</code>; куда положить — решение ниже.</td>
+      </tr>
+      <tr>
+        <td data-label="Файл"><code>cassets/zip.conv</code></td>
+        <td class="num" data-label="Строк">432</td>
+        <td data-label="Что внутри">Чтение EOCD, central directory и local header; store (0) и deflate (8); проверка CRC-32; лимиты <code>4096 / 64 МиБ / 256 МиБ</code>; безопасная распаковка <code>extractZip</code>; запись с UTF-8-флагом <code>0x0800</code> и откатом на store. Импорты: 5 из <code>core/*</code> и 6 локальных: <code>binary</code>, <code>checksums</code>, <code>writer</code>, <code>zlib</code>, <code>bits</code>, <code>image/fileio</code>.</td>
+        <td data-label="Публичные имена">3 типа (<code>ZipLimits</code>, <code>ZipEntry</code>, <code>ZipArchive</code>) и 9 процедур (<code>defaultZipLimits</code>, <code>isSafeEntryName</code>, <code>normalizeEntryName</code>, <code>decodeZip</code>, <code>encodeZip</code>, <code>readZip</code>, <code>writeZip</code>, <code>findEntry</code>, <code>extractZip</code>)</td>
+        <td data-label="Что меняется"><code>binary</code> → <code>core/io</code> + приватные offset-хелперы; <code>writer</code> → <code>core/io</code>; <code>fileio</code> → <code>core/file</code> + <code>core/fs</code>; <code>zlib</code>/<code>checksums</code> → <code>core/zlib</code>; <code>bits.band16(flags, 1)</code> → <code>flags &amp; 1</code>.</td>
+      </tr>
+      <tr>
+        <td data-label="Файл"><code>cassets/base/binary.conv</code></td>
+        <td class="num" data-label="Строк">197</td>
+        <td data-label="Что внутри">Уже адаптер над <code>core/io.ByteReader</code>: курсор <code>Reader</code>, чтение <code>u8/u16/u32</code> big-endian и <code>u16leAt/u32leAt</code>, <code>bytesAt</code>, <code>what</code> оставлен параметром совместимости. В <code>core/io</code> нет offset-функций — только курсорные.</td>
+        <td data-label="Публичные имена">Импортируется <code>zip</code> и шрифтами</td>
+        <td data-label="Что меняется">В план не входит: <code>core/io</code> уже есть. Использовать его напрямую, не тащить <code>cassets/base/binary</code> в stdlib.</td>
+      </tr>
+      <tr>
+        <td data-label="Файл"><code>cassets/base/writer.conv</code></td>
+        <td class="num" data-label="Строк">69</td>
+        <td data-label="Что внутри">Адаптер над <code>core/io.ByteWriter</code>: <code>initByteWriter</code>, <code>addU16le/addU32le</code>, <code>addString</code>. <code>core/io</code> уже даёт <code>newByteWriter</code>, <code>writeU16Le/writeU32Le</code>, <code>writeBytes</code>, <code>writerLen</code>, <code>writerAsSlice</code>.</td>
+        <td data-label="Публичные имена">Импортируется <code>zip</code>, <code>image/*</code></td>
+        <td data-label="Что меняется">В план не входит; в <code>core/zip</code> заменить вызовы на <code>core/io</code>.</td>
+      </tr>
+      <tr>
+        <td data-label="Файл"><code>cassets/image/fileio.conv</code></td>
+        <td class="num" data-label="Строк">45</td>
+        <td data-label="Что внутри">Локальная обёртка над runtime <code>cvn_file_*</code>: комментарий объясняет её появление предупреждением <code>W-TRY-PROPAGATE</code> на <code>core/file</code>. <code>zip</code> берёт из неё <code>fileReadAll</code>/<code>fileWriteAll</code>.</td>
+        <td data-label="Публичные имена">Внутренняя для Cassets</td>
+        <td data-label="Что меняется">В <code>core/zip</code> не переносится: <code>core/file.readFile</code> / <code>writeFileAll</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <!-- ====== РЕШЕНИЯ ====== -->
+  <h2>Решения до первой правки</h2>
+  <p class="sub">Четыре развилки, которые нельзя отложить: от них зависят импорты, имена и объём правок. Рекомендация — одна на строку; остальное отсеяно с причиной.</p>
+
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:14%">Развилка</th>
+        <th style="width:17%">Вариант</th>
+        <th style="width:32%">Что это на самом деле</th>
+        <th style="width:23%">Кому подходит</th>
+        <th style="width:14%">Вердикт</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Развилка">Где живут <code>checksums</code></td>
+        <td data-label="Вариант">Внутри <code>core/zlib</code></td>
+        <td data-label="Что это на самом деле">38 строк, 5 функций в том же файле. <code>zip</code> и <code>png</code> в Cassets уже импортируют <code>checksums</code>; после переноса возьмут <code>crc32*</code> из <code>core/zlib</code>. Обёртка <code>cassets/base/checksums.conv</code> остаётся реэкспортом.</td>
+        <td data-label="Кому подходит">Пока CRC/Adler нужны только zlib, zip и PNG — а PNG читает и пишет через zlib.</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">Где живут <code>checksums</code></td>
+        <td data-label="Вариант">Отдельный <code>core/checksum</code></td>
+        <td data-label="Что это на самом деле">Публичный модуль ради 38 строк и пяти имён; ещё один импорт у <code>zip</code> и <code>png</code>.</td>
+        <td data-label="Кому подходит">Если появится второй независимый потребитель CRC без zlib.</td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять сейчас</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">Чтение по смещению в zip</td>
+        <td data-label="Вариант">Приватные хелперы внутри <code>core/zip</code></td>
+        <td data-label="Что это на самом деле">Около 20 строк: <code>u16LeAt</code>, <code>u32LeAt</code>, <code>bytesAt</code> поверх <code>newByteReader</code>, <code>readerSeek</code>, <code>readU16Le/readU32Le</code>. Не трогает публичный API <code>core/io</code>.</td>
+        <td data-label="Кому подходит">Одному модулю <code>zip</code>, где смещения читаются из EOCD и central directory.</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">Чтение по смещению в zip</td>
+        <td data-label="Вариант">Добавить <code>u16LeAt/u32LeAt/bytesAt</code> в <code>core/io</code></td>
+        <td data-label="Что это на самом деле">Расширяет публичный API недавно внедрённого <code>core/io</code> ради одного потребителя; в Cassets уже есть такой адаптер <code>binary</code>.</td>
+        <td data-label="Кому подходит">Когда offset-чтение понадобится ещё шрифтам или изображениям.</td>
+        <td data-label="Вердикт"><span class="verdict later">отложить</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">API zlib</td>
+        <td data-label="Вариант">Дословный перенос Cassets</td>
+        <td data-label="Что это на самом деле">Четыре процедуры: <code>inflateRaw(a, data: string, maxOutput: int): !Seq[uint8]</code>, <code>zlibDecompress(a, data: string, maxOutput: int): !string</code>, <code>deflateRaw(a, data: string): !string</code>, <code>zlibCompress(a, data: string): !string</code>. Ошибки — <code>!T</code>: <code>error.Invalid</code> на битый поток, <code>error.Bounds</code> на выход за буфер (в <code>core/io</code>).</td>
+        <td data-label="Кому подходит">Cassets <code>png</code> и <code>zip</code>: обёртка = <code>import</code> + реэкспорт, ноль правок вызовов.</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">API zlib</td>
+        <td data-label="Вариант">Переделка на <code>Slice[byte]</code> и потоки</td>
+        <td data-label="Что это на самом деле">Ломает вызовы в <code>png</code> и <code>zip</code>; выгоды нет — PNG и ZIP и так держат файл и результат в памяти целиком.</td>
+        <td data-label="Кому подходит">Только будущему потоковому декодеру, которого пока нет.</td>
+        <td data-label="Вердикт"><span class="verdict no">отсеять</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">Имена и место</td>
+        <td data-label="Вариант">Плоские <code>core/zlib.conv</code> и <code>core/zip.conv</code></td>
+        <td data-label="Что это на самом деле">Соответствует вердиктам обзорного плана и топологии <code>core/*</code>: подкаталоги есть только у <code>fiber</code> и <code>threads</code>.</td>
+        <td data-label="Кому подходит">Обоим модулям по одному файлу каждый.</td>
+        <td data-label="Вердикт"><span class="verdict yes">рекомендуется</span></td>
+      </tr>
+      <tr>
+        <td data-label="Развилка">Имена и место</td>
+        <td data-label="Вариант">Пакет <code>Graphics/…</code> или <code>core/archive/*</code></td>
+        <td data-label="Что это на самом деле">Запасная ветвь, если владелец stdlib не принимает <code>zip</code> при одном потребителе (Cassets). Для <code>zlib</code> потребителей уже двое: Cassets <code>png</code>/<code>zip</code> и планируемый PNG-писатель Cotext.</td>
+        <td data-label="Кому подходит">Только при отказе по <code>core/zip</code>: <code>zlib</code> всё равно переезжает, <code>zip</code> остаётся в Cassets.</td>
+        <td data-label="Вердикт"><span class="verdict later">запасной ход</span></td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <!-- ====== ЭТАП 1 ====== -->
+  <h2><span class="num">1</span>Гейт и эталон: чтобы перенос было чем проверить</h2>
+  <div class="phase">
+    <div class="phase-label">0,5–1 день (оценка) · до первой правки в stdlib</div>
+    <h3>Без baseline и решения по именам этап 2 начинать нельзя</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Снять baseline: прогнать в Cassets <code>base_probe</code>, <code>zlib_probe</code>, <code>facade_probe</code>, <code>xml_probe</code> и сохранить вывод</span>
+          <span class="why"><code>zlib_probe</code> проверяет только roundtrip <code>zlibCompress → zlibDecompress</code> (stored-блоки); <code>base_probe</code> — CRC-32 «123456789» = <code>0xCBF43926</code> и Adler-32 «Wikipedia» = <code>0x11E60398</code>. После переноса сверять с этой выдачей, а не «на глаз». Пробы Cotext не затрагиваются: Cotext <code>zlib</code> не импортирует.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Записать, что <code>inflate</code> не покрыт тестами: ни одного потока fixed или dynamic Huffman и ни одного ZIP-сценария в проектах нет</span>
+          <span class="why">Это главный риск этапа 2. <code>zlib_probe</code> проходит по ветке stored внутри <code>zlibCompress</code>, до <code>fixedTrees</code> и <code>dynamicTrees</code> дело не доходит. Потоки для эталона нужно подготовить до переноса — этап 2.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox">
+        <span>
+          <span class="task">Получить письменный ответ владельца stdlib: имена <code>core/zlib</code> и <code>core/zip</code>, судьба <code>checksums</code>, согласие на <code>core/zip</code> при одном потребителе<span class="badge">блокирует</span></span>
+          <span class="why">Если <code>zip</code> в <code>core</code> не принимают, этапы 4–5 не выполняются: <code>zip</code> остаётся в Cassets и импортирует <code>core/zlib</code>. Переименование публичного модуля после публикации дороже решения до. Срок ответа: <span class="fill" aria-label="не заполнено"></span></span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Зафиксировать решение по <code>checksums</code> — рекомендуется внутри <code>core/zlib</code> (см. таблицу решений)</span>
+          <span class="why">От этого зависит число импортов у <code>core/zip</code> и то, какую обёртку оставить в <code>cassets/base/checksums.conv</code>. Если решение отложить, придётся переписывать импорты после публикации.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Проверить, что <code>stdlib/core/zlib.conv</code> и <code>stdlib/core/zip.conv</code> не заняты, и записать версию компилятора (<code>bin/cvn.exe --version</code> → <code>cvn 0.31.0</code> на 17.12.2026)</span>
+          <span class="why">Поведение операторов <code>&amp; | ^ ~ &lt;&lt; &gt;&gt;</code>, <code>core/io</code> и <code>core/fs</code> зависит от сборки; расхождение версий — первая причина «у меня падает».</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> вывод четырёх проб сохранён; ответ владельца stdlib и решение по <code>checksums</code> записаны; версия <code>cvn</code> зафиксирована. При отказе по <code>core/zip</code> — выполняются только этапы 2–3, этапы 4–5 переходят в ветвь «оставить в Cassets».</p>
+  </div>
+
+  <!-- ====== ЭТАП 2 ====== -->
+  <h2><span class="num">2</span><code>core/zlib</code>: чтение и checksums</h2>
+  <div class="phase">
+    <div class="phase-label">1–1,5 дня (оценка) · после гейта и эталона · чтение первым</div>
+    <h3>Перенести inflate и контрольные суммы, не меняя логику</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Создать <code>stdlib/core/zlib.conv</code> из <code>cassets/base/zlib.conv</code>: перенести константы и таблицы, <code>BitReader</code>, <code>Huffman</code>, <code>Output</code>, <code>buildHuffman</code>, <code>decodeSymbol</code>, <code>inflateCodes</code>, <code>fixedTrees</code>, <code>dynamicTrees</code>, <code>inflateBlock</code>, <code>inflateRaw</code>, <code>zlibDecompress</code></span>
+          <span class="why">Перенос дословный, чтобы сохранить совместимость с Cassets; меняются только импорты, префикс сообщений и битовые операции. Вложенные <code>Huffman</code> и <code>Output</code> держат деструкторы — их <code>errdefer</code>/<code>defer</code> нужно перенести вместе с логикой, иначе утечка на битом потоке.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Заменить табличные битовые вызовы операторами: <code>shr8(ch, br.bit)</code> → <code>ch &gt;&gt; br.bit</code>; <code>shl32/bor32</code> → <code>&lt;&lt;</code> и <code>|</code>; <code>bxor32</code> → <code>^</code>; импорт <code>cassets/base/bits</code> убрать</span>
+          <span class="why">Табличная эмуляция в stdlib не переносится (коммит <code>02c5c9a</code>), а лишний импорт тянет проект в ядро. <code>cassets/base/bits</code> остаётся для <code>bmp</code>, <code>png</code>, шрифтов и <code>base_probe</code> — его не трогаем.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Перенести <code>checksums</code> в <code>core/zlib</code> (по решению гейта): <code>crc32Update</code>, <code>crc32</code>, <code>crc32String</code>, <code>adler32</code>, <code>adler32String</code>; перевести их с <code>bits</code> на <code>^</code>, <code>&gt;&gt;</code>, <code>|</code>, <code>&lt;&lt;</code></span>
+          <span class="why">Сохранить имена и сигнатуры: <code>cassets/base/checksums.conv</code> станет построчным реэкспортом, а <code>png</code> и <code>zip</code> продолжат компилироваться без правок. CRC-32 здесь побитовый (8 итераций на байт) — это медленно на больших файлах, но не блокер переноса.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Прогнать <code>inflateRaw</code> на внешних потоках всех трёх типов блоков (stored, fixed, dynamic) и на отказах: обрезанный поток, зарезервированный тип, переполненное дерево, смещение дальше вывода, превышение <code>maxOutput</code>, несовпадение Adler-32<span class="badge">блокирует</span></span>
+          <span class="why"><code>zlib_probe</code> гоняет только stored-roundtrip; без чужих потоков ошибка dynamic Huffman всплывёт уже в <code>decodeZip</code> и будет выглядеть как ошибка ZIP. Потоки взять из системного <code>python -m zlib</code> или из готовых PNG/ZIP и вшить hex-строками в фикстуру — внешняя сеть не нужна.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Добавить <code>tests/fixtures/core_zlib.conv</code> и подключить в <code>tests/tester.nim</code> в группу <code>e2e-lang</code> (как <code>core_xml.conv</code> и <code>core_math_*</code>): контрольные суммы, roundtrip <code>zlibCompress → zlibDecompress</code>, <code>inflateRaw</code> на stored/fixed/dynamic, отказы</span>
+          <span class="why">Тесты stdlib живут в <code>Lang/Convulsions/tests</code>, а не в Cassets. <code>zlib_probe</code> остаётся коротким smoke-тестом Cassets и в фикстуру не переезжает.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Сделать <code>cassets/base/zlib.conv</code> тонкой обёрткой над <code>core/zlib</code> (реэкспорт 4 имён), а <code>cassets/base/checksums.conv</code> — обёрткой над <code>core/zlib</code> (реэкспорт 5 имён)</span>
+          <span class="why">Старые импорты <code>cassets/base/zlib</code>, <code>cassets/base/checksums</code> и фасад <code>cassets</code> продолжают работать без правок <code>png</code> и <code>zip</code>. Синтаксис реэкспорта сверить с <code>cassets/svg/xml.conv</code> — там уже используется тот же приём.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> <code>core_zlib.conv</code> зелёная; <code>zlib_probe</code> и <code>base_probe</code> совпадают с baseline; в <code>core/zlib.conv</code> нет импорта <code>cassets/base/bits</code>; байты <code>zlibCompress</code> на контрольной строке совпадают с baseline.</p>
+  </div>
+
+  <!-- ====== ЭТАП 3 ====== -->
+  <h2><span class="num">3</span><code>core/zlib</code>: запись и граница «без сжатия»</h2>
+  <div class="phase">
+    <div class="phase-label">0,5–1 день (оценка) · после зелёного чтения</div>
+    <h3>Сохранить байты stored-записи и честно назвать её в doc-строке</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Перенести <code>deflateRaw</code> и <code>zlibCompress</code> без изменения байтов: stored-блоки до 65 535 байт, финальный бит, заголовок <code>0x78 0x9C</code>, Adler-32 большим концом</span>
+          <span class="why">Такой поток читает любой распаковщик; для PNG (<code>IDAT</code>) и ZIP (метод 8) важно совпадение байтов с прежней записью Cassets, иначе сравнение с baseline превратится в ручную сверку.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Написать в doc-строке <code>deflateRaw</code> и <code>zlibCompress</code>: «пишет только stored-блоки, данные не сжимает» — и то же в README Cassets</span>
+          <span class="why">README Cassets уже оговаривает это, но doc-строка нужна в самом stdlib: иначе пользователь решит, что <code>deflate</code> — компрессор, и посчитает размер файла багом переноса.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Зафиксировать в задаче: LZ77-сжатие не входит в эту работу и начинается отдельным решением владельца stdlib</span>
+          <span class="why">Иначе этап 3 разрастается до полноценного компрессора, а <code>encodeZip</code> получает нерабочую ветку deflate. Сейчас stored-блоки добавляют 5 байт на каждые 65 535 — <code>payload.len &gt;= dataLen</code> всегда истинно.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Прогнать <code>base_probe</code>, <code>zlib_probe</code>, <code>facade_probe</code>, <code>xml_probe</code> и <code>cvn check</code> с <code>--lint --diagnostics=json</code> по входам Cassets; сравнить с baseline</span>
+          <span class="why"><code>zlib</code> экспортируется фасадом <code>cassets</code>; ошибка реэкспорта видна только на <code>facade_probe</code>. Пробы <code>png</code> и <code>zip</code> пока отсутствуют — их закроет этап 4.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> пробы зелёные; <code>zlibCompress</code> на строке <code>"hello zlib, hello zlib, 1234567890"</code> даёт те же байты, что до переноса; ограничение stored записано в doc-строке; <code>cassets/base/zlib.conv</code> и <code>cassets/base/checksums.conv</code> — только обёртки.</p>
+  </div>
+
+  <!-- ====== ЭТАП 4 ====== -->
+  <h2><span class="num">4</span><code>core/zip</code>: чтение и безопасная распаковка</h2>
+  <div class="phase">
+    <div class="phase-label">1–2 дня (оценка) · после зелёного <code>core/zlib</code> · только если гейт разрешил <code>core/zip</code></div>
+    <h3>Перенести разбор архива и не потерять защиту от опасных путей</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Создать <code>stdlib/core/zip.conv</code> из <code>cassets/zip.conv</code>: перенести три константы сигнатур, <code>ZipLimits</code>, <code>ZipEntry</code>, <code>ZipArchive</code>, <code>defaultZipLimits</code>, <code>zipLimitsValid</code>, <code>isSafeEntryName</code>, <code>normalizeEntryName</code>, <code>decodeZip</code>, <code>zipLowerAscii</code>, <code>extractZip</code></span>
+          <span class="why">Имена и поведение должны совпасть с Cassets, иначе обёртка не сможет реэкспортировать модуль без правок потребителей. Вложенные <code>errdefer</code>/<code>defer</code> и <code>destroy()</code> переносить вместе с кодом — ручное освобождение строк здесь плотное.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Заменить локальные импорты на stdlib: <code>binary</code> → <code>core/io</code> (<code>newByteReader</code>, <code>readU16Le/readU32Le</code>, <code>readerSeek</code>) плюс приватные <code>u16LeAt/u32LeAt/bytesAt</code> внутри <code>zip.conv</code>; <code>writer</code> → <code>core/io</code> (<code>newByteWriter</code>, <code>writeU16Le/writeU32Le</code>, <code>writeBytes</code>); <code>image/fileio</code> → <code>core/file</code> (<code>readFile</code>, <code>writeFileAll</code>) и <code>core/fs</code> (<code>pathExists</code>, <code>pathJoin</code>, <code>createDirs</code>); <code>zlib</code> и <code>checksums</code> → <code>core/zlib</code>; <code>bits.band16(flags, 1)</code> → <code>(flags &amp; 1)</code></span>
+          <span class="why"><code>core/io</code> уже в stdlib (коммит <code>4cc0fb6</code>), а <code>image/fileio</code> — обход предупреждения <code>W-TRY-PROPAGATE</code> на <code>core/file</code> и тянет runtime-обёртку <code>cvn_file_*</code>; в <code>core/zip</code> ей не место. Это самый объёмный шов этапа: сверять каждую функцию <code>binary</code>/<code>writer</code> с сигнатурой <code>core/io</code>.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Сохранить 12 публичных имён и дефолты лимитов: <code>maxEntries 4096</code>, <code>maxEntryBytes 64 МиБ</code>, <code>maxTotalBytes 256 МиБ</code>; <code>zipLimitsValid</code> по-прежнему подставляет дефолт на неположительное значение</span>
+          <span class="why">Это контракт <code>ZipLimits</code> из README Cassets; изменение дефолтов — ломающее изменение поведения для тех, кто уже передаёт нулевые лимиты.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Проверить, что защита не изменилась при переносе: <code>isSafeEntryName</code> отклоняет ведущие <code>/</code> и <code>\</code>, <code>..</code>, <code>.</code>, пустые компоненты, <code>\</code>, <code>:</code>, NUL; <code>decodeZip</code> проверяет размеры и сумму до распаковки и CRC-32 после; <code>extractZip</code> отвергает дубликаты без учёта ASCII-регистра и пишет только внутрь <code>destination</code>; ZIP64, шифрование, multi-disk и методы кроме store/deflate отвергаются явно<span class="badge">блокирует</span></span>
+          <span class="why">«Безопасная распаковка» — единственное место плана с последствиями вне кода. Ошибка в <code>isSafeEntryName</code> — это path traversal, и её нельзя ловить после публикации модуля в <code>core</code>. Известное упрощение: симлинки не распознаются (атрибуты читаются только на флаг каталога <code>0x10</code>), запись идёт как обычный файл — зафиксировать это в doc-строке, а не выдавать за полную защиту.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Добавить <code>tests/fixtures/core_zip.conv</code> и подключить в <code>tests/tester.nim</code>: roundtrip <code>encodeZip → decodeZip</code> для store и deflate, вложенные пути, отказ опасных имён (<code>../x</code>, <code>/abs</code>, <code>a\b</code>, <code>C:</code>, <code>a//b</code>), дубликат с другим регистром, CRC mismatch, превышение <code>maxEntryBytes</code> и <code>maxTotalBytes</code>, отказ ZIP64/encrypted/multi-disk/method, <code>extractZip</code> во временный каталог с проверкой списка файлов</span>
+          <span class="why">У <code>zip</code> нет ни одной пробы в Cassets: четыре существующие пробы его не вызывают. Без фикстуры и безопасность, и отказы держатся только на чтении кода. Архив для deflate-ветки взять из внешнего упаковщика — он должен быть сжат dynamic Huffman.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> <code>core_zip.conv</code> зелёная; <code>decodeZip</code> читает ZIP, собранный внешним архиватором, и <code>encodeZip</code> даёт архив, открываемый внешним распаковщиком; все опасные имена и лимиты отвергнуты тестами; в <code>core/zip.conv</code> нет импортов <code>cassets/*</code>.</p>
+  </div>
+
+  <!-- ====== ЭТАП 5 ====== -->
+  <h2><span class="num">5</span><code>core/zip</code>: запись, обёртки и документация</h2>
+  <div class="phase">
+    <div class="phase-label">0,5–1 день (оценка) · после зелёного чтения zip</div>
+    <h3>Собрать обёртку Cassets и закрыть след в документации</h3>
+    <div class="checklist">
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Перенести <code>encodeZip</code>, <code>writeZip</code> и <code>findEntry</code>; сохранить формат: UTF-8-флаг <code>0x0800</code>, версия 20, дата <code>33</code> (1980-01-01), метод store, если <code>deflateRaw</code> не уменьшил запись, центральный каталог, EOCD</span>
+          <span class="why">Пока <code>deflateRaw</code> пишет stored-блоками, ветка метода 8 в <code>encodeZip</code> недостижима: stored добавляет 5 байт на блок, поэтому запись всегда уходит в store. Ветку не удалять — она включится, когда появится LZ77; в примечании к модулю это сказать явно.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Сделать <code>cassets/zip.conv</code> тонкой обёрткой над <code>core/zip</code>, реэкспортировав все 12 имён; импорты <code>cassets/zip</code>, <code>cassets</code> и строку <code>export zip</code> в <code>cassets.conv</code> не менять</span>
+          <span class="why"><code>cassets.conv</code> экспортирует <code>zip</code> в фасаде; если обёртка потеряет хотя бы одно имя, сломается <code>facade_probe</code> и все потребители фасада.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Прогнать все четыре пробы Cassets и фикстуры <code>core_zlib</code>, <code>core_zip</code>; <code>cvn check</code> по трём входам; сравнить с baseline</span>
+          <span class="why">Только полный прогон ловит регрессию в <code>png</code> (он импортирует <code>checksums</code> и <code>zlib</code>) и в фасаде. Пропуск <code>facade_probe</code> — самый частый способ не заметить потерю имени при реэкспорте.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Обновить README Cassets (что теперь берётся из <code>core/zlib</code> и <code>core/zip</code>, что осталось локальным) и строку в <code>chto-perenesti-v-stdlib.html</code>: zlib и zip перенесены; <code>deflate</code> — только stored</span>
+          <span class="why">Без этого следующий автор снова скопирует <code>zlib</code> или <code>zip</code> в новый проект — так и появились пары дублей в обзорном документе.</span>
+        </span>
+      </label>
+      <label class="item">
+        <input type="checkbox" checked>
+        <span>
+          <span class="task">Записать новые <code>core/zlib</code> и <code>core/zip</code> в <code>CHANGELOG.md</code> Convulsions (раздел «Не выпущено»)</span>
+          <span class="why">По прошлым переносам (<code>core/io</code>, <code>core/math</code>, <code>core/xml</code>) запись в CHANGELOG — часть готовности модуля; без неё релизный список неполон.</span>
+        </span>
+      </label>
+    </div>
+    <p class="criterion"><b>Критерий выхода:</b> все пробы и фикстуры зелёные; в <code>cassets/base/zlib.conv</code>, <code>cassets/base/checksums.conv</code> и <code>cassets/zip.conv</code> не осталось копий логики — только обёртки; README Cassets, обзорный план и CHANGELOG обновлены.</p>
+  </div>
+
+  <!-- ====== РЕСУРСЫ ====== -->
+  <h2>Сколько это стоит</h2>
+  <p class="sub">Оценка для одного инженера по объёму и связности модулей; это не замер по трекеру.</p>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:42%">Ресурс</th>
+        <th class="num" style="width:13%">Экономно</th>
+        <th class="num" style="width:13%">Комфортно</th>
+        <th style="width:32%">Примечание</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Ресурс">Этап 1: гейт, baseline, решения</td>
+        <td class="num" data-label="Экономно">0,5 дня</td>
+        <td class="num" data-label="Комфортно">1 день</td>
+        <td data-label="Примечание">Без правок кода; нужны <code>bin/cvn.exe</code> и четыре пробы Cassets</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Этапы 2–3: <code>core/zlib</code> + <code>checksums</code>, операторы, фикстура, обёртки</td>
+        <td class="num" data-label="Экономно">1,5–2 дня</td>
+        <td class="num" data-label="Комфортно">3–4 дня</td>
+        <td data-label="Примечание">Основное время — эталонные потоки inflate и отладка отказов</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Этапы 4–5: <code>core/zip</code>, безопасность, фикстура, обёртки, документация</td>
+        <td class="num" data-label="Экономно">2–3 дня</td>
+        <td class="num" data-label="Комфортно">4–6 дней</td>
+        <td data-label="Примечание">Самый объёмный шов — замена <code>binary</code>/<code>writer</code>/<code>fileio</code> на <code>core/io</code>, <code>core/file</code>, <code>core/fs</code></td>
+      </tr>
+      <tr class="total">
+        <td data-label="Ресурс">Итого инженером</td>
+        <td class="num" data-label="Экономно">4–5,5 дня</td>
+        <td class="num" data-label="Комфортно">8–11 дней</td>
+        <td data-label="Примечание">Без LZ77; при отказе по <code>core/zip</code> остаётся 1,5–3 дня</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Ваш труд: гейт, ревью имён, приёмка</td>
+        <td class="num" data-label="Экономно">0,5 дня</td>
+        <td class="num" data-label="Комфортно">1–2 дня</td>
+        <td data-label="Примечание">Две развилки: имена/checksums и допустимость <code>core/zip</code></td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Деньги</td>
+        <td class="num" data-label="Экономно">0 ₽</td>
+        <td class="num" data-label="Комфортно">0 ₽</td>
+        <td data-label="Примечание">Внешних закупок и сервисов нет; тестовые потоки генерируются локально</td>
+      </tr>
+      <tr>
+        <td data-label="Ресурс">Внешние зависимости и подрядчики</td>
+        <td class="num" data-label="Экономно">0</td>
+        <td class="num" data-label="Комфортно">0</td>
+        <td data-label="Примечание">Только stdlib Convulsions</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="est-tag">Оценка от 17.12.2026. Не замер: человеко-дни одного инженера, знакомого с языком. Главный ресурс — не деньги, а ваше решение по <code>core/zip</code> и терпение к переносу offset-чтения.</p>
+
+  <!-- ====== ОТКАЗЫ ====== -->
+  <h2>Что ломается и что тогда делать</h2>
+  <div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th style="width:21%">Что ломается</th>
+        <th style="width:23%">Признак</th>
+        <th style="width:32%">Что делать</th>
+        <th style="width:24%">Порог: сам / эскалирую</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td data-label="Что ломается">Владелец stdlib не принимает <code>core/zip</code> или молчит к сроку</td>
+        <td data-label="Признак">Ответа нет к дате в гейте; возражает против <code>zip</code> в ядре при одном потребителе</td>
+        <td data-label="Что делать">Не начинать этапы 4–5. Перенести <code>core/zlib</code> (этапы 2–3), <code>cassets/zip.conv</code> оставить на месте, переключив его импорт <code>zlib</code>/<code>checksums</code> на <code>core/zlib</code>. Записать решение в обзорный план и README Cassets; <code>zip</code> — в запасной пакет <code>Graphics/…</code> с тем же API.</td>
+        <td data-label="Порог">Молчание к сроку = <code>zip</code> остаётся в Cassets; не спорить и не публиковать <code>core/zip</code> «временно».</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Обёртка Cassets не реэкспортирует имена</td>
+        <td data-label="Признак">После замены файла на <code>import + export</code> падает <code>zlib_probe</code> или <code>facade_probe</code>: «модуль не найден» или «неизвестное имя»</td>
+        <td data-label="Что делать">Сверить синтаксис реэкспорта с <code>cassets/svg/xml.conv</code>; если язык не принимает реэкспорт нужного вида — оставить в <code>cassets/base/zlib.conv</code> построчные прокси-процедуры с теми же сигнатурами (их 4, для checksums — 5).</td>
+        <td data-label="Порог">Больше 30 минут на синтаксис обёртки — вернуть локальную копию файла и завести вопрос; этап 2 не блокировать.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается"><code>inflate</code> ошибается на чужом потоке</td>
+        <td data-label="Признак"><code>core_zlib</code> зелёная на stored, но падает или даёт мусор на PNG/ZIP с dynamic Huffman</td>
+        <td data-label="Что делать">Не подключать <code>decodeZip</code> к <code>core/zlib</code>, пока поток не читается. Сохранить минимальный проблемный поток в <code>core_zlib</code> как регрессию; сверить таблицы <code>CodeLengthOrder</code>, <code>LengthBase/Extra</code>, <code>DistBase/Extra</code> с RFC 1951 дословно — при переносе они могли сдвинуться.</td>
+        <td data-label="Порог">Больше 2 часов на одном потоке — вернуть <code>cassets/base/zlib.conv</code> из репозитория (локальная копия), зафиксировать поток и остановить этап 4.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Тест безопасности <code>extractZip</code> пропускает опасное имя</td>
+        <td data-label="Признак"><code>../x</code>, <code>/abs</code>, <code>C:</code>, <code>a//b</code> или дубликат оказались в списке извлечённых файлов</td>
+        <td data-label="Что делать">Немедленно остановить перенос <code>zip</code>: не публиковать <code>core/zip</code>, пока <code>isSafeEntryName</code>/<code>extractZip</code> не исправлены и фикстура не зелёная. Проверить, что <code>fs.pathJoin</code> в <code>core/fs</code> не нормализует <code>..</code> в обход проверки.</td>
+        <td data-label="Порог">Любой проходящий опасный путь — блокер публикации, а не задача «на потом»; эскалировать владельцу stdlib с примером архива.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается"><code>deflateRaw</code> считают компрессором</td>
+        <td data-label="Признак">Потребитель ждёт, что PNG/ZIP станут меньше, и сообщает о «регрессии размера»</td>
+        <td data-label="Что делать">Не менять API и не добавлять LZ77 в эту волну: сослаться на doc-строку и README. Если сжатие действительно нужно — завести отдельную задачу с отдельной оценкой; <code>encodeZip</code> уже умеет откатываться на store, так что данные не портятся.</td>
+        <td data-label="Порог">Требование сжатия — новая функция, а не баг переноса; решает владелец stdlib.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Не хватает API в <code>core/io</code> или <code>core/fs</code></td>
+        <td data-label="Признак">При замене <code>binary</code>/<code>writer</code>/<code>fileio</code> не находится функция чтения по смещению, <code>pathJoin</code> или запись файла</td>
+        <td data-label="Что делать">Добавить приватный хелпер в <code>core/zip</code> (offset-чтение поверх <code>ByteReader</code>) или локальную обёртку на 10–20 строк; публичный API <code>core/io</code> не расширять без второго потребителя.</td>
+        <td data-label="Порог">Не воспроизводится за 15 минут — записать точную команду и версию <code>cvn</code>, остановить этап, не подменять <code>core/fs</code> ручной сборкой путей.</td>
+      </tr>
+      <tr>
+        <td data-label="Что ломается">Нет тестового ZIP с dynamic Huffman</td>
+        <td data-label="Признак">Внешний архиватор на локальной машине не установлен или пишет только store</td>
+        <td data-label="Что делать">Сгенерировать архив системным <code>python -m zipfile -c</code> (Python использует deflate по умолчанию) или вшить заранее подготовленный hex-архив в <code>core_zip.conv</code>; проверить, что метод записи в архиве — 8, а не 0.</td>
+        <td data-label="Порог">Нет внешнего архиватора и Python — взять поток из любого PNG в рабочем каталоге (IDAT — всегда zlib-обёртка deflate).</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="small"><span class="alarm"><b>Общий порог эскалации:</b></span> сами решаете всё, что не меняет публичный API stdlib и укладывается в 2 часа на модуль. Выносите владельцу stdlib: имена <code>core/zlib</code> и <code>core/zip</code>, место <code>checksums</code>, любой проходящий тест опасного пути и любое изменение поведения, видимое потребителям Cassets.</p>
+
+  <!-- ====== ЛЮДИ ====== -->
+  <h2>Если задействованы люди: что говорить и чего не говорить</h2>
+  <p class="sub">Перенос касается чужого кода: Cassets и stdlib. От того, как объявить шов, зависит, примут его или откатят.</p>
+
+  <div class="pair">
+    <div class="say">
+      <span class="tag">Владельцу stdlib · сработает</span>
+      <p><q><code>zlib</code> нужен Cassets уже сегодня: PNG и ZIP читают чужие deflate-потоки, внешних зависимостей ноль, API — четыре функции, чтение проверено на stored, fixed и dynamic. <code>checksums</code> — 38 строк, кладу внутрь <code>zlib</code>. <code>zip</code> — 12 имён поверх <code>core/io</code> и <code>core/fs</code>; потребитель пока один, поэтому вынес его отдельным пунктом и готов оставить в Cassets, если для ядра рано.</q></p>
+      <p class="small">Почему: говорит критериями, которые stdlib уже принимает (нужен ≥2 потребителям, ноль зависимостей, тесты), и заранее даёт владельцу возможность сказать «нет» по zip без спора.</p>
+    </div>
+    <div class="dont">
+      <span class="tag">Владельцу stdlib · тихо портит</span>
+      <p><q>«В Go это в стандартной библиотеке»</q>, <q>«мне так удобнее»</q>, <q>«у меня уже готово, просто перенесите»</q>.</p>
+      <p class="small">Почему: не отвечает на вопрос «почему это должно жить в ядре, а не в пакете». Спор о вкусе проигрывают до первого аргумента.</p>
+    </div>
+  </div>
+
+  <div class="pair">
+    <div class="say">
+      <span class="tag">Соавтору Cassets · сработает</span>
+      <p><q>Переношу <code>zlib</code>, <code>checksums</code> и <code>zip</code> в <code>core/*</code> без изменения поведения. Старые импорты <code>cassets/base/zlib</code>, <code>cassets/base/checksums</code> и <code>cassets/zip</code> остаются обёртками, локальные копии удаляю только после зелёных фикстур и совпадения проб с baseline. <code>deflate</code> по-прежнему пишет stored-блоки и не сжимает — это записано в doc-строке.</q></p>
+      <p class="small">Почему: снимает страх чужой миграции и заранее называет проверяемый критерий.</p>
+    </div>
+    <div class="dont">
+      <span class="tag">Соавтору Cassets · тихо портит</span>
+      <p><q>«Я вычистил дубли»</q> или <q>«перенёс, дальше сами»</q>.</p>
+      <p class="small">Почему: перекладывает проверку на других и звучит как упрёк. Удаление копии без сверки с baseline — риск сломать чужой <code>png</code> или фасад молча.</p>
+    </div>
+  </div>
+
+  <p class="small"><b>Осторожно с Cotext:</b> Cotext в этом плане не потребитель — он только упоминает в комментарии, что PNG требует zlib, и своего PNG-писателя не имеет. Не обещать соавтору Cotext, что после переноса появится запись PNG: это отдельная задача.</p>
+
+  <!-- ====== ПОДВАЛ ====== -->
+  <footer>
+    <p><b>Что проверено, 17.12.2026.</b> Прочитаны исходники <code>Graphics/Cassets/src/cassets</code>: <code>base/zlib.conv</code> (411 строк), <code>base/checksums.conv</code> (38), <code>zip.conv</code> (432), <code>base/binary.conv</code> (197), <code>base/writer.conv</code> (69), <code>image/fileio.conv</code>, тесты <code>tests/zlib_probe.conv</code> и <code>tests/base_probe.conv</code>. Сверен stdlib <code>Lang/Convulsions</code>: <code>core/io</code> (<code>ByteReader</code>, <code>ByteWriter</code>, <code>readU16Le/readU32Le</code>, <code>writeU16Le/writeU32Le</code>), <code>core/fs</code> (<code>pathJoin</code>, <code>createDirs</code>, <code>pathExists</code>), <code>core/file</code> (<code>readFile</code>, <code>writeFileAll</code>), <code>core/string</code> (<code>substring</code>, <code>concat</code>, <code>fromBytePtr</code>), <code>tests/tester.nim</code> (группа <code>e2e-lang</code>, подключение <code>core_xml.conv</code>). В git-истории подтверждены битовые операторы и переносы <code>core/io</code>, <code>core/math</code>, <code>core/xml</code> (коммиты <code>02c5c9a</code>, <code>4cc0fb6</code>, <code>7dbbd3b</code>, <code>5ccb4ea</code>). <code>bin/cvn.exe --version</code> → <code>cvn 0.31.0</code>.</p>
+    <p><b>Что не проверено.</b> <code>cvn check</code>, пробы и фикстуры не запускались; поведение <code>core/io</code>, <code>core/fs</code> и <code>core/file</code> сверено по исходникам, а не исполнением; синтаксис реэкспорта в обёртке не проверен на этой версии компилятора; тестового ZIP с dynamic Huffman в репозитории нет; частота ошибок на чужих PNG/ZIP не замерялась.</p>
+    <p><b>Перепроверить до необратимого шага:</b> (1) имена <code>core/zlib</code> и <code>core/zip</code> не заняты и согласованы с владельцем stdlib; (2) байты <code>zlibCompress</code> на вашем <code>bin/cvn.exe</code> совпадают с baseline; (3) <code>core/fs.pathJoin</code> и <code>createDirs</code> работают на Windows с вложенными путями; (4) реэкспорт через <code>cassets/zip.conv</code> и <code>cassets/base/*</code> действительно сохраняет все имена; (5) внешний архив для фикстуры <code>core_zip</code> реально использует deflate (метод 8), а не store.</p>
+    <p><b>Отметки не сохраняются.</b> Предпросмотр открывает файл в iframe с непрозрачным origin — <code>localStorage</code> и <code>sessionStorage</code> здесь недоступны. Файл рассчитан на печать в PDF или открытие в обычном браузере; галочки ставятся заново при каждом открытии.</p>
+  </footer>
+
+</div>
+</body>
+</html>

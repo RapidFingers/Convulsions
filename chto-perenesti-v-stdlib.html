@@ -528,7 +528,7 @@ footer code{white-space:normal}
         <td data-label="Кандидат"><code>Cassets/base/zlib</code> + <code>checksums</code><span class="src">385 + 32 стр.</span></td>
         <td data-label="Что это">Inflate читает все типы блоков RFC 1951; deflate пишет только stored-блоки (валидно, но не сжимает). CRC-32 и Adler-32.</td>
         <td data-label="Кому нужно">Cassets: <code>png</code>, <code>zip</code>; Cotext — чтобы писать PNG вместо BMP</td>
-        <td data-label="Вердикт"><span class="verdict w2">stdlib · core/zlib</span></td>
+        <td data-label="Вердикт"><span class="verdict w2">stdlib · core/zlib</span><span class="src">перенесено 17.12.2026</span></td>
         <td data-label="Что решать">Не называть запись «сжатием» в doc-строке. LZ77-запись — отдельная задача; переносить сначала чтение, оно нужно уже сейчас.</td>
       </tr>
       <tr>
@@ -572,7 +572,7 @@ footer code{white-space:normal}
         <td data-label="Кандидат"><code>Cassets/zip</code><span class="src">409 стр.</span></td>
         <td data-label="Что это">Чтение/запись ZIP и безопасная распаковка.</td>
         <td data-label="Кому нужно">Cassets (самостоятельный слой)</td>
-        <td data-label="Вердикт"><span class="verdict w3">кандидат core/zip</span></td>
+        <td data-label="Вердикт"><span class="verdict w3">сделано · core/zip</span><span class="src">перенесено 17.12.2026</span></td>
         <td data-label="Что решать">Зависит от <code>zlib</code>, <code>binary</code>, <code>writer</code>. Брать последним, когда три кита волны 2 уже в stdlib.</td>
       </tr>
 

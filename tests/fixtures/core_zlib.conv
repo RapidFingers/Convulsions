@@ -1,0 +1,107 @@
+{.profile: system.}
+import core/mem
+import core/seq
+import core/slice
+import core/string
+import core/console
+import core/zlib
+
+# core/zlib: CRC-32, Adler-32, inflate всех типов блоков RFC 1951,
+# zlib-обёртка RFC 1950, stored-запись и отказы на битых потоках.
+
+proc inflateToString(a: Allocator, data: string, limit: int): !string =
+  var out = try inflateRaw(a, data, limit)
+  defer: out.destroy()
+  let sl = out.asSlice()
+  return fromBytePtr(a, sl.data, sl.len)
+
+proc inflateFail(a: Allocator, data: string, limit: int): !int =
+  var out = try inflateRaw(a, data, limit)
+  out.destroy()
+  return 0
+
+proc inflateStatus(a: Allocator, data: string, limit: int): !int =
+  let r = inflateFail(a, data, limit) catch:
+    error.Invalid => 1
+    else => propagate
+  return r
+
+proc zlibFail(a: Allocator, data: string): !int =
+  var out = try zlibDecompress(a, data, 0)
+  out.destroy()
+  return 0
+
+proc zlibStatus(a: Allocator, data: string): !int =
+  let r = zlibFail(a, data) catch:
+    error.Invalid => 1
+    else => propagate
+  return r
+
+proc main(): !void =
+  let a = cAllocator()
+
+  assert(crc32String("123456789") == uint32(0xCBF43926))
+  assert(adler32String("Wikipedia") == uint32(0x11E60398))
+  assert(crc32String("") == uint32(0))
+  assert(adler32String("") == uint32(1))
+
+  let fixed = b"\xCB\x48\xCD\xC9\xC9\x57\x48\x49\x4D\xCB\x49\x2C\x49\x05\x00"
+  let dynamic = b"\xED\xCA\xB1\x09\x80\x40\x0C\x40\xD1\x55\x62\xEF\x52\xC1\x24\xE4\x20\x17\x1B\x05\xDD\x5E\x10\x6B\x27\xF8\xE5\x83\x97\x5E\xB5\x8B\x79\x94\x1E\xBE\x4A\xBE\x8C\x71\xB9\x89\xB6\x89\xDD\xAD\x73\x6C\x92\x67\xC4\xD4\x5E\xBE\xC0\xE7\xF3\xF9\x7C\x3E\x9F\xCF\xE7\xF3\xF9\x7C\x3E\x9F\xCF\xE7\xF3\xF9\x7C\xFE\xFF\x7F\x00"
+  let stored = b"\x01\x03\x00\xFC\xFF\x61\x62\x63"
+  let zstream = b"\x78\x9C\xCB\x48\xCD\xC9\xC9\x57\x48\x49\x4D\xCB\x49\x2C\x49\x05\x00\x23\x0C\x05\x0A"
+
+  let gotFixed = try inflateToString(a, fixed, 0)
+  defer: gotFixed.destroy()
+  assert(gotFixed == "hello deflate")
+
+  let gotStored = try inflateToString(a, stored, 0)
+  defer: gotStored.destroy()
+  assert(gotStored == "abc")
+
+  let chunk = "hello deflate, hello fixed and dynamic huffman! "
+  var expected = try concat(a, "", "")
+  defer: expected.destroy()
+  var e = 0
+  while e < 120:
+    let next = try concat(a, expected, chunk)
+    expected.destroy()
+    expected = next
+    e = e + 1
+  let gotDynamic = try inflateToString(a, dynamic, 0)
+  defer: gotDynamic.destroy()
+  assert(gotDynamic.len == 5760)
+  assert(gotDynamic == expected)
+
+  # Ограничение maxOutput и несовпадение размеров.
+  assert(try inflateStatus(a, fixed, 5) == 1)
+  assert(try inflateStatus(a, stored, 2) == 1)
+
+  # Отказы inflate: обрезанный поток, зарезервированный тип, битый LEN/NLEN.
+  assert(try inflateStatus(a, b"\xCB", 0) == 1)
+  assert(try inflateStatus(a, b"\x07", 0) == 1)
+  assert(try inflateStatus(a, b"\x01\x03\x00\x00\x00\x61\x62\x63", 0) == 1)
+
+  # zlib-обёртка: чтение внешнего потока и отказ на битом Adler-32.
+  let zout = try zlibDecompress(a, zstream, 0)
+  defer: zout.destroy()
+  assert(zout == "hello deflate")
+  assert(try zlibStatus(a, b"\x78\x9C\xCB\x48\xCD\xC9\xC9\x57\x48\x49\x4D\xCB\x49\x2C\x49\x05\x00\x23\x0C\x05\x0B") == 1)
+
+  # Запись stored-блоками: roundtrip и отсутствие сжатия.
+  let src = "hello zlib, hello zlib, 1234567890"
+  let packed = try zlibCompress(a, src)
+  defer: packed.destroy()
+  assert(packed.len == src.len + 2 + 5 + 4)
+  assert(packed.len >= src.len)
+  let back = try zlibDecompress(a, packed, 0)
+  defer: back.destroy()
+  assert(back == src)
+
+  let rawSmall = try deflateRaw(a, "abc")
+  defer: rawSmall.destroy()
+  assert(rawSmall.len == 8)
+  let rawBig = try deflateRaw(a, expected)
+  defer: rawBig.destroy()
+  assert(rawBig.len == expected.len + 5)
+
+  try println("core-zlib-ok")
