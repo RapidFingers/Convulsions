@@ -12,9 +12,13 @@ type
     ## Результат эмиссии. C-бэкенд кладёт сюда исходники; нативный —
     ## объектный код (имя .obj и двоичное содержимое).
     files*: seq[GeneratedFile]
+    ## cvn.map.json (схема cvn-map-1) для C-бэкенда; пусто у нативного.
+    mapJson*: string
 
 proc emitC*(prog: Program; hirs: seq[HirProc]): Artifact =
-  Artifact(files: emitProgram(prog, hirs))
+  var mj = ""
+  let files = emitProgramWithMap(prog, hirs, mj)
+  Artifact(files: files, mapJson: mj)
 
 proc emitNative*(prog: Program; hirs: seq[HirProc]): Artifact =
   ## Нативный кодоген: HIR -> COFF-объект без внешнего компилятора.

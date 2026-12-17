@@ -92,6 +92,10 @@ type
     diagnosticsJson*: bool
     ## --lint: предупреждения о лишних try (W-TRY-REDUNDANT/W-TRY-NESTED).
     lint*: bool
+    ## --line-map: #line-маркеры и читаемые имена локалов в debug-C.
+    ## По умолчанию включено в debug (не --release); --no-line-map выключает.
+    lineMap*: bool
+    noLineMap*: bool
 
 proc defaultSearchPaths*(): seq[string] =
   let app = getAppDir()
@@ -154,6 +158,12 @@ proc targetDefines*(opts: BuildOptions): seq[string] =
 
 proc validTargetOs*(name: string): bool =
   return name in ["auto", "windows", "linux", "macosx", "other"]
+
+proc lineMapEnabled*(opts: BuildOptions): bool =
+  ## Карта исходников в C: #line-маркеры и читаемые имена локалов.
+  ## По умолчанию — в debug; --line-map включает и в release, --no-line-map
+  ## выключает и в debug.
+  opts.lineMap or (not opts.release and not opts.noLineMap)
 
 proc leakCheckName*(m: LeakCheck): string =
   case m

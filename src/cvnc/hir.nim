@@ -46,6 +46,9 @@ type
   HirProc* = object
     symId*: int
     slotTypes*: seq[Type]
+    ## Исходные имена слотов (параллельно slotTypes): "", если слот
+    ## временный. Нужны кодогену для читаемых имён локалов в debug-C.
+    slotNames*: seq[string]
     paramCount*: int
     labelCount*: int
     instrs*: seq[HirInstr]

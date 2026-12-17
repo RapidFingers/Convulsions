@@ -24,7 +24,7 @@ proc usage() =
                          [--dump-ast] [--dump-hir] [--dump-isolation] [--dump-pools]
                          [--report-propagate[=text|json]] [--strict-propagate]
                          [--no-warnings] [--diagnostics=json] [--lint]
-                         [--keep-temp]
+                         [--line-map|--no-line-map] [--keep-temp]
                          [-q|--quiet] [--verbose]
   cvn check <entry.conv> [флаги разрешения модулей и диагностик, как у build]
   cvn run <entry.conv> [-- <args>]
@@ -377,6 +377,10 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
            "допустимо: json: --diagnostics=json")
     elif a == "--lint":
       result.opts.lint = true
+    elif a == "--line-map":
+      result.opts.lineMap = true
+    elif a == "--no-line-map":
+      result.opts.noLineMap = true
     elif a == "--keep-temp":
       result.opts.keepTemp = true
     elif a == "-q" or a == "--quiet":

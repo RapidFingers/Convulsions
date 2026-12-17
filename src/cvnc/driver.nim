@@ -117,6 +117,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
            "lib=" & $(opts.lib) & "\0" &
            "gui=" & $(opts.gui) & "\0" &
            "leak=" & $opts.leakCheck & "\0" &
+           "lineMap=" & $lineMapEnabled(opts) & "\0" &
            opts.cflags & "\0" & runtimeHeadersHash(runtimeDir) &
            "\0sections-gc-v1"
   result.namespaceHash = hashText(ns)
@@ -721,7 +722,8 @@ proc build*(opts0: BuildOptions): string =
   if not opts.diagnosticsJson:
     emitWarningsText(warnings)
   progress.stage(if opts.backend == bkNative: "генерация native" else: "генерация C")
-  let generated = emitFor(opts.backend, prog, hirs).files
+  let artifact = emitFor(opts.backend, prog, hirs)
+  let generated = artifact.files
   var csize = 0
   for f in generated:
     csize += f.content.len
@@ -807,6 +809,19 @@ proc build*(opts0: BuildOptions): string =
     let outDir = parentDir(outAbs)
     if outDir.len > 0 and not dirExists(outDir):
       createDir(outDir)
+
+    # cvn.map.json (cvn-map-1): в CVN_REPORT_DIR, иначе рядом с результатом
+    # сборки (по умолчанию build/ — туда же, куда по умолчанию идёт бинарник).
+    if artifact.mapJson.len > 0:
+      let envDir = getEnv("CVN_REPORT_DIR")
+      let mapDir =
+        if envDir.len > 0: envDir
+        elif outDir.len > 0: outDir
+        else: "build"
+      if not dirExists(mapDir):
+        createDir(mapDir)
+      writeFile(mapDir / "cvn.map.json", artifact.mapJson)
+      progress.verbose("карта исходников: " & (mapDir / "cvn.map.json"))
 
     var headers = initTable[string, string]()
     for f in generated:

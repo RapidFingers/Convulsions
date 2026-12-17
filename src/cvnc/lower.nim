@@ -1721,6 +1721,11 @@ proc lowerProc(l: Lower; sym: Symbol): HirProc =
 
   result.symId = sym.id
   result.slotTypes = l.slots
+  result.slotNames = newSeq[string](l.slots.len)
+  for sid, slot in l.symSlots:
+    if slot >= 0 and slot < result.slotNames.len and sid >= 0 and
+       sid < l.prog.syms.len:
+      result.slotNames[slot] = l.prog.syms[sid].name
   result.paramCount = sym.paramSyms.len
   result.labelCount = l.labelSeq
   result.instrs = l.instrs

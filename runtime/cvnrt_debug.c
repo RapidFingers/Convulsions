@@ -17,10 +17,12 @@
 #ifndef _WIN32_WINNT
 #define _WIN32_WINNT 0x0601
 #endif
+#include <direct.h>
 #include <windows.h>
 #else
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -173,6 +175,7 @@ static int g_global_dbg_active = 0;
 static int g_dbg_atexit_installed = 0;
 static void dbg_atexit(void);
 static int64_t dbg_report_state(dbg_state *s);
+static void dbg_write_leak_json(dbg_state **states, int nstates);
 
 static dbg_hdr *hdr_of(void *p) {
   return (dbg_hdr *)((char *)p - CVN_DBG_HDR);
@@ -542,6 +545,143 @@ void cvn_dbg_destroy_end(void *p, int64_t size, const char *type_name) {
   memset(p, CVN_DBG_POISON, (size_t)size);
 }
 
+/* Машинный отчёт об утечках (схема cvn-leak-1): тот же список живых блоков,
+   что и текстовый отчёт, но агрегированный по паре (тип, сайт аллокации).
+   Включается переменной окружения CVN_DEBUG_LEAK_JSON=1; файл пишется в
+   CVN_REPORT_DIR (по умолчанию build/) как cvn-leak.json. Вызывать под
+   dbg_lock: функция читает списки s->live без блокировки. */
+static int dbg_leak_json_enabled(void) {
+  const char *env = getenv("CVN_DEBUG_LEAK_JSON");
+  return env != NULL &&
+         (strcmp(env, "1") == 0 || strcmp(env, "true") == 0);
+}
+
+static void dbg_json_str(FILE *f, const char *s) {
+  const unsigned char *p = (const unsigned char *)(s != NULL ? s : "?");
+  fputc('"', f);
+  for (; *p != 0; p++) {
+    unsigned char c = *p;
+    if (c == '"' || c == '\\') {
+      fputc('\\', f);
+      fputc((int)c, f);
+    } else if (c == '\n') {
+      fputs("\\n", f);
+    } else if (c == '\r') {
+      fputs("\\r", f);
+    } else if (c == '\t') {
+      fputs("\\t", f);
+    } else if (c < 0x20) {
+      fprintf(f, "\\u%04x", (unsigned)c);
+    } else {
+      fputc((int)c, f);
+    }
+  }
+  fputc('"', f);
+}
+
+static int dbg_same_site(const dbg_node *a, const dbg_node *b) {
+  const char *at = a->tag != NULL ? a->tag : "?";
+  const char *bt = b->tag != NULL ? b->tag : "?";
+  const char *aw = a->where != NULL ? a->where : "?";
+  const char *bw = b->where != NULL ? b->where : "?";
+  return strcmp(at, bt) == 0 && strcmp(aw, bw) == 0;
+}
+
+static void dbg_write_leak_json(dbg_state **states, int nstates) {
+  char path[1024];
+  const char *dir;
+  FILE *f;
+  int64_t blocks = 0;
+  int64_t bytes = 0;
+  int first = 1;
+  int i, j;
+  if (!dbg_leak_json_enabled())
+    return;
+  dir = getenv("CVN_REPORT_DIR");
+  if (dir == NULL || dir[0] == '\0')
+    dir = "build";
+  snprintf(path, sizeof path, "%s/cvn-leak.json", dir);
+  f = fopen(path, "wb");
+  if (f == NULL) {
+#ifdef _WIN32
+    (void)_mkdir(dir);
+#else
+    (void)mkdir(dir, 0755);
+#endif
+    f = fopen(path, "wb");
+  }
+  if (f == NULL) {
+    snprintf(path, sizeof path, "cvn-leak.json");
+    f = fopen(path, "wb");
+  }
+  if (f == NULL) {
+    fprintf(stderr, "[debug allocator] cannot write leak JSON\n");
+    fflush(stderr);
+    return;
+  }
+  for (i = 0; i < nstates; i++) {
+    dbg_node *cur;
+    if (!dbg_state_ok(states[i]))
+      continue;
+    for (cur = states[i]->live; cur != NULL; cur = cur->next) {
+      blocks++;
+      bytes += cur->size;
+    }
+  }
+  fprintf(f,
+          "{\n  \"schema\": \"cvn-leak-1\",\n  \"blocks\": %lld,\n"
+          "  \"bytes\": %lld,\n  \"sites\": [",
+          (long long)blocks, (long long)bytes);
+  for (i = 0; i < nstates; i++) {
+    dbg_node *cur;
+    if (!dbg_state_ok(states[i]))
+      continue;
+    for (cur = states[i]->live; cur != NULL; cur = cur->next) {
+      int earlier = 0;
+      int64_t cnt = 0;
+      int64_t sum = 0;
+      for (j = 0; j <= i && !earlier; j++) {
+        dbg_node *scan;
+        if (!dbg_state_ok(states[j]))
+          continue;
+        for (scan = states[j]->live; scan != NULL; scan = scan->next) {
+          if (j == i && scan == cur)
+            break;
+          if (dbg_same_site(scan, cur)) {
+            earlier = 1;
+            break;
+          }
+        }
+      }
+      if (earlier)
+        continue;
+      for (j = 0; j < nstates; j++) {
+        dbg_node *scan;
+        if (!dbg_state_ok(states[j]))
+          continue;
+        for (scan = states[j]->live; scan != NULL; scan = scan->next)
+          if (dbg_same_site(scan, cur)) {
+            cnt++;
+            sum += scan->size;
+          }
+      }
+      fprintf(f, "%s\n    { \"tag\": ", first ? "" : ",");
+      dbg_json_str(f, cur->tag);
+      fputs(", \"where\": ", f);
+      dbg_json_str(f, cur->where);
+      fprintf(f, ", \"count\": %lld, \"bytes\": %lld }", (long long)cnt,
+              (long long)sum);
+      first = 0;
+    }
+  }
+  if (!first)
+    fputs("\n  ", f);
+  fputs("]\n}\n", f);
+  fclose(f);
+  fprintf(stderr, "[debug allocator] leak JSON: %s\n", path);
+  fflush(stderr);
+}
+
 static int64_t dbg_report_state(dbg_state *s) {
   dbg_node *cur;
   int64_t n = 0;
@@ -594,6 +734,11 @@ int64_t cvn_debug_report(cvn_allocator a) {
     return 0;
   dbg_lock();
   n = dbg_report_state(s);
+  {
+    dbg_state *one[1];
+    one[0] = s;
+    dbg_write_leak_json(one, 1);
+  }
   dbg_unlock();
   return n;
 }
@@ -631,6 +776,13 @@ static void dbg_atexit(void) {
         state_fail = 1;
     }
   }
+  {
+    dbg_state *all[128];
+    int nall = 0;
+    for (s = g_dbg_states; s != NULL && nall < 128; s = s->next_global)
+      all[nall++] = s;
+    dbg_write_leak_json(all, nall);
+  }
   dbg_unlock();
   if (!leaked)
     return;
@@ -665,8 +817,12 @@ static void debug_destroy_state(void *st) {
   if (s == g_global_dbg)
     return;
   dbg_lock();
-  if (s->live != NULL)
+  if (s->live != NULL) {
+    dbg_state *one[1];
     (void)dbg_report_state(s);
+    one[0] = s;
+    dbg_write_leak_json(one, 1);
+  }
   link = &g_dbg_states;
   while (*link != NULL) {
     if (*link == s) {

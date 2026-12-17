@@ -1,10 +1,10 @@
 ## Кодогенерация HIR -> C11 (плоский набор единиц трансляции).
 
-import std/[strutils, tables, sets, algorithm, sequtils]
+import std/[strutils, tables, sets, algorithm, sequtils, json]
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
-import types, symbols, sema, hir, threads
+import types, symbols, sema, hir, threads, options
 
 proc cType(t: Type): string
 
@@ -109,6 +109,21 @@ proc cStringLit(s: string): string =
     result.add "\\x" & toHex(ord(c), 2)
   result.add "\""
 
+proc cFileLit(s: string): string =
+  ## Имя файла для директивы #line: препроцессор не раскрывает \x-escape в
+  ## имени файла, поэтому простое экранирование; обратные слэши → прямые.
+  result = "\""
+  for ch in s:
+    if ch == '\\':
+      result.add '/'
+    elif ch == '"':
+      result.add "\\\""
+    elif ch == '\n' or ch == '\r':
+      result.add ' '
+    else:
+      result.add ch
+  result.add "\""
+
 proc fieldC(name: string): string =
   cSanitize(name)
 
@@ -122,13 +137,42 @@ proc pathText(root: string; path: seq[string]; rootPtr: bool): string =
       result.add "."
     result.add fieldC(p)
 
-proc paramList(hp: HirProc): string =
+proc localSlotName(prog: Program; hp: HirProc; slot: int): string =
+  ## Имя локала в C: в debug с картой исходников — читаемое (v_<имя>_<слот>),
+  ## иначе прежнее v<слот> (release и --no-line-map сохраняют байты вывода).
+  if lineMapEnabled(prog.opts) and slot >= 0 and slot < hp.slotNames.len and
+     hp.slotNames[slot].len > 0:
+    var s = "v_"
+    for ch in hp.slotNames[slot]:
+      if ch in {'a'..'z', 'A'..'Z', '0'..'9', '_'}:
+        s.add ch
+      else:
+        s.add '_'
+    return s & "_" & $slot
+  "v" & $slot
+
+template localName(slot: int): string =
+  localSlotName(prog, hp, slot)
+
+proc splitWhere(w: string): (string, int) =
+  ## "файл:строка" → (файл, строка); последняя ':' — путь может быть с диском.
+  let k = w.rfind(':')
+  if k <= 0:
+    return (w, 0)
+  var n = 0
+  try:
+    n = parseInt(w[k + 1 .. ^1])
+  except ValueError:
+    return (w, 0)
+  (w[0 ..< k], n)
+
+proc paramList(prog: Program; hp: HirProc): string =
   if hp.paramCount == 0:
     return "void"
   for i in 0 ..< hp.paramCount:
     if i > 0:
       result.add ", "
-    result.add cType(hp.slotTypes[i]) & " v" & $i
+    result.add cType(hp.slotTypes[i]) & " " & localSlotName(prog, hp, i)
 
 proc externParamTypes(t: Type): string =
   ## Типы параметров C-обёртки {.dynlib.} для typedef функции.
@@ -187,9 +231,6 @@ proc unsignedCType(bits: int): string =
   of 16: "uint16_t"
   of 32: "uint32_t"
   else: "uint64_t"
-
-proc localName(slot: int): string =
-  "v" & $slot
 
 proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
                ins: HirInstr) =
@@ -721,17 +762,19 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiNop:
     discard
 
-proc emitProc(acc: var string; prog: Program; hp: HirProc) =
+proc emitProc(acc: var string; prog: Program; hp: HirProc; cfileName: string) =
   let sym = prog.syms[hp.symId]
   let ret = sym.typ.ret
-  acc.add cType(ret) & " " & callConv(sym) & sym.cname & "(" & paramList(hp) &
-          ") {\n"
+  let mapsOn = lineMapEnabled(prog.opts)
+  acc.add cType(ret) & " " & callConv(sym) & sym.cname & "(" &
+          paramList(prog, hp) & ") {\n"
   if ret.kind != tyVoid:
     acc.add "  " & cType(ret) & " ret = {0};\n"
   for i in hp.paramCount ..< hp.slotTypes.len:
-    acc.add "  " & cType(hp.slotTypes[i]) & " v" & $i & " = {0};\n"
+    acc.add "  " & cType(hp.slotTypes[i]) & " " &
+            localSlotName(prog, hp, i) & " = {0};\n"
   for i in 0 ..< hp.slotTypes.len:
-    acc.add "  (void)v" & $i & ";\n"
+    acc.add "  (void)" & localSlotName(prog, hp, i) & ";\n"
   # Обратные переходы (циклы) — тоже точки в коде: CPU-bound задача без
   # вызовов иначе не давала бы watchdog'у никакой позиции.
   var labelPos = initTable[int, int]()
@@ -739,7 +782,17 @@ proc emitProc(acc: var string; prog: Program; hp: HirProc) =
     for i, ins in hp.instrs:
       if ins.op == hiLabel:
         labelPos[ins.label] = i
+  var mapFile = ""
+  var mapLine = -1
   for i, ins in hp.instrs:
+    # Карта исходников (debug, --line-map): перед инструкцией с известной
+    # позицией ставим #line, чтобы cc, backtrace и профайлер указывали на .conv.
+    if mapsOn and ins.where.len > 0:
+      let (wf, wl) = splitWhere(ins.where)
+      if wl > 0 and (wf != mapFile or wl != mapLine):
+        acc.add "#line " & $wl & " " & cFileLit(wf) & "\n"
+        mapFile = wf
+        mapLine = wl
     if not prog.opts.release and prog.opts.threads != tmThreads and
        ins.op == hiJmp and ins.where.len > 0 and
        labelPos.getOrDefault(ins.label, i) < i:
@@ -750,6 +803,9 @@ proc emitProc(acc: var string; prog: Program; hp: HirProc) =
   else:
     acc.add "  return ret;\n"
   acc.add "}\n\n"
+  if mapsOn and mapLine != -1:
+    # Возвращаем нумерацию строк сгенерированного C-файла.
+    acc.add "#line " & $(acc.count('\n') + 2) & " " & cFileLit(cfileName) & "\n"
 
 type
   SpawnSite = object
@@ -977,7 +1033,7 @@ proc emitTypesHeader(prog: Program; hirs: seq[HirProc]): string =
     let sym = prog.syms[hp.symId]
     if sym.destructor:
       acc.add cType(sym.typ.ret) & " " & callConv(sym) & sym.cname & "(" &
-              paramList(hp) & ");\n"
+              paramList(prog, hp) & ");\n"
   var hasDestructors = false
   for hp in hirs:
     if prog.syms[hp.symId].destructor:
@@ -1016,7 +1072,7 @@ proc emitModuleHeader(prog: Program; modulePath: string;
   for hp in hirs:
     let sym = prog.syms[hp.symId]
     acc.add cType(sym.typ.ret) & " " & callConv(sym) & sym.cname & "(" &
-            paramList(hp) & ");\n"
+            paramList(prog, hp) & ");\n"
   acc.add "\n#endif\n"
   result = acc
 
@@ -1360,7 +1416,31 @@ proc moduleDeps(prog: Program; hirs: seq[HirProc]; selfPath: string;
           result.add mp
   result.sort()
 
-proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
+type
+  MapProc* = object
+    cname*, name*, file*: string
+    line*, endLine*, cLine*, cEndLine*: int
+
+  MapModule* = object
+    path*, cfile*, header*: string
+    procs*: seq[MapProc]
+
+proc renderMapJson*(modules: seq[MapModule]): string =
+  ## Схема cvn-map-1: модуль → C-файл/заголовок → процедуры с C-именами и
+  ## диапазонами строк в .conv и в сгенерированном C.
+  var marr = newJArray()
+  for m in modules:
+    var parr = newJArray()
+    for p in m.procs:
+      parr.add(%*{"cname": p.cname, "name": p.name, "file": p.file,
+                  "line": p.line, "endLine": p.endLine,
+                  "cLine": p.cLine, "cEndLine": p.cEndLine})
+    marr.add(%*{"path": m.path, "cfile": m.cfile, "header": m.header,
+                "procs": parr})
+  result = pretty(%*{"schema": "cvn-map-1", "modules": marr}) & "\n"
+
+proc emitProgramImpl(prog: Program; hirs: seq[HirProc];
+                     mapOut: var seq[MapModule]): seq[GeneratedFile] =
   var byModule = initTable[string, seq[HirProc]]()
   var sitesByModule = initTable[string, seq[SpawnSite]]()
   for hp in hirs:
@@ -1419,6 +1499,8 @@ proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
                              content: emitDynlibWrappers(prog))
 
   for mp in modules:
+    let cfileName = moduleFileBase(mp) & ".c"
+    var mprocs: seq[MapProc]
     var acc = "/* generated by cvn 0.31 (system profile) */\n"
     acc.add "#include \"cvn_types.h\"\n"
     acc.add "#include \"" & moduleFileBase(mp) & ".h\"\n"
@@ -1455,8 +1537,38 @@ proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
         acc.add "  cvn_task_finish_current(&r, (int64_t)sizeof r);\n"
         acc.add "}\n\n"
     for hp in byModule[mp]:
-      emitProc(acc, prog, hp)
-    result.add GeneratedFile(name: moduleFileBase(mp) & ".c", content: acc)
+      let cLine = acc.count('\n') + 1
+      emitProc(acc, prog, hp, cfileName)
+      let cEndLine = acc.count('\n')
+      let sym = prog.syms[hp.symId]
+      var file = ""
+      var minLine = 0
+      var maxLine = 0
+      for ins in hp.instrs:
+        if ins.where.len > 0:
+          let (wf, wl) = splitWhere(ins.where)
+          if wl > 0:
+            if file.len == 0:
+              file = wf
+            if wf == file:
+              if minLine == 0 or wl < minLine:
+                minLine = wl
+              if wl > maxLine:
+                maxLine = wl
+      if file.len == 0:
+        file = sym.modulePath
+      let declLine = if sym.node != nil: sym.node.line else: 0
+      var startLine = minLine
+      if declLine > 0 and (startLine == 0 or declLine < startLine):
+        startLine = declLine
+      if maxLine < startLine:
+        maxLine = startLine
+      mprocs.add MapProc(cname: sym.cname, name: sym.name, file: file,
+                         line: startLine, endLine: maxLine,
+                         cLine: cLine, cEndLine: cEndLine)
+    mapOut.add MapModule(path: mp, cfile: cfileName,
+                         header: moduleFileBase(mp) & ".h", procs: mprocs)
+    result.add GeneratedFile(name: cfileName, content: acc)
 
   # Библиотека (--lib): точки входа — экспортируемые процедуры входного
   # модуля, а `main` и main.c не нужны: линковку делает вызывающая сторона
@@ -1480,6 +1592,17 @@ proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
     entryHeader = "cvn_program.h"
   result.add GeneratedFile(name: "main.c",
                            content: emitMain(prog, hirs, entryHeader))
+
+proc emitProgram*(prog: Program; hirs: seq[HirProc]): seq[GeneratedFile] =
+  var m: seq[MapModule]
+  result = emitProgramImpl(prog, hirs, m)
+
+proc emitProgramWithMap*(prog: Program; hirs: seq[HirProc];
+                         mapJson: var string): seq[GeneratedFile] =
+  ## Как emitProgram, но дополнительно возвращает cvn.map.json (cvn-map-1).
+  var m: seq[MapModule]
+  result = emitProgramImpl(prog, hirs, m)
+  mapJson = renderMapJson(m)
 
 proc emitC*(prog: Program; hirs: seq[HirProc]): string =
   ## Совместимость для unit-тестов: склеивает все сгенерированные единицы.

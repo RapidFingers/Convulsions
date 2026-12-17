@@ -5535,6 +5535,34 @@ group("e2e-lang"):
       checkEq rs.code, 3, "debug mode: env strict exit code"
       check "leaked" in rs.output, "debug mode: env strict report"
 
+      # cvn-leak.json (схема cvn-leak-1): файл в CVN_REPORT_DIR, в том числе
+      # при exit 3, и пустой отчёт blocks: 0 после чистой правки.
+      let leakDir = tmp / "leak_json"
+      if dirExists(leakDir):
+        removeDir(leakDir)
+      putEnv("CVN_DEBUG_LEAK_JSON", "1")
+      putEnv("CVN_REPORT_DIR", leakDir)
+      let rj = runRaw(exe, @[])
+      let jpath = leakDir / "cvn-leak.json"
+      checkEq rj.code, 0, "leak json: report-only exit code"
+      check fileExists(jpath), "leak json: файл создан"
+      if fileExists(jpath):
+        let js = parseJson(readFile(jpath))
+        checkEq js["schema"].getStr, "cvn-leak-1", "leak json: схема"
+        checkEq js["blocks"].getInt, 1, "leak json: число блоков"
+        check js["bytes"].getInt > 0, "leak json: байты"
+        checkEq js["sites"].len, 1, "leak json: один сайт"
+        checkEq js["sites"][0]["count"].getInt, 1, "leak json: count сайта"
+        check js["sites"][0].hasKey("tag"), "leak json: tag"
+        check js["sites"][0].hasKey("where"), "leak json: where"
+      putEnv("CVN_DEBUG_FAIL_ON_LEAK", "1")
+      let rjs = runRaw(exe, @[])
+      putEnv("CVN_DEBUG_FAIL_ON_LEAK", "")
+      checkEq rjs.code, 3, "leak json: строгий exit 3"
+      check fileExists(jpath), "leak json: файл при exit 3"
+      putEnv("CVN_DEBUG_LEAK_JSON", "")
+      putEnv("CVN_REPORT_DIR", "")
+
 group("e2e-lang"):
   block:
     # --leak-check=fail: строгий бинарник без env; report-бинарник рядом;
@@ -5578,6 +5606,23 @@ group("e2e-lang"):
       let rc = runRaw(cleanExe, @[])
       checkEq rc.code, 0, "leak-check clean: exit code"
       check "leaked" notin rc.output, "leak-check clean: нет отчёта"
+
+      let cleanDir = tmp / "leak_json_clean"
+      if dirExists(cleanDir):
+        removeDir(cleanDir)
+      putEnv("CVN_DEBUG_LEAK_JSON", "1")
+      putEnv("CVN_REPORT_DIR", cleanDir)
+      let rcj = runRaw(cleanExe, @[])
+      putEnv("CVN_DEBUG_LEAK_JSON", "")
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq rcj.code, 0, "leak json clean: exit code"
+      let cpath = cleanDir / "cvn-leak.json"
+      check fileExists(cpath), "leak json clean: файл создан"
+      if fileExists(cpath):
+        let cj = parseJson(readFile(cpath))
+        checkEq cj["schema"].getStr, "cvn-leak-1", "leak json clean: схема"
+        checkEq cj["blocks"].getInt, 0, "leak json clean: blocks=0"
+        checkEq cj["sites"].len, 0, "leak json clean: sites пуст"
 
     let badRelease = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
                                    "-o", tmp / ("leak_rel" & ExeSuffix),
@@ -5840,6 +5885,86 @@ group("e2e-net"):
       let r = run(bIoNet.exe, @[])
       checkEq r.code, 0, "io_net.conv: exit code"
       checkEq r.output, "io-net-ok\n", "io_net.conv: stdout"
+
+# --- карта исходников: --line-map, cvn.map.json, читаемые локалы (этап C) ---
+group("e2e-lang"):
+  block:
+    let lmDir = tmp / "linemap"
+    if dirExists(lmDir):
+      removeDir(lmDir)
+    createDir(lmDir)
+    let b = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                          "-o", lmDir / ("lm" & ExeSuffix),
+                          "--path=" & fixtures, "--path=" & stdlib,
+                          "--runtime-path=" & runtime,
+                          "--emit-c=" & (lmDir / "c"), "--quiet"])
+    checkEq b.code, 0, "line-map: debug собирается (" & b.output & ")"
+    if b.code == 0:
+      let mapPath = lmDir / "cvn.map.json"
+      check fileExists(mapPath), "line-map: cvn.map.json рядом с бинарником"
+      if fileExists(mapPath):
+        let mp = parseJson(readFile(mapPath))
+        checkEq mp["schema"].getStr, "cvn-map-1", "line-map: схема карты"
+        check mp["modules"].len >= 1, "line-map: есть модули"
+        var foundMain = false
+        for m in mp["modules"]:
+          check m["cfile"].getStr.endsWith(".c"), "line-map: cfile"
+          check m["header"].getStr.endsWith(".h"), "line-map: header"
+          for p in m["procs"]:
+            check p["cname"].getStr.len > 0, "line-map: cname"
+            check p["file"].getStr.endsWith(".conv"), "line-map: файл .conv"
+            check p["line"].getInt > 0, "line-map: line"
+            check p["endLine"].getInt >= p["line"].getInt, "line-map: endLine"
+            check p["cLine"].getInt > 0, "line-map: cLine"
+            check p["cEndLine"].getInt > p["cLine"].getInt, "line-map: cEndLine"
+            if p["name"].getStr == "main":
+              foundMain = true
+        check foundMain, "line-map: процедура main в карте"
+      var modC = ""
+      for f in walkFiles(lmDir / "c" / "cvn_mod_*.c"):
+        modC = readFile(f)
+      check modC.len > 0, "line-map: модульный C сгенерирован"
+      check "#line " in modC, "line-map: #line в debug-C"
+      check ".conv\"" in modC, "line-map: #line указывает на .conv"
+      check "v_s_" in modC, "line-map: читаемое имя локала (v_s_*)"
+
+    # --no-line-map: прежний C без #line и с v<слот>.
+    let offDir = tmp / "linemap_off"
+    if dirExists(offDir):
+      removeDir(offDir)
+    createDir(offDir)
+    let bo = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                           "-o", offDir / ("lm" & ExeSuffix),
+                           "--path=" & fixtures, "--path=" & stdlib,
+                           "--runtime-path=" & runtime,
+                           "--emit-c=" & (offDir / "c"), "--quiet",
+                           "--no-line-map"])
+    checkEq bo.code, 0, "line-map off: собирается (" & bo.output & ")"
+    if bo.code == 0:
+      var offC = ""
+      for f in walkFiles(offDir / "c" / "cvn_mod_*.c"):
+        offC = readFile(f)
+      check "#line " notin offC, "line-map off: нет #line"
+      check "v_s_" notin offC, "line-map off: нет читаемых имён"
+
+    # release: без #line даже по умолчанию (карта при этом пишется).
+    let relDir = tmp / "linemap_rel"
+    if dirExists(relDir):
+      removeDir(relDir)
+    createDir(relDir)
+    let br = runRaw(cvn, @["build", fixtures / "debug_mode_leak.conv",
+                           "-o", relDir / ("lm" & ExeSuffix),
+                           "--path=" & fixtures, "--path=" & stdlib,
+                           "--runtime-path=" & runtime,
+                           "--emit-c=" & (relDir / "c"), "--release",
+                           "--quiet"])
+    checkEq br.code, 0, "line-map release: собирается (" & br.output & ")"
+    if br.code == 0:
+      var relC = ""
+      for f in walkFiles(relDir / "c" / "cvn_mod_*.c"):
+        relC = readFile(f)
+      check "#line " notin relC, "line-map release: нет #line"
+      check fileExists(relDir / "cvn.map.json"), "line-map release: карта есть"
 
 if groupsExecuted > 0:
   if not dirExists(tmp):

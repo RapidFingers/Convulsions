@@ -27,6 +27,7 @@ cvn explain <E-...|W-...>
 | 0 | проверка/сборка прошла | прочитать `warnings[]` в JSON; непустой список — исправить |
 | 1 | диагностика компилятора (ошибка в коде или E-CLI) | исправить по `errors[]` (`code`, `file`, `line`, `col`, `hint`) |
 | 2 | внутренняя ошибка компилятора | код не трогать, сообщить о сбое инструмента |
+| 3 | утечка памяти в debug-сборке (`--leak-check=fail` или `CVN_DEBUG_FAIL_ON_LEAK=1`); ошибка аллокатора | прочитать `$CVN_REPORT_DIR/cvn-leak.json` (по умолчанию `build/cvn-leak.json`): `sites[]` с `tag`, `where`, `count`, `bytes` |
 | 64 | ошибка командной строки (E-CLI, неизвестная команда) | исправить вызов: флаг, путь, значение |
 
 ## `--diagnostics=json` (схема cvn-diag-1)
@@ -59,6 +60,65 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 `warnings[]` может быть пуст. При успехе `errors: []`, а `warnings[]` содержит
 предупреждения (например, `W-CATCH-NO-ELSE` и, с `--lint`, `W-TRY-*`).
 
+## `CVN_DEBUG_LEAK_JSON=1` (схема cvn-leak-1)
+
+Включает машинный отчёт об утечках debug-аллокатора: при завершении процесса
+(и при `cvn_debug_report()`/exit 3) пишется `cvn-leak.json` в каталог
+`CVN_REPORT_DIR` (по умолчанию `build/`). Текстовый отчёт в stderr остаётся.
+Файл пишется и при нуле утечек (`blocks: 0`, `sites: []`) — это ответ агента
+на вопрос «правка закрыла утечку?».
+
+```json
+{
+  "schema": "cvn-leak-1",
+  "blocks": 3,
+  "bytes": 812,
+  "sites": [
+    { "tag": "Response", "where": "linkbox/linkbox.conv:214", "count": 2, "bytes": 512 },
+    { "tag": "bytes", "where": "?", "count": 1, "bytes": 300 }
+  ]
+}
+```
+
+Поля: `blocks`, `bytes` — итого по живым блокам; `sites[]` — агрегаты по паре
+`tag` (тип) и `where` (сайт аллокации `файл:строка` или `?`, если аллокатор его
+не передал); `count`, `bytes` — сколько блоков и байтов в этой паре.
+Порядок `sites[]` не сортируется: это порядок первого появления в списке живых
+блоков.
+
+## Карта исходников `cvn.map.json` (схема cvn-map-1) и `--line-map`
+
+После каждой сборки `cvn build` (C-бэкенд) рядом с результатом сборки пишется
+`cvn.map.json`; если задан `CVN_REPORT_DIR`, файл кладётся туда. По умолчанию
+результат без `-o` идёт в `build/`, то есть карта — в `build/cvn.map.json`.
+Карта связывает модуль с C-файлом и заголовком и перечисляет процедуры с
+C-именами и диапазонами строк в `.conv` и в сгенерированном C:
+
+```json
+{
+  "schema": "cvn-map-1",
+  "modules": [
+    {
+      "path": "tests/fixtures/hello.conv",
+      "cfile": "cvn_mod_..._.c",
+      "header": "cvn_mod_..._.h",
+      "procs": [
+        {"cname": "cvn_m_..._main", "name": "main",
+         "file": "C:/.../hello.conv", "line": 6, "endLine": 9,
+         "cLine": 5, "cEndLine": 69}
+      ]
+    }
+  ]
+}
+```
+
+В debug-сборке (`--debug`, по умолчанию) кодоген также пишет `#line`-маркеры
+перед инструкциями с известной позицией и читаемые имена локалов
+(`v_<имя>_<слот>` вместо `v<слот>`): сообщения C-компилятора, backtrace и
+будущий профайлер указывают на `.conv:строка`. Флаги: `--line-map` включает
+карту и в `--release`, `--no-line-map` выключает её и в debug (прежний
+вывод `v0, v1…`).
+
 ## Рабочий цикл
 
 1. `cvn check src/main.conv --path=stdlib --diagnostics=json --lint`
@@ -69,7 +129,11 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
    предупреждение по его `hint`. Пустой `warnings[]` — критерий готовности.
 4. Повторить проверку. Код выхода 2 — не править код, сообщить о сбое.
 5. Сборка и запуск — только после чистой проверки:
-   `cvn build src/main.conv -o build/app --leak-check=fail`, затем `build/app`.
+   `cvn build src/main.conv -o build/app --leak-check=fail`, затем
+   `CVN_DEBUG_LEAK_JSON=1 build/app`. Код выхода 3 — открыть
+   `build/cvn-leak.json` (или `$CVN_REPORT_DIR/cvn-leak.json`), взять
+   `sites[0]` и править по его `where`; повторный прогон должен дать
+   `blocks: 0`.
 
 ## `{.propagate.}` и `try`: как писать
 
@@ -108,6 +172,8 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 |---|---|
 | `CVN_CACHE_DIR` | каталог кэша объектов компилятора |
 | `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 |
+| `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
+| `CVN_REPORT_DIR` | каталог машинных отчётов (`cvn.map.json`, `cvn-leak.json`); по умолчанию рядом с бинарником / `build/` |
 | `CVN_STATS=1` | счётчики fiber-исполнителя (строка `key=value`) |
 | `CVN_WATCHDOG_MS` | порог watchdog зависших фибр (debug) |
 | `CVN_LOG_LEVEL`, `CVN_LOG_TARGET` | уровень и приёмник журнала рантайма |
@@ -117,5 +183,7 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 - Не парсить stderr регулярками и не добавлять флаги в `build` наугад ради
   «подбора» — ошибка уже есть в `errors[]` с кодом и подсказкой.
 - Не править код при коде выхода 2 или 64 — это сбой инструмента или вызова.
+- Не заставлять агента парсить текстовый отчёт об утечках: включить
+  `CVN_DEBUG_LEAK_JSON=1` и читать `cvn-leak.json`.
 - Не игнорировать `warnings[]` при exit 0: лишний `try` и `catch` без `else` —
   тоже дефект.
