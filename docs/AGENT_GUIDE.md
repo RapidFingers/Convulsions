@@ -95,6 +95,18 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 Порядок `sites[]` не сортируется: это порядок первого появления в списке живых
 блоков.
 
+### Карантин освобождённых блоков (debug-аллокатор)
+
+`debugAllocator` (`initDebug(backing)` из `core/mem`) не отдаёт освобождённый
+блок backing-аллокатору сразу: блок остаётся выделенным, но заполняется ядом
+`0xDD` и держится в карантине до лимита (256 блоков или 256 КиБ — далее самый
+старый блок отдаётся backing) или до `destroy` аллокатора. Запись в
+освобождённый блок (use-after-free) портит яд, и `debugCheck(a)` возвращает
+`false`; `debugReport(a)`/`cvn-leak.json` показывают утечки как раньше.
+Двойное освобождение и destroy после free по-прежнему фатальны (exit 3,
+`cvn-report.json` `reason: "allocator"`). Реализация: `dbg_free`,
+`cvn_debug_check`, `debug_destroy_state` в `runtime/cvnrt_debug.c`.
+
 ## cvn-report.json (схема cvn-report-1)
 
 Единый машинный отчёт об аварийном завершении: один инцидент — один файл в

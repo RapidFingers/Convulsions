@@ -42,13 +42,25 @@ static void dbg_unlock(void) { pthread_mutex_unlock(&g_dbg_lock); }
 
 /* ------------------------------------------------------------- debug --- */
 
+/* Яд освобождённой памяти и карантина destroy/free (use-after-free). */
+#define CVN_DBG_POISON 0xDDu
+
+/* Карантин: освобождённые блоки держим отравленными (CVN_DBG_POISON) у
+   backing-аллокатора до конца прогона или лимита (блоков/байт), затем самый
+   старый отдаём backing. Запись в такой блок ловится cvn_debug_check. */
+#define CVN_QUAR_MAX_BLOCKS 256
+#define CVN_QUAR_MAX_BYTES (256 * 1024)
+
 typedef struct dbg_node {
   struct dbg_node *next;
+  struct dbg_node *qnext; /* очередь карантина (s->freed остаётся для double free) */
   void *user;
   const char *tag;
   const char *where;
   const char *free_where;
   int64_t size;
+  void *qbase;   /* backing base, пока блок в карантине (NULL — не в карантине) */
+  size_t qtotal;
 } dbg_node;
 
 typedef struct dbg_state_s {
@@ -62,6 +74,11 @@ typedef struct dbg_state_s {
   /* Бюджет памяти (cvn_alloc_limit): живые байты и лимит (0 — без лимита). */
   int64_t live_bytes;
   int64_t limit;
+  /* Карантин освобождённых блоков (use-after-free). */
+  dbg_node *quar_head;
+  dbg_node *quar_tail;
+  int quar_count;
+  int64_t quar_bytes;
   struct dbg_state_s *next_global;
 } dbg_state;
 
@@ -336,6 +353,9 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   node->where = tls_dbg_where != NULL ? tls_dbg_where : "?";
   node->free_where = NULL;
   node->size = (int64_t)size;
+  node->qnext = NULL;
+  node->qbase = NULL;
+  node->qtotal = 0;
   node->next = s->live;
   s->live = node;
   h->node = node;
@@ -431,13 +451,41 @@ static void dbg_free(void *st, void *p, size_t size) {
   h->node->free_where = where;
   h->node->next = s->freed;
   s->freed = h->node;
-  {
-    void *base = h->base;
-    size_t total = (size_t)h->total;
+  /* Карантин: блок остаётся выделенным у backing, но заполнен ядом 0xDD —
+     cvn_debug_check ловит запись в освобождённую память. При переполнении
+     лимита самый старый блок отдаётся backing. */
+  memset(p, CVN_DBG_POISON, (size_t)h->size);
+  h->node->qbase = h->base;
+  h->node->qtotal = (size_t)h->total;
+  h->node->qnext = NULL;
+  if (s->quar_tail != NULL)
+    s->quar_tail->qnext = h->node;
+  else
+    s->quar_head = h->node;
+  s->quar_tail = h->node;
+  s->quar_count++;
+  s->quar_bytes += h->node->size;
+  while (s->quar_head != NULL &&
+         (s->quar_count > CVN_QUAR_MAX_BLOCKS ||
+          s->quar_bytes > CVN_QUAR_MAX_BYTES)) {
+    dbg_node *q = s->quar_head;
+    void *qbase = q->qbase;
+    size_t qtotal = q->qtotal;
+    s->quar_head = q->qnext;
+    if (s->quar_head == NULL)
+      s->quar_tail = NULL;
+    q->qnext = NULL;
+    q->qbase = NULL;
+    q->qtotal = 0;
+    s->quar_count--;
+    s->quar_bytes -= q->size;
     dbg_unlock();
-    if (s->backing.vtable != NULL && s->backing.vtable->free != NULL)
-      s->backing.vtable->free(s->backing.state, base, total);
+    if (qbase != NULL && s->backing.vtable != NULL &&
+        s->backing.vtable->free != NULL)
+      s->backing.vtable->free(s->backing.state, qbase, qtotal);
+    dbg_lock();
   }
+  dbg_unlock();
 }
 
 static void *dbg_realloc(void *st, void *oldp, size_t old_size,
@@ -492,6 +540,10 @@ cvn_allocator cvn_debug_allocator(cvn_allocator backing) {
   s->fail_on_leak = 0;
   s->live_bytes = 0;
   s->limit = 0;
+  s->quar_head = NULL;
+  s->quar_tail = NULL;
+  s->quar_count = 0;
+  s->quar_bytes = 0;
   dbg_lock();
   s->next_global = g_dbg_states;
   g_dbg_states = s;
@@ -527,6 +579,21 @@ bool cvn_debug_check(cvn_allocator a) {
       }
     if (!ok)
       break;
+  }
+  /* Карантин: освобождённые блоки обязаны оставаться заполненными ядом. */
+  if (ok) {
+    for (cur = s->quar_head; cur != NULL; cur = cur->qnext) {
+      const unsigned char *q = (const unsigned char *)cur->user;
+      int64_t j;
+      for (j = 0; j < cur->size; j++) {
+        if (q[j] != CVN_DBG_POISON) {
+          ok = false;
+          break;
+        }
+      }
+      if (!ok)
+        break;
+    }
   }
   dbg_unlock();
   return ok;
@@ -576,8 +643,7 @@ void cvn_dbg_check_destroy(void *p, const char *type_name,
    хранит тип и место первого вызова. Отравa и реестр проверяются вместе:
    адрес мог достаться новому объекту, тогда память уже не отравлена и это не
    повторный destroy, а новая жизнь. В release ни проверки, ни заполнения
-   нет. */
-#define CVN_DBG_POISON 0xDDu
+   нет. Яд CVN_DBG_POISON определён выше (рядом с карантином). */
 
 static _Thread_local const char *tls_destroy_site = NULL;
 
@@ -949,6 +1015,23 @@ static void debug_destroy_state(void *st) {
     }
     link = &(*link)->next_global;
   }
+  /* Карантин: вернуть удерживаемые блоки backing-аллокатору (узлы freed-list
+     освобождаются ниже общим циклом). */
+  cur = s->quar_head;
+  while (cur != NULL) {
+    dbg_node *qnext = cur->qnext;
+    if (cur->qbase != NULL && s->backing.vtable != NULL &&
+        s->backing.vtable->free != NULL)
+      s->backing.vtable->free(s->backing.state, cur->qbase, cur->qtotal);
+    cur->qbase = NULL;
+    cur->qtotal = 0;
+    cur->qnext = NULL;
+    cur = qnext;
+  }
+  s->quar_head = NULL;
+  s->quar_tail = NULL;
+  s->quar_count = 0;
+  s->quar_bytes = 0;
   cur = s->live;
   while (cur != NULL) {
     dbg_node *next = cur->next;

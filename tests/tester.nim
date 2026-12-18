@@ -4429,6 +4429,7 @@ group("e2e-runtime"):
 let allocPositives = [
   ("alloc_debug_check_false.conv", "alloc_dbg_check", "debug-check-ok\n"),
   ("alloc_arena_debug.conv", "alloc_arena_dbg", "arena-debug-ok\n"),
+  ("alloc_quarantine_uaf.conv", "alloc_quarantine_uaf", "quarantine-ok\n"),
 ]
 
 group("e2e-runtime"):

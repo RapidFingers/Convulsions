@@ -1,0 +1,27 @@
+{.profile: system.}
+from core/mem import cAllocator, initDebug, allocBytes, freeBytes, memSetByte, debugCheck, debugReport
+from core/console import println
+
+# Карантин debug-аллокатора: освобождённый блок остаётся выделенным и
+# отравленным 0xDD; запись в него после free ловится debugCheck (use-after-free).
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  let p = try allocBytes(d, 16)
+  memSetByte(p, 0, '\x55')
+  freeBytes(d, p, 16)
+  assert(debugCheck(d))
+  memSetByte(p, 0, '\xAA')
+  assert(not debugCheck(d))
+  memSetByte(p, 0, '\xDD')
+  assert(debugCheck(d))
+  # Переполнение лимита карантина (блоки): старые блоки выдаются backing.
+  var i = 0
+  while i < 300:
+    let q = try allocBytes(d, 32)
+    memSetByte(q, 0, '\x11')
+    freeBytes(d, q, 32)
+    i = i + 1
+  assert(debugCheck(d))
+  assert(debugReport(d) == 0)
+  try println("quarantine-ok")
