@@ -107,18 +107,29 @@ assert (`reason: "panic"`, exit 2), фатальной ошибке аллока
   "message": "boom",
   "site": "src/main.conv:10",
   "fiber": { "pool": "main", "worker": 0, "mark": "src/main.conv:10" },
+  "stats": { "spawns": 1, "tasksDone": 1, "parks": 1, "contextSwitches": 1,
+             "steals": 0, "fdWaits": 0, "fdConflicts": 0, "watchdogHits": 0 },
   "errorPath": [],
   "backtrace": [],
   "fibers": [],
-  "logTail": []
+  "logTail": [ "INFO  tail-one", "INFO  tail-two" ]
 }
 ```
 
 Поля: `reason` — причина (`panic`, `allocator`, `fatal`, `leak`); `exitCode`
 — код выхода процесса; `message` — текст ошибки; `site` — последняя метка
 `cvn_task_mark` (в release пусто); `fiber` — пул, номер воркера и метка
-текущей фибры (`pool: null`, `worker: -1` вне исполнителя). `errorPath`,
-`backtrace`, `fibers`, `logTail` зарезервированы и пока пусты.
+текущей фибры (`pool: null`, `worker: -1` вне исполнителя).
+
+`stats` — счётчики fiber-исполнителя на момент сбоя: `spawns`, `tasksDone`,
+`parks`, `contextSwitches`, `steals`, `fdWaits`, `fdConflicts`,
+`watchdogHits` (счётчики те же, что у `CVN_STATS=1`, и копятся только при
+`CVN_STATS=1`; без него все нули, а без инициализированного исполнителя
+`stats` — `{}`). `logTail` — последние до 32 строк журнала `core/log` в том
+виде, как они ушли в приёмник (без цветов и `\n`; хранится в кольце
+`runtime/cvnrt_report.c`, заполняется из `runtime/cvnrt_log.c`).
+
+`errorPath`, `backtrace`, `fibers` зарезервированы и пока пусты.
 
 ## Карта исходников `cvn.map.json` (схема cvn-map-1) и `--line-map`
 

@@ -4030,6 +4030,56 @@ group("e2e-runtime"):
             "arena-traffic: отчёт destroy"
       check "(not reset)" in r.output, "arena-traffic: невыполненный reset"
 
+# ------------------------------------ e2e: stats и logTail в cvn-report.json
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_logtail.conv", "report_logtail")
+    checkEq b.code, 0, "report-logtail: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_logtail"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 2, "report-logtail: код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-logtail: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "panic", "report-logtail: reason"
+        check rd.hasKey("stats"), "report-logtail: stats присутствует"
+        checkEq rd["logTail"].len, 2, "report-logtail: две строки logTail"
+        check "tail-one" in rd["logTail"][0].getStr,
+              "report-logtail: первая строка"
+        checkEq rd["logTail"][1].getStr, "INFO  tail-two",
+                "report-logtail: последняя строка"
+
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_stats.conv", "report_stats")
+    checkEq b.code, 0, "report-stats: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_stats"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_STATS", "1")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_STATS", "")
+      checkEq r.code, 2, "report-stats: код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-stats: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "panic", "report-stats: reason"
+        let st = rd["stats"]
+        checkEq st["spawns"].getInt, 1, "report-stats: spawns"
+        checkEq st["tasksDone"].getInt, 1, "report-stats: tasksDone"
+        checkEq st["parks"].getInt, 1, "report-stats: parks"
+        checkEq st["fdWaits"].getInt, 0, "report-stats: fdWaits"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

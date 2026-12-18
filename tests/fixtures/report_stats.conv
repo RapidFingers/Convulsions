@@ -1,0 +1,13 @@
+{.profile: system.}
+import core/console
+
+# Счётчики исполнителя попадают в stats отчёта cvn-report.json.
+proc work(): !int =
+  return 7
+
+proc main(): !void =
+  let t = spawn work()
+  let v = try await t
+  assert(v == 7)
+  try println("stats-ok")
+  panic("stats-boom")

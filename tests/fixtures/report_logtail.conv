@@ -1,0 +1,11 @@
+{.profile: system.}
+import core/log
+
+# Последние строки журнала попадают в logTail отчёта cvn-report.json.
+proc main(): !void =
+  logSetColors(false)
+  logSetTimestamps(false)
+  logInfo("tail-one")
+  logInfo("tail-two")
+  logFlush()
+  panic("logtail-boom")

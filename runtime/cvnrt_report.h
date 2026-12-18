@@ -24,6 +24,18 @@ CVN_NORETURN void cvn_report_fatal(const char *reason, int exitCode,
                                    const char *message, const char *site,
                                    const cvn_panic_info *info);
 
+/* Кольцо последних строк журнала (поле logTail отчёта, 32 строки): пишет
+   cvnrt_log через cvn_report_log_line; хранится в cvnrt_report.c. */
+void cvn_report_log_line(const char *line, int64_t len);
+int  cvn_report_log_tail_count(void);
+const char *cvn_report_log_tail_at(int idx);
+
+/* Провайдер счётчиков исполнителя (поле stats отчёта): заполняет names/vals,
+   возвращает число записей. Регистрирует cvnrt_stats.c при инициализации. */
+typedef int (*cvn_report_stats_fn)(const char **names,
+                                   unsigned long long *vals, int max);
+void cvn_report_set_stats_fn(cvn_report_stats_fn fn);
+
 #ifdef __cplusplus
 }
 #endif

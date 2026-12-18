@@ -13,6 +13,7 @@
 
 #include "cvnrt_log.h"
 #include "cvnrt_log_internal.h"
+#include "cvnrt_report.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -378,6 +379,7 @@ static void write_line(const cvn_log_entry *e) {
   if (out == NULL)
     return;
   format_entry(line, sizeof line, e, g_log.colors);
+  cvn_report_log_line(line, (int64_t)strlen(line));
   (void)fwrite(line, 1, strlen(line), out);
   (void)fputc('\n', out);
   (void)fflush(out);

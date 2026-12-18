@@ -6,6 +6,7 @@
 
 #include "cvnrt_stats.h"
 #include "cvnrt.h"
+#include "cvnrt_report.h"
 
 #include <stdatomic.h>
 #include <stdlib.h>
@@ -23,6 +24,34 @@ static int stats_truthy(const char *v) {
   return 1;
 }
 
+static uint64_t stats_get(int counter);
+
+static int report_stats_fill(const char **names, unsigned long long *vals,
+                             int max) {
+  static const struct {
+    const char *name;
+    int counter;
+  } map[] = {
+      {"spawns", CVN_ST_SPAWNS},
+      {"tasksDone", CVN_ST_TASKS_DONE},
+      {"parks", CVN_ST_PARKS},
+      {"contextSwitches", CVN_ST_CONTEXT_SWITCHES},
+      {"steals", CVN_ST_STEALS},
+      {"fdWaits", CVN_ST_FD_WAITS},
+      {"fdConflicts", CVN_ST_FD_CONFLICTS},
+      {"watchdogHits", CVN_ST_WATCHDOG_HITS},
+  };
+  int i;
+  int n = (int)(sizeof map / sizeof map[0]);
+  if (n > max)
+    n = max;
+  for (i = 0; i < n; i++) {
+    names[i] = map[i].name;
+    vals[i] = (unsigned long long)stats_get(map[i].counter);
+  }
+  return n;
+}
+
 void cvn_stats_init(void) {
   const char *v;
   int i;
@@ -30,6 +59,7 @@ void cvn_stats_init(void) {
     atomic_init(&g_counters[i], 0);
   v = getenv("CVN_STATS");
   cvn_stats_enabled = stats_truthy(v);
+  cvn_report_set_stats_fn(report_stats_fill);
 }
 
 void cvn_stats_bump(int counter) {
