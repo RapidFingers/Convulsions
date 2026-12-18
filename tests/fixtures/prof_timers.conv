@@ -1,0 +1,20 @@
+{.profile: system.}
+import core/console
+
+# Процедурные таймеры (CVN_PROF=1, debug): cgen оборачивает каждую достижимую
+# процедуру cvn_prof_enter(id)/cvn_prof_exit(id). main вызывает helper дважды,
+# helper — leaf дважды: cvn-prof.json должен показать calls=2 у helper и leaf,
+# calls=1 у main, inclusive >= exclusive и непустые top/modules/pools.
+proc leaf(x: int): int =
+  return x + 1
+
+proc helper(x: int): int =
+  let a = leaf(x)
+  let b = leaf(a)
+  return b
+
+proc main(): !void =
+  let v = helper(1)
+  let w = helper(v)
+  assert(w == 5)
+  try println("prof-ok")

@@ -140,6 +140,10 @@ typedef struct cvn_map_proc {
   int line;
 } cvn_map_proc;
 void cvn_rt_set_map_table(const cvn_map_proc *procs, int count);
+/* n-я процедура образа (порядок cgen: модули по имени, процедуры как в
+   модуле); NULL, если карты нет или n вне диапазона. Нужна процедурным
+   таймерам: id в cvn_prof_enter/exit — это номер процедуры в этой карте. */
+const cvn_map_proc *cvn_rt_map_proc(int n);
 
 /* Hot-allocations (поле hotAllocations в cvn-stats.json): топ сайтов
    аллокаций debug-аллокатора — число и байты за всю жизнь процесса.
@@ -439,6 +443,27 @@ void        cvn_panic_set_info_fn(cvn_panic_info_fn fn);
 /* Заполнить контекст текущего потока: mark всегда, pool/worker — если
    исполнитель слинкован и зарегистрировал провайдера. */
 void        cvn_panic_get_info(cvn_panic_info *out);
+
+/* --- Процедурные таймеры (CVN_PROF=1, только debug) -----------------------
+ * Кодогенератор в debug оборачивает каждую достижимую процедуру вызовами
+ * cvn_prof_enter(id) / cvn_prof_exit(id), где id — номер процедуры во
+ * встроенной карте cvn_map_procs (cvn_rt_map_proc). По умолчанию таймеры
+ * выключены: enter/exit сразу возвращаются. При CVN_PROF=1 (не "0"/"false"/
+ * "off") накапливаются число вызовов и время (мкс, QPC на Windows,
+ * CLOCK_MONOTONIC на POSIX): inclusive (вся процедура) и exclusive (без
+ * дочерних вызовов). Память не выделяется: таблица фиксированного размера
+ * CVN_PROF_TABLE_SIZE и теневой стек кадров CVN_PROF_STACK_DEPTH на поток;
+ * сверх таблицы — счётный режим (overflow.calls/inclusive/exclusive и
+ * stackOverflow/unmatchedExits), без имён. CVN_PROF_MAX=N (1..4096) сужает
+ * активную часть таблицы — для проверки режима переполнения.
+ * При выходе процесса пишется cvn-prof.json (схема cvn-prof-1) в
+ * CVN_REPORT_DIR (по умолчанию build/): procs[], top[] (топ-N по exclusive),
+ * modules[] (по файлам .conv), pools[] (по пулам исполнителя). Это coarse-
+ * инструментация для агента, а не замена семплированию. */
+#define CVN_PROF_TABLE_SIZE 4096
+#define CVN_PROF_STACK_DEPTH 256
+void        cvn_prof_enter(int id);
+void        cvn_prof_exit(int id);
 
 /* --- OS threads: без исполнителя, только ОС-примитивы -----------------
  * Режим {.threads: threads.}: поток создаётся ОС, планировщика и парковки нет.

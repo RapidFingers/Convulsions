@@ -232,8 +232,20 @@ proc unsignedCType(bits: int): string =
   of 32: "uint32_t"
   else: "uint64_t"
 
+proc profEnabled(prog: Program): bool =
+  ## Процедурные таймеры (CVN_PROF=1): обёртка достижимых процедур вызовами
+  ## cvn_prof_enter(id)/cvn_prof_exit(id). Только debug со встроенной картой
+  ## процедур (id — номер процедуры в cvn_map_procs); в release и в режиме
+  ## ОС-потоков обёртки не генерируются.
+  lineMapEnabled(prog.opts) and not prog.opts.release and
+    prog.opts.threads != tmThreads
+
+proc profExit(acc: var string; profId: int) =
+  if profId >= 0:
+    acc.add "  cvn_prof_exit(" & $profId & ");\n"
+
 proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
-               ins: HirInstr) =
+               ins: HirInstr; profId: int = -1) =
   let ret = sym.typ.ret
   case ins.op
   of hiLabel:
@@ -710,6 +722,7 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "  " & localName(ins.dst) & " = (int64_t)offsetof(" &
             cType(ins.typeRef) & ", " & fieldC(ins.text) & ");\n"
   of hiRet:
+    profExit(acc, profId)
     if ret.kind == tyVoid:
       acc.add "  return;\n"
     elif ins.a >= 0:
@@ -719,6 +732,7 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiRetVal:
     acc.add "  ret.tag = 0;\n"
     acc.add "  ret.u.ok = " & localName(ins.a) & ";\n"
+    profExit(acc, profId)
     acc.add "  return ret;\n"
   of hiRetErrFrom:
     if prog.opts.errorPathEnabled and ins.where.len > 0:
@@ -734,6 +748,7 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     else:
       acc.add "  ret.tag = 1;\n"
       acc.add "  ret.u.err = " & errExpr & ";\n"
+    profExit(acc, profId)
     acc.add "  return ret;\n"
   of hiExtractErr:
     # Ошибка из результата: `!void`-слот сам является cvn_error.
@@ -769,7 +784,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiNop:
     discard
 
-proc emitProc(acc: var string; prog: Program; hp: HirProc; cfileName: string) =
+proc emitProc(acc: var string; prog: Program; hp: HirProc; cfileName: string;
+              profId: int = -1) =
   let sym = prog.syms[hp.symId]
   let ret = sym.typ.ret
   let mapsOn = lineMapEnabled(prog.opts)
@@ -782,6 +798,8 @@ proc emitProc(acc: var string; prog: Program; hp: HirProc; cfileName: string) =
             localSlotName(prog, hp, i) & " = {0};\n"
   for i in 0 ..< hp.slotTypes.len:
     acc.add "  (void)" & localSlotName(prog, hp, i) & ";\n"
+  if profId >= 0:
+    acc.add "  cvn_prof_enter(" & $profId & ");\n"
   # Обратные переходы (циклы) — тоже точки в коде: CPU-bound задача без
   # вызовов иначе не давала бы watchdog'у никакой позиции.
   var labelPos = initTable[int, int]()
@@ -804,7 +822,8 @@ proc emitProc(acc: var string; prog: Program; hp: HirProc; cfileName: string) =
        ins.op == hiJmp and ins.where.len > 0 and
        labelPos.getOrDefault(ins.label, i) < i:
       acc.add "  cvn_task_mark(" & cStringLit(ins.where) & ");\n"
-    emitInstr(acc, prog, hp, sym, ins)
+    emitInstr(acc, prog, hp, sym, ins, profId)
+  profExit(acc, profId)
   if ret.kind == tyVoid:
     acc.add "  return;\n"
   else:
@@ -1505,6 +1524,18 @@ proc emitProgramImpl(prog: Program; hirs: seq[HirProc];
   modules.sort()
   let known = modules.toHashSet()
 
+  # Процедурные таймеры (CVN_PROF=1): id процедуры — её номер во встроенной
+  # карте cvn_map_procs (порядок тот же: модули по имени, процедуры модуля),
+  # поэтому разбор cvn-prof.json идёт через cvn_rt_map_proc без своей таблицы.
+  let profOn = profEnabled(prog)
+  var profIds = initTable[int, int]()
+  if profOn:
+    var pid = 0
+    for mp in modules:
+      for hp in byModule[mp]:
+        profIds[hp.symId] = pid
+        inc pid
+
   var moduleHeaders = initTable[string, string]()
   for mp in modules:
     moduleHeaders[mp] = emitModuleHeader(prog, mp, byModule[mp])
@@ -1584,7 +1615,9 @@ proc emitProgramImpl(prog: Program; hirs: seq[HirProc];
         acc.add "}\n\n"
     for hp in byModule[mp]:
       let cLine = acc.count('\n') + 1
-      emitProc(acc, prog, hp, cfileName)
+      let profId =
+        if profOn: profIds.getOrDefault(hp.symId, -1) else: -1
+      emitProc(acc, prog, hp, cfileName, profId)
       let cEndLine = acc.count('\n')
       let sym = prog.syms[hp.symId]
       var file = ""

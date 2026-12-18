@@ -320,6 +320,7 @@ panic: <сообщение>
 | `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
 | `cvn-journal.jsonl` | каждая сборка `cvn build`/`run` дописывает строки (не перезаписывает) | JSON Lines: `build`, `stage`, `unit`, `done` — стадии с таймингом, единицы компиляции с `cache: hit\|miss`, итог с `cacheHits`/`cacheMisses` |
 | `cvn-stats.json` | завершение программы с `CVN_STATS=json` (после остановки исполнителя) | схема `cvn-stats-1`: опись счётчиков (`counters`), топ сайтов аллокаций (`hotAllocations`) и готовые гипотезы (`hypotheses`) |
+| `cvn-prof.json` | завершение процесса с `CVN_PROF=1` (debug-сборка) | схема `cvn-prof-1`: процедурные таймеры — `procs[]` (calls, inclusive/exclusive в мкс), `top[]`, `modules[]`, `pools[]`, `overflow` |
 
 Один инцидент — один `cvn-report.json`: файл перезаписывается следующим
 инцидентом. Кэш объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
@@ -394,6 +395,42 @@ debug-аллокатора) массив пуст. Реализация: `dbg_ho
 Реализация: `cvn_stats_write_json` в `runtime/cvnrt_stats.c`, вызов — при
 остановке исполнителя в `runtime/cvnrt_fiber.c`.
 
+### Процедурные таймеры `cvn-prof.json` (`CVN_PROF=1`)
+
+Coarse-инструментация для агента, **не замена семплированию**: в debug-сборке
+со встроенной картой процедур (по умолчанию, а также `--line-map` в release)
+cgen оборачивает каждую достижимую процедуру вызовами `cvn_prof_enter(id)` /
+`cvn_prof_exit(id)` — на входе (после объявления локальных переменных) и перед
+каждым `return` (включая неявный в конце). `id` — номер процедуры во
+встроенной карте `cvn_map_procs` (`cvn_rt_map_proc`), отдельной таблицы имён
+нет. В release и в режиме `{.threads: threads.}` обёртки не генерируются.
+
+Пока `CVN_PROF` не задан (`CVN_PROF=0|false|off` — тоже выключено), вызовы
+сразу возвращаются, `cvn-prof.json` не пишется. При `CVN_PROF=1` (после
+первого входа) таймеры включаются и при выходе процесса (`atexit`) пишут
+`cvn-prof.json` (схема `cvn-prof-1`) в `CVN_REPORT_DIR` (по умолчанию
+`build/`). Память в рантайме не выделяется: таблица `tableSize: 4096`
+и теневой стек кадров `maxDepth` (глубина 256) на поток.
+
+| Поле | Смысл |
+|---|---|
+| `unit` | `us` — микросекунды: `QueryPerformanceCounter` на Windows, `CLOCK_MONOTONIC` на POSIX |
+| `tableLimit` | активная часть таблицы: `tableSize`, либо `CVN_PROF_MAX=N` (1..4096) — сужение для проверки переполнения |
+| `procs[]` | процедуры с `calls > 0`: `id`, `name` (C-имя), `file`, `line`, `calls`, `inclusive` (вся процедура), `exclusive` (без дочерних) |
+| `top[]` | до 10 процедур по убыванию `exclusive` (при равенстве — меньший id), с `exclusiveShare` = доля от суммы `exclusive` |
+| `modules[]` | агрегаты по файлам `.conv` из карты: `path`, `calls`, `inclusive`, `exclusive` |
+| `pools[]` | агрегаты по пулам исполнителя (провайдер контекста фибры; без исполнителя — `main`): `name`, `calls`, `inclusive`, `exclusive` |
+| `totals` | суммы по таблице: `calls`, `inclusive`, `exclusive` |
+| `overflow` | счётный режим: `calls`/`inclusive`/`exclusive` для id сверх `tableLimit`, `stackOverflow` (переполнение стека кадров, глубже 256), `unmatchedExits` (exit без enter/после longjmp) |
+
+Агент читает `top[]`/`procs[]` за горячие процедуры и `modules[]` за модуль, а
+`overflow.calls > 0` — признак того, что таблица (или `CVN_PROF_MAX`) мала и
+часть времени ушла в счётный режим. Как и `cvn-stats.json`, файл пишется при
+завершении процесса; после `exit`/`abort` без atexit его нет. Реализация:
+`runtime/cvnrt_prof.c` (API — `cvn_prof_enter`/`cvn_prof_exit` в `cvnrt.h`),
+обёртки — `profEnabled`/`emitProc` в `src/cvnc/cgen.nim`. Фикстура
+`tests/fixtures/prof_timers.conv`.
+
 ## Сценарии
 
 | Ситуация | Команды | Ответ |
@@ -404,6 +441,7 @@ debug-аллокатора) массив пуст. Реализация: `dbg_ho
 | стек вызовов `.conv` | паника в debug или при `--line-map` | `backtrace[]`: кадры `kind: "conv"` с `proc` и `site` `файл:строка`; рантайм — `kind: "external"` |
 | путь ошибки до паники | сборка `--debug --error-path`, затем паника после `fail`/`propagate` | `errorPath[]` — сайты ошибки; `catch` сбрасывает сегмент |
 | падение в C/системе | `build/app` завершился 139/134/… | `cvn-report.json` `reason: "signal"`, `site`, `fiber`, `logTail` |
+| горячие процедуры | debug-сборка, запуск с `CVN_PROF=1` | `cvn-prof.json`: `procs[]` (calls, inclusive/exclusive мкс), `top[]`, `modules[]`, `pools[]`; `overflow.calls > 0` — таблица мала |
 | зависание/дедлок | `CVN_WATCHDOG_MS=500 build/app` (debug) | stderr `cvn-watchdog`, `cvn-fibers`, `cvn-fiber`; `cvn-report.json` `reason: "watchdog"`, `fibers[]` (`state`, `mark`, `wait`) |
 | превышение бюджета памяти | `allocLimit(a, bytes)` в коде (debug) | exit 3 → `reason: "allocator"`, `message` с лимитом и сайтом |
 | порча памяти/двойное освобождение | debug-сборка | exit 3 → `reason: "allocator"`, `message` (`double free of …`, `redzone corrupted …`) |
@@ -515,6 +553,8 @@ debug-аллокатора) массив пуст. Реализация: `dbg_ho
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
 | `CVN_STATS=1` | счётчики fiber-исполнителя: строка `cvn-stats v=1 …` в stderr в конце; те же числа — в `stats` отчёта |
 | `CVN_STATS=json` | то же плюс `cvn-stats.json` (схема `cvn-stats-1`): `counters`, `hotAllocations` (debug) и `hypotheses` |
+| `CVN_PROF=1` | процедурные таймеры (debug): `cvn_prof_enter/exit`, при выходе `cvn-prof.json` (схема `cvn-prof-1`); по умолчанию выключены |
+| `CVN_PROF_MAX=N` | активная часть таблицы процедурных таймеров (1..4096; по умолчанию 4096); остальные id — в `overflow` |
 | `CVN_WATCHDOG_MS=<мс>` | порог watchdog зависших фибр (debug): `cvn-watchdog`, дамп `cvn-fibers`/`cvn-fiber`, отчёт `reason: "watchdog"` |
 | `CVN_ARENA_STATS=1` | при `arenaReset`/`destroy` печатать в stderr трафик арены: `[arena] reset\|destroy: traffic=… byte(s), allocs=…, since_reset=… byte(s)`; `(not reset)` — область уничтожена без сброса |
 | `CVN_FIBER_CONTEXT=asm\|ucontext` | переключатель контекста фибр на POSIX (x86_64): `asm` — свой переключатель, `ucontext` — системный |

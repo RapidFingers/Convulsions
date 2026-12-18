@@ -5088,6 +5088,113 @@ group("e2e-runtime"):
           check hot[0]["bytes"].getInt >= hot[1]["bytes"].getInt,
                 "hot-alloc: сортировка по байтам"
 
+# Процедурные таймеры (CVN_PROF=1, debug): cgen оборачивает каждую достижимую
+# процедуру cvn_prof_enter(id)/cvn_prof_exit(id), при выходе пишется
+# cvn-prof.json (схема cvn-prof-1): calls/inclusive/exclusive, top, modules,
+# pools. Без CVN_PROF файла нет; CVN_PROF_MAX=1 — счётный режим переполнения
+# таблицы (id сверх активной части идут в overflow.calls).
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("prof_timers.conv", "prof_timers", @["--debug"])
+    checkEq b.code, 0, "prof: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repOff = tmp / "report_prof_off"
+      if dirExists(repOff):
+        removeDir(repOff)
+      putEnv("CVN_REPORT_DIR", repOff)
+      let r0 = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r0.code, 0, "prof: без CVN_PROF код 0 (" & r0.output & ")"
+      check "prof-ok" in r0.output, "prof: stdout без CVN_PROF"
+      check not fileExists(repOff / "cvn-prof.json"),
+            "prof: без CVN_PROF файла нет"
+      let repDir = tmp / "report_prof"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_PROF", "1")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_PROF", "")
+      checkEq r.code, 0, "prof: код 0 (" & r.output & ")"
+      check "prof-ok" in r.output, "prof: stdout под CVN_PROF"
+      let ppath = repDir / "cvn-prof.json"
+      check fileExists(ppath), "prof: cvn-prof.json создан"
+      if fileExists(ppath):
+        let pd = parseJson(readFile(ppath))
+        checkEq pd["schema"].getStr, "cvn-prof-1", "prof: схема"
+        checkEq pd["unit"].getStr, "us", "prof: единица времени"
+        checkEq pd["tableSize"].getInt, 4096, "prof: размер таблицы"
+        checkEq pd["overflow"]["calls"].getInt, 0, "prof: без переполнения"
+        let procs = pd["procs"]
+        checkEq procs.len, 3, "prof: три процедуры (leaf, helper, main)"
+        var bySuffix = initTable[string, JsonNode]()
+        for p in procs:
+          let nm = p["name"].getStr
+          for sfx in ["leaf", "helper", "main"]:
+            if nm.endsWith("_" & sfx):
+              bySuffix[sfx] = p
+        check bySuffix.hasKey("leaf") and bySuffix.hasKey("helper") and
+              bySuffix.hasKey("main"), "prof: имена процедур из карты"
+        if bySuffix.hasKey("leaf") and bySuffix.hasKey("helper") and
+           bySuffix.hasKey("main"):
+          checkEq bySuffix["leaf"]["calls"].getInt, 4,
+                  "prof: leaf вызван 4 раза"
+          checkEq bySuffix["helper"]["calls"].getInt, 2,
+                  "prof: helper вызван 2 раза"
+          checkEq bySuffix["main"]["calls"].getInt, 1,
+                  "prof: main вызван 1 раз"
+          for sfx in ["leaf", "helper", "main"]:
+            let p = bySuffix[sfx]
+            check p["inclusive"].getInt >= p["exclusive"].getInt,
+                  "prof: inclusive >= exclusive у " & sfx
+          check bySuffix["main"]["inclusive"].getInt >=
+                bySuffix["helper"]["inclusive"].getInt,
+                "prof: main не меньше helper по inclusive"
+          check "prof_timers" in bySuffix["main"]["file"].getStr,
+                "prof: файл процедуры из карты"
+          check bySuffix["main"]["line"].getInt > 0, "prof: строка объявления"
+        check pd["totals"]["calls"].getInt == 7, "prof: всего 7 вызовов"
+        check pd["procs"].len == pd["top"].len, "prof: top покрывает procs"
+        if pd["top"].len > 0:
+          check pd["top"][0]["name"].getStr.endsWith("_main"),
+                "prof: top[0] — main по exclusive"
+          check pd["top"][0].hasKey("exclusiveShare"),
+                "prof: доля exclusive в top"
+        check pd["modules"].len >= 1, "prof: агрегат по модулям"
+        if pd["modules"].len >= 1:
+          var modCalls = 0
+          for m in pd["modules"]:
+            modCalls += m["calls"].getInt
+          checkEq modCalls, 7, "prof: модули суммируются в вызовы"
+        check pd["pools"].len >= 1, "prof: агрегат по пулам"
+        if pd["pools"].len >= 1:
+          checkEq pd["pools"][0]["name"].getStr, "main", "prof: пул main"
+          checkEq pd["pools"][0]["calls"].getInt, 7,
+                  "prof: вызовы пула main"
+      let repOv = tmp / "report_prof_overflow"
+      if dirExists(repOv):
+        removeDir(repOv)
+      putEnv("CVN_PROF", "1")
+      putEnv("CVN_PROF_MAX", "1")
+      putEnv("CVN_REPORT_DIR", repOv)
+      let r2 = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_PROF_MAX", "")
+      putEnv("CVN_PROF", "")
+      checkEq r2.code, 0, "prof: код 0 в счётном режиме (" & r2.output & ")"
+      let opath = repOv / "cvn-prof.json"
+      check fileExists(opath), "prof: cvn-prof.json в счётном режиме"
+      if fileExists(opath):
+        let od = parseJson(readFile(opath))
+        checkEq od["schema"].getStr, "cvn-prof-1", "prof: схема (overflow)"
+        checkEq od["tableLimit"].getInt, 1, "prof: сужена активная часть"
+        checkEq od["procs"].len, 1, "prof: только id 0 в таблице"
+        checkEq od["overflow"]["calls"].getInt, 3,
+                "prof: счётный режим учёл 3 вызова сверх таблицы"
+        check od["overflow"]["inclusive"].getInt >= 0,
+              "prof: время overflow записано"
+
 # Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
 # когда домены объявлены. Программа без прагм остаётся прежней.
 group("e2e-runtime"):

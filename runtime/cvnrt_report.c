@@ -70,6 +70,20 @@ void cvn_rt_set_map_table(const cvn_map_proc *procs, int count) {
   g_map_count = count > 0 ? count : 0;
 }
 
+const cvn_map_proc *cvn_rt_map_proc(int n) {
+  int i, k = 0;
+  if (g_map == NULL || n < 0)
+    return NULL;
+  for (i = 0; i < g_map_count; i++) {
+    if (g_map[i].cname == NULL)
+      continue;
+    if (k == n)
+      return &g_map[i];
+    k++;
+  }
+  return NULL;
+}
+
 /* Адрес → процедура модуля: ищем сегмент (процедуры модуля + маркер конца с
    cname == NULL), затем в нём ближайшую процедуру с addr <= frame. Кадр вне
    сегмента (или без карты) — external. */
