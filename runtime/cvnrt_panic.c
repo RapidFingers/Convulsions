@@ -5,6 +5,7 @@
 #endif
 
 #include "cvnrt_panic.h"
+#include "cvnrt_report.h"
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -32,6 +33,16 @@ void cvn_panic_note_mark(const char *where) { g_site = where; }
 
 void cvn_panic_set_info_fn(cvn_panic_info_fn fn) { g_info_fn = fn; }
 
+void cvn_panic_get_info(cvn_panic_info *out) {
+  if (out == NULL)
+    return;
+  out->pool = NULL;
+  out->worker = -1;
+  out->mark = g_site;
+  if (g_info_fn != NULL)
+    g_info_fn(out);
+}
+
 void *cvn_panic_top_take(void) {
   void *p = (void *)g_top;
   g_top = NULL;
@@ -54,22 +65,28 @@ static void copy_msg(cvn_panic_frame *f, const char *msg, int64_t len) {
 static CVN_NORETURN void panic_raise(const char *msg, int64_t len) {
   cvn_panic_frame *f = g_top;
   if (f == NULL) {
+    char mbuf[CVN_PANIC_MSG_MAX];
+    int64_t mlen = msg != NULL && len > 0 ? len : 0;
+    cvn_panic_info info;
+    if (mlen > CVN_PANIC_MSG_MAX - 1)
+      mlen = CVN_PANIC_MSG_MAX - 1;
+    if (mlen > 0 && msg != NULL)
+      memcpy(mbuf, msg, (size_t)mlen);
+    mbuf[mlen] = '\0';
     fputs("panic: ", stderr);
-    if (msg != NULL)
-      fwrite(msg, 1, (size_t)(len > 0 ? len : 0), stderr);
+    fputs(mbuf, stderr);
     fputc('\n', stderr);
     /* Сайт паники (метка cvn_task_mark) и контекст фибры, если исполнитель
        слинкован и зарегистрировал провайдера. В release метки не эмитятся —
        строки не печатаются. */
-    if (g_site != NULL && g_site[0] != '\0')
-      fprintf(stderr, "  at %s\n", g_site);
-    if (g_info_fn != NULL) {
-      char info[160];
-      info[0] = '\0';
-      g_info_fn(info, sizeof info);
-      if (info[0] != '\0')
-        fputs(info, stderr);
-    }
+    cvn_panic_get_info(&info);
+    if (info.mark != NULL && info.mark[0] != '\0')
+      fprintf(stderr, "  at %s\n", info.mark);
+    if (info.worker >= 0 || info.pool != NULL)
+      fprintf(stderr, "  fiber: pool=%s worker=%d\n",
+              info.pool != NULL ? info.pool : "main", info.worker);
+    /* Единый машинный отчёт об инциденте (схема cvn-report-1). */
+    (void)cvn_report_write("panic", 2, mbuf, info.mark, &info);
     fflush(stderr);
     exit(2);
   }

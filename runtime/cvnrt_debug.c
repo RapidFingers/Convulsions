@@ -5,6 +5,7 @@
  * CVN_DEBUG_FAIL_ON_LEAK=1; явный cvn_debug_fail_on_leak() всегда даёт exit 3.
  */
 #include "cvnrt_alloc_internal.h"
+#include "cvnrt_report.h"
 
 #include <limits.h>
 #include <stdarg.h>
@@ -753,6 +754,7 @@ static void dbg_atexit(void) {
   dbg_state *s;
   int leaked = 0;
   int state_fail = 0;
+  int64_t total_leaked = 0;
   int forced = -1; /* -1: env не задан, 0: report, 1: fail */
   int do_fail;
   const char *env = getenv("CVN_DEBUG_FAIL_ON_LEAK");
@@ -770,8 +772,13 @@ static void dbg_atexit(void) {
             (long long)g_destroy_reg_evictions,
             (unsigned)g_destroy_reg_used);
   for (s = g_dbg_states; s != NULL; s = s->next_global) {
-    if (dbg_state_ok(s) && dbg_report_state(s) > 0) {
+    int64_t n;
+    if (!dbg_state_ok(s))
+      continue;
+    n = dbg_report_state(s);
+    if (n > 0) {
       leaked = 1;
+      total_leaked += n;
       if (s->fail_on_leak)
         state_fail = 1;
     }
@@ -788,6 +795,10 @@ static void dbg_atexit(void) {
     return;
   do_fail = (forced >= 0) ? forced : (state_fail || g_fail_on_leak_default);
   if (do_fail) {
+    char msg[96];
+    snprintf(msg, sizeof msg, "leaked %lld block(s)",
+             (long long)total_leaked);
+    (void)cvn_report_write("leak", 3, msg, "", NULL);
     fflush(stderr);
     _Exit(3);
   }
@@ -801,9 +812,11 @@ static void dbg_atexit(void) {
 void cvn_debug_fail_on_leak(cvn_allocator a) {
   int64_t n = cvn_debug_report(a);
   if (n > 0) {
-    fprintf(stderr, "allocator error: leaked %lld block(s)\n",
-            (long long)n);
+    char msg[96];
+    snprintf(msg, sizeof msg, "leaked %lld block(s)", (long long)n);
+    fprintf(stderr, "allocator error: %s\n", msg);
     fflush(stderr);
+    (void)cvn_report_write("leak", 3, msg, "", NULL);
     _Exit(3);
   }
 }

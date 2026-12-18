@@ -26,8 +26,8 @@ cvn explain <E-...|W-...>
 |---|---|---|
 | 0 | проверка/сборка прошла | прочитать `warnings[]` в JSON; непустой список — исправить |
 | 1 | диагностика компилятора (ошибка в коде или E-CLI) | исправить по `errors[]` (`code`, `file`, `line`, `col`, `hint`) |
-| 2 | внутренняя ошибка компилятора; непойманная паника/assert в программе (в stderr `panic: …` и, в debug, `at <файл:строка>`) | для ошибки компилятора код не трогать, сообщить о сбое; для паники — читать строки `at` и `fiber` |
-| 3 | утечка памяти в debug-сборке (`--leak-check=fail` или `CVN_DEBUG_FAIL_ON_LEAK=1`); ошибка аллокатора | прочитать `$CVN_REPORT_DIR/cvn-leak.json` (по умолчанию `build/cvn-leak.json`): `sites[]` с `tag`, `where`, `count`, `bytes` |
+| 2 | внутренняя ошибка компилятора; непойманная паника/assert в программе (в stderr `panic: …` и, в debug, `at <файл:строка>`) | для ошибки компилятора код не трогать, сообщить о сбое; для паники — читать `cvn-report.json` (`reason: "panic"`) и строки `at`/`fiber` |
+| 3 | утечка памяти в debug-сборке (`--leak-check=fail` или `CVN_DEBUG_FAIL_ON_LEAK=1`); ошибка аллокатора | прочитать `cvn-report.json` (`reason: "leak"` или `"allocator"`) и `$CVN_REPORT_DIR/cvn-leak.json` (по умолчанию `build/`): `sites[]` с `tag`, `where`, `count`, `bytes` |
 | 64 | ошибка командной строки (E-CLI, неизвестная команда) | исправить вызов: флаг, путь, значение |
 
 ## `--diagnostics=json` (схема cvn-diag-1)
@@ -90,6 +90,35 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 не передал); `count`, `bytes` — сколько блоков и байтов в этой паре.
 Порядок `sites[]` не сортируется: это порядок первого появления в списке живых
 блоков.
+
+## cvn-report.json (схема cvn-report-1)
+
+Единый машинный отчёт об аварийном завершении: один инцидент — один файл в
+`CVN_REPORT_DIR` (по умолчанию `build/`). Пишется при непойманной панике и
+assert (`reason: "panic"`, exit 2), фатальной ошибке аллокатора
+(`"allocator"`), нарушении инварианта исполнителя (`"fatal"`) и утечке в
+режиме fail (`"leak"`, exit 3).
+
+```json
+{
+  "schema": "cvn-report-1",
+  "reason": "panic",
+  "exitCode": 2,
+  "message": "boom",
+  "site": "src/main.conv:10",
+  "fiber": { "pool": "main", "worker": 0, "mark": "src/main.conv:10" },
+  "errorPath": [],
+  "backtrace": [],
+  "fibers": [],
+  "logTail": []
+}
+```
+
+Поля: `reason` — причина (`panic`, `allocator`, `fatal`, `leak`); `exitCode`
+— код выхода процесса; `message` — текст ошибки; `site` — последняя метка
+`cvn_task_mark` (в release пусто); `fiber` — пул, номер воркера и метка
+текущей фибры (`pool: null`, `worker: -1` вне исполнителя). `errorPath`,
+`backtrace`, `fibers`, `logTail` зарезервированы и пока пусты.
 
 ## Карта исходников `cvn.map.json` (схема cvn-map-1) и `--line-map`
 
@@ -194,7 +223,7 @@ panic: <сообщение>
 | `CVN_CACHE_DIR` | каталог кэша объектов компилятора |
 | `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 |
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
-| `CVN_REPORT_DIR` | каталог машинных отчётов (`cvn.map.json`, `cvn-leak.json`); по умолчанию рядом с бинарником / `build/` |
+| `CVN_REPORT_DIR` | каталог машинных отчётов (`cvn-report.json`, `cvn-leak.json`, `cvn.map.json`); по умолчанию рядом с бинарником / `build/` |
 | `CVN_STATS=1` | счётчики fiber-исполнителя (строка `key=value`) |
 | `CVN_WATCHDOG_MS` | порог watchdog зависших фибр (debug) |
 | `CVN_LOG_LEVEL`, `CVN_LOG_TARGET` | уровень и приёмник журнала рантайма |

@@ -384,8 +384,18 @@ void        cvn_task_mark(const char *where);
    провайдера контекста фибры (регистрирует исполнитель, если слинкован).
    Так cvnrt_panic.c не зависит от cvnrt_fiber.c в release-сборках. */
 void        cvn_panic_note_mark(const char *where);
-typedef void (*cvn_panic_info_fn)(char *buf, size_t n);
+/* Контекст фибры для паники и cvn-report.json: пул, воркер, последняя метка.
+   Провайдер регистрирует исполнитель фибр, если он слинкован. */
+typedef struct cvn_panic_info_s {
+  const char *pool;   /* имя пула; NULL вне исполнителя */
+  int worker;         /* номер воркера; -1 вне исполнителя */
+  const char *mark;   /* последняя метка cvn_task_mark; NULL или "" */
+} cvn_panic_info;
+typedef void (*cvn_panic_info_fn)(cvn_panic_info *out);
 void        cvn_panic_set_info_fn(cvn_panic_info_fn fn);
+/* Заполнить контекст текущего потока: mark всегда, pool/worker — если
+   исполнитель слинкован и зарегистрировал провайдера. */
+void        cvn_panic_get_info(cvn_panic_info *out);
 
 /* --- OS threads: без исполнителя, только ОС-примитивы -----------------
  * Режим {.threads: threads.}: поток создаётся ОС, планировщика и парковки нет.

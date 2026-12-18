@@ -5,6 +5,7 @@
 #define _DEFAULT_SOURCE 1
 #endif
 #include "cvnrt_alloc_internal.h"
+#include "cvnrt_report.h"
 
 #include <limits.h>
 #include <stdarg.h>
@@ -27,6 +28,7 @@
 void cvn_alloc_fatal(const char *msg) {
   fprintf(stderr, "allocator error: %s\n", msg);
   fflush(stderr);
+  (void)cvn_report_write("allocator", 3, msg != NULL ? msg : "", "", NULL);
   _Exit(3);
 }
 

@@ -3978,11 +3978,23 @@ group("e2e-runtime"):
                          @["--debug"])
     checkEq b.code, 0, "alloc-double-free: собирается (" & b.output & ")"
     if b.code == 0:
+      let repDir = tmp / "report_alloc"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
       let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
       checkEq r.code, 3, "alloc-double-free: код 3 (" & r.output & ")"
       check "double free of Node" in r.output, "alloc-double-free: тип"
       check "first freed at" in r.output, "alloc-double-free: первый сайт"
       check "second free at" in r.output, "alloc-double-free: второй сайт"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "alloc-double-free: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["schema"].getStr, "cvn-report-1", "report alloc: схема"
+        checkEq rd["reason"].getStr, "allocator", "report alloc: reason"
+        checkEq rd["exitCode"].getInt, 3, "report alloc: exitCode"
 
 group("e2e-runtime"):
   block:
@@ -4673,12 +4685,28 @@ group("e2e-lang"):
                          extra = @["--debug"])
     checkEq b.code, 0, "catch panic: собирается (" & b.output & ")"
     if b.code == 0:
+      let repDir = tmp / "report_panic"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
       let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
       checkEq r.code, 2, "catch panic: exit code"
       check "panic: boom" in r.output, "catch panic: сообщение"
       check "err_catch_panic.conv:" in r.output,
             "catch panic: сайт паники в выводе"
       check "  at " in r.output, "catch panic: строка at с меткой"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "catch panic: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["schema"].getStr, "cvn-report-1", "report panic: схема"
+        checkEq rd["reason"].getStr, "panic", "report panic: reason"
+        checkEq rd["exitCode"].getInt, 2, "report panic: exitCode"
+        check "boom" in rd["message"].getStr, "report panic: message"
+        check "err_catch_panic.conv:" in rd["site"].getStr,
+              "report panic: site"
+        check rd.hasKey("fiber"), "report panic: fiber"
 
 let errorRuntimeNegatives = [
   ("err_try_region.conv", "err_try_region", "error[Invalid]"),
@@ -5608,6 +5636,13 @@ group("e2e-lang"):
       putEnv("CVN_DEBUG_FAIL_ON_LEAK", "")
       checkEq rjs.code, 3, "leak json: строгий exit 3"
       check fileExists(jpath), "leak json: файл при exit 3"
+      let lrep = leakDir / "cvn-report.json"
+      check fileExists(lrep), "report leak: cvn-report.json при exit 3"
+      if fileExists(lrep):
+        let rd = parseJson(readFile(lrep))
+        checkEq rd["schema"].getStr, "cvn-report-1", "report leak: схема"
+        checkEq rd["reason"].getStr, "leak", "report leak: reason"
+        checkEq rd["exitCode"].getInt, 3, "report leak: exitCode"
       putEnv("CVN_DEBUG_LEAK_JSON", "")
       putEnv("CVN_REPORT_DIR", "")
 

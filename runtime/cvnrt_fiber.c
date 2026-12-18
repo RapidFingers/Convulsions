@@ -10,6 +10,7 @@
 #include "cvnrt.h"
 #include "cvnrt_internal.h"
 #include "cvnrt_panic.h"
+#include "cvnrt_report.h"
 #include "cvnrt_stats.h"
 
 #include <stdint.h>
@@ -331,8 +332,11 @@ static _Atomic int g_live_tasks = 0;
 static cvn_task *g_root = NULL;
 
 static void fatal(const char *msg) {
+  cvn_panic_info info;
   fprintf(stderr, "fiber error: %s\n", msg);
   fflush(stderr);
+  cvn_panic_get_info(&info);
+  (void)cvn_report_write("fatal", 3, msg, info.mark, &info);
   exit(3);
 }
 
@@ -3752,17 +3756,14 @@ static int worker_pool_of(int worker_id) {
   return 0;
 }
 
-/* Контекст паники для cvnrt_panic.c: пул и воркер текущего потока.
-   Регистрируется здесь, чтобы cvnrt_panic.c не ссылался на cvnrt_fiber.c и
-   fiber-рантайм не попадал в сборки, которым он не нужен. */
-static void panic_info(char *buf, size_t n) {
+/* Контекст паники и cvn-report.json для cvnrt_panic.c: пул и воркер текущего
+   потока. Регистрируется здесь, чтобы cvnrt_panic.c не ссылался на
+   cvnrt_fiber.c и fiber-рантайм не попадал в сборки, которым он не нужен. */
+static void panic_info(cvn_panic_info *out) {
   int pool = cvn_pool_id();
   int worker = cvn_worker_id();
-  if (worker >= 0 || pool >= 0) {
-    const char *pn = pool >= 0 ? cvn_pool_name(pool) : NULL;
-    snprintf(buf, n, "  fiber: pool=%s worker=%d\n",
-             pn != NULL ? pn : "main", worker);
-  }
+  out->pool = pool >= 0 ? cvn_pool_name(pool) : NULL;
+  out->worker = worker;
 }
 
 cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,

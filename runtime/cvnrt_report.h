@@ -1,0 +1,31 @@
+/* cvn-report.json: единый машинный отчёт об аварийном завершении.
+ *
+ * Схема cvn-report-1. Пишется в каталог CVN_REPORT_DIR (по умолчанию build/)
+ * как cvn-report.json. Отчёт не зависит от fiber-рантайма: контекст фибры
+ * (пул, воркер, метка) передаётся вызывающим и может быть пустым.
+ */
+#ifndef CVNRT_REPORT_H
+#define CVNRT_REPORT_H
+
+#include "cvnrt.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Записать cvn-report.json. reason: "panic" | "allocator" | "fatal" | "leak";
+ * exitCode — код выхода процесса; message/site могут быть NULL или "";
+ * info — контекст фибры или NULL. Возвращает 0 при успехе, -1 при ошибке. */
+int cvn_report_write(const char *reason, int exitCode, const char *message,
+                     const char *site, const cvn_panic_info *info);
+
+/* То же и немедленное завершение процесса с кодом exitCode. */
+CVN_NORETURN void cvn_report_fatal(const char *reason, int exitCode,
+                                   const char *message, const char *site,
+                                   const cvn_panic_info *info);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* CVNRT_REPORT_H */
