@@ -4,6 +4,13 @@
  * контекст фибры, stats (счётчики исполнителя) и logTail (последние 32 строки
  * журнала). Поля, которые заполняются следующими этапами (errorPath,
  * backtrace, fibers), присутствуют пустыми, чтобы схема не менялась.
+ *
+ * Перехват SIGSEGV/SIGABRT (Windows: VEH для исключений доступа): отчёт
+ * пишется из заранее выделенного статического буфера только
+ * async-signal-safe операциями (на POSIX — open/write/close/_exit, на
+ * Windows — CreateFileA/WriteFile/CloseHandle/TerminateProcess); без stdio,
+ * malloc и лока. Для чтения site/fiber вызывается cvn_panic_get_info (только
+ * TLS и атомарные чтения).
  */
 #include "cvnrt_report.h"
 
@@ -13,9 +20,17 @@
 #include <string.h>
 
 #ifdef _WIN32
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0601
+#endif
 #include <direct.h>
+#include <signal.h>
+#include <windows.h>
 #else
+#include <fcntl.h>
+#include <signal.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 #define CVN_REPORT_LOG_LINES 32
@@ -89,6 +104,316 @@ static void rep_json_str(FILE *f, const char *s) {
   }
   fputc('"', f);
 }
+
+/* --- Перехват SIGSEGV/SIGABRT: запись отчёта без stdio --------------------- */
+
+#define CVN_REPORT_SIG_BUF 32768
+#define CVN_REPORT_PATH_MAX 700
+
+static char g_sig_buf[CVN_REPORT_SIG_BUF];
+static char g_sig_dir[512];
+static char g_sig_path[CVN_REPORT_PATH_MAX];
+static int g_sig_installed = 0;
+static atomic_flag g_sig_lock = ATOMIC_FLAG_INIT;
+
+typedef struct {
+  char *p;
+  char *end;
+} rep_buf;
+
+static void rb_ch(rep_buf *b, char c) {
+  if (b->p < b->end)
+    *b->p++ = c;
+}
+
+static void rb_put(rep_buf *b, const char *s) {
+  while (s != NULL && *s != '\0') {
+    rb_ch(b, *s);
+    s++;
+  }
+}
+
+static void rb_str(rep_buf *b, const char *s) {
+  static const char hex[] = "0123456789abcdef";
+  const unsigned char *p = (const unsigned char *)(s != NULL ? s : "");
+  rb_ch(b, '"');
+  for (; *p != 0; p++) {
+    unsigned char c = *p;
+    if (c == '"' || c == '\\') {
+      rb_ch(b, '\\');
+      rb_ch(b, (char)c);
+    } else if (c == '\n') {
+      rb_put(b, "\\n");
+    } else if (c == '\r') {
+      rb_put(b, "\\r");
+    } else if (c == '\t') {
+      rb_put(b, "\\t");
+    } else if (c < 0x20) {
+      rb_put(b, "\\u00");
+      rb_ch(b, hex[(c >> 4) & 0xF]);
+      rb_ch(b, hex[c & 0xF]);
+    } else {
+      rb_ch(b, (char)c);
+    }
+  }
+  rb_ch(b, '"');
+}
+
+static void rb_uint(rep_buf *b, unsigned long long v) {
+  char tmp[24];
+  int n = 0;
+  if (v == 0) {
+    rb_ch(b, '0');
+    return;
+  }
+  while (v > 0 && n < (int)sizeof tmp) {
+    tmp[n++] = (char)('0' + (int)(v % 10));
+    v /= 10;
+  }
+  while (n > 0)
+    rb_ch(b, tmp[--n]);
+}
+
+static void rb_int(rep_buf *b, int v) {
+  if (v < 0) {
+    rb_ch(b, '-');
+    rb_uint(b, (unsigned long long)(-(long long)v));
+  } else {
+    rb_uint(b, (unsigned long long)v);
+  }
+}
+
+static void rep_sig_prepare_dir(void) {
+  const char *dir = getenv("CVN_REPORT_DIR");
+  size_t i = 0;
+  if (dir == NULL || dir[0] == '\0')
+    dir = "build";
+  while (dir[i] != '\0' && i + 1 < sizeof g_sig_dir) {
+    g_sig_dir[i] = dir[i];
+    i++;
+  }
+  g_sig_dir[i] = '\0';
+#ifdef _WIN32
+  (void)_mkdir(g_sig_dir);
+#else
+  (void)mkdir(g_sig_dir, 0755);
+#endif
+}
+
+static void rep_sig_path(char *out, size_t cap, const char *dir) {
+  size_t i = 0, j = 0;
+  const char *name = "cvn-report.json";
+  while (dir[i] != '\0' && j + 1 < cap) {
+    out[j++] = dir[i++];
+  }
+  if (j > 0 && out[j - 1] != '/' && out[j - 1] != '\\' && j + 1 < cap)
+    out[j++] = '/';
+  i = 0;
+  while (name[i] != '\0' && j + 1 < cap) {
+    out[j++] = name[i++];
+  }
+  out[j] = '\0';
+}
+
+static int rep_sig_write_file(const char *path, const char *data, int len) {
+  int off = 0;
+#ifdef _WIN32
+  HANDLE h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                         CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+  DWORD wr;
+  if (h == INVALID_HANDLE_VALUE)
+    return -1;
+  while (off < len) {
+    if (!WriteFile(h, data + off, (DWORD)(len - off), &wr, NULL) || wr == 0) {
+      (void)CloseHandle(h);
+      return -1;
+    }
+    off += (int)wr;
+  }
+  (void)CloseHandle(h);
+#else
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+  if (fd < 0)
+    return -1;
+  while (off < len) {
+    ssize_t w = write(fd, data + off, (size_t)(len - off));
+    if (w <= 0) {
+      (void)close(fd);
+      return -1;
+    }
+    off += (int)w;
+  }
+  (void)close(fd);
+#endif
+  return 0;
+}
+
+static CVN_NORETURN void rep_sig_finish(int exitCode) {
+#ifdef _WIN32
+  (void)TerminateProcess(GetCurrentProcess(), (UINT)exitCode);
+  for (;;) {
+  }
+#else
+  _exit(exitCode);
+#endif
+}
+
+/* Минимальный отчёт из статического буфера: reason "signal", message —
+   имя сигнала, exitCode — 128 + номер сигнала (SIGSEGV 139, SIGABRT 134,
+   SIGFPE 136, SIGILL 132, SIGBUS 135). Остальные поля — как у полного
+   отчёта (stats и logTail читаются без блокировок). */
+static CVN_NORETURN void rep_signal_emit(const char *name, int exitCode) {
+  rep_buf b;
+  int i, n, len;
+  cvn_panic_info info;
+  const char *names[16];
+  unsigned long long vals[16];
+  if (atomic_flag_test_and_set(&g_sig_lock))
+    rep_sig_finish(exitCode);
+  b.p = g_sig_buf;
+  b.end = g_sig_buf + sizeof g_sig_buf - 1;
+  cvn_panic_get_info(&info);
+  rb_put(&b, "{\n  \"schema\": \"cvn-report-1\",\n  \"reason\": \"signal\",\n"
+             "  \"exitCode\": ");
+  rb_int(&b, exitCode);
+  rb_put(&b, ",\n  \"message\": ");
+  rb_str(&b, name);
+  rb_put(&b, ",\n  \"site\": ");
+  rb_str(&b, info.mark);
+  rb_put(&b, ",\n  \"fiber\": { \"pool\": ");
+  if (info.pool != NULL)
+    rb_str(&b, info.pool);
+  else
+    rb_put(&b, "null");
+  rb_put(&b, ", \"worker\": ");
+  rb_int(&b, info.worker);
+  rb_put(&b, ", \"mark\": ");
+  if (info.mark != NULL)
+    rb_str(&b, info.mark);
+  else
+    rb_put(&b, "null");
+  rb_put(&b, " },\n  \"stats\": {");
+  if (g_stats_fn != NULL) {
+    n = g_stats_fn(names, vals, 16);
+    if (n > 15)
+      n = 15;
+    for (i = 0; i < n; i++) {
+      rb_put(&b, i > 0 ? ", \"" : " \"");
+      rb_put(&b, names[i]);
+      rb_put(&b, "\": ");
+      rb_uint(&b, vals[i]);
+    }
+    if (n > 0)
+      rb_ch(&b, ' ');
+  }
+  rb_put(&b, "},\n  \"errorPath\": [],\n  \"backtrace\": [],\n"
+             "  \"fibers\": [],\n  \"logTail\": [");
+  n = cvn_report_log_tail_count();
+  for (i = 0; i < n; i++) {
+    rb_put(&b, i > 0 ? ",\n    " : "\n    ");
+    rb_str(&b, cvn_report_log_tail_at(i));
+  }
+  if (n > 0)
+    rb_put(&b, "\n  ");
+  rb_put(&b, "]\n}\n");
+  len = (int)(b.p - g_sig_buf);
+  rep_sig_path(g_sig_path, sizeof g_sig_path, g_sig_dir);
+  if (rep_sig_write_file(g_sig_path, g_sig_buf, len) != 0) {
+    (void)rep_sig_write_file("cvn-report.json", g_sig_buf, len);
+  }
+  rep_sig_finish(exitCode);
+}
+
+#ifdef _WIN32
+static LONG CALLBACK rep_veh(PEXCEPTION_POINTERS ep) {
+  DWORD code = (ep != NULL && ep->ExceptionRecord != NULL)
+                   ? ep->ExceptionRecord->ExceptionCode
+                   : 0;
+  if (code == EXCEPTION_ACCESS_VIOLATION || code == EXCEPTION_STACK_OVERFLOW ||
+      code == EXCEPTION_IN_PAGE_ERROR)
+    rep_signal_emit("SIGSEGV", 139);
+  if (code == EXCEPTION_INT_DIVIDE_BY_ZERO || code == EXCEPTION_INT_OVERFLOW)
+    rep_signal_emit("SIGFPE", 136);
+  if (code == EXCEPTION_ILLEGAL_INSTRUCTION ||
+      code == EXCEPTION_PRIV_INSTRUCTION)
+    rep_signal_emit("SIGILL", 132);
+  return EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void rep_win_sig(int sig) {
+  switch (sig) {
+    case SIGABRT:
+      rep_signal_emit("SIGABRT", 134);
+    case SIGFPE:
+      rep_signal_emit("SIGFPE", 136);
+    case SIGILL:
+      rep_signal_emit("SIGILL", 132);
+    case SIGSEGV:
+      rep_signal_emit("SIGSEGV", 139);
+    default:
+      rep_signal_emit("SIGNAL", 128 + sig);
+  }
+}
+#else
+static void rep_posix_sig(int sig, siginfo_t *si, void *uc) {
+  const char *name = "SIGNAL";
+  (void)si;
+  (void)uc;
+  switch (sig) {
+    case SIGSEGV:
+      name = "SIGSEGV";
+      break;
+    case SIGABRT:
+      name = "SIGABRT";
+      break;
+    case SIGBUS:
+      name = "SIGBUS";
+      break;
+    case SIGFPE:
+      name = "SIGFPE";
+      break;
+    case SIGILL:
+      name = "SIGILL";
+      break;
+    default:
+      break;
+  }
+  rep_signal_emit(name, 128 + sig);
+}
+#endif
+
+void cvn_report_signal_install(void) {
+  if (g_sig_installed)
+    return;
+  g_sig_installed = 1;
+  rep_sig_prepare_dir();
+#ifdef _WIN32
+  (void)AddVectoredExceptionHandler(1, rep_veh);
+  (void)signal(SIGABRT, rep_win_sig);
+  (void)signal(SIGFPE, rep_win_sig);
+  (void)signal(SIGILL, rep_win_sig);
+  (void)signal(SIGSEGV, rep_win_sig);
+#else
+  {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = rep_posix_sig;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_SIGINFO | SA_NODEFER;
+    (void)sigaction(SIGSEGV, &sa, NULL);
+    (void)sigaction(SIGABRT, &sa, NULL);
+    (void)sigaction(SIGBUS, &sa, NULL);
+    (void)sigaction(SIGFPE, &sa, NULL);
+    (void)sigaction(SIGILL, &sa, NULL);
+  }
+#endif
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((constructor)) static void rep_signal_ctor(void) {
+  cvn_report_signal_install();
+}
+#endif
 
 int cvn_report_write(const char *reason, int exitCode, const char *message,
                      const char *site, const cvn_panic_info *info) {

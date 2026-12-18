@@ -1,0 +1,22 @@
+{.profile: system.}
+import core/string
+import core/console
+import core/mem
+
+# Настоящее обращение к нулевому указателю: getenv несуществующей переменной
+# возвращает NULL, strlen читает по нему. Печать до и после не даёт gcc -O2
+# свернуть вызов (иначе обе ветки возвращают одно и то же и код исчезает).
+# Перехватчик пишет cvn-report.json (reason "signal", message "SIGSEGV") из
+# статического буфера и завершает процесс с кодом 139.
+proc cgetenv(name: pointer): pointer
+  {.importc: "getenv", header: "<stdlib.h>", cdecl.}
+
+proc cstrlen(s: pointer): int {.importc: "strlen", header: "<string.h>", cdecl.}
+
+proc main(): !void =
+  let p = cgetenv(toCString("CVN_NO_SUCH_VAR_REPORT_SEGV"))
+  if p == nullPointer():
+    try println("null-pointer")
+  let n = cstrlen(p)
+  if n > 0:
+    try println("nonzero")

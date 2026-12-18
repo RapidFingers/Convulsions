@@ -1,5 +1,6 @@
 /* Core runtime: errors, init/report, assert/panic. */
 #include "cvnrt_internal.h"
+#include "cvnrt_report.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -61,6 +62,10 @@ void cvn_rt_init(void) {
   _setmode(_fileno(stdout), _O_BINARY);
   _setmode(_fileno(stderr), _O_BINARY);
 #endif
+  /* Перехват SIGSEGV/SIGABRT (cvn-report.json) ставится при старте программы:
+     cvn_rt_init вызывается из сгенерированного main всегда, поэтому
+     cvnrt_report.c попадает в сборку и в release. */
+  cvn_report_signal_install();
 }
 
 const char *cvn_error_message(int32_t code) {

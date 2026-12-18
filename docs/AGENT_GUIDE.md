@@ -96,8 +96,10 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 Единый машинный отчёт об аварийном завершении: один инцидент — один файл в
 `CVN_REPORT_DIR` (по умолчанию `build/`). Пишется при непойманной панике и
 assert (`reason: "panic"`, exit 2), фатальной ошибке аллокатора
-(`"allocator"`), нарушении инварианта исполнителя (`"fatal"`) и утечке в
-режиме fail (`"leak"`, exit 3).
+(`"allocator"`), нарушении инварианта исполнителя (`"fatal"`), утечке в
+режиме fail (`"leak"`, exit 3) и при перехваченном сигнале (`"signal"`,
+exit 128 + номер сигнала: `SIGSEGV` 139, `SIGABRT` 134, `SIGBUS` 135,
+`SIGFPE` 136, `SIGILL` 132).
 
 ```json
 {
@@ -116,7 +118,8 @@ assert (`reason: "panic"`, exit 2), фатальной ошибке аллока
 }
 ```
 
-Поля: `reason` — причина (`panic`, `allocator`, `fatal`, `leak`); `exitCode`
+Поля: `reason` — причина (`panic`, `allocator`, `fatal`, `leak`, `signal`);
+`exitCode`
 — код выхода процесса; `message` — текст ошибки; `site` — последняя метка
 `cvn_task_mark` (в release пусто); `fiber` — пул, номер воркера и метка
 текущей фибры (`pool: null`, `worker: -1` вне исполнителя).
@@ -130,6 +133,25 @@ assert (`reason: "panic"`, exit 2), фатальной ошибке аллока
 `runtime/cvnrt_report.c`, заполняется из `runtime/cvnrt_log.c`).
 
 `errorPath`, `backtrace`, `fibers` зарезервированы и пока пусты.
+
+### Перехват сигналов (`reason: "signal"`)
+
+Перехватчик устанавливается автоматически при старте программы
+(`cvn_rt_init` → `cvn_report_signal_install` в `runtime/cvnrt_report.c`):
+на POSIX — `sigaction` для `SIGSEGV`, `SIGABRT`, `SIGBUS`, `SIGFPE`,
+`SIGILL`, на Windows — vectored exception handler для исключений доступа
+(`EXCEPTION_ACCESS_VIOLATION`, `EXCEPTION_STACK_OVERFLOW`,
+`EXCEPTION_IN_PAGE_ERROR`), арифметики и нелегальной инструкции, плюс
+CRT-обработчики `SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV`. Обработчик пишет
+минимальный отчёт из заранее выделенного статического буфера
+async-signal-safe операциями (`open`/`write`/`close`/`_exit`; на Windows —
+`CreateFileA`/`WriteFile`/`CloseHandle`/`TerminateProcess`), без stdio, malloc
+и лока; затем процесс завершается с кодом `128 + сигнал`.
+
+В `message` — имя сигнала (`SIGSEGV`, `SIGABRT`, …), `site`/`fiber` — из
+последней метки `cvn_task_mark` и контекста текущей фибры (в release пусто),
+`stats` и `logTail` — как у полного отчёта (читаются без блокировки). В
+release-сборке `site` и `fiber.mark` пусты: метки эмитятся только в debug.
 
 ## Карта исходников `cvn.map.json` (схема cvn-map-1) и `--line-map`
 

@@ -4080,6 +4080,73 @@ group("e2e-runtime"):
         checkEq st["parks"].getInt, 1, "report-stats: parks"
         checkEq st["fdWaits"].getInt, 0, "report-stats: fdWaits"
 
+# ---------------------------------- e2e: перехват SIGSEGV/SIGABRT (signal)
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_sigsegv.conv", "report_sigsegv")
+    checkEq b.code, 0, "report-sigsegv: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_sigsegv"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 139, "report-sigsegv: код 139 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-sigsegv: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["schema"].getStr, "cvn-report-1", "report-sigsegv: схема"
+        checkEq rd["reason"].getStr, "signal", "report-sigsegv: reason"
+        checkEq rd["exitCode"].getInt, 139, "report-sigsegv: exitCode"
+        checkEq rd["message"].getStr, "SIGSEGV", "report-sigsegv: message"
+        check fileExists(rpath), "report-sigsegv: отчёт записан"
+
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_sigsegv.conv", "report_sigsegv_dbg",
+                         @["--debug"])
+    checkEq b.code, 0, "report-sigsegv-dbg: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_sigsegv_dbg"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 139, "report-sigsegv-dbg: код 139 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-sigsegv-dbg: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "signal", "report-sigsegv-dbg: reason"
+        checkEq rd["exitCode"].getInt, 139, "report-sigsegv-dbg: exitCode"
+        check "report_sigsegv.conv" in rd["site"].getStr,
+              "report-sigsegv-dbg: site с файлом"
+        checkEq rd["site"].getStr, rd["fiber"]["mark"].getStr,
+                "report-sigsegv-dbg: site совпадает с меткой фибры"
+
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_sigabrt.conv", "report_sigabrt")
+    checkEq b.code, 0, "report-sigabrt: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_sigabrt"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 134, "report-sigabrt: код 134 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-sigabrt: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "signal", "report-sigabrt: reason"
+        checkEq rd["exitCode"].getInt, 134, "report-sigabrt: exitCode"
+        checkEq rd["message"].getStr, "SIGABRT", "report-sigabrt: message"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

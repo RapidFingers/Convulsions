@@ -36,6 +36,12 @@ typedef int (*cvn_report_stats_fn)(const char **names,
                                    unsigned long long *vals, int max);
 void cvn_report_set_stats_fn(cvn_report_stats_fn fn);
 
+/* Перехват SIGSEGV/SIGABRT (SIGBUS/SIGFPE/SIGILL; Windows — VEH): обработчик
+   пишет минимальный отчёт reason "signal" из статического буфера только
+   async-signal-safe вызовами и завершает процесс с кодом 128 + сигнал
+   (SIGSEGV 139, SIGABRT 134). Вызывается автоматически конструктором. */
+void cvn_report_signal_install(void);
+
 #ifdef __cplusplus
 }
 #endif

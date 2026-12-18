@@ -1,0 +1,8 @@
+{.profile: system.}
+
+# abort() поднимает SIGABRT: перехватчик пишет cvn-report.json
+# (reason "signal", message "SIGABRT") и завершает процесс с кодом 134.
+proc cAbort(): void {.importc: "abort", header: "<stdlib.h>", cdecl.}
+
+proc main(): !void =
+  cAbort()
