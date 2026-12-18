@@ -135,8 +135,39 @@ exit 128 + номер сигнала: `SIGSEGV` 139, `SIGABRT` 134, `SIGBUS` 135
 `errorPath` — кольцо последних сайтов ошибки (до 16, `файл:строка`) в TLS
 потока: заполняется при `fail` и неявном `propagate`, вход в `catch`
 сбрасывает сегмент. Пишется только в debug-сборке с флагом `--error-path`
-(см. ниже); без него — `[]`. `backtrace`, `fibers` зарезервированы и пока
-пусты.
+(см. ниже); без него — `[]`.
+
+`fibers` — снимок всех живых фибр на момент срабатывания watchdog (см. ниже;
+в остальных отчётах `[]`): массив объектов `{ pool, worker, state, mark,
+wait, stackUsed }`. `state` — `READY` | `RUNNING` | `WAITING` | `DONE`;
+`mark` — последняя метка `cvn_task_mark` этой задачи (или `null`); `wait` —
+на чём припаркована `WAITING`-задача: `await`, `yield`, `channel`, `event`,
+`sleep`, `fd`, `io` (или `null`); `stackUsed` — сколько байт стека занято
+от вершины (только POSIX, иначе `-1`). `backtrace` зарезервирован и пока
+пуст.
+
+### Watchdog и дамп фибр (`reason: "watchdog"`)
+
+При `CVN_WATCHDOG_MS=<мс>` (только debug-сборка) watchdog раз в порог
+проверяет воркеры: если заход в задачу длится дольше порога, в stderr
+печатается
+
+```
+cvn-watchdog: pool=<пул> worker=<N> elapsed_ms=<мс> mark=<файл:строка>
+cvn-fibers: live=<K>
+cvn-fiber: pool=<пул> worker=<N> state=<состояние> mark=<метка> wait=<ожидание> stack_used=<байт|-1>
+...
+```
+
+и пишется `cvn-report.json` с `reason: "watchdog"`, `exitCode: -1` (процесс
+не завершается), `message: "watchdog: pool=… worker=… elapsed_ms=…"`,
+`fiber` — зависшая фибра (её пул, воркер и метка), `fibers` — дамп всех живых
+фибр, включая припаркованные: видно, кто чего ждёт (например, `wait=sleep`
+у `main` и `state=RUNNING` у задачи, держащей лейн). Про каждый эпизод
+занятости воркера сообщается один раз. Реестр живых задач и снимок фибр —
+`runtime/cvnrt_fiber.c` (`task_register`/`task_unregister`,
+`fibers_snapshot`); провайдер `cvn_report_set_fibers_fn` регистрируется в
+`cvn_exec_run_pools`.
 
 ### Путь ошибки (`--error-path`, только debug)
 

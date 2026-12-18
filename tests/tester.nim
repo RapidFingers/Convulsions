@@ -4714,6 +4714,75 @@ group("e2e-runtime"):
         check "mark=" in wd and "mark=-" notin wd,
               "pool_watchdog: напечатана точка в коде"
 
+# Watchdog (дамп всех фибр): при срабатывании печатает все живые фибры (пул,
+# воркер, состояние, метка, на чём припаркована) и пишет cvn-report.json с
+# reason "watchdog" и полем fibers.
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("pool_watchdog.conv", "pool_watchdog_fibers",
+                         @["--debug", "--fiber-workers=4"])
+    checkEq b.code, 0, "watchdog-fibers: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_watchdog"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_WATCHDOG_MS", "20")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_WATCHDOG_MS", "")
+      checkEq r.code, 0, "watchdog-fibers: код 0 (" & r.output & ")"
+      check "pool-watchdog-ok" in r.output, "watchdog-fibers: stdout"
+      var live = 0
+      var fiberLines = 0
+      var runLine = ""
+      var waitLine = ""
+      for ln in r.output.splitLines():
+        if ln.startsWith("cvn-fibers: live="):
+          live = 1
+        elif ln.startsWith("cvn-fiber: "):
+          inc fiberLines
+          if "state=RUNNING" in ln:
+            runLine = ln
+          if "state=WAITING" in ln and "wait=sleep" in ln:
+            waitLine = ln
+      check live == 1, "watchdog-fibers: сводка cvn-fibers"
+      check fiberLines >= 2, "watchdog-fibers: строки cvn-fiber"
+      check runLine.len > 0 and "pool=db" in runLine,
+            "watchdog-fibers: бегущая фибра домена db"
+      check waitLine.len > 0 and "pool=main" in waitLine,
+            "watchdog-fibers: спящая main припаркована на sleep"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "watchdog-fibers: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "watchdog", "watchdog-fibers: reason"
+        checkEq rd["exitCode"].getInt, -1, "watchdog-fibers: exitCode"
+        check "watchdog: pool=db" in rd["message"].getStr,
+              "watchdog-fibers: message"
+        checkEq rd["fiber"]["pool"].getStr, "db",
+                "watchdog-fibers: fiber.pool — зависший домен"
+        let fl = rd["fibers"]
+        check fl.len >= 2, "watchdog-fibers: поле fibers непусто"
+        var sawRunning = false
+        var sawSleep = false
+        for f in fl:
+          check f.hasKey("pool"), "watchdog-fibers: pool у фибры"
+          check f.hasKey("worker"), "watchdog-fibers: worker у фибры"
+          check f.hasKey("state"), "watchdog-fibers: state у фибры"
+          check f.hasKey("mark"), "watchdog-fibers: mark у фибры"
+          check f.hasKey("wait"), "watchdog-fibers: wait у фибры"
+          check f.hasKey("stackUsed"), "watchdog-fibers: stackUsed у фибры"
+          if f["state"].getStr == "RUNNING":
+            sawRunning = true
+            check f["mark"].kind != JNull and f["mark"].getStr.len > 0,
+                  "watchdog-fibers: метка бегущей фибры"
+          if f["state"].getStr == "WAITING" and
+             f["wait"].kind != JNull and f["wait"].getStr == "sleep":
+            sawSleep = true
+        check sawRunning, "watchdog-fibers: RUNNING-фибра в fibers"
+        check sawSleep, "watchdog-fibers: WAITING-фибра на sleep в fibers"
+
 # Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
 # когда домены объявлены. Программа без прагм остаётся прежней.
 group("e2e-runtime"):

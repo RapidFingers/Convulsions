@@ -126,6 +126,39 @@ typedef enum {
   CVN_TASK_DONE
 } cvn_task_state;
 
+/* На чём задача припаркована (для дампа фибр и поля fibers отчёта). */
+typedef enum {
+  CVN_WAIT_NONE = 0,
+  CVN_WAIT_AWAIT,
+  CVN_WAIT_YIELD,
+  CVN_WAIT_CHANNEL,
+  CVN_WAIT_EVENT,
+  CVN_WAIT_SLEEP,
+  CVN_WAIT_FD,
+  CVN_WAIT_IO
+} cvn_wait_kind;
+
+static const char *wait_kind_name(int k) {
+  switch (k) {
+    case CVN_WAIT_AWAIT:
+      return "await";
+    case CVN_WAIT_YIELD:
+      return "yield";
+    case CVN_WAIT_CHANNEL:
+      return "channel";
+    case CVN_WAIT_EVENT:
+      return "event";
+    case CVN_WAIT_SLEEP:
+      return "sleep";
+    case CVN_WAIT_FD:
+      return "fd";
+    case CVN_WAIT_IO:
+      return "io";
+    default:
+      return NULL;
+  }
+}
+
 typedef struct cvn_worker cvn_worker;
 typedef struct cvn_fiber cvn_fiber;
 
@@ -179,6 +212,12 @@ struct cvn_task {
 #ifdef _WIN32
   CVN_ALIGNAS(64) cvn_afd_poll afd;
 #endif
+  /* Дамп фибр (watchdog, поле fibers отчёта): последняя метка cvn_task_mark,
+     причина парковки и связи реестра живых задач. */
+  _Atomic(const char *) mark;
+  int wait_kind;
+  cvn_task *reg_next;
+  cvn_task *reg_prev;
   unsigned char inline_data[];
 };
 
@@ -330,6 +369,36 @@ static _Atomic unsigned g_pool_pick_cursor = 0;
 /* Живые записи задач: растёт в task_alloc, убывает в task_destroy. */
 static _Atomic int g_live_tasks = 0;
 static cvn_task *g_root = NULL;
+/* Реестр живых задач для дампа фибр (watchdog / fibers отчёта). */
+static cvn_task *g_task_reg = NULL;
+static atomic_flag g_task_reg_lock = ATOMIC_FLAG_INIT;
+
+static void task_register(cvn_task *t) {
+  while (atomic_flag_test_and_set_explicit(&g_task_reg_lock,
+                                           memory_order_acquire)) {
+  }
+  t->reg_prev = NULL;
+  t->reg_next = g_task_reg;
+  if (g_task_reg != NULL)
+    g_task_reg->reg_prev = t;
+  g_task_reg = t;
+  atomic_flag_clear_explicit(&g_task_reg_lock, memory_order_release);
+}
+
+static void task_unregister(cvn_task *t) {
+  while (atomic_flag_test_and_set_explicit(&g_task_reg_lock,
+                                           memory_order_acquire)) {
+  }
+  if (t->reg_prev != NULL)
+    t->reg_prev->reg_next = t->reg_next;
+  else if (g_task_reg == t)
+    g_task_reg = t->reg_next;
+  if (t->reg_next != NULL)
+    t->reg_next->reg_prev = t->reg_prev;
+  t->reg_next = NULL;
+  t->reg_prev = NULL;
+  atomic_flag_clear_explicit(&g_task_reg_lock, memory_order_release);
+}
 
 static void fatal(const char *msg) {
   cvn_panic_info info;
@@ -2565,6 +2634,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   /* 1 — исполнитель; хендл добавляет вторую ссылку. */
   atomic_init(&t->refs, detached ? 1 : 2);
   (void)atomic_fetch_add_explicit(&g_live_tasks, 1, memory_order_relaxed);
+  task_register(t);
   return t;
 }
 
@@ -2574,6 +2644,7 @@ static void task_destroy(cvn_task *t) {
   cvn_worker *w;
   if (t == NULL)
     return;
+  task_unregister(t);
   if (t->fiber != NULL) {
     free_task_fiber(t->fiber);
     t->fiber = NULL;
@@ -2763,6 +2834,7 @@ void *cvn_task_await(cvn_task *t) {
     return r;
   }
   task_park_begin(cur);
+  cur->wait_kind = CVN_WAIT_AWAIT;
   cur->wait_next = t->waiters;
   t->waiters = cur;
   task_leave(t);
@@ -2780,6 +2852,7 @@ void cvn_task_yield(void) {
     return;
   task_enter(t);
   task_park_begin(t);
+  t->wait_kind = CVN_WAIT_YIELD;
   t->pending = 1;
   task_leave(t);
   switch_to_sched();
@@ -2800,6 +2873,7 @@ void cvn_rt_park_locked(cvn_task **list) {
   if (t->wait_next != NULL)
     fatal("already waiting");
   task_park_begin(t);
+  t->wait_kind = CVN_WAIT_CHANNEL;
   t->wait_next = *list;
   *list = t;
 }
@@ -2893,6 +2967,7 @@ void cvn_event_wait(cvn_event *e) {
     return;
   }
   task_park_begin(cur);
+  cur->wait_kind = CVN_WAIT_EVENT;
   cur->wait_next = e->waiters;
   if (e->waiters != NULL)
     e->waiters->wait_prev = cur;
@@ -2918,6 +2993,7 @@ bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
     return true;
   }
   task_park_begin(cur);
+  cur->wait_kind = CVN_WAIT_EVENT;
   cur->wait_next = e->waiters;
   if (e->waiters != NULL)
     e->waiters->wait_prev = cur;
@@ -2968,6 +3044,7 @@ void cvn_sleep_ms(int64_t ms) {
   }
   task_enter(t);
   task_park_begin(t);
+  t->wait_kind = CVN_WAIT_SLEEP;
   /* Таймер переживает парковку и держит ссылку на запись: иначе после
      пробуждения задачи запись могла бы освободиться, а таймер всё ещё
      указывал бы на неё. */
@@ -2988,10 +3065,11 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   if (cvn_afd_available()) {
     int rc;
     task_enter(t);
-    t->io_events = 0;
-    task_park_begin(t);
-    task_leave(t);
-    rc = cvn_afd_arm(&t->afd, fd, events, t);
+  t->io_events = 0;
+  task_park_begin(t);
+  t->wait_kind = CVN_WAIT_FD;
+  task_leave(t);
+  rc = cvn_afd_arm(&t->afd, fd, events, t);
     if (rc == 1) {
       /* Опрос завершился синхронно: пакета не будет, парковка не нужна. */
       int got;
@@ -3027,6 +3105,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   task_enter(t);
   t->io_events = 0;
   task_park_begin(t);
+  t->wait_kind = CVN_WAIT_FD;
   task_leave(t);
   if (winfd_add(fd, events, t) != 0) {
     task_enter(t);
@@ -3051,6 +3130,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   task_enter(t);
   t->io_events = 0;
   task_park_begin(t);
+  t->wait_kind = CVN_WAIT_FD;
   task_leave(t);
   loop_post(CVN_LOOP_FD, t, fd, events, 0, 0);
   switch_to_sched();
@@ -3111,6 +3191,7 @@ int32_t cvn_io_wait(int64_t *bytes_out) {
   task_enter(t);
   if (!t->io_ready) {
     task_park_begin(t);
+    t->wait_kind = CVN_WAIT_IO;
     task_leave(t);
     switch_to_sched();
     task_enter(t);
@@ -3267,6 +3348,58 @@ void cvn_task_mark(const char *where) {
   cvn_panic_note_mark(where);
   if (tls_worker != NULL)
     atomic_store_explicit(&tls_worker->busy_mark, where, memory_order_relaxed);
+  if (tls_task != NULL)
+    atomic_store_explicit(&tls_task->mark, where, memory_order_relaxed);
+}
+
+static const char *task_state_name(int s) {
+  switch (s) {
+    case CVN_TASK_READY:
+      return "READY";
+    case CVN_TASK_RUNNING:
+      return "RUNNING";
+    case CVN_TASK_WAITING:
+      return "WAITING";
+    case CVN_TASK_DONE:
+      return "DONE";
+    default:
+      return "?";
+  }
+}
+
+/* Снимок всех живых фибр для поля fibers отчёта: пул, воркер, состояние,
+   последняя метка, на чём припаркована, использовано стека (POSIX). Реестр
+   может быть занят другим потоком — тогда снимок пуст. */
+static int fibers_snapshot(cvn_report_fiber *out, int max) {
+  cvn_task *t;
+  int n = 0;
+  if (max <= 0)
+    return 0;
+  if (atomic_flag_test_and_set_explicit(&g_task_reg_lock,
+                                        memory_order_acquire))
+    return 0;
+  for (t = g_task_reg; t != NULL && n < max; t = t->reg_next) {
+    cvn_report_fiber *f = &out[n++];
+    int state = task_state(t);
+    f->pool = pool_name_of(t->pool);
+    f->worker = t->worker_id;
+    f->state = task_state_name(state);
+    f->mark = atomic_load_explicit(&t->mark, memory_order_relaxed);
+    f->wait = state == CVN_TASK_WAITING ? wait_kind_name(t->wait_kind) : NULL;
+    f->stack_used = -1;
+#ifndef _WIN32
+    if (t->fiber != NULL && t->fiber->saved_sp != 0 &&
+        t->fiber->stack_base != NULL) {
+      uintptr_t base = (uintptr_t)t->fiber->stack_base;
+      uintptr_t top = base + t->fiber->stack_len;
+      uintptr_t sp = t->fiber->saved_sp;
+      if (sp >= base && sp <= top)
+        f->stack_used = (long long)(top - sp);
+    }
+#endif
+  }
+  atomic_flag_clear_explicit(&g_task_reg_lock, memory_order_release);
+  return n;
 }
 
 #ifndef NDEBUG
@@ -3299,6 +3432,35 @@ static void watchdog_end(cvn_worker *w) {
   atomic_store_explicit(&w->busy_mark, (const char *)NULL, memory_order_relaxed);
 }
 
+static void fibers_dump_stderr(void) {
+  cvn_report_fiber fl[64];
+  int n = fibers_snapshot(fl, 64);
+  int i;
+  fprintf(stderr, "cvn-fibers: live=%d\n", n);
+  for (i = 0; i < n; i++) {
+    fprintf(stderr,
+            "cvn-fiber: pool=%s worker=%d state=%s mark=%s wait=%s "
+            "stack_used=%lld\n",
+            fl[i].pool != NULL ? fl[i].pool : "?", fl[i].worker,
+            fl[i].state != NULL ? fl[i].state : "?",
+            fl[i].mark != NULL ? fl[i].mark : "-",
+            fl[i].wait != NULL ? fl[i].wait : "-", fl[i].stack_used);
+  }
+  fflush(stderr);
+}
+
+static void watchdog_report(int pool, int worker, int64_t elapsed_ms,
+                            const char *mark) {
+  char msg[192];
+  cvn_panic_info info;
+  snprintf(msg, sizeof msg, "watchdog: pool=%s worker=%d elapsed_ms=%lld",
+           pool_name_of(pool), worker, (long long)elapsed_ms);
+  info.pool = pool_name_of(pool);
+  info.worker = worker;
+  info.mark = mark;
+  (void)cvn_report_write("watchdog", -1, msg, mark, &info);
+}
+
 static void watchdog_scan(void) {
   int i;
   int64_t now = now_us() / 1000;
@@ -3320,6 +3482,9 @@ static void watchdog_scan(void) {
             pool_name_of(w->pool), w->id, (long long)(now - since),
             mark != NULL ? mark : "-");
     fflush(stderr);
+    /* Взаимный дамп всех живых фибр (кто на чём стоит) и машинный отчёт. */
+    fibers_dump_stderr();
+    watchdog_report(w->pool, w->id, now - since, mark);
   }
 }
 
@@ -3431,6 +3596,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
       fatal("stale pending on resume");
     t->parked = 0;
     t->pending = 0;
+    t->wait_kind = CVN_WAIT_NONE;
     task_state_set(t, CVN_TASK_RUNNING);
     t->worker_id = w->id;
     if (t->home < 0)
@@ -3465,6 +3631,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
     fatal("stale pending on resume");
   t->parked = 0;
   t->pending = 0;
+  t->wait_kind = CVN_WAIT_NONE;
   task_state_set(t, CVN_TASK_RUNNING);
   t->worker_id = w->id;
   if (t->home < 0)
@@ -3815,6 +3982,7 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   }
 
   cvn_panic_set_info_fn(panic_info);
+  cvn_report_set_fibers_fn(fibers_snapshot);
   cvn_stats_init();
   g_stop = 0;
   g_root = NULL;

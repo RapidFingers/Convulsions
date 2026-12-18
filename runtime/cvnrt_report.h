@@ -36,6 +36,21 @@ typedef int (*cvn_report_stats_fn)(const char **names,
                                    unsigned long long *vals, int max);
 void cvn_report_set_stats_fn(cvn_report_stats_fn fn);
 
+/* Дамп всех живых фибр (поле fibers отчёта): провайдер исполнителя заполняет
+   до max записей и возвращает их число. Регистрируется cvnrt_fiber.c при
+   старте пулов; без исполнителя fibers — []. В сигнальном пути не вызывается. */
+typedef struct cvn_report_fiber {
+  const char *pool;
+  int worker;
+  const char *state; /* READY | RUNNING | WAITING | DONE */
+  const char *mark;  /* последняя метка cvn_task_mark или NULL */
+  const char *wait;  /* на чём припаркована (await, event, channel, fd, sleep,
+                        io, yield) или NULL */
+  long long stack_used; /* байт от вершины стека; -1 — неизвестно */
+} cvn_report_fiber;
+typedef int (*cvn_report_fibers_fn)(cvn_report_fiber *out, int max);
+void cvn_report_set_fibers_fn(cvn_report_fibers_fn fn);
+
 /* Перехват SIGSEGV/SIGABRT (SIGBUS/SIGFPE/SIGILL; Windows — VEH): обработчик
    пишет минимальный отчёт reason "signal" из статического буфера только
    async-signal-safe вызовами и завершает процесс с кодом 128 + сигнал

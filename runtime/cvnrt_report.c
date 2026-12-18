@@ -45,8 +45,10 @@ static int g_log_head = 0;
 static int g_log_count = 0;
 static atomic_flag g_log_lock = ATOMIC_FLAG_INIT;
 static cvn_report_stats_fn g_stats_fn = NULL;
+static cvn_report_fibers_fn g_fibers_fn = NULL;
 
 void cvn_report_set_stats_fn(cvn_report_stats_fn fn) { g_stats_fn = fn; }
+void cvn_report_set_fibers_fn(cvn_report_fibers_fn fn) { g_fibers_fn = fn; }
 
 void cvn_report_log_line(const char *line, int64_t len) {
   char *dst;
@@ -526,7 +528,41 @@ int cvn_report_write(const char *reason, int exitCode, const char *message,
     }
     if (n > 0)
       fputs("\n  ", f);
-    fputs("],\n  \"backtrace\": [],\n  \"fibers\": [],\n  \"logTail\": [", f);
+    fputs("],\n  \"backtrace\": [],\n  \"fibers\": [", f);
+    {
+      cvn_report_fiber fl[64];
+      int fc = 0;
+      if (g_fibers_fn != NULL)
+        fc = g_fibers_fn(fl, 64);
+      if (fc > 64)
+        fc = 64;
+      for (i = 0; i < fc; i++) {
+        fputs(i > 0 ? ",\n    " : "\n    ", f);
+        fputs("{ \"pool\": ", f);
+        if (fl[i].pool != NULL)
+          rep_json_str(f, fl[i].pool);
+        else
+          fputs("null", f);
+        fprintf(f, ", \"worker\": %d, \"state\": ", fl[i].worker);
+        rep_json_str(f, fl[i].state != NULL ? fl[i].state : "?");
+        fputs(", \"mark\": ", f);
+        if (fl[i].mark != NULL)
+          rep_json_str(f, fl[i].mark);
+        else
+          fputs("null", f);
+        fputs(", \"wait\": ", f);
+        if (fl[i].wait != NULL)
+          rep_json_str(f, fl[i].wait);
+        else
+          fputs("null", f);
+        fprintf(f, ", \"stackUsed\": %lld }", fl[i].stack_used);
+        if (i + 1 >= fc)
+          break;
+      }
+      if (fc > 0)
+        fputs("\n  ", f);
+    }
+    fputs("],\n  \"logTail\": [", f);
     n = cvn_report_log_tail_count();
     for (i = 0; i < n; i++) {
       fputs(i > 0 ? ",\n    " : "\n    ", f);
