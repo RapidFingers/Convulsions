@@ -9,11 +9,19 @@
 #include "cvnrt_report.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
+
 int cvn_stats_enabled = 0;
 
+static int g_stats_json = 0;
 static _Atomic uint64_t g_counters[CVN_ST_COUNT];
 
 static int stats_truthy(const char *v) {
@@ -59,6 +67,7 @@ void cvn_stats_init(void) {
     atomic_init(&g_counters[i], 0);
   v = getenv("CVN_STATS");
   cvn_stats_enabled = stats_truthy(v);
+  g_stats_json = (v != NULL && strcmp(v, "json") == 0) ? 1 : 0;
   cvn_report_set_stats_fn(report_stats_fill);
 }
 
@@ -118,4 +127,111 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb) {
           (unsigned long long)stats_get(CVN_ST_WATCHDOG_HITS),
           (unsigned long long)cvn_pool_depth_total());
   fflush(f);
+}
+
+/* CVN_STATS=json: cvn-stats.json (схема cvn-stats-1) — опись счётчиков и
+   готовые гипотезы по подозрительным паттернам. Каталог: CVN_REPORT_DIR
+   (по умолчанию build/). */
+void cvn_stats_write_json(int workers, int stack_kb) {
+  static const struct {
+    const char *name;
+    int counter;
+  } map[] = {
+      {"spawns", CVN_ST_SPAWNS},
+      {"spawnedSerial", CVN_ST_SPAWNED_SERIAL},
+      {"spawnedParallel", CVN_ST_SPAWNED_PARALLEL},
+      {"tasksRunSerial", CVN_ST_TASKS_RUN_SERIAL},
+      {"tasksRunParallel", CVN_ST_TASKS_RUN_PARALLEL},
+      {"tasksDone", CVN_ST_TASKS_DONE},
+      {"parks", CVN_ST_PARKS},
+      {"contextSwitches", CVN_ST_CONTEXT_SWITCHES},
+      {"loopRounds", CVN_ST_LOOP_ROUNDS},
+      {"wakeWrites", CVN_ST_WAKE_WRITES},
+      {"waiterWakes", CVN_ST_WAITER_WAKES},
+      {"steals", CVN_ST_STEALS},
+      {"fibersCreated", CVN_ST_FIBERS_CREATED},
+      {"fibersReused", CVN_ST_FIBERS_REUSED},
+      {"tasksFreed", CVN_ST_TASKS_FREED},
+      {"idleWakes", CVN_ST_IDLE_WAKES},
+      {"fdWaits", CVN_ST_FD_WAITS},
+      {"fdRegs", CVN_ST_FD_REGS},
+      {"fdLookups", CVN_ST_FD_LOOKUPS},
+      {"fdProbes", CVN_ST_FD_PROBES},
+      {"fdConflicts", CVN_ST_FD_CONFLICTS},
+      {"ioPolls", CVN_ST_IO_POLLS},
+      {"loopCmds", CVN_ST_LOOP_CMDS},
+      {"poolCross", CVN_ST_POOL_CROSS},
+      {"watchdogHits", CVN_ST_WATCHDOG_HITS},
+  };
+  char path[1024];
+  const char *dir;
+  FILE *f;
+  size_t i, n;
+  unsigned long long fd_conf, steals, par, wd;
+  int any = 0;
+  if (!cvn_stats_enabled || !g_stats_json)
+    return;
+  dir = getenv("CVN_REPORT_DIR");
+  if (dir == NULL || dir[0] == '\0')
+    dir = "build";
+  snprintf(path, sizeof path, "%s/cvn-stats.json", dir);
+  f = fopen(path, "wb");
+  if (f == NULL) {
+#ifdef _WIN32
+    (void)_mkdir(dir);
+#else
+    (void)mkdir(dir, 0755);
+#endif
+    f = fopen(path, "wb");
+  }
+  if (f == NULL)
+    return;
+  fprintf(f,
+          "{\n  \"schema\": \"cvn-stats-1\",\n  \"workers\": %d,\n"
+          "  \"stackKb\": %d,\n  \"pools\": %d,\n  \"poolDepthTotal\": %llu,\n"
+          "  \"counters\": {\n",
+          workers, stack_kb, cvn_pool_count(),
+          (unsigned long long)cvn_pool_depth_total());
+  n = sizeof map / sizeof map[0];
+  for (i = 0; i < n; i++) {
+    fprintf(f, "    \"%s\": %llu%s\n", map[i].name,
+            (unsigned long long)stats_get(map[i].counter),
+            i + 1 < n ? "," : "");
+  }
+  fputs("  },\n  \"hypotheses\": [", f);
+  fd_conf = (unsigned long long)stats_get(CVN_ST_FD_CONFLICTS);
+  steals = (unsigned long long)stats_get(CVN_ST_STEALS);
+  par = (unsigned long long)stats_get(CVN_ST_SPAWNED_PARALLEL);
+  wd = (unsigned long long)stats_get(CVN_ST_WATCHDOG_HITS);
+  if (fd_conf > 0) {
+    fputs(any ? ",\n    " : "\n    ", f);
+    fprintf(f,
+            "{ \"id\": \"fd-conflicts\", \"text\": \"fdConflicts=%llu: "
+            "несколько задач ждут один дескриптор — проверьте один цикл "
+            "ожидания (event loop) вместо отдельных ожиданий\" }",
+            fd_conf);
+    any = 1;
+  }
+  if (steals == 0 && par > 0) {
+    fputs(any ? ",\n    " : "\n    ", f);
+    fprintf(f,
+            "{ \"id\": \"steals-zero\", \"text\": \"steals=0 при "
+            "spawnedParallel=%llu: воркеры не крадут работу с чужих дек — "
+            "проверьте размер пула и миграцию задач\" }",
+            par);
+    any = 1;
+  }
+  if (wd > 0) {
+    fputs(any ? ",\n    " : "\n    ", f);
+    fprintf(f,
+            "{ \"id\": \"watchdog-hits\", \"text\": \"watchdogHits=%llu: "
+            "задача держала воркер дольше порога — смотрите cvn-report.json "
+            "(reason watchdog) и поле fibers\" }",
+            wd);
+    any = 1;
+  }
+  if (any)
+    fputs("\n  ", f);
+  fputs("]\n}\n", f);
+  fclose(f);
 }

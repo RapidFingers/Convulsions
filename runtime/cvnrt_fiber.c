@@ -4076,6 +4076,7 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   ConvertFiberToThread();
 #endif
   cvn_stats_print(stderr, g_worker_count, g_stack_kb);
+  cvn_stats_write_json(g_worker_count, g_stack_kb);
 
   for (i = 0; i < g_worker_count; i++)
     worker_wait_destroy(&g_workers[i]);

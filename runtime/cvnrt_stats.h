@@ -49,6 +49,10 @@ extern int cvn_stats_enabled;
 void cvn_stats_init(void);            /* читает CVN_STATS, ставит enabled */
 void cvn_stats_bump(int counter);     /* медленный путь: атомарный инкремент */
 void cvn_stats_print(FILE *f, int workers, int stack_kb);
+/* CVN_STATS=json: при остановке исполнителя пишет cvn-stats.json (схема
+   cvn-stats-1) в CVN_REPORT_DIR (по умолчанию build/): counters и
+   hypotheses — готовые подозрительные паттерны. */
+void cvn_stats_write_json(int workers, int stack_kb);
 
 static inline void cvn_stats_inc(int counter) {
   if (cvn_stats_enabled)

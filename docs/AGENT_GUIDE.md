@@ -292,6 +292,7 @@ panic: <сообщение>
 | `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]` |
 | `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
 | `cvn-journal.jsonl` | каждая сборка `cvn build`/`run` дописывает строки (не перезаписывает) | JSON Lines: `build`, `stage`, `unit`, `done` — стадии с таймингом, единицы компиляции с `cache: hit\|miss`, итог с `cacheHits`/`cacheMisses` |
+| `cvn-stats.json` | завершение программы с `CVN_STATS=json` (после остановки исполнителя) | схема `cvn-stats-1`: опись счётчиков (`counters`) и готовые гипотезы (`hypotheses`) |
 
 Один инцидент — один `cvn-report.json`: файл перезаписывается следующим
 инцидентом. Кэш объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
@@ -315,6 +316,41 @@ panic: <сообщение>
 Агент отличает «ничего не пересобралось — правка не попала в сборку»
 (`cache: "hit"`, `cacheMisses: 0`) от «пересобрано N единиц» по последнему
 событию `done` после своего запуска.
+
+### Статистика исполнителя `cvn-stats.json` (`CVN_STATS=json`)
+
+При `CVN_STATS=json` счётчики fiber-исполнителя включаются, и после остановки
+исполнителя пишется `cvn-stats.json` (схема `cvn-stats-1`) в `CVN_REPORT_DIR`
+(по умолчанию `build/`); строка `cvn-stats v=1 …` в stderr тоже остаётся.
+`CVN_STATS=1` пишет только строку в stderr, файла нет.
+
+```json
+{
+  "schema": "cvn-stats-1",
+  "workers": 4,
+  "stackKb": 256,
+  "pools": 2,
+  "poolDepthTotal": 0,
+  "counters": { "spawns": 1, "spawnedParallel": 0, "steals": 0,
+                "fdConflicts": 0, "watchdogHits": 1, "...": 0 },
+  "hypotheses": [
+    { "id": "watchdog-hits", "text": "watchdogHits=1: задача держала воркер дольше порога — смотрите cvn-report.json (reason watchdog) и поле fibers" }
+  ]
+}
+```
+
+В `counters` — все счётчики исполнителя (`spawns`, `spawnedSerial`,
+`spawnedParallel`, `tasksRunSerial`, `tasksRunParallel`, `tasksDone`, `parks`,
+`contextSwitches`, `loopRounds`, `wakeWrites`, `waiterWakes`, `steals`,
+`fibersCreated`, `fibersReused`, `tasksFreed`, `idleWakes`, `fdWaits`,
+`fdRegs`, `fdLookups`, `fdProbes`, `fdConflicts`, `ioPolls`, `loopCmds`,
+`poolCross`, `watchdogHits`). `hypotheses` — готовые подозрительные паттерны
+(массив `{ id, text }`, может быть пустым): `fd-conflicts`
+(`fdConflicts > 0` — несколько задач ждут один дескриптор), `steals-zero`
+(`steals = 0` при `spawnedParallel > 0` — воркеры не крадут работу),
+`watchdog-hits` (`watchdogHits > 0` — задача держала воркер дольше порога).
+Реализация: `cvn_stats_write_json` в `runtime/cvnrt_stats.c`, вызов — при
+остановке исполнителя в `runtime/cvnrt_fiber.c`.
 
 ## Сценарии
 
@@ -401,6 +437,7 @@ panic: <сообщение>
 | `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 (`reason: "leak"`) |
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
 | `CVN_STATS=1` | счётчики fiber-исполнителя: строка `cvn-stats v=1 …` в stderr в конце; те же числа — в `stats` отчёта |
+| `CVN_STATS=json` | то же плюс `cvn-stats.json` (схема `cvn-stats-1`): `counters` и `hypotheses` |
 | `CVN_WATCHDOG_MS=<мс>` | порог watchdog зависших фибр (debug): `cvn-watchdog`, дамп `cvn-fibers`/`cvn-fiber`, отчёт `reason: "watchdog"` |
 | `CVN_ARENA_STATS=1` | при `arenaReset`/`destroy` печатать в stderr трафик арены: `[arena] reset\|destroy: traffic=… byte(s), allocs=…, since_reset=… byte(s)`; `(not reset)` — область уничтожена без сброса |
 | `CVN_FIBER_CONTEXT=asm\|ucontext` | переключатель контекста фибр на POSIX (x86_64): `asm` — свой переключатель, `ucontext` — системный |

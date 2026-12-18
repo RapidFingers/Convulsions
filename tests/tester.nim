@@ -4922,6 +4922,56 @@ group("e2e-runtime"):
         check sawRunning, "watchdog-fibers: RUNNING-фибра в fibers"
         check sawSleep, "watchdog-fibers: WAITING-фибра на sleep в fibers"
 
+# --stats=json (CVN_STATS=json): cvn-stats.json с описью счётчиков и готовыми
+# гипотезами; при срабатывании watchdog появляется гипотеза watchdog-hits.
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("pool_watchdog.conv", "pool_stats_json",
+                         @["--debug", "--fiber-workers=4"])
+    checkEq b.code, 0, "stats-json: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_stats_json"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_STATS", "json")
+      putEnv("CVN_WATCHDOG_MS", "20")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_WATCHDOG_MS", "")
+      putEnv("CVN_STATS", "")
+      checkEq r.code, 0, "stats-json: код 0 (" & r.output & ")"
+      let spath = repDir / "cvn-stats.json"
+      check fileExists(spath), "stats-json: cvn-stats.json создан"
+      if fileExists(spath):
+        let sd = parseJson(readFile(spath))
+        checkEq sd["schema"].getStr, "cvn-stats-1", "stats-json: схема"
+        checkEq sd["workers"].getInt, 4, "stats-json: число воркеров"
+        check sd.hasKey("counters"), "stats-json: опись счётчиков"
+        let cs = sd["counters"]
+        check cs["spawns"].getInt >= 1, "stats-json: spawns > 0"
+        check cs.hasKey("fdConflicts"), "stats-json: fdConflicts в описи"
+        check cs.hasKey("steals"), "stats-json: steals в описи"
+        check cs.hasKey("watchdogHits"), "stats-json: watchdogHits в описи"
+        var hasWatchdogHyp = false
+        for h in sd["hypotheses"]:
+          if h["id"].getStr == "watchdog-hits":
+            hasWatchdogHyp = true
+        check hasWatchdogHyp, "stats-json: гипотеза watchdog-hits"
+      let repDir2 = tmp / "report_stats_one"
+      if dirExists(repDir2):
+        removeDir(repDir2)
+      putEnv("CVN_STATS", "1")
+      putEnv("CVN_REPORT_DIR", repDir2)
+      let r2 = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_STATS", "")
+      checkEq r2.code, 0, "stats-json: CVN_STATS=1 код 0 (" & r2.output & ")"
+      check not fileExists(repDir2 / "cvn-stats.json"),
+            "stats-json: CVN_STATS=1 без cvn-stats.json"
+      check "cvn-stats v=1" in r2.output,
+            "stats-json: CVN_STATS=1 печатает строку key=value"
+
 # Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
 # когда домены объявлены. Программа без прагм остаётся прежней.
 group("e2e-runtime"):
