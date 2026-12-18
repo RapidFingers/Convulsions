@@ -4466,6 +4466,31 @@ group("e2e-runtime"):
       checkEq r.code, item[2], item[0] & ": exit code"
       check item[3] in r.output, item[0] & ": ожидался " & item[3]
 
+# Guard-страница debug-аллокатора: блок от 32 КиБ получает PROT_NONE-страницу
+# сразу за данными; запись за redzone → SIGSEGV → cvn-report.json (signal).
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("alloc_guard_overflow.conv", "alloc_guard_overflow",
+                         @["--debug"])
+    checkEq b.code, 0, "alloc-guard: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_alloc_guard"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 139, "alloc-guard: код 139 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "alloc-guard: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "signal", "alloc-guard: reason"
+        checkEq rd["message"].getStr, "SIGSEGV", "alloc-guard: message"
+        checkEq rd["exitCode"].getInt, 139, "alloc-guard: exitCode"
+        check "alloc_guard_overflow.conv" in rd["site"].getStr,
+              "alloc-guard: site с файлом"
+
 # ------------------------------------------------- e2e: объекты и дженерики
 group("e2e-lang"):
   block:

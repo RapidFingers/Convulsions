@@ -107,6 +107,21 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 `cvn-report.json` `reason: "allocator"`). Реализация: `dbg_free`,
 `cvn_debug_check`, `debug_destroy_state` в `runtime/cvnrt_debug.c`.
 
+### Guard-страницы (debug-аллокатор)
+
+Блоки размером от 32 КиБ debug-аллокатор берёт страницами у ОС
+(`VirtualAlloc` на Windows, `mmap` на POSIX) и ставит `PROT_NONE`-страницу
+сразу за данными (после 16-байтного redzone): чтение или запись за пределы
+блока, включая выход за redzone, даёт SIGSEGV/исключение доступа. Перехватчик
+из `cvn-report.json` (`reason: "signal"`, `message: "SIGSEGV"`, exit 139)
+пишет `site` — последнюю метку `cvn_task_mark` (в debug — `.conv:строка`
+вызова, например строку записи за пределы), `fiber` и `logTail`. Так
+переполнение и чтение после освобождения ловятся без valgrind и без ручного
+`debugCheck`. Освобождение guard-блока (через `freeBytes`/`destroy`)
+возвращает регион ОС (карантин его не держит). Реализация: `dbg_guard_alloc`
+/ `dbg_guard_free`, `CVN_DBG_GUARD_MAGIC`, `CVN_DBG_GUARD_MIN` в
+`runtime/cvnrt_debug.c`.
+
 ## cvn-report.json (схема cvn-report-1)
 
 Единый машинный отчёт об аварийном завершении: один инцидент — один файл в

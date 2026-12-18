@@ -4,6 +4,9 @@
  * не меняется). Строгий режим: сборка с -DCVN_DEBUG_LEAK_FAIL=1 или env
  * CVN_DEBUG_FAIL_ON_LEAK=1; явный cvn_debug_fail_on_leak() всегда даёт exit 3.
  */
+#ifndef _WIN32
+#define _DEFAULT_SOURCE 1
+#endif
 #include "cvnrt_alloc_internal.h"
 #include "cvnrt_report.h"
 
@@ -50,6 +53,13 @@ static void dbg_unlock(void) { pthread_mutex_unlock(&g_dbg_lock); }
    старый отдаём backing. Запись в такой блок ловится cvn_debug_check. */
 #define CVN_QUAR_MAX_BLOCKS 256
 #define CVN_QUAR_MAX_BYTES (256 * 1024)
+
+/* Guard-страницы: блоки не меньше порога получают память через ОС (страницы)
+   и PROT_NONE-страницу сразу за данными: запись/чтение за пределы блока
+   (включая выход за 16-байтный redzone) даёт SIGSEGV/исключение доступа →
+   перехватчик пишет cvn-report.json (reason "signal", site, fiber). */
+#define CVN_DBG_GUARD_MAGIC 0x44564732u
+#define CVN_DBG_GUARD_MIN ((size_t)32 * 1024)
 
 typedef struct dbg_node {
   struct dbg_node *next;
@@ -305,6 +315,44 @@ static dbg_node *dbg_take_freed(dbg_state *s, void *user) {
   return NULL;
 }
 
+/* Память через ОС: [данные: data байт, выровнено на CVN_PAGE_SIZE][guard:
+   PROT_NONE]. Возвращает начало региона или NULL. */
+static void *dbg_guard_alloc(size_t region, size_t data) {
+#ifdef _WIN32
+  char *base = (char *)VirtualAlloc(NULL, region, MEM_RESERVE | MEM_COMMIT,
+                                    PAGE_READWRITE);
+  DWORD old = 0;
+  if (base == NULL)
+    return NULL;
+  if (!VirtualProtect(base + data, region - data, PAGE_NOACCESS, &old)) {
+    (void)VirtualFree(base, 0, MEM_RELEASE);
+    return NULL;
+  }
+  return base;
+#else
+  char *base = (char *)mmap(NULL, region, PROT_READ | PROT_WRITE,
+                            MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (base == MAP_FAILED)
+    return NULL;
+  if (mprotect(base + data, region - data, PROT_NONE) != 0) {
+    (void)munmap(base, region);
+    return NULL;
+  }
+  return base;
+#endif
+}
+
+static void dbg_guard_free(void *base, size_t region) {
+  if (base == NULL)
+    return;
+#ifdef _WIN32
+  (void)region;
+  (void)VirtualFree(base, 0, MEM_RELEASE);
+#else
+  (void)munmap(base, region);
+#endif
+}
+
 static void *dbg_alloc(void *st, size_t size, size_t align) {
   dbg_state *s = (dbg_state *)st;
   int64_t a = (int64_t)align;
@@ -314,21 +362,35 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   char *user;
   dbg_hdr *h;
   dbg_node *node;
+  int guarded;
   if (!dbg_state_ok(s) || size == 0 || size > (size_t)INT64_MAX / 2 ||
       !is_pow2(a) || a > 4096)
     return NULL;
   alloc_align = a > CVN_DBG_HDR ? a : CVN_DBG_HDR;
   total = alloc_align + (int64_t)size + CVN_DBG_TAIL;
-  if (s->backing.vtable == NULL || s->backing.vtable->alloc == NULL)
-    return NULL;
-  base = (char *)s->backing.vtable->alloc(s->backing.state, (size_t)total,
-                                          (size_t)alloc_align);
-  if (base == NULL)
-    return NULL;
+  guarded = size >= CVN_DBG_GUARD_MIN;
+  if (guarded) {
+    size_t payload = (size_t)total;
+    size_t data = (payload + CVN_PAGE_SIZE - 1) & ~((size_t)CVN_PAGE_SIZE - 1);
+    size_t region = data + CVN_PAGE_SIZE;
+    base = (char *)dbg_guard_alloc(region, data);
+    if (base != NULL)
+      total = (int64_t)region;
+    else
+      guarded = 0; /* не удалось взять страницы — обычный путь */
+  }
+  if (!guarded) {
+    if (s->backing.vtable == NULL || s->backing.vtable->alloc == NULL)
+      return NULL;
+    base = (char *)s->backing.vtable->alloc(s->backing.state, (size_t)total,
+                                            (size_t)alloc_align);
+    if (base == NULL)
+      return NULL;
+  }
   user = base + alloc_align;
   h = hdr_of(user);
   memset(h, 0, sizeof *h);
-  h->magic = CVN_DBG_MAGIC;
+  h->magic = guarded ? CVN_DBG_GUARD_MAGIC : CVN_DBG_MAGIC;
   h->align = (uint32_t)a;
   h->size = (int64_t)size;
   h->base = base;
@@ -344,7 +406,11 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
     node = (dbg_node *)malloc(sizeof *node);
     if (node == NULL) {
       dbg_unlock();
-      s->backing.vtable->free(s->backing.state, base, (size_t)total);
+      if (h->magic == CVN_DBG_GUARD_MAGIC)
+        dbg_guard_free(base, (size_t)total);
+      else if (s->backing.vtable != NULL &&
+               s->backing.vtable->free != NULL)
+        s->backing.vtable->free(s->backing.state, base, (size_t)total);
       return NULL;
     }
   }
@@ -385,6 +451,7 @@ static void dbg_free(void *st, void *p, size_t size) {
   dbg_hdr *h;
   dbg_node *cur;
   int64_t i;
+  int guarded;
   tls_dbg_free_where = NULL;
   if (p == NULL)
     return;
@@ -412,7 +479,8 @@ static void dbg_free(void *st, void *p, size_t size) {
     }
   }
   h = hdr_of(p);
-  if (h->magic != CVN_DBG_MAGIC) {
+  guarded = (h->magic == CVN_DBG_GUARD_MAGIC);
+  if (h->magic != CVN_DBG_MAGIC && !guarded) {
     /* Адреса нет ни в живых, ни в освобождённых: это не повтор, а чужой
        указатель. Отдельный текст важен: «двойное освобождение» и «free не
        того указателя» чинятся по-разному. */
@@ -451,6 +519,15 @@ static void dbg_free(void *st, void *p, size_t size) {
   h->node->free_where = where;
   h->node->next = s->freed;
   s->freed = h->node;
+  if (guarded) {
+    /* Guard-блок: отравляем данные и сразу возвращаем регион ОС. */
+    void *gbase = h->base;
+    size_t gregion = (size_t)h->total;
+    memset(p, CVN_DBG_POISON, (size_t)h->size);
+    dbg_unlock();
+    dbg_guard_free(gbase, gregion);
+    return;
+  }
   /* Карантин: блок остаётся выделенным у backing, но заполнен ядом 0xDD —
      cvn_debug_check ловит запись в освобождённую память. При переполнении
      лимита самый старый блок отдаётся backing. */
@@ -567,7 +644,8 @@ bool cvn_debug_check(cvn_allocator a) {
   for (cur = s->live; cur != NULL; cur = cur->next) {
     dbg_hdr *h = hdr_of(cur->user);
     int64_t i;
-    if (h->magic != CVN_DBG_MAGIC || h->owner != s) {
+    if ((h->magic != CVN_DBG_MAGIC && h->magic != CVN_DBG_GUARD_MAGIC) ||
+        h->owner != s) {
       ok = false;
       break;
     }

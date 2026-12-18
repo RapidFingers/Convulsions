@@ -1,0 +1,17 @@
+{.profile: system.}
+from core/mem import cAllocator, initDebug, allocBytes, memSetByte, freeBytes
+from core/console import println
+
+# Guard-страница debug-аллокатора: блок не меньше 32 КиБ получает PROT_NONE-
+# страницу сразу за данными. Запись за redzone (16 байт) попадает в неё →
+# SIGSEGV/исключение доступа → перехватчик пишет cvn-report.json (reason
+# "signal", message "SIGSEGV") и завершает процесс с кодом 139.
+# Размер n = 65536 - 64 (заголовок) - 16 (redzone): полезная часть + redzone
+# занимают ровно страницу 64 КиБ; p[n + 16] — первый байт guard-страницы.
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  let n = 65536 - 64 - 16
+  let p = try allocBytes(d, n)
+  memSetByte(p, 0, '\x42')
+  memSetByte(p, n + 16, '\x01')
+  try println("unreachable")
