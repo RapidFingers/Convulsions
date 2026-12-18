@@ -272,6 +272,14 @@ proc canonicalErrorNames(): string =
   ## Список имён для подсказки к E-ERROR-CODE.
   ErrorCodeNames.join(", ")
 
+proc closestErrorName(name: string): string =
+  ## Кандидат правки для неизвестного имени кода: совпадение без учёта
+  ## регистра (частый случай — error.invalid вместо error.Invalid).
+  for n in ErrorCodeNames:
+    if n.toLowerAscii == name.toLowerAscii:
+      return n
+  ""
+
 proc registerErrDiag(s: Sema; where: AstNode; message: string): int =
   ## Сайт `fail` → индекс в таблице происхождения.
   ## Дедупликация по (origin, message): повторный анализ generic-тела и
@@ -2859,19 +2867,32 @@ proc analCall(s: Sema; n: AstNode): Type =
       return n.typ
     if cname == "fail" and s.lookup(cname).isNil:
       if n.genericArgs.len != 1:
-        fail("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
-             "fail требует тип: fail[T](code)")
+        let e = newDiag("E-GENERIC-ARG-COUNT", s.curMod.file, n.line, n.col,
+                        "fail требует тип: fail[T](code)")
+        if n.callee != nil and n.callee.kind == nkIdent:
+          e.fixits.add newFixit(s.curMod.file, n.callee.line,
+                                n.callee.col + n.callee.name.len,
+                                n.callee.line,
+                                n.callee.col + n.callee.name.len, "[void]")
+        raiseDiag(e)
       if n.args.len < 1 or n.args.len > 2:
         fail("E-ARG-COUNT", s.curMod.file, n.line, n.col,
              "fail ожидает код ошибки и необязательное сообщение-литерал")
       let ct = s.analExpr(n.args[0])
       if ct.kind != tyErrorCode:
-        var hint = "допустимо: " & canonicalErrorNames()
-        if n.args[0].kind == nkIntLit and n.args[0].intVal in 1 .. 13:
-          hint = "например: fail[void](error." &
-                 errorNameFor(n.args[0].intVal) & ")"
-        fail("E-FAIL-CODE", s.curMod.file, n.args[0].line, n.args[0].col,
-             "fail ожидает ErrorCode (error.X), получен " & typeName(ct), hint)
+        let arg = n.args[0]
+        let hint = "допустимо: " & canonicalErrorNames()
+        let e = newDiagSpan("E-FAIL-CODE", s.curMod.file, arg.line, arg.col,
+                            arg.line, arg.col,
+                            "fail ожидает ErrorCode (error.X), получен " &
+                              typeName(ct), hint)
+        if arg.kind == nkIntLit and arg.intVal in 1 .. 13:
+          e.hint = "например: fail[void](error." &
+                   errorNameFor(arg.intVal) & ")"
+          e.fixits.add newFixit(s.curMod.file, arg.line, arg.col, arg.line,
+                                arg.col + ($arg.intVal).len,
+                                "error." & errorNameFor(arg.intVal))
+        raiseDiag(e)
       var message = ""
       if n.args.len == 2:
         if n.args[1].kind != nkStrLit:
@@ -3436,9 +3457,14 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
        s.lookup("error") == nil:
       let code = errorCodeFor(n.fieldName)
       if code < 0:
-        fail("E-ERROR-CODE", s.curMod.file, n.line, n.col,
-             "неизвестный код ошибки: error." & n.fieldName,
-             "допустимо: " & canonicalErrorNames())
+        let e = newDiag("E-ERROR-CODE", s.curMod.file, n.line, n.col,
+                        "неизвестный код ошибки: error." & n.fieldName,
+                        "допустимо: " & canonicalErrorNames())
+        let cand = closestErrorName(n.fieldName)
+        if cand.len > 0:
+          e.fixits.add newFixit(s.curMod.file, n.line, n.col, n.line,
+                                n.col + 6 + n.fieldName.len, "error." & cand)
+        raiseDiag(e)
       n.errorCode = code
       n.typ = s.builtins["ErrorCode"]
       return n.typ
@@ -4112,9 +4138,14 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
     else:
       let code = errorCodeFor(arm.patternName)
       if code < 0:
-        fail("E-ERROR-CODE", s.curMod.file, arm.line, arm.col,
-             "неизвестный код ошибки: error." & arm.patternName,
-             "допустимо: " & canonicalErrorNames())
+        let e = newDiag("E-ERROR-CODE", s.curMod.file, arm.line, arm.col,
+                        "неизвестный код ошибки: error." & arm.patternName,
+                        "допустимо: " & canonicalErrorNames())
+        let cand = closestErrorName(arm.patternName)
+        if cand.len > 0:
+          e.fixits.add newFixit(s.curMod.file, arm.line, arm.col, arm.line,
+                                arm.col + arm.patternName.len, cand)
+        raiseDiag(e)
       if code in seen:
         fail("E-DUP-CATCH", s.curMod.file, arm.line, arm.col,
              "повторный паттерн error." & arm.patternName)

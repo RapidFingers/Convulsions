@@ -4,6 +4,13 @@ import std/strutils
 import style
 
 type
+  Fixit* = object
+    ## Машинная правка: заменить спан [line:col, endLine:endCol] на text.
+    ## file пустой — файл диагностики.
+    file*: string
+    line*, col*, endLine*, endCol*: int
+    text*: string
+
   CvnError* = object of CatchableError
     code*: string
     file*: string
@@ -12,6 +19,7 @@ type
     endLine*: int
     endCol*: int
     hint*: string
+    fixits*: seq[Fixit]
 
   WarningInfo* = object
     ## Предупреждение компилятора: один вид для текста и cvn-diag-1.
@@ -45,6 +53,18 @@ proc newDiagSpan*(code, file: string; line, col, endLine, endCol: int;
   result.endCol = endCol
   result.msg = msg
   result.hint = hint
+
+proc newFixit*(file: string; line, col, endLine, endCol: int;
+               text: string): Fixit =
+  Fixit(file: file, line: line, col: col, endLine: endLine, endCol: endCol,
+        text: text)
+
+proc addFixit*(e: ref CvnError; f: Fixit): ref CvnError =
+  e.fixits.add f
+  e
+
+proc raiseDiag*(e: ref CvnError) {.noreturn.} =
+  raise e
 
 proc fail*(code, file: string; line, col: int; msg: string;
            hint = "") {.noreturn.} =
@@ -105,13 +125,26 @@ proc spanEnd(line, col, endLine, endCol: int): tuple[el, ec: int] =
   result.el = if endLine > 0: endLine else: line
   result.ec = if endCol > 0: endCol else: col
 
+proc fixitJson*(f: Fixit; defFile: string): string =
+  let file = if f.file.len > 0: f.file else: defFile
+  let (el, ec) = spanEnd(f.line, f.col, f.endLine, f.endCol)
+  result = "{\"file\":\"" & jsonStr(file) & "\",\"line\":" & $f.line &
+           ",\"col\":" & $f.col & ",\"endLine\":" & $el & ",\"endCol\":" &
+           $ec & ",\"text\":\"" & jsonStr(f.text) & "\"}"
+
 proc errorJson*(e: ref CvnError): string =
   let (el, ec) = spanEnd(e.line, e.col, e.endLine, e.endCol)
+  var fx = "["
+  for i, f in e.fixits:
+    if i > 0:
+      fx.add ","
+    fx.add fixitJson(f, e.file)
+  fx.add "]"
   result = "{\"code\":\"" & jsonStr(e.code) & "\",\"file\":\"" &
            jsonStr(e.file) & "\",\"line\":" & $e.line & ",\"col\":" & $e.col &
            ",\"endLine\":" & $el & ",\"endCol\":" & $ec & ",\"msg\":\"" &
            jsonStr(e.msg) & "\",\"hint\":\"" & jsonStr(e.hint) &
-           "\",\"fixits\":[]}"
+           "\",\"fixits\":" & fx & "}"
 
 proc warningJson*(w: WarningInfo): string =
   let (el, ec) = spanEnd(w.line, w.col, w.endLine, w.endCol)

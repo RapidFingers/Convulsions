@@ -20,6 +20,17 @@ typedef struct cvn_panic_frame {
 static _Thread_local cvn_panic_frame *g_top;
 static _Thread_local char g_last[CVN_PANIC_MSG_MAX];
 static _Thread_local int64_t g_last_len;
+/* Сайт паники: последняя метка cvn_task_mark текущего потока (вызывает
+   cvn_task_mark). Хранится здесь, чтобы cvnrt_panic.c не ссылался на
+   cvnrt_fiber.c: иначе fiber-рантайм попадал бы в каждую сборку. */
+static _Thread_local const char *g_site = NULL;
+/* Провайдер контекста фибры (пул/воркер): регистрирует исполнитель, если
+   он слинкован; в release-сборках без fiber.c остаётся NULL. */
+static cvn_panic_info_fn g_info_fn = NULL;
+
+void cvn_panic_note_mark(const char *where) { g_site = where; }
+
+void cvn_panic_set_info_fn(cvn_panic_info_fn fn) { g_info_fn = fn; }
 
 void *cvn_panic_top_take(void) {
   void *p = (void *)g_top;
@@ -47,6 +58,18 @@ static CVN_NORETURN void panic_raise(const char *msg, int64_t len) {
     if (msg != NULL)
       fwrite(msg, 1, (size_t)(len > 0 ? len : 0), stderr);
     fputc('\n', stderr);
+    /* Сайт паники (метка cvn_task_mark) и контекст фибры, если исполнитель
+       слинкован и зарегистрировал провайдера. В release метки не эмитятся —
+       строки не печатаются. */
+    if (g_site != NULL && g_site[0] != '\0')
+      fprintf(stderr, "  at %s\n", g_site);
+    if (g_info_fn != NULL) {
+      char info[160];
+      info[0] = '\0';
+      g_info_fn(info, sizeof info);
+      if (info[0] != '\0')
+        fputs(info, stderr);
+    }
     fflush(stderr);
     exit(2);
   }

@@ -4667,12 +4667,18 @@ group("e2e-lang"):
 
 group("e2e-lang"):
   block:
-    let b = buildFixture("err_catch_panic.conv", "err_catch_panic")
+    # --debug: метки cvn_task_mark эмитятся только в debug, поэтому сайт
+    # паники проверяется на debug-сборке.
+    let b = buildFixture("err_catch_panic.conv", "err_catch_panic",
+                         extra = @["--debug"])
     checkEq b.code, 0, "catch panic: собирается (" & b.output & ")"
     if b.code == 0:
       let r = run(b.exe, @[])
       checkEq r.code, 2, "catch panic: exit code"
       check "panic: boom" in r.output, "catch panic: сообщение"
+      check "err_catch_panic.conv:" in r.output,
+            "catch panic: сайт паники в выводе"
+      check "  at " in r.output, "catch panic: строка at с меткой"
 
 let errorRuntimeNegatives = [
   ("err_try_region.conv", "err_try_region", "error[Invalid]"),
@@ -5013,6 +5019,48 @@ group("c-units"):
     for w in doc["warnings"]:
       codes.add w["code"].getStr
     check "W-CATCH-NO-ELSE" in codes, "diag json warn: W-CATCH-NO-ELSE"
+
+group("c-units"):
+  block:
+    # fixits в cvn-diag-1: реальные замены для частых ошибок (этап A).
+    let fdir = tmp / "fixits"
+    if not dirExists(fdir):
+      createDir(fdir)
+    let f1 = fdir / "fail_code.conv"
+    writeFile(f1, "{.profile: system.}\nproc main(): !void =\n  fail[void](3)\n")
+    let r1 = checkRun(@[f1, "--diagnostics=json", "--quiet"])
+    checkEq r1.code, 1, "fixits fail-code: exit code"
+    let d1 = parseJson(r1.output.strip)
+    checkEq d1["errors"][0]["code"].getStr, "E-FAIL-CODE", "fixits fail-code: код"
+    let fx1 = d1["errors"][0]["fixits"]
+    checkEq fx1.len, 1, "fixits fail-code: одна правка"
+    if fx1.len > 0:
+      checkEq fx1[0]["text"].getStr, "error.Invalid", "fixits fail-code: текст"
+      check fx1[0]["endCol"].getInt > fx1[0]["col"].getInt,
+            "fixits fail-code: спан правки"
+      check fx1[0].hasKey("file"), "fixits fail-code: файл"
+
+    let f2 = fdir / "err_code_case.conv"
+    writeFile(f2, "{.profile: system.}\nproc main(): !void =\n  fail[void](error.invalid)\n")
+    let r2 = checkRun(@[f2, "--diagnostics=json", "--quiet"])
+    checkEq r2.code, 1, "fixits error-code: exit code"
+    let d2 = parseJson(r2.output.strip)
+    checkEq d2["errors"][0]["code"].getStr, "E-ERROR-CODE", "fixits error-code: код"
+    let fx2 = d2["errors"][0]["fixits"]
+    checkEq fx2.len, 1, "fixits error-code: одна правка"
+    if fx2.len > 0:
+      checkEq fx2[0]["text"].getStr, "error.Invalid", "fixits error-code: текст"
+
+    let f3 = fdir / "fail_generic.conv"
+    writeFile(f3, "{.profile: system.}\nproc main(): !void =\n  fail(3)\n")
+    let r3 = checkRun(@[f3, "--diagnostics=json", "--quiet"])
+    checkEq r3.code, 1, "fixits generic: exit code"
+    let d3 = parseJson(r3.output.strip)
+    checkEq d3["errors"][0]["code"].getStr, "E-GENERIC-ARG-COUNT", "fixits generic: код"
+    let fx3 = d3["errors"][0]["fixits"]
+    checkEq fx3.len, 1, "fixits generic: одна правка"
+    if fx3.len > 0:
+      checkEq fx3[0]["text"].getStr, "[void]", "fixits generic: текст"
 
 group("c-units"):
   block:

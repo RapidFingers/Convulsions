@@ -3260,6 +3260,7 @@ static void fatal_pool_mismatch(int task_pool, int worker_pool) {
 }
 
 void cvn_task_mark(const char *where) {
+  cvn_panic_note_mark(where);
   if (tls_worker != NULL)
     atomic_store_explicit(&tls_worker->busy_mark, where, memory_order_relaxed);
 }
@@ -3751,6 +3752,19 @@ static int worker_pool_of(int worker_id) {
   return 0;
 }
 
+/* Контекст паники для cvnrt_panic.c: пул и воркер текущего потока.
+   Регистрируется здесь, чтобы cvnrt_panic.c не ссылался на cvnrt_fiber.c и
+   fiber-рантайм не попадал в сборки, которым он не нужен. */
+static void panic_info(char *buf, size_t n) {
+  int pool = cvn_pool_id();
+  int worker = cvn_worker_id();
+  if (worker >= 0 || pool >= 0) {
+    const char *pn = pool >= 0 ? cvn_pool_name(pool) : NULL;
+    snprintf(buf, n, "  fiber: pool=%s worker=%d\n",
+             pn != NULL ? pn : "main", worker);
+  }
+}
+
 cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
                              int stack_kb, const cvn_pool_spec *pools,
                              int pool_count) {
@@ -3799,6 +3813,7 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
       workers = extra + 1;
   }
 
+  cvn_panic_set_info_fn(panic_info);
   cvn_stats_init();
   g_stop = 0;
   g_root = NULL;

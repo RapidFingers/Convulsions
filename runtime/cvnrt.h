@@ -380,6 +380,12 @@ int         cvn_pool_family_count(int base);
 /* «Точка в коде» для watchdog (debug): дешёвый store статической строки.
    В release кодогенератор метки не emit-ит, вызов становится no-op. */
 void        cvn_task_mark(const char *where);
+/* Паника: запомнить последнюю метку (вызывает cvn_task_mark) и подключить
+   провайдера контекста фибры (регистрирует исполнитель, если слинкован).
+   Так cvnrt_panic.c не зависит от cvnrt_fiber.c в release-сборках. */
+void        cvn_panic_note_mark(const char *where);
+typedef void (*cvn_panic_info_fn)(char *buf, size_t n);
+void        cvn_panic_set_info_fn(cvn_panic_info_fn fn);
 
 /* --- OS threads: без исполнителя, только ОС-примитивы -----------------
  * Режим {.threads: threads.}: поток создаётся ОС, планировщика и парковки нет.
