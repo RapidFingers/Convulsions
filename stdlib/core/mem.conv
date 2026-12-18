@@ -58,6 +58,12 @@ proc fixedReset*(a: Allocator): void
   {.importc: "cvn_fixed_reset", cdecl.}
 proc arenaReset*(a: Allocator): void
   {.importc: "cvn_arena_reset", cdecl.}
+proc arenaTraffic*(a: Allocator): int
+  {.importc: "cvn_arena_traffic", cdecl.}
+proc arenaAllocCount*(a: Allocator): int
+  {.importc: "cvn_arena_alloc_count", cdecl.}
+proc arenaTrafficSinceReset*(a: Allocator): int
+  {.importc: "cvn_arena_traffic_since_reset", cdecl.}
 proc stackMark*(a: Allocator): int
   {.importc: "cvn_stack_mark", cdecl.}
 proc stackReset*(a: Allocator, mark: int): void

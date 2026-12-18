@@ -4013,6 +4013,23 @@ group("e2e-runtime"):
       check "site " in r.output and "(Node)" in r.output,
             "alloc-tracking: сайт аллокации с типом"
 
+# ---------------------------------------------- e2e: трафик arenaAllocator
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("alloc_arena_traffic.conv", "alloc_arena_traffic")
+    checkEq b.code, 0, "arena-traffic: собирается (" & b.output & ")"
+    if b.code == 0:
+      putEnv("CVN_ARENA_STATS", "1")
+      let r = run(b.exe, @[])
+      putEnv("CVN_ARENA_STATS", "")
+      checkEq r.code, 0, "arena-traffic: exit code (" & r.output & ")"
+      check "arena-traffic-ok" in r.output, "arena-traffic: stdout"
+      check "[arena] reset: traffic=300 byte(s), allocs=2" in r.output,
+            "arena-traffic: отчёт reset"
+      check "[arena] destroy: traffic=350 byte(s), allocs=3" in r.output,
+            "arena-traffic: отчёт destroy"
+      check "(not reset)" in r.output, "arena-traffic: невыполненный reset"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

@@ -224,6 +224,7 @@ panic: <сообщение>
 | `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 |
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
 | `CVN_REPORT_DIR` | каталог машинных отчётов (`cvn-report.json`, `cvn-leak.json`, `cvn.map.json`); по умолчанию рядом с бинарником / `build/` |
+| `CVN_ARENA_STATS=1` | при `arenaReset`/`destroy` печатать в stderr трафик арены: `[arena] reset\|destroy: traffic=… byte(s), allocs=…, since_reset=… byte(s)`; `(not reset)` — область уничтожена без сброса |
 | `CVN_STATS=1` | счётчики fiber-исполнителя (строка `key=value`) |
 | `CVN_WATCHDOG_MS` | порог watchdog зависших фибр (debug) |
 | `CVN_LOG_LEVEL`, `CVN_LOG_TARGET` | уровень и приёмник журнала рантайма |

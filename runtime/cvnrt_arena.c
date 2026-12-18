@@ -1,6 +1,7 @@
 /* arenaAllocator. */
 #include "cvnrt_alloc_internal.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,7 +20,33 @@ typedef struct {
   int64_t chunk_size;
   arena_chunk *head;
   int owner_pool; /* домен создания: arena не потокобезопасен */
+  /* Трафик области: запрошенные байты и число выделений всего и с последнего
+     reset. arenaFree — no-op, поэтому «живых» блоков арена не знает; трафик
+     отвечает на вопрос «сколько область потребила», а не «сколько утекло». */
+  int64_t traffic_bytes;
+  int64_t alloc_count;
+  int64_t traffic_since_reset;
+  int64_t allocs_since_reset;
 } arena_state;
+
+static int arena_stats_enabled(void) {
+  const char *env = getenv("CVN_ARENA_STATS");
+  return env != NULL && (strcmp(env, "1") == 0 || strcmp(env, "true") == 0);
+}
+
+static void arena_stats_report(const char *event, const arena_state *s) {
+  int not_reset;
+  if (!arena_stats_enabled())
+    return;
+  not_reset = s->traffic_since_reset > 0 && strcmp(event, "destroy") == 0;
+  fprintf(stderr,
+          "[arena] %s: traffic=%lld byte(s), allocs=%lld, "
+          "since_reset=%lld byte(s)%s\n",
+          event, (long long)s->traffic_bytes, (long long)s->alloc_count,
+          (long long)s->traffic_since_reset,
+          not_reset ? " (not reset)" : "");
+  fflush(stderr);
+}
 
 static void arena_free_chunks(arena_state *s) {
   arena_chunk *c = s->head;
@@ -67,6 +94,10 @@ static void *arena_alloc(void *st, size_t size, size_t align) {
   if (off + need > s->head->cap)
     return NULL;
   s->head->used = off + need;
+  s->traffic_bytes += need;
+  s->alloc_count++;
+  s->traffic_since_reset += need;
+  s->allocs_since_reset++;
   return s->head->data + off;
 }
 
@@ -91,6 +122,7 @@ static void arena_free(void *st, void *p, size_t size) {
 static void arena_destroy_state(void *st) {
   arena_state *s = (arena_state *)st;
   if (s != NULL && s->magic == CVN_ARENA_MAGIC) {
+    arena_stats_report("destroy", s);
     arena_free_chunks(s);
     s->magic = 0;
     free(s);
@@ -114,6 +146,10 @@ cvn_allocator cvn_arena_allocator(cvn_allocator backing, int64_t chunk) {
   s->chunk_size = chunk;
   s->head = NULL;
   s->owner_pool = cvn_alloc_pool_now();
+  s->traffic_bytes = 0;
+  s->alloc_count = 0;
+  s->traffic_since_reset = 0;
+  s->allocs_since_reset = 0;
   a.vtable = &arena_vtable;
   a.state = s;
   return a;
@@ -123,8 +159,28 @@ void cvn_arena_reset(cvn_allocator a) {
   arena_state *s = (arena_state *)a.state;
   if (s != NULL && s->magic == CVN_ARENA_MAGIC) {
     cvn_alloc_pool_check(s->owner_pool, "arenaAllocator");
+    arena_stats_report("reset", s);
+    s->traffic_since_reset = 0;
+    s->allocs_since_reset = 0;
     arena_free_chunks(s);
   }
+}
+
+int64_t cvn_arena_traffic(cvn_allocator a) {
+  arena_state *s = (arena_state *)a.state;
+  return s != NULL && s->magic == CVN_ARENA_MAGIC ? s->traffic_bytes : 0;
+}
+
+int64_t cvn_arena_alloc_count(cvn_allocator a) {
+  arena_state *s = (arena_state *)a.state;
+  return s != NULL && s->magic == CVN_ARENA_MAGIC ? s->alloc_count : 0;
+}
+
+int64_t cvn_arena_traffic_since_reset(cvn_allocator a) {
+  arena_state *s = (arena_state *)a.state;
+  return s != NULL && s->magic == CVN_ARENA_MAGIC
+             ? s->traffic_since_reset
+             : 0;
 }
 
 void cvn_arena_destroy(cvn_allocator a) {

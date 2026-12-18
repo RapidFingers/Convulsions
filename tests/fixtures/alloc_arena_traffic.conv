@@ -1,0 +1,22 @@
+{.profile: system.}
+from core/mem import cAllocator, arenaAllocator, allocBytes, arenaReset, arenaTraffic, arenaAllocCount, arenaTrafficSinceReset
+from core/console import println
+
+proc main(): !void =
+  let a = arenaAllocator(cAllocator(), 4096)
+  defer: a.destroy()
+  let p1 = try allocBytes(a, 100)
+  let p2 = try allocBytes(a, 200)
+  assert(arenaTraffic(a) == 300)
+  assert(arenaAllocCount(a) == 2)
+  assert(arenaTrafficSinceReset(a) == 300)
+  discard p1
+  discard p2
+  arenaReset(a)
+  assert(arenaTraffic(a) == 300)
+  assert(arenaTrafficSinceReset(a) == 0)
+  let p3 = try allocBytes(a, 50)
+  discard p3
+  assert(arenaTraffic(a) == 350)
+  assert(arenaTrafficSinceReset(a) == 50)
+  try println("arena-traffic-ok")

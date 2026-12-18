@@ -218,6 +218,12 @@ void              cvn_fixed_reset(cvn_allocator a);
 void              cvn_fixed_destroy(cvn_allocator a);
 void              cvn_arena_reset(cvn_allocator a);
 void              cvn_arena_destroy(cvn_allocator a);
+/* Трафик arenaAllocator: запрошенные байты и число выделений всего и с
+   последнего reset (для не-арены — 0). Отчёт при reset/destroy печатается
+   при CVN_ARENA_STATS=1. */
+int64_t           cvn_arena_traffic(cvn_allocator a);
+int64_t           cvn_arena_alloc_count(cvn_allocator a);
+int64_t           cvn_arena_traffic_since_reset(cvn_allocator a);
 int64_t           cvn_stack_mark(cvn_allocator a);
 void              cvn_stack_reset(cvn_allocator a, int64_t mark);
 void              cvn_stack_destroy(cvn_allocator a);
