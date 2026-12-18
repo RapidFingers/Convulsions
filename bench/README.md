@@ -31,6 +31,15 @@ CI-гейты (`Bench diff gate` / `Windows bench diff gate` в
 `runtime-gates.yml`). Подробнее — `docs/AGENT_GUIDE.md`, раздел «Бенчмарки
 `cvn bench`».
 
+Сохранённый baseline для `fiber_spawn` (замер `--runs=5 --warmup=1
+--workers=4`, медиана 30.41 ms): `bench/fiber_spawn/cvn-bench-baseline.json`.
+Сравнение с ним:
+
+```console
+bin/cvn bench bench/fiber_spawn --runs=5 --warmup=1 --workers=4 `
+  --baseline bench/fiber_spawn/cvn-bench-baseline.json --threshold=25
+```
+
 ## POSIX-прогон (этап 6)
 
 Правки event loop 6.1 — это epoll/eventfd, то есть POSIX-ветка. Она

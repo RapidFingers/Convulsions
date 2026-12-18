@@ -1,0 +1,33 @@
+{
+  "schema": "cvn-bench-1",
+  "bench": "fiber_spawn",
+  "entry": "bench\\fiber_spawn\\fiber_spawn.conv",
+  "environment": {
+    "os": "windows amd64",
+    "logicalCores": 12,
+    "workers": 4,
+    "convVersion": "cvn 0.31.0",
+    "date": "2026-12-18T23:41:11+03:00"
+  },
+  "parameters": {
+    "runs": 5,
+    "warmup": 1,
+    "workers": 4,
+    "release": true
+  },
+  "unit": "ms",
+  "samples": [
+    30.274,
+    31.772,
+    30.414,
+    29.961,
+    31.948
+  ],
+  "median": 30.414,
+  "mean": 30.8738,
+  "min": 29.961,
+  "max": 31.948,
+  "mad": 0.45300000000000296,
+  "outliers": [],
+  "outlierRule": "mad3"
+}
