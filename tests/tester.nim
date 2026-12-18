@@ -6102,6 +6102,86 @@ group("c-units"):
 
 group("c-units"):
   block:
+    # Мультиошибки фазы 2: коллектор ошибок внутри sema только для автономной
+    # проверки cvn check и только для автономных проверок (типы аргументов,
+    # catch, error.X); переключатели CVN_MULTI_ERROR по видам; build
+    # останавливается на первой ошибке; текст печатает первую ошибку.
+    let cdir = tmp / "multi_err2"
+    if not dirExists(cdir):
+      createDir(cdir)
+    let fArgs = cdir / "args_err.conv"
+    writeFile(fArgs, "{.profile: system.}\n" &
+              "proc add(a: int, b: int): int =\n  return a + b\n" &
+              "proc f(): int =\n  let x = add(\"a\", 2)\n  return x\n" &
+              "proc g(): int =\n  let y = add(1, \"b\")\n  return y\n" &
+              "proc main(): !void =\n  discard f()\n  discard g()\n")
+    let ra = run(cvn, @["check", fArgs, "--diagnostics=json", "--quiet"])
+    checkEq ra.code, 1, "multi2 args: exit 1 (" & ra.output & ")"
+    let da = parseJson(ra.output.strip)
+    checkEq da["schema"].getStr, "cvn-diag-1", "multi2 args: схема"
+    checkEq da["errors"].len, 2, "multi2 args: две ошибки типов аргументов"
+    if da["errors"].len >= 2:
+      checkEq da["errors"][0]["code"].getStr, "E-TYPE", "multi2 args: код 0"
+      checkEq da["errors"][1]["code"].getStr, "E-TYPE", "multi2 args: код 1"
+      checkEq da["errors"][0]["line"].getInt, 5, "multi2 args: строка 0"
+      checkEq da["errors"][1]["line"].getInt, 8, "multi2 args: строка 1"
+    putEnv("CVN_MULTI_ERROR", "0")
+    let ra0 = run(cvn, @["check", fArgs, "--diagnostics=json", "--quiet"])
+    putEnv("CVN_MULTI_ERROR", "")
+    let da0 = parseJson(ra0.output.strip)
+    checkEq da0["errors"].len, 1, "multi2 args: CVN_MULTI_ERROR=0 — одна ошибка"
+    putEnv("CVN_MULTI_ERROR", "catch")
+    let rac = run(cvn, @["check", fArgs, "--diagnostics=json", "--quiet"])
+    putEnv("CVN_MULTI_ERROR", "")
+    let dac = parseJson(rac.output.strip)
+    checkEq dac["errors"].len, 1, "multi2 args: CVN_MULTI_ERROR=catch — одна ошибка"
+    let rb = run(cvn, @["build", fArgs, "--diagnostics=json", "--quiet",
+                        "--path=" & stdlib, "--runtime-path=" & runtime])
+    checkEq rb.code, 1, "multi2 args: build exit 1"
+    let db = parseJson(rb.output.strip)
+    checkEq db["errors"].len, 1, "multi2 args: build — одна ошибка"
+    let fCatch = cdir / "catch_err.conv"
+    writeFile(fCatch, "{.profile: system.}\n" &
+              "proc risky(): !int =\n  return 1\n" &
+              "proc f(): int =\n  let a = risky() catch:\n" &
+              "    error.Invalid => 1\n    error.Invalid => 2\n  return a\n" &
+              "proc g(): int =\n  let b = risky() catch:\n" &
+              "    error.Invalid => 1\n  return b\n" &
+              "proc main(): !void =\n  discard f()\n  discard g()\n")
+    let rc = run(cvn, @["check", fCatch, "--diagnostics=json", "--quiet"])
+    checkEq rc.code, 1, "multi2 catch: exit 1 (" & rc.output & ")"
+    let dc = parseJson(rc.output.strip)
+    checkEq dc["errors"].len, 3, "multi2 catch: три ошибки catch"
+    var catchCodes: seq[string]
+    for e in dc["errors"]:
+      catchCodes.add e["code"].getStr
+    check "E-DUP-CATCH" in catchCodes, "multi2 catch: E-DUP-CATCH"
+    var cov = 0
+    for code in catchCodes:
+      if code == "E-CATCH-COVERAGE": inc cov
+    checkEq cov, 2, "multi2 catch: две E-CATCH-COVERAGE"
+    let fCode = cdir / "errcode_err.conv"
+    writeFile(fCode, "{.profile: system.}\nproc main(): !void =\n" &
+              "  let a = error.bad1\n  let b = error.bad2\n" &
+              "  discard a\n  discard b\n")
+    let rk = run(cvn, @["check", fCode, "--diagnostics=json", "--quiet"])
+    checkEq rk.code, 1, "multi2 errcode: exit 1 (" & rk.output & ")"
+    let dk = parseJson(rk.output.strip)
+    checkEq dk["errors"].len, 2, "multi2 errcode: два неизвестных кода"
+    if dk["errors"].len >= 2:
+      checkEq dk["errors"][0]["code"].getStr, "E-ERROR-CODE", "multi2 errcode: код 0"
+      checkEq dk["errors"][1]["line"].getInt, 4, "multi2 errcode: строка 1"
+    putEnv("CVN_MULTI_ERROR", "errcode")
+    let rk1 = run(cvn, @["check", fCode, "--diagnostics=json", "--quiet"])
+    putEnv("CVN_MULTI_ERROR", "")
+    let dk1 = parseJson(rk1.output.strip)
+    checkEq dk1["errors"].len, 2, "multi2 errcode: CVN_MULTI_ERROR=errcode — оба кода"
+    let tk = run(cvn, @["check", fArgs, "--quiet"])
+    checkEq tk.code, 1, "multi2: текст exit 1"
+    check tk.output.count("error[") == 1, "multi2: текст — только первая ошибка"
+
+group("c-units"):
+  block:
     # Линт --lint: W-TRY-REDUNDANT и W-TRY-NESTED, без --lint — тишина.
     let j = checkRun(@[fixtures / "lint_try.conv", "--lint",
                        "--diagnostics=json", "--quiet"])

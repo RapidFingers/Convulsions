@@ -16,6 +16,13 @@ type
     origin*: string
     message*: string
 
+  CollectKind* = enum
+    ## Виды автономных проверок коллектора мультиошибок фазы 2 (только
+    ## автономная проверка cvn check): переключаются по видам (CVN_MULTI_ERROR).
+    ckArgType   ## типы аргументов вызова (E-TYPE, E-NOT-ADDRESSABLE, E-IMMUTABLE)
+    ckCatch     ## ветки и покрытие catch (E-CATCH-*, E-DUP-CATCH, E-TYPE в ветках)
+    ckErrCode   ## коды error.X и fail(...) (E-ERROR-CODE, E-FAIL-CODE, E-FAIL-MESSAGE)
+
   PropKind* = enum
     pkAutoTry      ## неявное разворачивание !T в {.propagate.}-функции
     pkCatchNoElse  ## catch без else: непокрытые коды уходят вызывающему
@@ -132,6 +139,12 @@ type
     ## Глубина явных `try:`-регионов/блоков: их шаги не считаются неявными
     ## точками выхода ошибки (Н8).
     tryRegionDepth: int
+    ## Мультиошибки фазы 2 (только автономная проверка cvn check): коллектор
+    ## копит ошибки автономных проверок (типы аргументов, catch, error.X) и
+    ## продолжает разбор; прочие ошибки по-прежнему останавливают sema.
+    collectErrors: bool
+    collectKinds: set[CollectKind]
+    collected: seq[ref CvnError]
     # Линейность Task: сколько раз ожидали каждый хендл и какие хендлы
     # объявлены в текущей процедуре (сбрасывается на входе в процедуру).
     taskAwait: Table[int, int]
@@ -331,6 +344,19 @@ proc recordPropSite(s: Sema; n: AstNode; kind: PropKind; callee: string;
     procLine: (if s.procSym.node != nil: s.procSym.node.line else: 0),
     procSymId: s.procSym.id, kind: kind, callee: callee, isCall: isCall,
     resultType: resultType)
+
+proc collectDiag(s: Sema; k: CollectKind; e: ref CvnError): bool =
+  ## Коллектор мультиошибок фазы 2 (только cvn check): если включён для вида k,
+  ## запоминает ошибку (дедупликация по коду и позиции) и возвращает true —
+  ## вызывающий продолжает разбор; false — обычный raise/fail.
+  if s.collectErrors and k in s.collectKinds:
+    for c in s.collected:
+      if c.code == e.code and c.file == e.file and c.line == e.line and
+         c.col == e.col and c.msg == e.msg:
+        return true
+    s.collected.add e
+    return true
+  false
 
 proc push(s: Sema) =
   s.scopes.add newScope(s.scopes[^1])
@@ -2247,9 +2273,11 @@ proc inferBindings(s: Sema; tmpl: Symbol; args: seq[AstNode];
       if expected != nil: s.analExprExpected(a, expected)
       else: s.analExpr(a)
     if not s.matchTypeNode(pNode, at, tmpl.genericParams, result):
-      fail("E-TYPE", s.curMod.file, a.line, a.col,
+      let e = newDiag("E-TYPE", s.curMod.file, a.line, a.col,
            "аргумент " & $(i + 1) & " для '" & tmpl.name &
            "': не удалось сопоставить " & typeName(at) & " с параметром")
+      if not s.collectDiag(ckArgType, e):
+        raiseDiag(e)
   var missing: seq[string]
   for p in tmpl.genericParams:
     if not result.hasKey(p):
@@ -2310,9 +2338,11 @@ proc checkCall(s: Sema; sym: Symbol; args: seq[AstNode]; n: AstNode) =
       # сломал бы C-тип T**/void**.
       ok = sameType(at, ptype.params[i])
     if not ok:
-      fail("E-TYPE", s.curMod.file, args[i].line, args[i].col,
+      let e = newDiag("E-TYPE", s.curMod.file, args[i].line, args[i].col,
            "аргумент " & $(i + 1) & " для '" & sym.name & "': ожидался " &
            typeName(ptype.params[i]) & ", получен " & typeName(at))
+      if not s.collectDiag(ckArgType, e):
+        raiseDiag(e)
     if sym.paramVars.len > i and sym.paramVars[i] and
        not s.isMutableLvalue(args[i]):
       let r = lvalueRoot(args[i])
@@ -2323,7 +2353,9 @@ proc checkCall(s: Sema; sym: Symbol; args: seq[AstNode]; n: AstNode) =
         if rs.kind == skLet or (rs.kind == skParam and not rs.byRef):
           code = "E-IMMUTABLE"
           msg = "нельзя передать неизменяемое значение в var-параметр"
-      fail(code, s.curMod.file, args[i].line, args[i].col, msg)
+      let e = newDiag(code, s.curMod.file, args[i].line, args[i].col, msg)
+      if not s.collectDiag(ckArgType, e):
+        raiseDiag(e)
 
 proc checkIndirectCall(s: Sema; ft: Type; args: seq[AstNode];
                        n: AstNode) =
@@ -2334,13 +2366,17 @@ proc checkIndirectCall(s: Sema; ft: Type; args: seq[AstNode];
   for i, a in args:
     let at = s.analExprExpected(a, ft.params[i])
     if not sameType(at, ft.params[i]):
-      fail("E-TYPE", s.curMod.file, a.line, a.col,
+      let e = newDiag("E-TYPE", s.curMod.file, a.line, a.col,
            "indirect call: ожидался " & typeName(ft.params[i]) &
            ", получен " & typeName(at))
+      if not s.collectDiag(ckArgType, e):
+        raiseDiag(e)
     if i < ft.paramVars.len and ft.paramVars[i] and
        not s.isMutableLvalue(a):
-      fail("E-NOT-ADDRESSABLE", s.curMod.file, a.line, a.col,
+      let e = newDiag("E-NOT-ADDRESSABLE", s.curMod.file, a.line, a.col,
            "нельзя передать неизменяемое значение в var-параметр")
+      if not s.collectDiag(ckArgType, e):
+        raiseDiag(e)
   n.symId = -1
   n.typ = ft.ret
 
@@ -2914,18 +2950,23 @@ proc analCall(s: Sema; n: AstNode): Type =
           e.fixits.add newFixit(s.curMod.file, arg.line, arg.col, arg.line,
                                 arg.col + ($arg.intVal).len,
                                 "error." & errorNameFor(arg.intVal))
-        raiseDiag(e)
+        if not s.collectDiag(ckErrCode, e):
+          raiseDiag(e)
       var message = ""
       if n.args.len == 2:
         if n.args[1].kind != nkStrLit:
           let marg = n.args[1]
           let msp = nodeSpanEnd(marg)
-          failSpan("E-FAIL-MESSAGE", s.curMod.file, marg.line, marg.col,
-                   (if msp.el > 0: msp.el else: marg.line),
-                   (if msp.ec > 0: msp.ec else: marg.col),
-                   "сообщение ошибки должно быть строковым литералом",
-                   "для динамического текста логируйте до fail, не через ошибку")
-        message = n.args[1].strVal
+          let e = newDiagSpan("E-FAIL-MESSAGE", s.curMod.file, marg.line,
+                              marg.col,
+                              (if msp.el > 0: msp.el else: marg.line),
+                              (if msp.ec > 0: msp.ec else: marg.col),
+                              "сообщение ошибки должно быть строковым литералом",
+                              "для динамического текста логируйте до fail, не через ошибку")
+          if not s.collectDiag(ckErrCode, e):
+            raiseDiag(e)
+        else:
+          message = n.args[1].strVal
       n.originId = s.registerErrDiag(n, message)
       let dt = s.typeFromNode(n.genericArgs[0])
       n.typeRef = dt
@@ -3491,8 +3532,11 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
         if cand.len > 0:
           e.fixits.add newFixit(s.curMod.file, n.line, n.col, n.line,
                                 n.col + 6 + n.fieldName.len, "error." & cand)
-        raiseDiag(e)
-      n.errorCode = code
+        if not s.collectDiag(ckErrCode, e):
+          raiseDiag(e)
+        n.errorCode = 0
+      else:
+        n.errorCode = code
       n.typ = s.builtins["ErrorCode"]
       return n.typ
     if n.fieldName == "len" and n.obj.kind == nkIdent:
@@ -4153,14 +4197,18 @@ proc isPanicCall(s: Sema; n: AstNode): bool =
 
 proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
   ## Ветки `catch:`: и для постфиксной формы, и для региона.
+  ## При коллекторе мультиошибок фазы 2 ошибки веток/catch копятся (ckCatch,
+  ## коды error.X — ckErrCode) и разбор веток продолжается.
   var seen: seq[int32]
   var hasElse = false
   inc s.catchDepth
   for i, arm in n.catchArms:
     if arm.isElse:
       if i != n.catchArms.len - 1:
-        fail("E-CATCH-ELSE", s.curMod.file, arm.line, arm.col,
+        let e = newDiag("E-CATCH-ELSE", s.curMod.file, arm.line, arm.col,
              "else должен быть последней веткой catch")
+        if not s.collectDiag(ckCatch, e):
+          raiseDiag(e)
       hasElse = true
     else:
       let code = errorCodeFor(arm.patternName)
@@ -4172,19 +4220,27 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
         if cand.len > 0:
           e.fixits.add newFixit(s.curMod.file, arm.line, arm.col, arm.line,
                                 arm.col + arm.patternName.len, cand)
-        raiseDiag(e)
-      if code in seen:
-        fail("E-DUP-CATCH", s.curMod.file, arm.line, arm.col,
-             "повторный паттерн error." & arm.patternName)
-      seen.add code
-      arm.errorCode = code
+        if not s.collectDiag(ckErrCode, e):
+          raiseDiag(e)
+        arm.errorCode = 0
+      else:
+        if code in seen:
+          let e = newDiag("E-DUP-CATCH", s.curMod.file, arm.line, arm.col,
+               "повторный паттерн error." & arm.patternName)
+          if not s.collectDiag(ckCatch, e):
+            raiseDiag(e)
+        else:
+          seen.add code
+        arm.errorCode = code
     let act = arm.action
     if act.kind != nkPropagate:
       s.procHasRealCatch = true
     if act.kind == nkPropagate:
       if s.procSym.isNil or s.procSym.typ.ret.kind != tyResult:
-        fail("E-CATCH-PROPAGATE", s.curMod.file, act.line, act.col,
+        let e = newDiag("E-CATCH-PROPAGATE", s.curMod.file, act.line, act.col,
              "else => propagate допустим только в функции, возвращающей !T")
+        if not s.collectDiag(ckCatch, e):
+          raiseDiag(e)
       act.typ = s.builtins["void"]
       act.diverges = true
     elif act.kind in {nkBreak, nkContinue, nkReturn}:
@@ -4192,9 +4248,11 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
       act.diverges = true
     elif act.kind == nkBlock:
       if elem.kind != tyVoid:
-        fail("E-TYPE", s.curMod.file, act.line, act.col,
+        let e = newDiag("E-TYPE", s.curMod.file, act.line, act.col,
              "ветка catch со значением не может быть блоком",
              "используйте try: ... catch: как оператор")
+        if not s.collectDiag(ckCatch, e):
+          raiseDiag(e)
       s.analStmt(act)
       act.typ = s.builtins["void"]
     else:
@@ -4203,19 +4261,25 @@ proc analyzeCatchArms(s: Sema; n: AstNode; elem: Type) =
         act.diverges = true
       elif elem.kind == tyVoid:
         if at.kind != tyVoid:
-          fail("E-TYPE", s.curMod.file, act.line, act.col,
+          let e = newDiag("E-TYPE", s.curMod.file, act.line, act.col,
                "ветка catch для !void должна давать void")
+          if not s.collectDiag(ckCatch, e):
+            raiseDiag(e)
       else:
         if not sameType(at, elem):
-          fail("E-TYPE", s.curMod.file, act.line, act.col,
+          let e = newDiag("E-TYPE", s.curMod.file, act.line, act.col,
                "ветка catch даёт " & typeName(at) & ", ожидался " &
                typeName(elem))
+          if not s.collectDiag(ckCatch, e):
+            raiseDiag(e)
   dec s.catchDepth
   if not hasElse and (s.procSym.isNil or
                       s.procSym.typ.ret.kind != tyResult):
-    fail("E-CATCH-COVERAGE", s.curMod.file, n.line, n.col,
+    let e = newDiag("E-CATCH-COVERAGE", s.curMod.file, n.line, n.col,
          "catch без else в функции без !T не покрывает все ошибки",
          "добавьте else => panic(...) или верните !T")
+    if not s.collectDiag(ckCatch, e):
+      raiseDiag(e)
   elif not hasElse:
     # Неявный выход (Н8): непокрытые коды уходят вызывающему.
     s.recordPropSite(n, pkCatchNoElse, "", false,
@@ -4561,9 +4625,13 @@ proc computeTypeOrder(s: Sema) =
   s.prog.objectTypes = order
 
 proc analyzeInto*(modules: seq[ModuleInfo]; opts: BuildOptions;
-                  outProg: var Program): Program =
+                  outProg: var Program; collectErrors = false;
+                  collectKinds: set[CollectKind] = {ckArgType, ckCatch,
+                                                     ckErrCode}): Program =
   ## Как analyze, но отдаёт Program наружу сразу после создания: драйвер при
-  ## ошибке sema ещё видит накопленные propSites (warnings).
+  ## ошибке sema ещё видит накопленные propSites (warnings). При collectErrors
+  ## (только автономная проверка cvn check) коллектор мультиошибок фазы 2
+  ## копит ошибки видов из collectKinds и продолжает разбор.
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
                      objectTypes: @[], procTypes: @[], arrayTypes: @[],
                      jsonTypes: @[], strings: @[], wstrings: @[],
@@ -4584,6 +4652,8 @@ proc analyzeInto*(modules: seq[ModuleInfo]; opts: BuildOptions;
                procCache: initTable[string, Symbol](),
                pending: @[],
                typeEnv: initTable[string, Type](), monoDepth: 0)
+  s.collectErrors = collectErrors
+  s.collectKinds = collectKinds
   let destroyType = newType(tyProc)
   destroyType.params = @[s.builtins["string"]]
   destroyType.ret = s.builtins["void"]
@@ -4718,17 +4788,27 @@ proc analyzeInto*(modules: seq[ModuleInfo]; opts: BuildOptions;
     else:
       s.builtinFree = sym
 
-  for m in modules:
-    if m.isEntry:
-      prog.entry = m
-    s.setupModule(m)
-  for m in modules:
-    s.analyzeModuleBodies(m)
-  var pi = 0
-  while pi < s.pending.len:
-    let sym = s.pending[pi]
-    inc pi
-    s.analyzeProcBody(sym)
+  try:
+    for m in modules:
+      if m.isEntry:
+        prog.entry = m
+      s.setupModule(m)
+    for m in modules:
+      s.analyzeModuleBodies(m)
+    var pi = 0
+    while pi < s.pending.len:
+      let sym = s.pending[pi]
+      inc pi
+      s.analyzeProcBody(sym)
+  except CvnError as e:
+    # Мультиошибки фазы 2: накопленные коллектором ошибки не теряются, если
+    # разбор прервала ошибка вне коллектора (например, E-UNDEF).
+    if s.collected.len > 0:
+      s.collected.add e
+      raise multiDiag(s.collected)
+    raise
+  if s.collected.len > 0:
+    raise multiDiag(s.collected)
   s.computeTypeOrder()
   s.findMain()
   prog

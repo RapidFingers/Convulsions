@@ -84,6 +84,29 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 строками только при успехе. При успехе `errors: []`, а `warnings[]` содержит
 предупреждения (например, `W-CATCH-NO-ELSE` и, с `--lint`, `W-TRY-*`).
 
+Мультиошибки фазы 2 (коллектор в `sema.nim`): работает **только в
+автономной проверке** `cvn check`; `cvn build`/`run` останавливаются на первой
+ошибке, как раньше. Коллектор копит ошибки трёх автономных проверок и
+продолжает разбор, поэтому в `errors[]` приходят все найденные ошибки (в
+порядке обнаружения, `errors[0]` — первая):
+
+| Вид (`CVN_MULTI_ERROR`) | Что копится |
+|---|---|
+| `args` | типы аргументов вызова: `E-TYPE` (checkCall, indirect call, generic-вывод), `E-NOT-ADDRESSABLE`, `E-IMMUTABLE` в var-параметрах |
+| `catch` | ветки и покрытие `catch`: `E-CATCH-ELSE`, `E-DUP-CATCH`, `E-CATCH-PROPAGATE`, `E-CATCH-COVERAGE`, `E-TYPE` в ветках catch (блок/значение) |
+| `errcode` | коды `error.X` и `fail(...)`: `E-ERROR-CODE` (выражение и паттерн catch), `E-FAIL-CODE`, `E-FAIL-MESSAGE` |
+
+Переключатели по видам — `CVN_MULTI_ERROR=args,catch,errcode` (подмножество
+видов; пусто/не задано — все три; `0`/`off`/`false` — коллектор выключен,
+остановка на первой ошибке). Прочие ошибки sema (например, `E-UNDEF`,
+`E-ARG-COUNT`) по-прежнему останавливают разбор, но уже накопленные
+коллектором ошибки не теряются — они попадают в `errors[]` вместе с ней
+(`diag.multiDiag`). Если после сбора ошибок разбор прерывает исключение,
+ошибки приходят с накопленными `warnings[]`, как в фазе 1. Текст остаётся
+прежним: печатается только первая ошибка. Реализация: `CollectKind`,
+`Sema.collectDiag` в `src/cvnc/sema.nim`, `runFrontEnd(collectErrors=true)` из
+`checkMain` в `src/cvnc/driver.nim`, разбор `CVN_MULTI_ERROR` — `multiErrorKinds`.
+
 ## `CVN_DEBUG_LEAK_JSON=1` (схема cvn-leak-1)
 
 Включает машинный отчёт об утечках debug-аллокатора: при завершении процесса
@@ -647,6 +670,7 @@ gate` прогоняет `cvn bench bench/fiber_spawn` и сравнивает �
 | `CVN_TRACE=1` | кольцо последних событий (spawn, park/unpark, fd_wait, канал, крупные аллокации) — хвост `trace[]` в `cvn-report.json`; по умолчанию выключено |
 | `CVN_PROF=1` | процедурные таймеры (debug): `cvn_prof_enter/exit`, при выходе `cvn-prof.json` (схема `cvn-prof-1`); по умолчанию выключены |
 | `CVN_PROF_MAX=N` | активная часть таблицы процедурных таймеров (1..4096; по умолчанию 4096); остальные id — в `overflow` |
+| `CVN_MULTI_ERROR` | переключатели коллектора мультиошибок sema в `cvn check`: `args,catch,errcode` (подмножество; по умолчанию все), `0`/`off` — выключить (остановка на первой ошибке) |
 | `CVN_WATCHDOG_MS=<мс>` | порог watchdog зависших фибр (debug): `cvn-watchdog`, дамп `cvn-fibers`/`cvn-fiber`, отчёт `reason: "watchdog"` |
 | `CVN_ARENA_STATS=1` | при `arenaReset`/`destroy` печатать в stderr трафик арены: `[arena] reset\|destroy: traffic=… byte(s), allocs=…, since_reset=… byte(s)`; `(not reset)` — область уничтожена без сброса |
 | `CVN_FIBER_CONTEXT=asm\|ucontext` | переключатель контекста фибр на POSIX (x86_64): `asm` — свой переключатель, `ucontext` — системный |

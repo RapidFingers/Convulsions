@@ -480,9 +480,29 @@ proc warningsJson*(warnings: seq[WarningInfo]): seq[string] =
   for w in warnings:
     result.add warningJson(w)
 
-proc runFrontEnd*(opts0: BuildOptions): FrontEnd =
+proc multiErrorKinds(): set[CollectKind] =
+  ## Переключатели коллектора мультиошибок фазы 2 (CVN_MULTI_ERROR): пусто или
+  ## не задано — все виды (args, catch, errcode); "0"/"off"/"false" — выключить;
+  ## список через запятую — только перечисленные виды.
+  let v = getEnv("CVN_MULTI_ERROR").strip().toLowerAscii()
+  if v.len == 0:
+    return {ckArgType, ckCatch, ckErrCode}
+  if v in ["0", "off", "false"]:
+    return {}
+  for part in v.split(','):
+    case part.strip()
+    of "args", "arg", "argtype", "типы": result.incl ckArgType
+    of "catch", "ветки": result.incl ckCatch
+    of "errcode", "err", "codes", "коды": result.incl ckErrCode
+    else: discard
+  if result.len == 0:
+    result = {ckArgType, ckCatch, ckErrCode}
+
+proc runFrontEnd*(opts0: BuildOptions; collectErrors = false): FrontEnd =
   ## Стадии до кодогенерации: модули -> sema -> HIR -> эффекты -> изоляция ->
   ## пулы -> prune -> сайты пропагации. C-компилятор и кэш не трогаются.
+  ## collectErrors (только автономная проверка cvn check) включает коллектор
+  ## мультиошибок фазы 2 в sema (виды — см. multiErrorKinds / CVN_MULTI_ERROR).
   var opts = opts0
   progress.stage("импорт модулей")
   let mods = loadProgram(opts.entry, opts)
@@ -559,7 +579,8 @@ proc runFrontEnd*(opts0: BuildOptions): FrontEnd =
   progress.stage("семантический анализ")
   var prog: Program
   try:
-    prog = analyzeInto(mods, opts, prog)
+    let kinds = if collectErrors: multiErrorKinds() else: {}
+    prog = analyzeInto(mods, opts, prog, collectErrors, kinds)
   except CvnError as e:
     # Мультиошибки фазы 1: sema останавливается на первой ошибке, но печатает
     # её вместе с накопленными предупреждениями (propSites уже собранных тел).
@@ -670,7 +691,7 @@ proc checkMain*(opts0: BuildOptions): int =
   progress.verbose("entry: " & absolutePath(opts0.entry))
   progress.verbose("профиль: " & opts0.profile)
   progress.verbose("search paths: " & opts0.searchPaths.join(";"))
-  let fe = runFrontEnd(opts0)
+  let fe = runFrontEnd(opts0, true)
   emitPropReport(fe.opts, fe.propSites)
   let warnings = collectWarnings(fe.propSites, fe.opts, fe.prog.modules)
   if fe.opts.diagnosticsJson:
