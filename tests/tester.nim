@@ -4266,6 +4266,74 @@ group("e2e-runtime"):
         check convCount >= 1,
               "report-backtrace(rel, --line-map): карта в образе и в release"
 
+# ------------------------------------- e2e: журнал сборки cvn-journal.jsonl
+group("e2e-runtime"):
+  block:
+    let jdir = tmp / "journal_probe"
+    if dirExists(jdir):
+      removeDir(jdir)
+    putEnv("CVN_REPORT_DIR", jdir)
+    let b1 = run(cvn, @["build", fixtures / "alloc_arena_traffic.conv",
+                        "-o", tmp / "journal_app.exe",
+                        "--path=" & fixtures, "--path=" & stdlib,
+                        "--runtime-path=" & runtime, "--quiet"])
+    checkEq b1.code, 0, "journal: первая сборка (" & b1.output & ")"
+    let b2 = run(cvn, @["build", fixtures / "alloc_arena_traffic.conv",
+                        "-o", tmp / "journal_app2.exe",
+                        "--path=" & fixtures, "--path=" & stdlib,
+                        "--runtime-path=" & runtime, "--quiet"])
+    putEnv("CVN_REPORT_DIR", "")
+    checkEq b2.code, 0, "journal: вторая сборка (" & b2.output & ")"
+    let jpath = jdir / "cvn-journal.jsonl"
+    check fileExists(jpath), "journal: cvn-journal.jsonl создан"
+    if fileExists(jpath):
+      var builds = 0
+      var stages = 0
+      var units = 0
+      var unitCacheOk = true
+      var stageMsOk = true
+      var allHaveTs = true
+      var lastStatus = ""
+      var hitsLast = -1
+      var missesLast = -1
+      for ln in readFile(jpath).splitLines():
+        if ln.strip.len == 0:
+          continue
+        let ev = parseJson(ln)
+        if not ev.hasKey("ts"):
+          allHaveTs = false
+        if not ev.hasKey("event"):
+          continue
+        let k = ev["event"].getStr
+        if k == "build":
+          inc builds
+          check ev.hasKey("entry") and ev.hasKey("backend"),
+                "journal: build с entry/backend"
+        elif k == "stage":
+          inc stages
+          if not ev.hasKey("ms") or ev["ms"].kind != JInt:
+            stageMsOk = false
+        elif k == "unit":
+          inc units
+          if not ev.hasKey("cache") or not ev.hasKey("ms") or
+             ev["cache"].getStr notin ["hit", "miss"]:
+            unitCacheOk = false
+        elif k == "done" and ev["status"].getStr == "ok":
+          lastStatus = "ok"
+          if ev.hasKey("cacheHits"):
+            hitsLast = ev["cacheHits"].getInt
+          if ev.hasKey("cacheMisses"):
+            missesLast = ev["cacheMisses"].getInt
+      checkEq builds, 2, "journal: два события build"
+      check stages >= 6, "journal: события stage"
+      check stageMsOk, "journal: у стадий тайминг ms"
+      check units >= 1, "journal: события unit"
+      check unitCacheOk, "journal: у единиц cache=hit|miss и ms"
+      check allHaveTs, "journal: у событий метка ts"
+      checkEq lastStatus, "ok", "journal: done status=ok"
+      check hitsLast > 0, "journal: вторая сборка — попадания в кэш"
+      check missesLast >= 0, "journal: вторая сборка — счётчик miss"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

@@ -291,10 +291,30 @@ panic: <сообщение>
 | `cvn-report.json` | аварийное завершение (паника, allocator, fatal, leak, signal) или срабатывание watchdog | схема `cvn-report-1`: `reason`, `exitCode`, `message`, `site`, `fiber`, `stats`, `errorPath`, `backtrace`, `fibers`, `logTail` |
 | `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]` |
 | `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
+| `cvn-journal.jsonl` | каждая сборка `cvn build`/`run` дописывает строки (не перезаписывает) | JSON Lines: `build`, `stage`, `unit`, `done` — стадии с таймингом, единицы компиляции с `cache: hit\|miss`, итог с `cacheHits`/`cacheMisses` |
 
 Один инцидент — один `cvn-report.json`: файл перезаписывается следующим
 инцидентом. Кэш объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
 `%LOCALAPPDATA%\cvn\cache` / `~/.cache/cvn`), а не в `build/`.
+
+### Журнал сборки `cvn-journal.jsonl`
+
+Каждая сборка (`cvn build`, `cvn run`) дописывает в
+`$CVN_REPORT_DIR/cvn-journal.jsonl` (по умолчанию `build/cvn-journal.jsonl`)
+события одной строкой JSON с меткой времени `ts`:
+
+| `event` | Поля | Смысл |
+|---|---|---|
+| `build` | `entry`, `out`, `backend` (`c`/`native`), `release`, `lib` | старт сборки |
+| `stage` | `name`, `ms`, `detail` | стадия завершена: длительность и итог |
+| `unit` | `name`, `cache` (`hit`/`miss`), `ms` | единица компиляции C: взята из кэша или пересобрана |
+| `stage-fail` | `name`, `ms` | стадия прервана ошибкой |
+| `done` | `status` (`ok`/`fail`), у `ok`: `out`, `backend`, `cacheHits`, `cacheMisses` | итог сборки |
+
+Пример: `{"event":"unit","name":"runtime_cvnrt_io.c","cache":"miss","ms":101,"ts":"2026-12-18T17:58:00Z"}`.
+Агент отличает «ничего не пересобралось — правка не попала в сборку»
+(`cache: "hit"`, `cacheMisses: 0`) от «пересобрано N единиц» по последнему
+событию `done` после своего запуска.
 
 ## Сценарии
 

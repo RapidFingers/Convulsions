@@ -1,6 +1,6 @@
 ## Прогресс компилятора: стадии, счётчики, тайминги. Весь вывод — stderr.
-import std/[monotimes, strutils, times]
-import options, style
+import std/[monotimes, strutils, times, json]
+import options, style, journal
 
 type
   Progress = object
@@ -44,6 +44,9 @@ proc stage*(title: string) =
          title)
 
 proc stageDone*(detail = ""; extra: seq[string] = @[]) =
+  if g.active:
+    journalEvent(%*{"event": "stage", "name": g.currentTitle,
+                    "ms": int(elapsedMs(g.stageStart)), "detail": detail})
   if not enabled():
     return
   let t = fmtTime(elapsedMs(g.stageStart))
@@ -69,5 +72,10 @@ proc success*(msg: string) =
          fmtTime(elapsedMs(g.totalStart)) & ")")
 
 proc failStage*() =
+  if g.active and g.currentTitle.len > 0:
+    journalEvent(%*{"event": "stage-fail", "name": g.currentTitle,
+                    "ms": int(elapsedMs(g.stageStart))})
+    journalEvent(%*{"event": "done", "status": "fail"})
+    journalClose()
   if enabled() and g.currentTitle.len > 0:
     emit(stderr, kFailure, "cvn: ошибка на этапе: " & g.currentTitle)

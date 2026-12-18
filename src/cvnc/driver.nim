@@ -1,13 +1,13 @@
 ## Драйвер: пайплайн, вызов cc, кэш объектов, временный каталог.
 
 import std/[os, osproc, streams, strutils, tempfiles, sets, tables, algorithm,
-            sequtils, times]
+            sequtils, times, monotimes, json]
 {.push warning[Deprecated]: off.}
 import std/sha1
 {.pop.}
 import diag, options, toolchain, backend, builtinlinker, modules, symbols, sema,
        lower, cgen, hir, ast, progress, usage, cacheclean, threads, effects,
-       isolation, pools, propreport
+       isolation, pools, propreport, journal
 
 const exeSuffix = when defined(windows): ".exe" else: ""
 const libSuffix = when defined(windows): ".dll"
@@ -246,6 +246,7 @@ proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
                  sourcePath, unitName, content, depsHash,
                  tempDir: string): string =
   let tag = hashText(unitName)[0 ..< 12]
+  let t0 = getMonoTime()
   if cache.enabled:
     let obj = cacheObjectPath(cache, cc.objSuffix, unitName, content, depsHash)
     var hit = false
@@ -256,6 +257,8 @@ proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
         hit = false
     if hit:
       inc cache.hits
+      journalEvent(%*{"event": "unit", "name": unitName, "cache": "hit",
+                      "ms": int((getMonoTime() - t0).inMilliseconds)})
       progress.verbose("cache hit: " & extractFilename(sourcePath))
       return obj
     createDir(parentDir(obj))
@@ -280,6 +283,8 @@ proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
           fail("E-CC-FAILED", sourcePath, 0, 0,
                "не удалось записать объект в кэш: " & obj)
     inc cache.misses
+    journalEvent(%*{"event": "unit", "name": unitName, "cache": "miss",
+                    "ms": int((getMonoTime() - t0).inMilliseconds)})
     progress.verbose("compile: " & extractFilename(sourcePath))
     result = obj
   else:
@@ -291,6 +296,8 @@ proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
            "cc завершился с кодом " & $r.code & " при компиляции " &
            extractFilename(sourcePath), shown)
     inc cache.misses
+    journalEvent(%*{"event": "unit", "name": unitName, "cache": "miss",
+                    "ms": int((getMonoTime() - t0).inMilliseconds)})
     progress.verbose("compile: " & extractFilename(sourcePath))
     result = obj
 
@@ -686,6 +693,14 @@ proc build*(opts0: BuildOptions): string =
   progress.verbose("проверка утечек: " & leakCheckName(opts.leakCheck))
   progress.verbose("runtime path: " & absolutePath(opts.runtimePath))
   progress.verbose("search paths: " & opts.searchPaths.join(";"))
+  block:
+    let envDir = getEnv("CVN_REPORT_DIR")
+    let jDir = if envDir.len > 0: envDir else: "build"
+    journalOpen(jDir)
+    journalEvent(%*{"event": "build", "entry": opts.entry,
+                    "out": opts.outFile,
+                    "backend": (if opts.backend == bkNative: "native" else: "c"),
+                    "release": opts.release, "lib": opts.lib})
   if opts.libraries.len > 0:
     var libs: seq[string]
     for lib in opts.libraries:
@@ -772,6 +787,9 @@ proc build*(opts0: BuildOptions): string =
     if opts.diagnosticsJson:
       stdout.writeLine diagDocJson(@[], warningsJson(warnings))
     progress.success("готово: " & outPath)
+    journalEvent(%*{"event": "done", "status": "ok", "out": outPath,
+                    "backend": "native"})
+    journalClose()
     return outPath
 
   var cache = openCache(opts, cc.exe, cc.version, runtimeDir)
@@ -954,6 +972,10 @@ proc build*(opts0: BuildOptions): string =
     if opts.diagnosticsJson:
       stdout.writeLine diagDocJson(@[], warningsJson(warnings))
     progress.success("готово: " & outPath)
+    journalEvent(%*{"event": "done", "status": "ok", "out": outPath,
+                    "backend": "c", "cacheHits": cache.hits,
+                    "cacheMisses": cache.misses})
+    journalClose()
     result = outPath
   finally:
     closeCache(cache)
