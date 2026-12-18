@@ -20,15 +20,19 @@ cvn explain <E-...|W-...>
 Флаги разрешения модулей у `check` те же, что у `build`: `--path=DIR`,
 `--library=NAME=DIR`, `--define=NAME`, `--profile=system`.
 
-## Коды выхода
+## Коды выхода и артефакты
 
-| Код | Значение | Что делать агенту |
-|---|---|---|
-| 0 | проверка/сборка прошла | прочитать `warnings[]` в JSON; непустой список — исправить |
-| 1 | диагностика компилятора (ошибка в коде или E-CLI) | исправить по `errors[]` (`code`, `file`, `line`, `col`, `hint`) |
-| 2 | внутренняя ошибка компилятора; непойманная паника/assert в программе (в stderr `panic: …` и, в debug, `at <файл:строка>`) | для ошибки компилятора код не трогать, сообщить о сбое; для паники — читать `cvn-report.json` (`reason: "panic"`) и строки `at`/`fiber` |
-| 3 | утечка памяти в debug-сборке (`--leak-check=fail` или `CVN_DEBUG_FAIL_ON_LEAK=1`); ошибка аллокатора | прочитать `cvn-report.json` (`reason: "leak"` или `"allocator"`) и `$CVN_REPORT_DIR/cvn-leak.json` (по умолчанию `build/`): `sites[]` с `tag`, `where`, `count`, `bytes` |
-| 64 | ошибка командной строки (E-CLI, неизвестная команда) | исправить вызов: флаг, путь, значение |
+| Код | Кто завершил | Артефакт | Что делать агенту |
+|---|---|---|---|
+| 0 | `cvn check` / `cvn build`; программа завершилась без ошибки | `--diagnostics=json`: `cvn-diag-1` в stdout (`errors: []`, `warnings[]`); после сборки — бинарник и `cvn.map.json` | прочитать `warnings[]`: непустой список — исправить; предупреждения не меняют код выхода |
+| 1 | `cvn check` / `cvn build`: диагностика компилятора; программа: ошибка `!T` дошла до `main` (`error[Код] at файл:строка: текст` в stderr) | `cvn-diag-1` с `errors[0]` (при `--diagnostics=json`); при ошибке времени выполнения отчёт не пишется | исправить по `errors[0]` (`code`, `file`, `line`, `col`, `hint`, `fixits`); для ошибки времени выполнения — по `at файл:строка` в stderr |
+| 2 | компилятор: внутренняя ошибка; программа: непойманная паника/assert (`panic: …` в stderr) | у компилятора отчёта нет; у программы — `cvn-report.json` (`reason: "panic"`): `message`, `site`, `fiber`, `backtrace`, `logTail` | ошибка компилятора — код не трогать, сообщить о сбое; паника — читать `cvn-report.json` |
+| 3 | программа: утечка в режиме fail (`--leak-check=fail` или `CVN_DEBUG_FAIL_ON_LEAK=1`), фатальная ошибка аллокатора (`cvn_alloc_fatal`, `allocLimit`, двойное освобождение), нарушение инварианта исполнителя | `cvn-report.json` (`reason: "leak"` / `"allocator"` / `"fatal"`) + `cvn-leak.json` при `CVN_DEBUG_LEAK_JSON=1` | `cvn-leak.json`: `sites[0]` (`tag`, `where`, `count`, `bytes`); `cvn-report.json`: `message`, `site` |
+| 64 | `cvn`: ошибка командной строки (E-CLI, неизвестная команда) | текст в stderr, отчёт не пишется | исправить вызов: флаг, путь, значение |
+| 128+N | программа: перехваченный сигнал/исключение доступа (139 `SIGSEGV`, 134 `SIGABRT`, 135 `SIGBUS`, 136 `SIGFPE`, 132 `SIGILL`) | `cvn-report.json` (`reason: "signal"`, `message` — имя сигнала) | читать `site`, `fiber`, `logTail`; `backtrace` в сигнальном пути пуст |
+
+Watchdog не завершает процесс: отчёт `reason: "watchdog"` пишется
+(`exitCode: -1`) с полем `fibers[]`, код выхода программы остаётся обычным.
 
 ## `--diagnostics=json` (схема cvn-diag-1)
 
@@ -275,6 +279,38 @@ panic: <сообщение>
 воркер исполнителя (пул и номер воркера). Если паника поймана `catch:` внутри
 кода, она возвращается как `error.Panic`, процесс не завершается.
 
+## Файлы в `build/` и `CVN_REPORT_DIR`
+
+Каталог машинных отчётов — `build/` относительно текущего каталога;
+`CVN_REPORT_DIR` заменяет его для всех отчётов сразу. При сборке без `-o`
+результат и `cvn.map.json` кладутся в `build/`; с `-o <путь>` `cvn.map.json`
+кладётся в каталог результата (если `CVN_REPORT_DIR` не задан).
+
+| Файл | Когда появляется | Содержимое |
+|---|---|---|
+| `cvn-report.json` | аварийное завершение (паника, allocator, fatal, leak, signal) или срабатывание watchdog | схема `cvn-report-1`: `reason`, `exitCode`, `message`, `site`, `fiber`, `stats`, `errorPath`, `backtrace`, `fibers`, `logTail` |
+| `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]` |
+| `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
+
+Один инцидент — один `cvn-report.json`: файл перезаписывается следующим
+инцидентом. Кэш объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
+`%LOCALAPPDATA%\cvn\cache` / `~/.cache/cvn`), а не в `build/`.
+
+## Сценарии
+
+| Ситуация | Команды | Ответ |
+|---|---|---|
+| ошибка компиляции | `cvn check src/main.conv --path=stdlib --diagnostics=json --lint` | `errors[0]` + `fixits[]`; `cvn explain <код>` |
+| утечка памяти | `cvn build … --leak-check=fail`, затем `CVN_DEBUG_LEAK_JSON=1 build/app` | exit 3 → `cvn-leak.json`, `sites[]`; повторный прогон — `blocks: 0` |
+| паника | запуск `build/app` | exit 2 → `cvn-report.json`: `message`, `site`, `fiber`, `backtrace`, `logTail` |
+| стек вызовов `.conv` | паника в debug или при `--line-map` | `backtrace[]`: кадры `kind: "conv"` с `proc` и `site` `файл:строка`; рантайм — `kind: "external"` |
+| путь ошибки до паники | сборка `--debug --error-path`, затем паника после `fail`/`propagate` | `errorPath[]` — сайты ошибки; `catch` сбрасывает сегмент |
+| падение в C/системе | `build/app` завершился 139/134/… | `cvn-report.json` `reason: "signal"`, `site`, `fiber`, `logTail` |
+| зависание/дедлок | `CVN_WATCHDOG_MS=500 build/app` (debug) | stderr `cvn-watchdog`, `cvn-fibers`, `cvn-fiber`; `cvn-report.json` `reason: "watchdog"`, `fibers[]` (`state`, `mark`, `wait`) |
+| превышение бюджета памяти | `allocLimit(a, bytes)` в коде (debug) | exit 3 → `reason: "allocator"`, `message` с лимитом и сайтом |
+| порча памяти/двойное освобождение | debug-сборка | exit 3 → `reason: "allocator"`, `message` (`double free of …`, `redzone corrupted …`) |
+| трафик арены | `CVN_ARENA_STATS=1 build/app` | stderr `[arena] reset\|destroy: traffic=… byte(s), allocs=…` (и `(not reset)`) |
+
 ## Рабочий цикл
 
 1. `cvn check src/main.conv --path=stdlib --diagnostics=json --lint`
@@ -324,16 +360,38 @@ panic: <сообщение>
 
 ## Переменные окружения
 
+### Компилятор `cvn`
+
 | Переменная | Назначение |
 |---|---|
-| `CVN_CACHE_DIR` | каталог кэша объектов компилятора |
-| `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 |
+| `CVN_CACHE_DIR` | каталог кэша объектов компилятора (по умолчанию `%LOCALAPPDATA%\cvn\cache` / `~/.cache/cvn`) |
+| `CVN_COLOR=1` / `NO_COLOR=1` | принудительно включить / выключить ANSI-цвета текстовых диагностик (`TERM` тоже учитывается) |
+| `CVN_NATIVE_RT` | каталог предкомпилированной пачки рантайма для `--backend=native` |
+| `CVN_LINK_PROFILE` | путь к профилю линковки `ld` для `--backend=native` |
+| `CVN_LD_MAP` | путь для `-Map=` при нативной линковке (отладка раскладки) |
+| `CVN_IMPORT_MAP` | путь к карте импортов встроенного линкера (native) |
+| `CVN_MBEDTLS_DIR` | каталог mbedtls для TLS-модулей |
+| `CC` | C-компилятор, если `--cc=auto` не нашёл подходящий |
+
+### Рантайм программы
+
+| Переменная | Назначение |
+|---|---|
+| `CVN_REPORT_DIR` | каталог машинных отчётов (`cvn-report.json`, `cvn-leak.json`, `cvn.map.json`); по умолчанию `build/` (карта — ещё и каталог результата `-o`) |
+| `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 (`reason: "leak"`) |
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
-| `CVN_REPORT_DIR` | каталог машинных отчётов (`cvn-report.json`, `cvn-leak.json`, `cvn.map.json`); по умолчанию рядом с бинарником / `build/` |
+| `CVN_STATS=1` | счётчики fiber-исполнителя: строка `cvn-stats v=1 …` в stderr в конце; те же числа — в `stats` отчёта |
+| `CVN_WATCHDOG_MS=<мс>` | порог watchdog зависших фибр (debug): `cvn-watchdog`, дамп `cvn-fibers`/`cvn-fiber`, отчёт `reason: "watchdog"` |
 | `CVN_ARENA_STATS=1` | при `arenaReset`/`destroy` печатать в stderr трафик арены: `[arena] reset\|destroy: traffic=… byte(s), allocs=…, since_reset=… byte(s)`; `(not reset)` — область уничтожена без сброса |
-| `CVN_STATS=1` | счётчики fiber-исполнителя (строка `key=value`) |
-| `CVN_WATCHDOG_MS` | порог watchdog зависших фибр (debug) |
-| `CVN_LOG_LEVEL`, `CVN_LOG_TARGET` | уровень и приёмник журнала рантайма |
+| `CVN_FIBER_CONTEXT=asm\|ucontext` | переключатель контекста фибр на POSIX (x86_64): `asm` — свой переключатель, `ucontext` — системный |
+| `CVN_NO_AFD=1` | Windows: не использовать AFD-опрос, остаётся `WSAPoll` |
+| `CVN_SHUTDOWN_GRACE_MS=<мс>` | окно grace-завершения при Ctrl+C/закрытии консоли (по умолчанию 5000) |
+| `CVN_LOG_LEVEL` | уровень журнала `core/log` по умолчанию (`trace`/`debug`/`info`/`warn`/`error`) |
+| `CVN_LOG_TARGET` | приёмник журнала по умолчанию: `stderr`, `stdout` или путь к файлу |
+| `CVN_LOG_COLORS=0\|1` | цвета журнала по умолчанию |
+| `CVN_LOG_TIME=0\|1` | отметки времени журнала по умолчанию (по умолчанию включены) |
+| `CVN_LOG_QUEUE=<N>` | размер очереди асинхронного журнала (без блокировки пишущего потока) |
+| `NO_COLOR`, `TERM` | стандартные: отключение цветов журнала и признак терминала |
 
 ## Чего не делать
 
