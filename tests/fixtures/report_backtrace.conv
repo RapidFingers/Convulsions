@@ -1,0 +1,13 @@
+{.profile: system.}
+
+# Backtrace в cvn-report.json: кадры стека с адресами; кадры процедур .conv
+# расшифровываются по встроенной карте (proc + site = файл:строка), кадры
+# рантайма помечаются kind=external.
+proc inner(): !void =
+  panic("bt-boom")
+
+proc middle(): !void =
+  try inner()
+
+proc main(): !void =
+  try middle()

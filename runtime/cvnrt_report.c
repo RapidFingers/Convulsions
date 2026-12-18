@@ -12,9 +12,13 @@
  * malloc и лока. Для чтения site/fiber вызывается cvn_panic_get_info (только
  * TLS и атомарные чтения).
  */
+#ifndef _WIN32
+#define _DEFAULT_SOURCE 1
+#endif
 #include "cvnrt_report.h"
 
 #include <stdatomic.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,7 +35,13 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#if defined(__linux__) || defined(__APPLE__)
+#include <execinfo.h>
+#define CVN_REPORT_HAVE_EXECINFO 1
 #endif
+#endif
+
+#define CVN_REPORT_BT_MAX 32
 
 #define CVN_REPORT_LOG_LINES 32
 #define CVN_REPORT_LOG_LINE 160
@@ -49,6 +59,66 @@ static cvn_report_fibers_fn g_fibers_fn = NULL;
 
 void cvn_report_set_stats_fn(cvn_report_stats_fn fn) { g_stats_fn = fn; }
 void cvn_report_set_fibers_fn(cvn_report_fibers_fn fn) { g_fibers_fn = fn; }
+
+/* --- Встроенная карта процедур и backtrace --------------------------------- */
+
+static const cvn_map_proc *g_map = NULL;
+static int g_map_count = 0;
+
+void cvn_rt_set_map_table(const cvn_map_proc *procs, int count) {
+  g_map = procs;
+  g_map_count = count > 0 ? count : 0;
+}
+
+/* Адрес → процедура модуля: ищем сегмент (процедуры модуля + маркер конца с
+   cname == NULL), затем в нём ближайшую процедуру с addr <= frame. Кадр вне
+   сегмента (или без карты) — external. */
+static int rep_map_resolve(unsigned long long addr,
+                           const cvn_map_proc **out) {
+  int i, seg = 0;
+  if (g_map == NULL || g_map_count <= 0)
+    return 0;
+  for (i = 0; i <= g_map_count; i++) {
+    if (i == g_map_count || g_map[i].cname == NULL) {
+      if (i < g_map_count) {
+        unsigned long long end = (unsigned long long)(uintptr_t)g_map[i].addr;
+        const cvn_map_proc *best = NULL;
+        int k;
+        for (k = seg; k < i; k++) {
+          unsigned long long pa =
+              (unsigned long long)(uintptr_t)g_map[k].addr;
+          if (pa <= addr &&
+              (best == NULL ||
+               pa > (unsigned long long)(uintptr_t)best->addr))
+            best = &g_map[k];
+        }
+        if (best != NULL && addr < end) {
+          *out = best;
+          return 1;
+        }
+      }
+      seg = i + 1;
+    }
+  }
+  return 0;
+}
+
+/* Захват адресов возврата текущего стека (в т.ч. фибры): CaptureStackBackTrace
+   на Windows, backtrace() на POSIX. Кадры идут от точки вызова вниз. */
+static int rep_capture_backtrace(void **frames, int max) {
+#ifdef _WIN32
+  USHORT n = CaptureStackBackTrace(0, (ULONG)max, frames, NULL);
+  if (n > (USHORT)max)
+    n = (USHORT)max;
+  return (int)n;
+#elif defined(CVN_REPORT_HAVE_EXECINFO)
+  return backtrace(frames, max);
+#else
+  (void)frames;
+  (void)max;
+  return 0;
+#endif
+}
 
 void cvn_report_log_line(const char *line, int64_t len) {
   char *dst;
@@ -528,7 +598,33 @@ int cvn_report_write(const char *reason, int exitCode, const char *message,
     }
     if (n > 0)
       fputs("\n  ", f);
-    fputs("],\n  \"backtrace\": [],\n  \"fibers\": [", f);
+    fputs("],\n  \"backtrace\": [", f);
+    {
+      void *frames[CVN_REPORT_BT_MAX];
+      int fn = rep_capture_backtrace(frames, CVN_REPORT_BT_MAX);
+      int fi;
+      for (fi = 0; fi < fn; fi++) {
+        unsigned long long a = (unsigned long long)(uintptr_t)frames[fi];
+        const cvn_map_proc *mp = NULL;
+        fputs(fi > 0 ? ",\n    " : "\n    ", f);
+        fprintf(f, "{ \"addr\": \"0x%llx\"", a);
+        if (rep_map_resolve(a, &mp)) {
+          char sitebuf[1024];
+          snprintf(sitebuf, sizeof sitebuf, "%s:%d",
+                   mp->file != NULL ? mp->file : "?", mp->line);
+          fputs(", \"kind\": \"conv\", \"proc\": ", f);
+          rep_json_str(f, mp->cname);
+          fputs(", \"site\": ", f);
+          rep_json_str(f, sitebuf);
+        } else {
+          fputs(", \"kind\": \"external\"", f);
+        }
+        fputs(" }", f);
+      }
+      if (fn > 0)
+        fputs("\n  ", f);
+    }
+    fputs("],\n  \"fibers\": [", f);
     {
       cvn_report_fiber fl[64];
       int fc = 0;

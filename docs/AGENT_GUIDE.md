@@ -112,7 +112,13 @@ exit 128 + номер сигнала: `SIGSEGV` 139, `SIGABRT` 134, `SIGBUS` 135
   "stats": { "spawns": 1, "tasksDone": 1, "parks": 1, "contextSwitches": 1,
              "steals": 0, "fdWaits": 0, "fdConflicts": 0, "watchdogHits": 0 },
   "errorPath": [],
-  "backtrace": [],
+  "backtrace": [
+    { "addr": "0x7ff75a02c39a", "kind": "conv",
+      "proc": "cvn_m_..._inner", "site": "src/main.conv:6" },
+    { "addr": "0x7ff75a02c474", "kind": "conv",
+      "proc": "cvn_m_..._main", "site": "src/main.conv:12" },
+    { "addr": "0x7ff75a032e8b", "kind": "external" }
+  ],
   "fibers": [],
   "logTail": [ "INFO  tail-one", "INFO  tail-two" ]
 }
@@ -143,8 +149,32 @@ wait, stackUsed }`. `state` — `READY` | `RUNNING` | `WAITING` | `DONE`;
 `mark` — последняя метка `cvn_task_mark` этой задачи (или `null`); `wait` —
 на чём припаркована `WAITING`-задача: `await`, `yield`, `channel`, `event`,
 `sleep`, `fd`, `io` (или `null`); `stackUsed` — сколько байт стека занято
-от вершины (только POSIX, иначе `-1`). `backtrace` зарезервирован и пока
-пуст.
+от вершины (только POSIX, иначе `-1`).
+
+`backtrace` — кадры стека на момент отчёта (до 32, от точки вызова вниз):
+`{ addr, kind, proc?, site? }`. `addr` — адрес возврата (`0x…`); `kind` —
+`conv` (адрес попал в процедуру `.conv` по встроенной карте: есть `proc` —
+C-имя процедуры — и `site` — `файл:строка` объявления) или `external`
+(рантайм, CRT, система — только `addr`). Кадры сняты с того стека, где
+случился сбой (в т.ч. с фибры), поэтому `kind: "conv"` даёт цепочку вызовов
+`.conv` (`inner → middle → main`). В сигнальном пути `backtrace` пуст, а без
+встроенной карты (release без `--line-map`) все кадры — `external`.
+
+### Встроенная карта процедур
+
+При `lineMapEnabled` (debug по умолчанию, `--line-map` в release) кодоген
+эмитит в образ файл `cvn_map.c` с таблицей `cvn_map_procs[]`: адрес, C-имя,
+файл `.conv` и строка объявления каждой процедуры; после процедур модуля —
+маркер конца модуля (`cname == NULL`, функция `cvn_map_end_<модуль>`).
+Таблица регистрируется из `main` (или `cvn_lib_init` в `--lib`) вызовом
+`cvn_rt_set_map_table(cvn_map_procs, cvn_map_proc_count)`, поэтому
+расшифровка адресов работает и без `cvn.map.json` рядом с бинарником.
+Рантайм ищет адрес в сегменте модуля (от первой процедуры до маркера конца)
+и берёт ближайшую процедуру с `addr <= кадр`; кадр вне сегментов — `external`.
+Определение: `cvn_map_proc` в `runtime/cvnrt.h`, `rep_map_resolve` и
+`rep_capture_backtrace` в `runtime/cvnrt_report.c` (`CaptureStackBackTrace`
+на Windows, `backtrace()` на POSIX), генерация — `emitMapTable` в
+`src/cvnc/cgen.nim`.
 
 ### Watchdog и дамп фибр (`reason: "watchdog"`)
 

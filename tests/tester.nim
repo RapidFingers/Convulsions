@@ -4195,6 +4195,77 @@ group("e2e-runtime"):
         checkEq rd["errorPath"].len, 0,
                 "report-errorpath-noflag: без флага errorPath пуст"
 
+# ------------------------------- e2e: backtrace и встроенная карта процедур
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_backtrace.conv", "report_backtrace",
+                         @["--debug"])
+    checkEq b.code, 0, "report-backtrace: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_backtrace"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 2, "report-backtrace: код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-backtrace: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "panic", "report-backtrace: reason"
+        let bt = rd["backtrace"]
+        check bt.len >= 3, "report-backtrace: кадры backtrace"
+        var convProcs: seq[string]
+        var convSites: seq[string]
+        var extCount = 0
+        for fr in bt:
+          check fr.hasKey("addr"), "report-backtrace: addr у кадра"
+          check fr.hasKey("kind"), "report-backtrace: kind у кадра"
+          if fr["kind"].getStr == "conv":
+            convProcs.add fr["proc"].getStr
+            convSites.add fr["site"].getStr
+          elif fr["kind"].getStr == "external":
+            inc extCount
+        check convProcs.len >= 3, "report-backtrace: кадры conv"
+        check extCount >= 1, "report-backtrace: кадры external"
+        var sawInner = false
+        var sawMiddle = false
+        var sawMain = false
+        for i, p in convProcs:
+          if p.endsWith("_inner"): sawInner = true
+          if p.endsWith("_middle"): sawMiddle = true
+          if p.endsWith("_main"): sawMain = true
+          check "report_backtrace.conv:" in convSites[i],
+                "report-backtrace: сайт .conv у кадра"
+        check sawInner and sawMiddle and sawMain,
+              "report-backtrace: стек inner→middle→main"
+
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_backtrace.conv", "report_backtrace_maplib",
+                         @["--line-map"])
+    checkEq b.code, 0, "report-backtrace(rel): собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_backtrace_maplib"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 2, "report-backtrace(rel): код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        let bt = rd["backtrace"]
+        var convCount = 0
+        for fr in bt:
+          if fr.hasKey("kind") and fr["kind"].getStr == "conv" and
+             "site" in fr and "report_backtrace.conv:" in fr["site"].getStr:
+            inc convCount
+        check convCount >= 1,
+              "report-backtrace(rel, --line-map): карта в образе и в release"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

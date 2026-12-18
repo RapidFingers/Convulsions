@@ -128,6 +128,19 @@ typedef struct cvn_errdiag {
   const char *message; /* NULL — стандартное сообщение по коду */
 } cvn_errdiag;
 
+/* Встроенная карта процедур (cvn-map-1): заполняется кодогенератором при
+   lineMapEnabled (debug по умолчанию, --line-map в release) и регистрируется
+   из main/библиотечной инициализации. Запись с cname == NULL — маркер конца
+   модуля: addr сразу за последней процедурой модуля. Рантайм расшифровывает
+   по этой таблице адреса backtrace (procedure at file:line). */
+typedef struct cvn_map_proc {
+  const void *addr;
+  const char *cname;
+  const char *file;
+  int line;
+} cvn_map_proc;
+void cvn_rt_set_map_table(const cvn_map_proc *procs, int count);
+
 /* !string */
 typedef struct cvn_result_string {
   uint32_t tag;
