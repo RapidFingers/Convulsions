@@ -514,6 +514,13 @@ void              cvn_rt_set_diag_table(const cvn_errdiag *table, int count);
 const char       *cvn_error_origin_text(cvn_error e);
 /* Сообщение сайта fail либо стандартное сообщение по коду (не NULL). */
 const char       *cvn_error_text(cvn_error e);
+/* Путь ошибки (поле errorPath в cvn-report.json): кольцо последних сайтов
+   ошибки в TLS потока. Заполняется кодогенерацией при --error-path (debug):
+   push на fail и неявном propagate, reset при входе в catch. */
+void              cvn_err_path_push(const char *site);
+void              cvn_err_path_reset(void);
+int               cvn_err_path_count(void);
+const char       *cvn_err_path_at(int idx);
 
 #ifdef __cplusplus
 }

@@ -73,6 +73,36 @@ void cvn_report_log_line(const char *line, int64_t len) {
 
 int cvn_report_log_tail_count(void) { return g_log_count; }
 
+/* --- Кольцо пути ошибки (errorPath отчёта, TLS потока) -------------------- */
+
+#define CVN_ERR_PATH_MAX 16
+
+static _Thread_local const char *g_err_path[CVN_ERR_PATH_MAX];
+static _Thread_local int g_err_path_n = 0;
+
+void cvn_err_path_push(const char *site) {
+  int i;
+  if (site == NULL)
+    return;
+  if (g_err_path_n < CVN_ERR_PATH_MAX) {
+    g_err_path[g_err_path_n++] = site;
+    return;
+  }
+  for (i = 1; i < CVN_ERR_PATH_MAX; i++)
+    g_err_path[i - 1] = g_err_path[i];
+  g_err_path[CVN_ERR_PATH_MAX - 1] = site;
+}
+
+void cvn_err_path_reset(void) { g_err_path_n = 0; }
+
+int cvn_err_path_count(void) { return g_err_path_n; }
+
+const char *cvn_err_path_at(int idx) {
+  if (idx < 0 || idx >= g_err_path_n)
+    return "";
+  return g_err_path[idx];
+}
+
 const char *cvn_report_log_tail_at(int idx) {
   int start;
   if (idx < 0 || idx >= g_log_count)
@@ -306,7 +336,15 @@ static CVN_NORETURN void rep_signal_emit(const char *name, int exitCode) {
     if (n > 0)
       rb_ch(&b, ' ');
   }
-  rb_put(&b, "},\n  \"errorPath\": [],\n  \"backtrace\": [],\n"
+  rb_put(&b, "},\n  \"errorPath\": [");
+  n = cvn_err_path_count();
+  for (i = 0; i < n; i++) {
+    rb_put(&b, i > 0 ? ",\n    " : "\n    ");
+    rb_str(&b, cvn_err_path_at(i));
+  }
+  if (n > 0)
+    rb_put(&b, "\n  ");
+  rb_put(&b, "],\n  \"backtrace\": [],\n"
              "  \"fibers\": [],\n  \"logTail\": [");
   n = cvn_report_log_tail_count();
   for (i = 0; i < n; i++) {
@@ -480,9 +518,15 @@ int cvn_report_write(const char *reason, int exitCode, const char *message,
       if (n > 0)
         fputc(' ', f);
     }
-    fputs("},\n  \"errorPath\": [],\n  \"backtrace\": [],\n"
-          "  \"fibers\": [],\n  \"logTail\": [",
-          f);
+    fputs("},\n  \"errorPath\": [", f);
+    n = cvn_err_path_count();
+    for (i = 0; i < n; i++) {
+      fputs(i > 0 ? ",\n    " : "\n    ", f);
+      rep_json_str(f, cvn_err_path_at(i));
+    }
+    if (n > 0)
+      fputs("\n  ", f);
+    fputs("],\n  \"backtrace\": [],\n  \"fibers\": [],\n  \"logTail\": [", f);
     n = cvn_report_log_tail_count();
     for (i = 0; i < n; i++) {
       fputs(i > 0 ? ",\n    " : "\n    ", f);

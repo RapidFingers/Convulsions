@@ -1330,7 +1330,7 @@ proc emitInstr(e: var Emitter; f: var Frame; hp: HirProc; ins: HirInstr;
   # сохраняются только на время эмиссии, поэтому переиспользуем её с начала.
   f.scratchUsed = 0
   case ins.op
-  of hiNop:
+  of hiNop, hiErrPathReset:
     discard
   of hiPoolConfigure, hiPoolCount:
     nativeFail("E-NATIVE-UNSUPPORTED",

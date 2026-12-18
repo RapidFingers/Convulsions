@@ -132,9 +132,21 @@ exit 128 + номер сигнала: `SIGSEGV` 139, `SIGABRT` 134, `SIGBUS` 135
 виде, как они ушли в приёмник (без цветов и `\n`; хранится в кольце
 `runtime/cvnrt_report.c`, заполняется из `runtime/cvnrt_log.c`).
 
-`errorPath`, `backtrace`, `fibers` зарезервированы и пока пусты.
+`errorPath` — кольцо последних сайтов ошибки (до 16, `файл:строка`) в TLS
+потока: заполняется при `fail` и неявном `propagate`, вход в `catch`
+сбрасывает сегмент. Пишется только в debug-сборке с флагом `--error-path`
+(см. ниже); без него — `[]`. `backtrace`, `fibers` зарезервированы и пока
+пусты.
 
-### Перехват сигналов (`reason: "signal"`)
+### Путь ошибки (`--error-path`, только debug)
+
+`cvn build app.conv --debug --error-path` включает в сгенерированном C вызовы
+`cvn_err_path_push("файл:строка")` на `fail(...)` и на неявном `propagate`
+(`hiFail`/`hiRetErrFrom` в `src/cvnc/cgen.nim`, сайты ставит `lower.nim`), а
+в начале обработчика `catch` — `cvn_err_path_reset()`. Кольцо хранится в TLS
+(`runtime/cvnrt_report.c`, `cvn_err_path_push`/`cvn_err_path_reset`/
+`cvn_err_path_count`/`cvn_err_path_at` из `cvnrt.h`), поэтому у каждой фибры
+свой путь ошибки. В release-сборке флаг игнорируется (вызовы не эмитятся).
 
 Перехватчик устанавливается автоматически при старте программы
 (`cvn_rt_init` → `cvn_report_signal_install` в `runtime/cvnrt_report.c`):

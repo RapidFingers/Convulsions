@@ -96,6 +96,9 @@ type
     ## По умолчанию включено в debug (не --release); --no-line-map выключает.
     lineMap*: bool
     noLineMap*: bool
+    ## --error-path: кольцо последних сайтов ошибки (cvn_err_path_push) в
+    ## debug-C; сбрасывается при входе в catch. Только debug-сборка.
+    errorPath*: bool
 
 proc defaultSearchPaths*(): seq[string] =
   let app = getAppDir()
@@ -164,6 +167,10 @@ proc lineMapEnabled*(opts: BuildOptions): bool =
   ## По умолчанию — в debug; --line-map включает и в release, --no-line-map
   ## выключает и в debug.
   opts.lineMap or (not opts.release and not opts.noLineMap)
+
+proc errorPathEnabled*(opts: BuildOptions): bool =
+  ## Путь ошибки в отчёте (поле errorPath): только debug и только с флагом.
+  opts.errorPath and not opts.release
 
 proc leakCheckName*(m: LeakCheck): string =
   case m

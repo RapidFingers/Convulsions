@@ -354,6 +354,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "  " & localName(ins.dst) & " = (" & localName(ins.a) &
             " == NULL);\n"
   of hiFail:
+    if prog.opts.errorPathEnabled and ins.where.len > 0:
+      acc.add "  cvn_err_path_push(" & cStringLit(ins.where) & ");\n"
     acc.add "  memset(&" & localName(ins.dst) & ", 0, sizeof " &
             localName(ins.dst) & ");\n"
     let origin = "(uint16_t)" & $ins.imm
@@ -719,6 +721,8 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
     acc.add "  ret.u.ok = " & localName(ins.a) & ";\n"
     acc.add "  return ret;\n"
   of hiRetErrFrom:
+    if prog.opts.errorPathEnabled and ins.where.len > 0:
+      acc.add "  cvn_err_path_push(" & cStringLit(ins.where) & ");\n"
     let srcT = hp.slotTypes[ins.a]
     let errExpr =
       if srcT.kind == tyResult and srcT.elem.kind == tyVoid:
@@ -759,6 +763,9 @@ proc emitInstr(acc: var string; prog: Program; hp: HirProc; sym: Symbol;
   of hiPoolCount:
     acc.add "  " & localName(ins.dst) & " = cvn_pool_family_count(" &
             $ins.imm & ");\n"
+  of hiErrPathReset:
+    if prog.opts.errorPathEnabled:
+      acc.add "  cvn_err_path_reset();\n"
   of hiNop:
     discard
 

@@ -145,10 +145,11 @@ proc emitCleanups(l: Lower; onError: bool; errSrc = -1) =
   l.cleanupOrigSlot = savedOrigSlot
   l.cleanupCanFail = savedCanFail
 
-proc emitPropagateError(l: Lower; src: int) =
+proc emitPropagateError(l: Lower; src: int; where: string = "") =
   ## Единая точка «ошибка уходит из функции». Внутри тела очистки она не
   ## прерывает цепочку: ошибка запоминается, репортится и завершает только
-  ## текущее тело; остальные очистки выполняет драйвер.
+  ## текущее тело; остальные очистки выполняет драйвер. where — сайт
+  ## неявного propagate для кольца пути ошибки (--error-path).
   if l.inCleanup:
     let err = l.newSlot(l.errVoidT)
     var ex = newInstr(hiExtractErr)
@@ -160,12 +161,14 @@ proc emitPropagateError(l: Lower; src: int) =
     cf.dst = l.cleanupErrSlot
     cf.b = l.cleanupOrigSlot
     cf.label = l.cleanupFailLabel
+    cf.where = where
     l.emit(cf)
     l.cleanupCanFail = true
     return
   l.emitCleanups(true, src)
   var re = newInstr(hiRetErrFrom)
   re.a = src
+  re.where = where
   l.emit(re)
 
 proc internString(l: Lower; s: string): int =
@@ -409,7 +412,7 @@ proc isValueExprKind(k: NodeKind): bool =
         nkUnary, nkBinary, nkTry, nkTryBlock, nkCatch, nkAwait, nkSpawn,
         nkDeref, nkArrayLit, nkIndex, nkCast, nkAddr}
 
-proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
+proc lowerTrySlot(l: Lower; src: int; okType: Type; where: string = ""): int =
   if l.regions.len > 0:
     # Внутри региона `try: ... catch:` ошибка уходит не из процедуры,
     # а на метку обработчика.
@@ -444,7 +447,7 @@ proc lowerTrySlot(l: Lower; src: int; okType: Type): int =
   j.label = contL
   l.emit(j)
   l.emit(newInstr(hiLabel).withLabel(errL))
-  l.emitPropagateError(src)
+  l.emitPropagateError(src, where)
   l.emit(newInstr(hiLabel).withLabel(contL))
   result = dst
 
@@ -982,6 +985,7 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
       ins.a = c
       ins.imm = int64(n.originId)
       ins.typeRef = n.typeRef
+      ins.where = l.curFile & ":" & $n.line
       l.emit(ins)
       return
     if callee.builtin in ["errorDetail", "errorMessage", "errorOrigin"]:
@@ -1148,6 +1152,9 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
     j.label = endL
     l.emit(j)
     l.emit(newInstr(hiLabel).withLabel(errL))
+    # catch разобрал ошибку своего сегмента: путь ошибки сбрасывается, чтобы
+    # следующая ошибка начиналась с чистого кольца.
+    l.emit(newInstr(hiErrPathReset))
     let intTy = newType(tyInt, "int")
     let cs = l.newSlot(intTy)
     var ge = newInstr(hiResultErrCode)
@@ -1189,12 +1196,12 @@ proc lowerExprRaw(l: Lower; n: AstNode): int =
         l.emit(newInstr(hiLabel).withLabel(nextL))
     discard l.catchErrSlots.pop()
     if not hasElse:
-      l.emitPropagateError(src)
+      l.emitPropagateError(src, l.curFile & ":" & $n.line)
     l.emit(newInstr(hiLabel).withLabel(endL))
     result = dst
   of nkTry:
     let src = l.lowerExpr(n.operand)
-    result = l.lowerTrySlot(src, n.typ)
+    result = l.lowerTrySlot(src, n.typ, l.curFile & ":" & $n.line)
   else:
     fail("E-INTERNAL", l.prog.entry.file, n.line, n.col,
          "выражение не понижено: " & $n.kind)
@@ -1205,7 +1212,7 @@ proc lowerExpr(l: Lower; n: AstNode): int =
     n.typ = n.autoResultType
     result = l.lowerExprRaw(n)
     n.typ = okType
-    result = l.lowerTrySlot(result, okType)
+    result = l.lowerTrySlot(result, okType, l.curFile & ":" & $n.line)
   else:
     result = l.lowerExprRaw(n)
 
@@ -1546,7 +1553,7 @@ proc lowerStmt(l: Lower; n: AstNode) =
         j.label = endL
         l.emit(j)
         l.emit(newInstr(hiLabel).withLabel(errL))
-        l.emitPropagateError(v)
+        l.emitPropagateError(v, l.curFile & ":" & $n.line)
         l.emit(newInstr(hiLabel).withLabel(endL))
       else:
         l.emitCleanups(false)
@@ -1610,7 +1617,7 @@ proc lowerCatchAction(l: Lower; action: AstNode; src: int; dst: int;
                       endL: int) =
   case action.kind
   of nkPropagate:
-    l.emitPropagateError(src)
+    l.emitPropagateError(src, l.curFile & ":" & $action.line)
   of nkBreak, nkContinue, nkReturn:
     l.lowerStmt(action)
   else:
@@ -1646,6 +1653,8 @@ proc lowerRegion(l: Lower; n: AstNode): int =
   j.label = endL
   l.emit(j)
   l.emit(newInstr(hiLabel).withLabel(errL))
+  # catch разобрал ошибку своего сегмента: путь ошибки сбрасывается.
+  l.emit(newInstr(hiErrPathReset))
   let intTy = newType(tyInt, "int")
   let cs = l.newSlot(intTy)
   var ge = newInstr(hiResultErrCode)
@@ -1682,7 +1691,7 @@ proc lowerRegion(l: Lower; n: AstNode): int =
       l.emit(newInstr(hiLabel).withLabel(nextL))
   discard l.catchErrSlots.pop()
   if not hasElse:
-    l.emitPropagateError(errSlot)
+    l.emitPropagateError(errSlot, l.curFile & ":" & $n.line)
   l.emit(newInstr(hiLabel).withLabel(endL))
   result = -1
 

@@ -4147,6 +4147,54 @@ group("e2e-runtime"):
         checkEq rd["exitCode"].getInt, 134, "report-sigabrt: exitCode"
         checkEq rd["message"].getStr, "SIGABRT", "report-sigabrt: message"
 
+# -------------------------------------- e2e: путь ошибки (--error-path, debug)
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_errorpath.conv", "report_errorpath",
+                         @["--debug", "--error-path"])
+    checkEq b.code, 0, "report-errorpath: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_errorpath"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 2, "report-errorpath: код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "report-errorpath: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["reason"].getStr, "panic", "report-errorpath: reason"
+        let ep = rd["errorPath"]
+        checkEq ep.len, 1, "report-errorpath: сайт fail в main (catch сброшен)"
+        if ep.len == 1:
+          let s = ep[0].getStr
+          check "report_errorpath.conv:" in s,
+                "report-errorpath: сайт с файлом"
+          check s.endsWith(":19"), "report-errorpath: строка fail в main (" & s & ")"
+
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("report_errorpath.conv", "report_errorpath_noflag",
+                         @["--debug"])
+    checkEq b.code, 0, "report-errorpath-noflag: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_errorpath_noflag"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 2, "report-errorpath-noflag: код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath),
+            "report-errorpath-noflag: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["errorPath"].len, 0,
+                "report-errorpath-noflag: без флага errorPath пуст"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

@@ -1,0 +1,20 @@
+{.profile: system.}
+import core/console
+
+# Путь ошибки (errorPath отчёта): --error-path в debug-сборке.
+# 1) leaf() с ошибкой, пойманной в main: propagate кладёт сайты в кольцо,
+#    вход в catch сбрасывает сегмент — в отчёт они не попадают.
+# 2) fail в main без обработки остаётся в кольце и попадает в errorPath
+#    отчёта, который пишется по panic.
+proc leaf(): !int {.propagate.} =
+  let x = fail[int](error.Invalid)
+  return x
+
+proc main(): !void =
+  let v = leaf() catch:
+    error.Invalid => 0
+    else => 1
+  if v != 0:
+    panic("unexpected")
+  let r = fail[int](error.Invalid)
+  panic("errorpath-boom")

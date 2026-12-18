@@ -16,7 +16,8 @@ type
     hiObjFree, hiSizeof, hiAlignof, hiOffsetof, hiSpawn, hiAwait,
     hiJsonEncode, hiJsonDecode, hiJsonFree, hiIsNull, hiFail,
     hiStrPtr, hiPtrOffset, hiPtrCast, hiPtrLoad, hiPtrStore, hiAddrSlot,
-    hiResultErrCode, hiArrayLit, hiElemAddr, hiReinterpret, hiPoolConfigure, hiPoolCount, hiNop
+    hiResultErrCode, hiArrayLit, hiElemAddr, hiReinterpret, hiPoolConfigure, hiPoolCount,
+    hiErrPathReset, hiNop
 
   HirInstr* = object
     op*: HirOp
