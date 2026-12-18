@@ -28,6 +28,9 @@ type
     ## Неявная точка выхода ошибки (Н8): auto-try или catch без else.
     file*: string
     line*, col*: int
+    ## Конец фрагмента, если он известен по виду узла (ключевое слово try/catch);
+    ## 0 — неизвестен, диагностика заполнит endLine=line, endCol=col.
+    endLine*, endCol*: int
     procName*: string
     procFile*: string
     procLine*: int
@@ -295,6 +298,21 @@ proc registerErrDiag(s: Sema; where: AstNode; message: string): int =
   s.prog.errDiags.add ErrDiag(origin: origin, message: message)
   s.prog.errDiags.len - 1
 
+proc nodeSpanEnd(n: AstNode): tuple[el, ec: int] =
+  ## Конец спана узла, известный по его виду: ключевое слово try/catch,
+  ## имя идентификатора, литерал. (0, 0) — конец неизвестен (диагностика
+  ## заполнит endLine=line, endCol=col). Агент видит границы фрагмента.
+  if n == nil:
+    return
+  case n.kind
+  of nkTry, nkTryBlock: (n.line, n.col + 3)
+  of nkCatch: (n.line, n.col + 5)
+  of nkIdent: (n.line, n.col + (if n.name.len > 0: n.name.len else: 1))
+  of nkIntLit: (n.line, n.col + ($n.intVal).len)
+  of nkStrLit: (n.line, n.col + n.strVal.len + 2)
+  of nkCharLit: (n.line, n.col + 3)
+  else: (0, 0)
+
 proc recordPropSite(s: Sema; n: AstNode; kind: PropKind; callee: string;
                     isCall: bool; resultType: string) =
   ## Неявная точка выхода ошибки (Н8). Дедупликация по позиции и виду:
@@ -305,8 +323,10 @@ proc recordPropSite(s: Sema; n: AstNode; kind: PropKind; callee: string;
     if st.file == s.curMod.file and st.line == n.line and st.col == n.col and
        st.kind == kind:
       return
+  let sp = nodeSpanEnd(n)
   s.prog.propSites.add PropSite(
     file: s.curMod.file, line: n.line, col: n.col,
+    endLine: sp.el, endCol: sp.ec,
     procName: s.procSym.name, procFile: s.curMod.file,
     procLine: (if s.procSym.node != nil: s.procSym.node.line else: 0),
     procSymId: s.procSym.id, kind: kind, callee: callee, isCall: isCall,
@@ -2882,8 +2902,10 @@ proc analCall(s: Sema; n: AstNode): Type =
       if ct.kind != tyErrorCode:
         let arg = n.args[0]
         let hint = "допустимо: " & canonicalErrorNames()
+        let asp = nodeSpanEnd(arg)
         let e = newDiagSpan("E-FAIL-CODE", s.curMod.file, arg.line, arg.col,
-                            arg.line, arg.col,
+                            (if asp.el > 0: asp.el else: arg.line),
+                            (if asp.ec > 0: asp.ec else: arg.col),
                             "fail ожидает ErrorCode (error.X), получен " &
                               typeName(ct), hint)
         if arg.kind == nkIntLit and arg.intVal in 1 .. 13:
@@ -2896,9 +2918,13 @@ proc analCall(s: Sema; n: AstNode): Type =
       var message = ""
       if n.args.len == 2:
         if n.args[1].kind != nkStrLit:
-          fail("E-FAIL-MESSAGE", s.curMod.file, n.args[1].line, n.args[1].col,
-               "сообщение ошибки должно быть строковым литералом",
-               "для динамического текста логируйте до fail, не через ошибку")
+          let marg = n.args[1]
+          let msp = nodeSpanEnd(marg)
+          failSpan("E-FAIL-MESSAGE", s.curMod.file, marg.line, marg.col,
+                   (if msp.el > 0: msp.el else: marg.line),
+                   (if msp.ec > 0: msp.ec else: marg.col),
+                   "сообщение ошибки должно быть строковым литералом",
+                   "для динамического текста логируйте до fail, не через ошибку")
         message = n.args[1].strVal
       n.originId = s.registerErrDiag(n, message)
       let dt = s.typeFromNode(n.genericArgs[0])
@@ -3457,9 +3483,10 @@ proc analExprRaw(s: Sema; n: AstNode): Type =
        s.lookup("error") == nil:
       let code = errorCodeFor(n.fieldName)
       if code < 0:
-        let e = newDiag("E-ERROR-CODE", s.curMod.file, n.line, n.col,
-                        "неизвестный код ошибки: error." & n.fieldName,
-                        "допустимо: " & canonicalErrorNames())
+        let e = newDiagSpan("E-ERROR-CODE", s.curMod.file, n.line, n.col,
+                            n.line, n.col + 6 + n.fieldName.len,
+                            "неизвестный код ошибки: error." & n.fieldName,
+                            "допустимо: " & canonicalErrorNames())
         let cand = closestErrorName(n.fieldName)
         if cand.len > 0:
           e.fixits.add newFixit(s.curMod.file, n.line, n.col, n.line,

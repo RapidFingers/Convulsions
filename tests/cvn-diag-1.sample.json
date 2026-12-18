@@ -20,7 +20,7 @@
       "line": 10,
       "col": 11,
       "endLine": 10,
-      "endCol": 11,
+      "endCol": 14,
       "msg": "лишний try: внутри {.propagate.} ошибка разворачивается сама",
       "hint": "уберите try; исключение — try await"
     }

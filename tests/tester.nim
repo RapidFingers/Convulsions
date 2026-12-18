@@ -5911,6 +5911,61 @@ group("c-units"):
 
 group("c-units"):
   block:
+    # Спаны диагностик (этап A): конец фрагмента вместо endLine=line/endCol=col.
+    # W-TRY-* — слово try (col+3), W-CATCH-NO-ELSE — слово catch (col+5),
+    # E-FAIL-CODE — конец аргумента, E-ERROR-CODE — error.<имя>, E-PARSE — токен.
+    let jl = checkRun(@[fixtures / "lint_try.conv", "--lint",
+                        "--diagnostics=json", "--quiet"])
+    checkEq jl.code, 0, "diag span: lint exit 0"
+    let jd = parseJson(jl.output.strip)
+    var tryW = 0
+    for w in jd["warnings"]:
+      if w["code"].getStr in ["W-TRY-REDUNDANT", "W-TRY-NESTED"]:
+        checkEq w["endLine"].getInt, w["line"].getInt, "diag span: try endLine"
+        checkEq w["endCol"].getInt, w["col"].getInt + 3, "diag span: try = col+3"
+        inc tryW
+    check tryW >= 2, "diag span: два W-TRY-*"
+    let wc = checkRun(@[fixtures / "err_propagate_report.conv",
+                        "--diagnostics=json", "--quiet"])
+    checkEq wc.code, 0, "diag span: catch exit 0"
+    let wd = parseJson(wc.output.strip)
+    var sawCatch = false
+    for w in wd["warnings"]:
+      if w["code"].getStr == "W-CATCH-NO-ELSE":
+        sawCatch = true
+        checkEq w["endLine"].getInt, w["line"].getInt, "diag span: catch endLine"
+        checkEq w["endCol"].getInt, w["col"].getInt + 5, "diag span: catch = col+5"
+    check sawCatch, "diag span: W-CATCH-NO-ELSE найден"
+    let sdir = tmp / "diag_spans"
+    if not dirExists(sdir):
+      createDir(sdir)
+    let sf1 = sdir / "fail_code.conv"
+    writeFile(sf1, "{.profile: system.}\nproc main(): !void =\n  fail[void](3)\n")
+    let sr1 = checkRun(@[sf1, "--diagnostics=json", "--quiet"])
+    let sd1 = parseJson(sr1.output.strip)
+    let se1 = sd1["errors"][0]
+    checkEq se1["code"].getStr, "E-FAIL-CODE", "diag span: E-FAIL-CODE"
+    checkEq se1["endLine"].getInt, se1["line"].getInt, "diag span: fail-code endLine"
+    checkEq se1["endCol"].getInt, se1["col"].getInt + 1,
+            "diag span: fail-code = col+1 (цифра 3)"
+    let sf2 = sdir / "err_code_case.conv"
+    writeFile(sf2, "{.profile: system.}\nproc main(): !void =\n  fail[void](error.invalid)\n")
+    let sr2 = checkRun(@[sf2, "--diagnostics=json", "--quiet"])
+    let sd2 = parseJson(sr2.output.strip)
+    let se2 = sd2["errors"][0]
+    checkEq se2["code"].getStr, "E-ERROR-CODE", "diag span: E-ERROR-CODE"
+    checkEq se2["endCol"].getInt, se2["col"].getInt + 6 + "invalid".len,
+            "diag span: E-ERROR-CODE = error.<имя>"
+    let sf3 = sdir / "bad_parse.conv"
+    writeFile(sf3, "{.profile: system.}\nproc main(): !void =\n  let return = 1\n")
+    let sr3 = checkRun(@[sf3, "--diagnostics=json", "--quiet"])
+    let sd3 = parseJson(sr3.output.strip)
+    checkEq sd3["errors"][0]["code"].getStr, "E-PARSE", "diag span: E-PARSE"
+    check sd3["errors"][0]["endCol"].getInt > sd3["errors"][0]["col"].getInt,
+          "diag span: E-PARSE захватывает токен"
+
+group("c-units"):
+  block:
     # Линт --lint: W-TRY-REDUNDANT и W-TRY-NESTED, без --lint — тишина.
     let j = checkRun(@[fixtures / "lint_try.conv", "--lint",
                        "--diagnostics=json", "--quiet"])

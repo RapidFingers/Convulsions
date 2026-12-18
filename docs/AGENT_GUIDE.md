@@ -51,7 +51,7 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
   ],
   "warnings": [
     {"code": "W-TRY-REDUNDANT", "file": "src/net.conv", "line": 11, "col": 11,
-     "endLine": 11, "endCol": 11, "msg": "лишний try: внутри {.propagate.} ошибка разворачивается сама",
+     "endLine": 11, "endCol": 14, "msg": "лишний try: внутри {.propagate.} ошибка разворачивается сама",
      "hint": "уберите try: внутри {.propagate.} ошибка разворачивается сама, включая await"}
   ]
 }
@@ -59,7 +59,12 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 
 Поля: `code` — код диагностики (объяснение: `cvn explain <код>`);
 `file/line/col` — позиция 1-based; `endLine/endCol` — конец фрагмента
-(`endLine=line`, `endCol=col`, если конец неизвестен); `hint` — готовая
+(`endCol` — за последним символом фрагмента): у ошибок парсера — конец
+токена, у `E-FAIL-CODE`/`E-FAIL-MESSAGE` — конец аргумента-литерала или имени,
+у `E-ERROR-CODE` — `error.<имя>`, у `W-CATCH-NO-ELSE` — слово `catch`
+(`col+5`), у `W-TRY-*` — слово `try` (`col+3`). Где конец вычислить нельзя
+(например, `W-POOL-DEPRECATED`, сообщения sema без токена) — `endLine=line`,
+`endCol=col`; `hint` — готовая
 подсказка правки; `fixits` — массив машинных правок (может быть пустым).
 Элемент `fixits`: `{"file", "line", "col", "endLine", "endCol", "text"}` —
 заменить спан `[line:col, endLine:endCol]` в `file` на `text`. Правки сейчас
