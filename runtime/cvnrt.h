@@ -141,6 +141,16 @@ typedef struct cvn_map_proc {
 } cvn_map_proc;
 void cvn_rt_set_map_table(const cvn_map_proc *procs, int count);
 
+/* Hot-allocations (поле hotAllocations в cvn-stats.json): топ сайтов
+   аллокаций debug-аллокатора — число и байты за всю жизнь процесса.
+   Заполняет cvn_dbg_hot_snapshot (cvnrt_debug.c, weak в cvnrt_stats.c). */
+typedef struct cvn_stats_hot_alloc {
+  const char *site;
+  const char *tag;
+  unsigned long long count;
+  unsigned long long bytes;
+} cvn_stats_hot_alloc;
+
 /* !string */
 typedef struct cvn_result_string {
   uint32_t tag;

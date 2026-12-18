@@ -1,0 +1,36 @@
+{.profile: system.}
+import core/mem
+import core/console
+
+# Hot-allocations: две площадки выделения объектов через debug-аллокатор.
+# churn() выделяет 10 узлов в цикле, main — ещё 2: cvn-stats.json (CVN_STATS=json)
+# должен показать топ по байтам (10 аллокаций по sizeof(Node) выше 2).
+type
+  Node* = object
+    id*: int
+
+proc churn(a: Allocator): !void =
+  var i = 0
+  while i < 10:
+    let n = try a.create(Node)
+    n.id = i
+    a.free(n)
+    i = i + 1
+
+proc task(): !int =
+  return 7
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  try churn(d)
+  var k = 0
+  while k < 2:
+    let n = try d.create(Node)
+    n.id = k
+    d.free(n)
+    k = k + 1
+  let t = spawn task()
+  let v = try await t
+  assert(v == 7)
+  try println("hot-alloc-ok")

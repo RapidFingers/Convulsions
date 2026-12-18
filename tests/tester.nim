@@ -4972,6 +4972,43 @@ group("e2e-runtime"):
       check "cvn-stats v=1" in r2.output,
             "stats-json: CVN_STATS=1 печатает строку key=value"
 
+# Hot-allocations (CVN_STATS=json): топ сайтов аллокаций debug-аллокатора в
+# cvn-stats.json — число и байты по площадкам (churn: 10×sizeof(Node), main: 2).
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("alloc_hot_sites.conv", "alloc_hot_sites",
+                         @["--debug"])
+    checkEq b.code, 0, "hot-alloc: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repDir = tmp / "report_hot_alloc"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_STATS", "json")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_STATS", "")
+      checkEq r.code, 0, "hot-alloc: код 0 (" & r.output & ")"
+      check "hot-alloc-ok" in r.output, "hot-alloc: stdout"
+      let spath = repDir / "cvn-stats.json"
+      check fileExists(spath), "hot-alloc: cvn-stats.json создан"
+      if fileExists(spath):
+        let sd = parseJson(readFile(spath))
+        let hot = sd["hotAllocations"]
+        check hot.len >= 2, "hot-alloc: hotAllocations непуст"
+        if hot.len >= 2:
+          checkEq hot[0]["tag"].getStr, "Node",
+                  "hot-alloc: тип верхней площадки"
+          checkEq hot[0]["count"].getInt, 10,
+                  "hot-alloc: 10 аллокаций в цикле"
+          checkEq hot[0]["bytes"].getInt, 80,
+                  "hot-alloc: 80 байт в цикле"
+          check "alloc_hot_sites.conv:15" in hot[0]["site"].getStr,
+                "hot-alloc: сайт верхней площадки .conv:строка"
+          checkEq hot[1]["count"].getInt, 2, "hot-alloc: вторая площадка"
+          check hot[0]["bytes"].getInt >= hot[1]["bytes"].getInt,
+                "hot-alloc: сортировка по байтам"
+
 # Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
 # когда домены объявлены. Программа без прагм остаётся прежней.
 group("e2e-runtime"):

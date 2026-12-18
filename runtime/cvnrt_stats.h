@@ -54,6 +54,10 @@ void cvn_stats_print(FILE *f, int workers, int stack_kb);
    hypotheses — готовые подозрительные паттерны. */
 void cvn_stats_write_json(int workers, int stack_kb);
 
+/* Hot-allocations: cvn_stats_write_json спрашивает cvn_dbg_hot_snapshot
+   (weak-символ из cvnrt_debug.c, тип cvn_stats_hot_alloc — в cvnrt.h). В
+   сборке без debug-аллокатора символ не определён — hotAllocations пуст. */
+
 static inline void cvn_stats_inc(int counter) {
   if (cvn_stats_enabled)
     cvn_stats_bump(counter);

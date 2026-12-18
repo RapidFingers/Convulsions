@@ -24,6 +24,37 @@ int cvn_stats_enabled = 0;
 static int g_stats_json = 0;
 static _Atomic uint64_t g_counters[CVN_ST_COUNT];
 
+/* Снимок hot-allocations из debug-аллокатора: символ определён в
+   cvnrt_debug.c; в сборке без него — NULL (hotAllocations пуст). Weak, чтобы
+   cvnrt_stats.c не тянул cvnrt_debug.c и наоборот. */
+#if defined(__GNUC__) || defined(__clang__)
+extern int cvn_dbg_hot_snapshot(cvn_stats_hot_alloc *out, int max)
+    __attribute__((weak));
+#endif
+
+static void stats_json_str(FILE *f, const char *s) {
+  const unsigned char *p = (const unsigned char *)(s != NULL ? s : "");
+  fputc('"', f);
+  for (; *p != 0; p++) {
+    unsigned char c = *p;
+    if (c == '"' || c == '\\') {
+      fputc('\\', f);
+      fputc((int)c, f);
+    } else if (c == '\n') {
+      fputs("\\n", f);
+    } else if (c == '\r') {
+      fputs("\\r", f);
+    } else if (c == '\t') {
+      fputs("\\t", f);
+    } else if (c < 0x20) {
+      fprintf(f, "\\u%04x", (unsigned)c);
+    } else {
+      fputc((int)c, f);
+    }
+  }
+  fputc('"', f);
+}
+
 static int stats_truthy(const char *v) {
   if (v == NULL || v[0] == '\0')
     return 0;
@@ -198,7 +229,27 @@ void cvn_stats_write_json(int workers, int stack_kb) {
             (unsigned long long)stats_get(map[i].counter),
             i + 1 < n ? "," : "");
   }
-  fputs("  },\n  \"hypotheses\": [", f);
+  fputs("  },\n  \"hotAllocations\": [", f);
+  {
+    cvn_stats_hot_alloc hot[16];
+    int hn = 0, hi;
+    if (cvn_dbg_hot_snapshot != NULL)
+      hn = cvn_dbg_hot_snapshot(hot, 16);
+    if (hn > 16)
+      hn = 16;
+    for (hi = 0; hi < hn; hi++) {
+      fputs(hi > 0 ? ",\n    " : "\n    ", f);
+      fputs("{ \"site\": ", f);
+      stats_json_str(f, hot[hi].site);
+      fputs(", \"tag\": ", f);
+      stats_json_str(f, hot[hi].tag);
+      fprintf(f, ", \"count\": %llu, \"bytes\": %llu }",
+              hot[hi].count, hot[hi].bytes);
+    }
+    if (hn > 0)
+      fputs("\n  ", f);
+  }
+  fputs("],\n  \"hypotheses\": [", f);
   fd_conf = (unsigned long long)stats_get(CVN_ST_FD_CONFLICTS);
   steals = (unsigned long long)stats_get(CVN_ST_STEALS);
   par = (unsigned long long)stats_get(CVN_ST_SPAWNED_PARALLEL);

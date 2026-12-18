@@ -167,6 +167,80 @@ static void dbg_reg_insert_locked(void *p, const char *type_name,
   slot->destroy_where = where;
 }
 
+/* Hot-allocations (поле hotAllocations в cvn-stats.json): суммарные число и
+   байты по паре сайт аллокации + тип за всю жизнь процесса. Таблица
+   статическая — диагностика не аллоцирует. Заполняется в dbg_alloc под
+   dbg_lock, читается dbg_hot_snapshot (вызывается из cvn_stats_write_json). */
+#define CVN_HOT_SLOTS 128
+
+typedef struct {
+  const char *site;
+  const char *tag;
+  unsigned long long count;
+  unsigned long long bytes;
+} dbg_hot_slot;
+
+static dbg_hot_slot g_hot[CVN_HOT_SLOTS];
+static int g_hot_n = 0;
+
+static void dbg_hot_note_locked(const char *site, const char *tag,
+                                size_t size) {
+  int i;
+  for (i = 0; i < g_hot_n; i++) {
+    if (strcmp(g_hot[i].site, site) == 0 && strcmp(g_hot[i].tag, tag) == 0) {
+      g_hot[i].count++;
+      g_hot[i].bytes += (unsigned long long)size;
+      return;
+    }
+  }
+  if (g_hot_n >= CVN_HOT_SLOTS)
+    return;
+  g_hot[g_hot_n].site = site;
+  g_hot[g_hot_n].tag = tag;
+  g_hot[g_hot_n].count = 1;
+  g_hot[g_hot_n].bytes = (unsigned long long)size;
+  g_hot_n++;
+}
+
+/* Топ-N сайтов по байтам (убыв.). Префикс out[] — валидные записи.
+   Вызывается из cvn_stats_write_json (cvnrt_stats.c) как weak-символ. */
+int cvn_dbg_hot_snapshot(cvn_stats_hot_alloc *out, int max) {
+  int i, j, n, k;
+  if (out == NULL || max <= 0)
+    return 0;
+  dbg_lock();
+  if (g_hot_n == 0) {
+    dbg_unlock();
+    return 0;
+  }
+  n = g_hot_n < max ? g_hot_n : max;
+  k = 0;
+  {
+    int used[CVN_HOT_SLOTS];
+    for (i = 0; i < g_hot_n; i++)
+      used[i] = 0;
+    for (j = 0; j < n; j++) {
+      int best = -1;
+      for (i = 0; i < g_hot_n; i++) {
+        if (used[i])
+          continue;
+        if (best < 0 || g_hot[i].bytes > g_hot[best].bytes)
+          best = i;
+      }
+      if (best < 0)
+        break;
+      used[best] = 1;
+      out[k].site = g_hot[best].site;
+      out[k].tag = g_hot[best].tag;
+      out[k].count = g_hot[best].count;
+      out[k].bytes = g_hot[best].bytes;
+      k++;
+    }
+  }
+  dbg_unlock();
+  return k;
+}
+
 static dbg_state *g_dbg_states = NULL;
 static dbg_state *g_global_dbg = NULL;
 static _Thread_local const char *tls_dbg_tag = NULL;
@@ -265,6 +339,7 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   node->next = s->live;
   s->live = node;
   h->node = node;
+  dbg_hot_note_locked(node->where, node->tag, size);
   s->live_bytes += (int64_t)size;
   if (s->limit > 0 && s->live_bytes > s->limit) {
     /* Бюджет памяти: превышение фатально, с сайтом и типом блока. */

@@ -292,7 +292,7 @@ panic: <сообщение>
 | `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]` |
 | `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
 | `cvn-journal.jsonl` | каждая сборка `cvn build`/`run` дописывает строки (не перезаписывает) | JSON Lines: `build`, `stage`, `unit`, `done` — стадии с таймингом, единицы компиляции с `cache: hit\|miss`, итог с `cacheHits`/`cacheMisses` |
-| `cvn-stats.json` | завершение программы с `CVN_STATS=json` (после остановки исполнителя) | схема `cvn-stats-1`: опись счётчиков (`counters`) и готовые гипотезы (`hypotheses`) |
+| `cvn-stats.json` | завершение программы с `CVN_STATS=json` (после остановки исполнителя) | схема `cvn-stats-1`: опись счётчиков (`counters`), топ сайтов аллокаций (`hotAllocations`) и готовые гипотезы (`hypotheses`) |
 
 Один инцидент — один `cvn-report.json`: файл перезаписывается следующим
 инцидентом. Кэш объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
@@ -333,11 +333,26 @@ panic: <сообщение>
   "poolDepthTotal": 0,
   "counters": { "spawns": 1, "spawnedParallel": 0, "steals": 0,
                 "fdConflicts": 0, "watchdogHits": 1, "...": 0 },
+  "hotAllocations": [
+    { "site": "tests/fixtures/alloc_hot_sites.conv:15", "tag": "Node",
+      "count": 10, "bytes": 80 },
+    { "site": "tests/fixtures/alloc_hot_sites.conv:29", "tag": "Node",
+      "count": 2, "bytes": 16 }
+  ],
   "hypotheses": [
     { "id": "watchdog-hits", "text": "watchdogHits=1: задача держала воркер дольше порога — смотрите cvn-report.json (reason watchdog) и поле fibers" }
   ]
 }
 ```
+
+`hotAllocations` — горячие сайты аллокаций из debug-аллокатора (debug-сборка):
+топ до 16 пар «сайт `файл:строка` + `tag` (тип блока)» по суммарным `bytes` за
+всю жизнь процесса; `count` — число аллокаций. Каждая запись — место в
+`.conv:строка`, где создавали объекты (`let n = a.create(Node)`); рост счёта
+на одной строке — типичный признак аллокаций в цикле. В release-сборке (без
+debug-аллокатора) массив пуст. Реализация: `dbg_hot_note_locked` /
+`cvn_dbg_hot_snapshot` в `runtime/cvnrt_debug.c` (weak-символ, который
+спрашивает `cvn_stats_write_json`).
 
 В `counters` — все счётчики исполнителя (`spawns`, `spawnedSerial`,
 `spawnedParallel`, `tasksRunSerial`, `tasksRunParallel`, `tasksDone`, `parks`,
@@ -437,7 +452,7 @@ panic: <сообщение>
 | `CVN_DEBUG_FAIL_ON_LEAK=1` | утечка памяти в debug-сборке завершает процесс кодом 3 (`reason: "leak"`) |
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
 | `CVN_STATS=1` | счётчики fiber-исполнителя: строка `cvn-stats v=1 …` в stderr в конце; те же числа — в `stats` отчёта |
-| `CVN_STATS=json` | то же плюс `cvn-stats.json` (схема `cvn-stats-1`): `counters` и `hypotheses` |
+| `CVN_STATS=json` | то же плюс `cvn-stats.json` (схема `cvn-stats-1`): `counters`, `hotAllocations` (debug) и `hypotheses` |
 | `CVN_WATCHDOG_MS=<мс>` | порог watchdog зависших фибр (debug): `cvn-watchdog`, дамп `cvn-fibers`/`cvn-fiber`, отчёт `reason: "watchdog"` |
 | `CVN_ARENA_STATS=1` | при `arenaReset`/`destroy` печатать в stderr трафик арены: `[arena] reset\|destroy: traffic=… byte(s), allocs=…, since_reset=… byte(s)`; `(not reset)` — область уничтожена без сброса |
 | `CVN_FIBER_CONTEXT=asm\|ucontext` | переключатель контекста фибр на POSIX (x86_64): `asm` — свой переключатель, `ucontext` — системный |
