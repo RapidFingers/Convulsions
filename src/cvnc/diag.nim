@@ -11,6 +11,15 @@ type
     line*, col*, endLine*, endCol*: int
     text*: string
 
+  WarningInfo* = object
+    ## Предупреждение компилятора: один вид для текста и cvn-diag-1.
+    code*: string
+    file*: string
+    line*, col*: int
+    endLine*, endCol*: int
+    msg*: string
+    hint*: string
+
   CvnError* = object of CatchableError
     code*: string
     file*: string
@@ -20,15 +29,12 @@ type
     endCol*: int
     hint*: string
     fixits*: seq[Fixit]
-
-  WarningInfo* = object
-    ## Предупреждение компилятора: один вид для текста и cvn-diag-1.
-    code*: string
-    file*: string
-    line*, col*: int
-    endLine*, endCol*: int
-    msg*: string
-    hint*: string
+    ## Мультиошибки фазы 1: дополнительные ошибки верхнего уровня (парсер,
+    ## драйвер) и накопленные предупреждения на момент ошибки sema.
+    ## В тексте печатается только первая ошибка (render), в cvn-diag-1 —
+    ## errors[] со всеми (errorsJsonAll) и warnings[].
+    more*: seq[ref CvnError]
+    warnings*: seq[WarningInfo]
 
 proc newDiag*(code, file: string; line, col: int; msg: string;
               hint = ""): ref CvnError =
@@ -73,6 +79,15 @@ proc fail*(code, file: string; line, col: int; msg: string;
 proc failSpan*(code, file: string; line, col, endLine, endCol: int;
                msg: string; hint = "") {.noreturn.} =
   raise newDiagSpan(code, file, line, col, endLine, endCol, msg, hint)
+
+proc multiDiag*(errs: seq[ref CvnError]): ref CvnError =
+  ## Несколько ошибок верхнего уровня (мультиошибки фазы 1): первая —
+  ## обычная CvnError (render печатает её как раньше), остальные — в more.
+  if errs.len == 0:
+    return newDiag("E-INTERNAL", "", 0, 0, "пустой список ошибок")
+  result = errs[0]
+  for i in 1 ..< errs.len:
+    result.more.add errs[i]
 
 proc render*(e: ref CvnError): string =
   result = ""
@@ -145,6 +160,12 @@ proc errorJson*(e: ref CvnError): string =
            ",\"endLine\":" & $el & ",\"endCol\":" & $ec & ",\"msg\":\"" &
            jsonStr(e.msg) & "\",\"hint\":\"" & jsonStr(e.hint) &
            "\",\"fixits\":" & fx & "}"
+
+proc errorsJsonAll*(e: ref CvnError): seq[string] =
+  ## errors[] для cvn-diag-1: первая ошибка и все дополнительные (more).
+  result.add errorJson(e)
+  for m in e.more:
+    result.add errorJson(m)
 
 proc warningJson*(w: WarningInfo): string =
   let (el, ec) = spanEnd(w.line, w.col, w.endLine, w.endCol)

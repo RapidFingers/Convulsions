@@ -4560,11 +4560,15 @@ proc computeTypeOrder(s: Sema) =
     visit(t)
   s.prog.objectTypes = order
 
-proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
+proc analyzeInto*(modules: seq[ModuleInfo]; opts: BuildOptions;
+                  outProg: var Program): Program =
+  ## Как analyze, но отдаёт Program наружу сразу после создания: драйвер при
+  ## ошибке sema ещё видит накопленные propSites (warnings).
   let prog = Program(modules: modules, opts: opts, syms: @[], procs: @[],
                      objectTypes: @[], procTypes: @[], arrayTypes: @[],
                      jsonTypes: @[], strings: @[], wstrings: @[],
                      errDiags: @[ErrDiag(origin: "", message: "")])
+  outProg = prog
   if opts.threads == tmThreads:
     # Домены-пулы — часть fiber-исполнителя. Проверяем до разбора тел, чтобы
     # threads-модуль с {.pool.} не дошёл до анализа пулов.
@@ -4728,3 +4732,7 @@ proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
   s.computeTypeOrder()
   s.findMain()
   prog
+
+proc analyze*(modules: seq[ModuleInfo]; opts: BuildOptions): Program =
+  var p: Program
+  result = analyzeInto(modules, opts, p)

@@ -2,7 +2,7 @@
 
 import std/tables
 import std/strutils
-import ast, types, threads
+import ast, types, threads, diag
 
 type
   SymKind* = enum
@@ -99,6 +99,9 @@ type
     poolName*: string
     poolSize*: int
     poolLine*: int
+    ## Ошибки верхнего уровня из парсера (мультиошибки фазы 1): собираются по
+    ## всем загруженным модулям и поднимаются вместе (diag.multiDiag).
+    parseErrors*: seq[ref CvnError]
 
 proc newScope*(parent: Scope = nil): Scope =
   Scope(parent: parent, syms: initTable[string, Symbol](),

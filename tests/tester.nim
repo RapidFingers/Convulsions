@@ -5966,6 +5966,69 @@ group("c-units"):
 
 group("c-units"):
   block:
+    # Мультиошибки фазы 1: парсер собирает ошибки верхнего уровня одного
+    # модуля, драйвер — всех загруженных модулей, не останавливаясь на первой;
+    # sema останавливается на первой ошибке, но отдаёт её с накопленными
+    # warnings; текстовый вывод первой ошибки не меняется.
+    let mdir = tmp / "multi_err"
+    if not dirExists(mdir):
+      createDir(mdir)
+    let m1 = mdir / "two_err.conv"
+    writeFile(m1, "{.profile: system.}\n" &
+                 "proc (): !void =\n  discard 1\n\n" &
+                 "proc second(): !void =\n  discard 1\n\n" &
+                 "proc (): !void =\n  discard 2\n")
+    let r1 = run(cvn, @["check", m1, "--diagnostics=json", "--quiet"])
+    checkEq r1.code, 1, "multi-err: парсер exit 1 (" & r1.output & ")"
+    let d1 = parseJson(r1.output.strip)
+    checkEq d1["schema"].getStr, "cvn-diag-1", "multi-err: схема"
+    checkEq d1["errors"].len, 2, "multi-err: две ошибки верхнего уровня"
+    if d1["errors"].len >= 2:
+      checkEq d1["errors"][0]["code"].getStr, "E-PARSE", "multi-err: первая E-PARSE"
+      checkEq d1["errors"][1]["code"].getStr, "E-PARSE", "multi-err: вторая E-PARSE"
+      checkEq d1["errors"][0]["line"].getInt, 2, "multi-err: строка первой"
+      checkEq d1["errors"][1]["line"].getInt, 8, "multi-err: строка второй"
+    let t1 = run(cvn, @["check", m1, "--quiet"])
+    checkEq t1.code, 1, "multi-err: текст exit 1"
+    check t1.output.count("error[E-PARSE]") == 1,
+          "multi-err: текст печатает только первую ошибку"
+    let mi = mdir / "imports"
+    if not dirExists(mi):
+      createDir(mi)
+    writeFile(mi / "a.conv", "{.profile: system.}\nproc (): !void =\n  discard 1\n")
+    writeFile(mi / "b.conv", "{.profile: system.}\nproc (): !void =\n  discard 2\n")
+    writeFile(mi / "entry.conv", "{.profile: system.}\nimport a\nimport b\n" &
+              "proc main(): !void =\n  discard 1\n")
+    let r2 = run(cvn, @["check", mi / "entry.conv", "--path=" & mi,
+                        "--diagnostics=json", "--quiet"])
+    checkEq r2.code, 1, "multi-err: межмодульные exit 1 (" & r2.output & ")"
+    let d2 = parseJson(r2.output.strip)
+    checkEq d2["errors"].len, 2, "multi-err: по ошибке из двух модулей"
+    var files: seq[string]
+    for e in d2["errors"]:
+      files.add extractFilename(e["file"].getStr)
+    check "a.conv" in files, "multi-err: ошибка модуля a"
+    check "b.conv" in files, "multi-err: ошибка модуля b"
+    let m3 = mdir / "warn_then_err.conv"
+    writeFile(m3, readFile(fixtures / "err_propagate_report.conv") &
+                 "\nproc broken(): !int =\n  return \"not int\"\n")
+    let r3 = run(cvn, @["check", m3, "--diagnostics=json", "--quiet"])
+    checkEq r3.code, 1, "multi-err: sema exit 1 (" & r3.output & ")"
+    let d3 = parseJson(r3.output.strip)
+    checkEq d3["errors"].len, 1, "multi-err: sema — одна ошибка"
+    checkEq d3["errors"][0]["code"].getStr, "E-TYPE", "multi-err: код ошибки sema"
+    var sawW = false
+    for w in d3["warnings"]:
+      if w["code"].getStr == "W-CATCH-NO-ELSE":
+        sawW = true
+    check sawW, "multi-err: накопленный W-CATCH-NO-ELSE при ошибке sema"
+    let t3 = run(cvn, @["check", m3, "--quiet"])
+    checkEq t3.code, 1, "multi-err: sema текст exit 1"
+    check t3.output.count("error[") == 1,
+          "multi-err: sema текст печатает первую ошибку"
+
+group("c-units"):
+  block:
     # Линт --lint: W-TRY-REDUNDANT и W-TRY-NESTED, без --lint — тишина.
     let j = checkRun(@[fixtures / "lint_try.conv", "--lint",
                        "--diagnostics=json", "--quiet"])

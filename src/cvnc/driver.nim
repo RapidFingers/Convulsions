@@ -557,7 +557,15 @@ proc runFrontEnd*(opts0: BuildOptions): FrontEnd =
       echo dumpAst(m.ast)
 
   progress.stage("семантический анализ")
-  var prog = analyze(mods, opts)
+  var prog: Program
+  try:
+    prog = analyzeInto(mods, opts, prog)
+  except CvnError as e:
+    # Мультиошибки фазы 1: sema останавливается на первой ошибке, но печатает
+    # её вместе с накопленными предупреждениями (propSites уже собранных тел).
+    if e.warnings.len == 0 and prog != nil:
+      e.warnings = collectWarnings(prog.propSites, opts, prog.modules)
+    raise
   progress.stageDone("процедур: " & $prog.procs.len & ", типов: " &
                      $prog.objectTypes.len)
   progress.verbose("символов: " & $prog.syms.len)

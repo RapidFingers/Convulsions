@@ -149,7 +149,9 @@ proc loadFile(l: var Loader; file, moduleName: string): ModuleInfo =
                      threads: tmFiber)
   let src = readFile(file)
   let toks = lex(src, file)
-  m.ast = parseModule(toks, file)
+  var parseErrs: seq[ref CvnError]
+  m.ast = parseModuleCollect(toks, file, parseErrs)
+  m.parseErrors = parseErrs
   resolveWhens(m.ast, l.defines, file)
 
   var sawThreads = false
@@ -295,3 +297,11 @@ proc loadProgram*(entry: string; opts: BuildOptions): seq[ModuleInfo] =
   let main = l.loadFile(absEntry, name)
   main.isEntry = true
   result = l.order
+  # Мультиошибки фазы 1: ошибки разбора верхнего уровня всех загруженных
+  # модулей поднимаются одним списком (первая — как обычно).
+  var parseErrs: seq[ref CvnError]
+  for m in result:
+    for e in m.parseErrors:
+      parseErrs.add e
+  if parseErrs.len > 0:
+    raise multiDiag(parseErrs)

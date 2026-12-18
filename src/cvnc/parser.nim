@@ -1486,16 +1486,55 @@ proc parseModuleItems(p: var Parser; allowPragma: bool): seq[AstNode] =
   else:
     p.failTok("E-PARSE", "ожидалось объявление, import или when")
 
-proc parseModule*(toks: seq[Token]; path: string): AstNode =
+proc moduleItemStart(t: Token): bool =
+  ## Токен может начинать объявление верхнего уровня модуля.
+  if t.col != 1:
+    return false
+  if t.kind == tkPragmaOpen:
+    return true
+  t.kind == tkKeyword and
+    t.kw in {kwImport, kwFrom, kwExport, kwWhen, kwType, kwConst, kwProc, kwIn}
+
+proc recoverTopLevel(p: var Parser) =
+  ## Восстановление после ошибки верхнего уровня: сдвинуться хотя бы на один
+  ## токен и пропустить всё до следующего объявления верхнего уровня (колонка
+  ## 1) или конца файла. Гарантирует прогресс.
+  if not p.at(tkEof):
+    discard p.advance()
+  while not p.at(tkEof) and not moduleItemStart(p.cur):
+    discard p.advance()
+
+proc parseModuleCollect*(toks: seq[Token]; path: string;
+                         errors: var seq[ref CvnError]): AstNode =
+  ## Модуль с мультиошибками фазы 1: ошибка верхнего уровня (pragma/import/
+  ## type/const/proc/...) записывается в errors, парсер восстанавливается на
+  ## следующем объявлении колонки 1 и продолжает разбор. Ошибки внутри
+  ## выражения/блока остаются на усмотрение восстановления (до следующего
+  ## объявления верхнего уровня).
   var p = Parser(toks: toks, pos: 0, path: path)
   let first = p.cur
   result = newNode(nkModule, first.line, first.col)
   p.skipNewlines()
   while p.at(tkPragmaOpen):
-    for pr in p.parsePragmaBlock():
-      result.stmts.add pr
+    try:
+      for pr in p.parsePragmaBlock():
+        result.stmts.add pr
+    except CvnError as e:
+      errors.add e
+      p.recoverTopLevel()
     p.skipNewlines()
   while not p.at(tkEof):
-    for d in p.parseModuleItems(false):
-      result.stmts.add d
+    try:
+      for d in p.parseModuleItems(false):
+        result.stmts.add d
+    except CvnError as e:
+      errors.add e
+      p.recoverTopLevel()
     p.skipNewlines()
+
+proc parseModule*(toks: seq[Token]; path: string): AstNode =
+  ## Одиночный разбор: первая ошибка верхнего уровня поднимается как раньше.
+  var errs: seq[ref CvnError]
+  result = parseModuleCollect(toks, path, errs)
+  if errs.len > 0:
+    raise errs[0]

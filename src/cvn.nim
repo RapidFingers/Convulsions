@@ -529,7 +529,9 @@ proc main() =
     progress.failStage()
     let exitCode = if e.code == "E-CLI": ExitUsage else: 1
     if jsonWanted:
-      stdout.writeLine diagDocJson(@[errorJson(e)], @[])
+      # Мультиошибки фазы 1: errors[] со всеми ошибками верхнего уровня и
+      # накопленными warnings; текстовый вывод первой ошибки не меняется.
+      stdout.writeLine diagDocJson(errorsJsonAll(e), warningsJson(e.warnings))
     else:
       stderr.writeLine render(e)
     quit(exitCode)
