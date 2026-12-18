@@ -5195,6 +5195,79 @@ group("e2e-runtime"):
         check od["overflow"]["inclusive"].getInt >= 0,
               "prof: время overflow записано"
 
+# Критерий этапа B (инкрементальный кэш): после сборки с попаданиями в кэш
+# адреса отчёта и процедурных таймеров по-прежнему отображаются в .conv.
+group("e2e-runtime"):
+  block:
+    let ccache = tmp / "cache_hits"
+    if dirExists(ccache):
+      removeDir(ccache)
+    createDir(ccache)
+    let btExe1 = tmp / "cache_bt_1.exe"
+    let btExe2 = tmp / "cache_bt_2.exe"
+    let br1 = run(cvn, @["build", fixtures / "report_backtrace.conv", "-o", btExe1,
+                         "--path=" & fixtures, "--path=" & stdlib,
+                         "--runtime-path=" & runtime, "--debug",
+                         "--cache-dir=" & ccache, "--verbose"])
+    checkEq br1.code, 0, "cache-map: первая сборка (" & br1.output & ")"
+    let br2 = run(cvn, @["build", fixtures / "report_backtrace.conv", "-o", btExe2,
+                         "--path=" & fixtures, "--path=" & stdlib,
+                         "--runtime-path=" & runtime, "--debug",
+                         "--cache-dir=" & ccache, "--verbose"])
+    checkEq br2.code, 0, "cache-map: кэш-хит сборка (" & br2.output & ")"
+    check "0 miss" in br2.output, "cache-map: вторая сборка — попадания в кэш"
+    if br2.code == 0:
+      let repDir = tmp / "cache_map_report"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(btExe2, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r.code, 2, "cache-map: паника exit 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "cache-map: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        var convCount = 0
+        for fr in rd["backtrace"]:
+          if fr.hasKey("kind") and fr["kind"].getStr == "conv" and
+             "site" in fr and "report_backtrace.conv:" in fr["site"].getStr:
+            inc convCount
+        check convCount >= 3, "cache-map: кадры backtrace после кэш-хита в .conv"
+    let pExe1 = tmp / "cache_prof_1.exe"
+    let pExe2 = tmp / "cache_prof_2.exe"
+    let pr1 = run(cvn, @["build", fixtures / "prof_timers.conv", "-o", pExe1,
+                         "--path=" & fixtures, "--path=" & stdlib,
+                         "--runtime-path=" & runtime, "--debug",
+                         "--cache-dir=" & ccache, "--verbose"])
+    checkEq pr1.code, 0, "cache-map: prof первая сборка (" & pr1.output & ")"
+    let pr2 = run(cvn, @["build", fixtures / "prof_timers.conv", "-o", pExe2,
+                         "--path=" & fixtures, "--path=" & stdlib,
+                         "--runtime-path=" & runtime, "--debug",
+                         "--cache-dir=" & ccache, "--verbose"])
+    checkEq pr2.code, 0, "cache-map: prof кэш-хит сборка (" & pr2.output & ")"
+    check "0 miss" in pr2.output, "cache-map: prof вторая сборка — кэш-хиты"
+    if pr2.code == 0:
+      let repDir = tmp / "cache_map_prof"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_PROF", "1")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(pExe2, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_PROF", "")
+      checkEq r.code, 0, "cache-map: prof exit 0 (" & r.output & ")"
+      let ppath = repDir / "cvn-prof.json"
+      check fileExists(ppath), "cache-map: cvn-prof.json после кэш-хита"
+      if fileExists(ppath):
+        let pd = parseJson(readFile(ppath))
+        var named = 0
+        for p in pd["procs"]:
+          if "prof_timers" in p["file"].getStr and p["line"].getInt > 0 and
+             p["name"].getStr.len > 0:
+            inc named
+        check named >= 3, "cache-map: процедуры таймеров с именем и файлом .conv"
+
 # Трассировка событий (CVN_TRACE=1): кольцо последних событий (spawn, park/
 # unpark, fd_wait, отправка/приём канала, крупные аллокации) — хвост trace[]
 # в cvn-report.json. Фикстура: крупная аллокация 70000 байт, spawn, send/recv
