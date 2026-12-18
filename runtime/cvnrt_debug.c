@@ -397,6 +397,12 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   h->total = total;
   h->owner = s;
   memset(user + size, CVN_DBG_TAIL_FILL, CVN_DBG_TAIL);
+  if (size >= (size_t)(64 * 1024) && cvn_trace_enabled()) {
+    char tb[64];
+    snprintf(tb, sizeof tb, "bytes=%llu guarded=%d",
+             (unsigned long long)size, guarded);
+    cvn_trace_event("alloc", tb);
+  }
   dbg_lock();
   /* Новое выделение по этому адресу начинает новую жизнь объекта: отметка
      прошлого destroy к ней не относится. */

@@ -12,6 +12,7 @@
 #include "cvnrt_internal.h"
 
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -119,6 +120,12 @@ cvn_error cvn_channel_send(void *state, cvn_string value) {
       tail = (c->head + c->count) % c->capacity;
       c->slots[tail] = value;
       c->count++;
+      if (cvn_trace_enabled()) {
+        char tb[64];
+        snprintf(tb, sizeof tb, "cap=%lld len=%lld", (long long)c->capacity,
+                 (long long)c->count);
+        cvn_trace_event("chan-send", tb);
+      }
       /* Появилось значение — будим одного получателя только если он есть. */
       if (c->recv_waiters != NULL)
         (void)cvn_rt_wake_one_locked(&c->recv_waiters);
@@ -143,6 +150,12 @@ cvn_result_string cvn_channel_recv(void *state) {
       memset(&c->slots[c->head], 0, sizeof(cvn_string));
       c->head = (c->head + 1) % c->capacity;
       c->count--;
+      if (cvn_trace_enabled()) {
+        char tb[64];
+        snprintf(tb, sizeof tb, "cap=%lld len=%lld", (long long)c->capacity,
+                 (long long)c->count);
+        cvn_trace_event("chan-recv", tb);
+      }
       /* Освободилось место — будим одного отправителя только если он есть. */
       if (c->send_waiters != NULL)
         (void)cvn_rt_wake_one_locked(&c->send_waiters);

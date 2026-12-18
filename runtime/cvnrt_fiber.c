@@ -1326,6 +1326,12 @@ static int wake_parked_locked_held(cvn_task *t) {
       t->pending = 1;
     }
     woke = 1;
+    if (cvn_trace_enabled()) {
+      char tb[96];
+      snprintf(tb, sizeof tb, "pool=%d task=0x%llx wait=%d", t->pool,
+               (unsigned long long)(uintptr_t)t, (int)t->wait_kind);
+      cvn_trace_event("unpark", tb);
+    }
   }
   return woke;
 }
@@ -2727,6 +2733,12 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
     cvn_stats_inc(CVN_ST_POOL_CROSS);
   cvn_stats_inc(t->home >= 0 ? CVN_ST_SPAWNED_SERIAL
                              : CVN_ST_SPAWNED_PARALLEL);
+  if (cvn_trace_enabled()) {
+    char tb[96];
+    snprintf(tb, sizeof tb, "pool=%d task=0x%llx", pool,
+             (unsigned long long)(uintptr_t)t);
+    cvn_trace_event("spawn", tb);
+  }
   if (!try_enqueue_ready_fast(t) && !try_enqueue_pool_fast(t))
     enqueue_ready_locked(t);
   return t;
@@ -2799,6 +2811,12 @@ static void task_park_begin(cvn_task *t) {
   t->pending = 0;
   t->wait_prev = NULL;
   cvn_stats_inc(CVN_ST_PARKS);
+  if (cvn_trace_enabled()) {
+    char tb[96];
+    snprintf(tb, sizeof tb, "pool=%d task=0x%llx", t->pool,
+             (unsigned long long)(uintptr_t)t);
+    cvn_trace_event("park", tb);
+  }
 }
 
 #ifdef _WIN32
@@ -3062,6 +3080,11 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   if (fd < 0)
     return 0;
   cvn_stats_inc(CVN_ST_FD_WAITS);
+  if (cvn_trace_enabled()) {
+    char tb[96];
+    snprintf(tb, sizeof tb, "fd=%d events=0x%x", fd, (unsigned)events);
+    cvn_trace_event("fd_wait", tb);
+  }
   if (cvn_afd_available()) {
     int rc;
     task_enter(t);
@@ -3125,6 +3148,11 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
   if (t == NULL)
     fatal("wait_fd outside task");
   cvn_stats_inc(CVN_ST_FD_WAITS);
+  if (cvn_trace_enabled()) {
+    char tb[96];
+    snprintf(tb, sizeof tb, "fd=%d events=0x%x", fd, (unsigned)events);
+    cvn_trace_event("fd_wait", tb);
+  }
   /* io_events принадлежит wake_flush (пишет под task->lock), поэтому
      сбрасываем и читаем его под тем же локом без g_lock. */
   task_enter(t);

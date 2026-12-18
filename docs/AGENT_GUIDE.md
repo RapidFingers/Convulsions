@@ -151,7 +151,11 @@ exit 128 + номер сигнала: `SIGSEGV` 139, `SIGABRT` 134, `SIGBUS` 135
     { "addr": "0x7ff75a032e8b", "kind": "external" }
   ],
   "fibers": [],
-  "logTail": [ "INFO  tail-one", "INFO  tail-two" ]
+  "logTail": [ "INFO  tail-one", "INFO  tail-two" ],
+  "trace": [
+    { "t": 72, "kind": "spawn", "detail": "pool=0 task=0x18a13d1ab00" },
+    { "t": 78, "kind": "chan-send", "detail": "cap=1 len=1" }
+  ]
 }
 ```
 
@@ -182,6 +186,9 @@ wait, stackUsed }`. `state` — `READY` | `RUNNING` | `WAITING` | `DONE`;
 `sleep`, `fd`, `io` (или `null`); `stackUsed` — сколько байт стека занято
 от вершины (только POSIX, иначе `-1`).
 
+`trace` — хвост трассировки событий (до 100 последних при `CVN_TRACE=1`, иначе
+`[]`): см. «Трассировка событий» ниже.
+
 `backtrace` — кадры стека на момент отчёта (до 32, от точки вызова вниз):
 `{ addr, kind, proc?, site? }`. `addr` — адрес возврата (`0x…`); `kind` —
 `conv` (адрес попал в процедуру `.conv` по встроенной карте: есть `proc` —
@@ -190,6 +197,34 @@ C-имя процедуры — и `site` — `файл:строка` объяв
 случился сбой (в т.ч. с фибры), поэтому `kind: "conv"` даёт цепочку вызовов
 `.conv` (`inner → middle → main`). В сигнальном пути `backtrace` пуст, а без
 встроенной карты (release без `--line-map`) все кадры — `external`.
+
+### Трассировка событий `CVN_TRACE=1`
+
+При `CVN_TRACE=1` (не `0`/`false`/`off`; читается один раз при первом
+обращении) рантайм пишет в кольцо фиксированного размера последние события
+жизни программы, чтобы агент видел, что происходило перед зависанием или
+сбоем, без внешней трассировки (strace и т.п.). Кольцо — 128 записей без
+выделения памяти (`runtime/cvnrt_report.c`); в `cvn-report.json` (при любом
+инциденте) попадает хвост `trace[]` из последних 100 событий, без трассировки
+массив пуст. Времена `t` — мкс от первого обращения к трассировке и не
+убывают.
+
+| `kind` | Где возникает | `detail` |
+|---|---|---|
+| `spawn` | `task_spawn_impl` (`runtime/cvnrt_fiber.c`) | `pool=<id> task=0x<адрес>` |
+| `park` | `task_park_begin` (парковка задачи) | `pool=<id> task=0x<адрес>` |
+| `unpark` | `wake_parked_locked_held` (пробуждение) | `pool=<id> task=0x<адрес> wait=<код>` |
+| `fd_wait` | `cvn_task_wait_fd` (Windows и POSIX) | `fd=<N> events=0x<маска>` |
+| `chan-send` | `cvn_channel_send` (значение положено в буфер) | `cap=<ёмкость> len=<в буфере>` |
+| `chan-recv` | `cvn_channel_recv` (значение взято из буфера) | `cap=<ёмкость> len=<в буфере>` |
+| `alloc` | `dbg_alloc` debug-аллокатора при `size >= 64 КиБ` | `bytes=<размер> guarded=<0\|1>` |
+
+Пишутся только события при включённой трассировке; если `CVN_TRACE` не задан,
+`cvn_trace_event` сразу возвращается. События идут в порядке возникновения
+(одна спин-блокировка на запись). Поля: `t`, `kind`, `detail`. Смотрите
+`trace[]` в отчёте `reason: "watchdog"` (что делала программа до зависания) и
+`reason: "panic"`/`"signal"`. API: `cvn_trace_enabled`/`cvn_trace_event` в
+`runtime/cvnrt.h`; фикстура `tests/fixtures/trace_events.conv`.
 
 ### Встроенная карта процедур
 
@@ -315,7 +350,7 @@ panic: <сообщение>
 
 | Файл | Когда появляется | Содержимое |
 |---|---|---|
-| `cvn-report.json` | аварийное завершение (паника, allocator, fatal, leak, signal) или срабатывание watchdog | схема `cvn-report-1`: `reason`, `exitCode`, `message`, `site`, `fiber`, `stats`, `errorPath`, `backtrace`, `fibers`, `logTail` |
+| `cvn-report.json` | аварийное завершение (паника, allocator, fatal, leak, signal) или срабатывание watchdog | схема `cvn-report-1`: `reason`, `exitCode`, `message`, `site`, `fiber`, `stats`, `errorPath`, `backtrace`, `fibers`, `logTail`, `trace` |
 | `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]` |
 | `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
 | `cvn-journal.jsonl` | каждая сборка `cvn build`/`run` дописывает строки (не перезаписывает) | JSON Lines: `build`, `stage`, `unit`, `done` — стадии с таймингом, единицы компиляции с `cache: hit\|miss`, итог с `cacheHits`/`cacheMisses` |
@@ -442,6 +477,7 @@ cgen оборачивает каждую достижимую процедуру
 | путь ошибки до паники | сборка `--debug --error-path`, затем паника после `fail`/`propagate` | `errorPath[]` — сайты ошибки; `catch` сбрасывает сегмент |
 | падение в C/системе | `build/app` завершился 139/134/… | `cvn-report.json` `reason: "signal"`, `site`, `fiber`, `logTail` |
 | горячие процедуры | debug-сборка, запуск с `CVN_PROF=1` | `cvn-prof.json`: `procs[]` (calls, inclusive/exclusive мкс), `top[]`, `modules[]`, `pools[]`; `overflow.calls > 0` — таблица мала |
+| что было перед сбоем/зависанием | запуск с `CVN_TRACE=1`, затем паника/watchdog | `cvn-report.json` `trace[]`: последние до 100 событий `{ t, kind, detail }` — spawn, park/unpark, fd_wait, chan-send/recv, alloc |
 | зависание/дедлок | `CVN_WATCHDOG_MS=500 build/app` (debug) | stderr `cvn-watchdog`, `cvn-fibers`, `cvn-fiber`; `cvn-report.json` `reason: "watchdog"`, `fibers[]` (`state`, `mark`, `wait`) |
 | превышение бюджета памяти | `allocLimit(a, bytes)` в коде (debug) | exit 3 → `reason: "allocator"`, `message` с лимитом и сайтом |
 | порча памяти/двойное освобождение | debug-сборка | exit 3 → `reason: "allocator"`, `message` (`double free of …`, `redzone corrupted …`) |
@@ -553,6 +589,7 @@ cgen оборачивает каждую достижимую процедуру
 | `CVN_DEBUG_LEAK_JSON=1` | писать `cvn-leak.json` (схема `cvn-leak-1`) при завершении и на exit 3 |
 | `CVN_STATS=1` | счётчики fiber-исполнителя: строка `cvn-stats v=1 …` в stderr в конце; те же числа — в `stats` отчёта |
 | `CVN_STATS=json` | то же плюс `cvn-stats.json` (схема `cvn-stats-1`): `counters`, `hotAllocations` (debug) и `hypotheses` |
+| `CVN_TRACE=1` | кольцо последних событий (spawn, park/unpark, fd_wait, канал, крупные аллокации) — хвост `trace[]` в `cvn-report.json`; по умолчанию выключено |
 | `CVN_PROF=1` | процедурные таймеры (debug): `cvn_prof_enter/exit`, при выходе `cvn-prof.json` (схема `cvn-prof-1`); по умолчанию выключены |
 | `CVN_PROF_MAX=N` | активная часть таблицы процедурных таймеров (1..4096; по умолчанию 4096); остальные id — в `overflow` |
 | `CVN_WATCHDOG_MS=<мс>` | порог watchdog зависших фибр (debug): `cvn-watchdog`, дамп `cvn-fibers`/`cvn-fiber`, отчёт `reason: "watchdog"` |

@@ -5195,6 +5195,71 @@ group("e2e-runtime"):
         check od["overflow"]["inclusive"].getInt >= 0,
               "prof: время overflow записано"
 
+# Трассировка событий (CVN_TRACE=1): кольцо последних событий (spawn, park/
+# unpark, fd_wait, отправка/приём канала, крупные аллокации) — хвост trace[]
+# в cvn-report.json. Фикстура: крупная аллокация 70000 байт, spawn, send/recv
+# канала (парковка и пробуждение), затем паника — отчёт с trace.
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("trace_events.conv", "trace_events", @["--debug"])
+    checkEq b.code, 0, "trace: собирается (" & b.output & ")"
+    if b.code == 0:
+      let repOff = tmp / "report_trace_off"
+      if dirExists(repOff):
+        removeDir(repOff)
+      putEnv("CVN_REPORT_DIR", repOff)
+      let r0 = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      checkEq r0.code, 2, "trace: паника без CVN_TRACE код 2 (" & r0.output & ")"
+      let offPath = repOff / "cvn-report.json"
+      check fileExists(offPath), "trace: отчёт без CVN_TRACE создан"
+      if fileExists(offPath):
+        let od = parseJson(readFile(offPath))
+        checkEq od["schema"].getStr, "cvn-report-1", "trace: схема отчёта"
+        check od.hasKey("trace"), "trace: поле trace в отчёте"
+        checkEq od["trace"].len, 0, "trace: без CVN_TRACE хвост пуст"
+      let repDir = tmp / "report_trace"
+      if dirExists(repDir):
+        removeDir(repDir)
+      putEnv("CVN_TRACE", "1")
+      putEnv("CVN_REPORT_DIR", repDir)
+      let r = run(b.exe, @[])
+      putEnv("CVN_REPORT_DIR", "")
+      putEnv("CVN_TRACE", "")
+      checkEq r.code, 2, "trace: паника с CVN_TRACE код 2 (" & r.output & ")"
+      let rpath = repDir / "cvn-report.json"
+      check fileExists(rpath), "trace: cvn-report.json создан"
+      if fileExists(rpath):
+        let rd = parseJson(readFile(rpath))
+        checkEq rd["schema"].getStr, "cvn-report-1", "trace: схема"
+        checkEq rd["reason"].getStr, "panic", "trace: причина panic"
+        let tr = rd["trace"]
+        check tr.len >= 4, "trace: хвост событий записан"
+        check tr.len <= 100, "trace: не больше 100 событий"
+        var kinds = initTable[string, JsonNode]()
+        for e in tr:
+          check e.hasKey("t"), "trace: время события"
+          kinds[e["kind"].getStr] = e
+        check kinds.hasKey("spawn"), "trace: событие spawn"
+        check kinds.hasKey("chan-send"), "trace: событие chan-send"
+        check kinds.hasKey("chan-recv"), "trace: событие chan-recv"
+        check kinds.hasKey("park"), "trace: событие park"
+        check kinds.hasKey("unpark"), "trace: событие unpark"
+        check kinds.hasKey("alloc"), "trace: событие крупной аллокации"
+        if kinds.hasKey("alloc"):
+          check "bytes=70000" in kinds["alloc"]["detail"].getStr,
+                "trace: аллокация 70000 байт"
+        if kinds.hasKey("spawn"):
+          check "pool=0" in kinds["spawn"]["detail"].getStr,
+                "trace: spawn с пулом"
+        var prev = -1
+        var monotonic = true
+        for e in tr:
+          if e["t"].getInt < prev:
+            monotonic = false
+          prev = e["t"].getInt
+        check monotonic, "trace: времена событий не убывают"
+
 # Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
 # когда домены объявлены. Программа без прагм остаётся прежней.
 group("e2e-runtime"):

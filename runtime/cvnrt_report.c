@@ -34,6 +34,7 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #if defined(__linux__) || defined(__APPLE__)
 #include <execinfo.h>
@@ -158,6 +159,81 @@ void cvn_report_log_line(const char *line, int64_t len) {
 }
 
 int cvn_report_log_tail_count(void) { return g_log_count; }
+
+/* --- Кольцо трассировки (CVN_TRACE=1, поле trace в cvn-report.json) --------- */
+
+#define CVN_TRACE_RING 128
+#define CVN_TRACE_TAIL 100
+#define CVN_TRACE_KIND 16
+#define CVN_TRACE_DETAIL 160
+
+typedef struct {
+  unsigned long long t; /* мкс от первого обращения к трассировке */
+  char kind[CVN_TRACE_KIND];
+  char detail[CVN_TRACE_DETAIL];
+} rep_trace_ev;
+
+static rep_trace_ev g_trace[CVN_TRACE_RING];
+static int g_trace_head = 0;
+static int g_trace_count = 0;
+static atomic_flag g_trace_lock = ATOMIC_FLAG_INIT;
+static int g_trace_state = 0; /* 0 — не читали окружение, 1 — вкл, -1 — выкл */
+static unsigned long long g_trace_t0 = 0;
+
+static unsigned long long rep_now_us(void) {
+#ifdef _WIN32
+  LARGE_INTEGER c, fr;
+  QueryPerformanceCounter(&c);
+  if (!QueryPerformanceFrequency(&fr) || fr.QuadPart <= 0)
+    return 0;
+  return (unsigned long long)(c.QuadPart / fr.QuadPart) * 1000000ULL +
+         (unsigned long long)(c.QuadPart % fr.QuadPart) * 1000000ULL /
+             (unsigned long long)fr.QuadPart;
+#else
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+    return 0;
+  return (unsigned long long)ts.tv_sec * 1000000ULL +
+         (unsigned long long)ts.tv_nsec / 1000ULL;
+#endif
+}
+
+int cvn_trace_enabled(void) {
+  if (g_trace_state == 0) {
+    const char *v = getenv("CVN_TRACE");
+    int on = v != NULL && v[0] != '\0' && strcmp(v, "0") != 0 &&
+             strcmp(v, "false") != 0 && strcmp(v, "off") != 0;
+    g_trace_t0 = rep_now_us();
+    g_trace_state = on ? 1 : -1;
+  }
+  return g_trace_state == 1;
+}
+
+void cvn_trace_event(const char *kind, const char *detail) {
+  rep_trace_ev *ev;
+  unsigned long long now, t;
+  size_t n;
+  int i;
+  if (!cvn_trace_enabled())
+    return;
+  now = rep_now_us();
+  t = now >= g_trace_t0 ? now - g_trace_t0 : 0;
+  while (atomic_flag_test_and_set(&g_trace_lock)) {
+  }
+  ev = &g_trace[g_trace_head];
+  ev->t = t;
+  for (n = 0; kind != NULL && kind[n] != '\0' && n + 1 < CVN_TRACE_KIND; n++)
+    ev->kind[n] = kind[n];
+  ev->kind[n] = '\0';
+  for (i = 0; detail != NULL && detail[i] != '\0' && i + 1 < CVN_TRACE_DETAIL;
+       i++)
+    ev->detail[i] = detail[i];
+  ev->detail[i] = '\0';
+  g_trace_head = (g_trace_head + 1) % CVN_TRACE_RING;
+  if (g_trace_count < CVN_TRACE_RING)
+    g_trace_count++;
+  atomic_flag_clear(&g_trace_lock);
+}
 
 /* --- Кольцо пути ошибки (errorPath отчёта, TLS потока) -------------------- */
 
@@ -680,6 +756,25 @@ int cvn_report_write(const char *reason, int exitCode, const char *message,
     }
     if (n > 0)
       fputs("\n  ", f);
+    fputs("],\n  \"trace\": [", f);
+    {
+      int tn = g_trace_count;
+      int start;
+      if (tn > CVN_TRACE_TAIL)
+        tn = CVN_TRACE_TAIL;
+      start = (g_trace_head - tn + CVN_TRACE_RING) % CVN_TRACE_RING;
+      for (i = 0; i < tn; i++) {
+        const rep_trace_ev *ev = &g_trace[(start + i) % CVN_TRACE_RING];
+        fputs(i > 0 ? ",\n    " : "\n    ", f);
+        fprintf(f, "{ \"t\": %llu, \"kind\": ", ev->t);
+        rep_json_str(f, ev->kind);
+        fputs(", \"detail\": ", f);
+        rep_json_str(f, ev->detail);
+        fputs(" }", f);
+      }
+      if (tn > 0)
+        fputs("\n  ", f);
+    }
     fputs("]\n}\n", f);
   }
   if (fclose(f) != 0)

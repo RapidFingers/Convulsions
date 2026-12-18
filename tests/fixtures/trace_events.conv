@@ -1,0 +1,29 @@
+{.profile: system.}
+import core/fiber/concurrency
+import core/mem
+import core/string
+
+# Трассировка CVN_TRACE=1: spawn, канал (send/recv с парковкой), крупная
+# аллокация debug-аллокатора (>= 64 КиБ) и park/unpark; затем паника —
+# cvn-report.json должен нести хвост trace[] с этими событиями.
+proc worker(ch: Channel): !int =
+  let item = ch.recv() catch:
+    error.Closed => return 0
+    else => propagate
+  item.destroy()
+  return 1
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  let big = try allocBytes(d, 70000)
+  freeBytes(d, big, 70000)
+  var ch = try newChannel(cAllocator(), 1)
+  defer: ch.destroy()
+  let t = spawn worker(ch)
+  var payload = try fromCString(cAllocator(), toCString("x"))
+  try ch.send(payload)
+  let v = try await t
+  assert(v == 1)
+  let z = 0
+  assert(z != 0)
