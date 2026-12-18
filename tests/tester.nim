@@ -15,6 +15,32 @@ var xpasses = 0          ## маркер устарел: тест прошёл, 
 var quietChecks = false  ## внутри xfail: не печатать FAIL построчно
 var failNotes: seq[string]
 
+# --- машинный отчёт о проверках (tests/tmp/test-report.json, cvn-test-report-1)
+type
+  CheckRec = object
+    groupName: string
+    name: string
+    ok: bool
+    xfailed: bool
+    ms: int
+    hasCode: bool   ## expected/actual — E-код или W-код диагностики
+    expected: string
+    actual: string
+
+var checkRecords: seq[CheckRec]
+var currentGroup = ""
+var inXfail = false
+
+proc isDiagCode(s: string): bool =
+  s.len >= 3 and (s[0] == 'E' or s[0] == 'W') and s[1] == '-'
+
+proc recordCheck(name: string; ok: bool; ms: int; hasCode = false;
+                 expected = ""; actual = "") =
+  checkRecords.add CheckRec(groupName: currentGroup, name: name, ok: ok,
+                            xfailed: (not ok) and inXfail, ms: ms,
+                            hasCode: hasCode, expected: expected,
+                            actual: actual)
+
 # --- опциональные тайминги: CVN_TEST_TIMINGS=1 -----------------------------
 let timingsEnabled = getEnv("CVN_TEST_TIMINGS") == "1"
 let testStartedAt = epochTime()
@@ -28,22 +54,43 @@ var buildCacheMisses = 0
 const ExeSuffix = when defined(windows): ".exe" else: ""
 
 template check(cond: bool; msg: string) =
+  let chkT0 = epochTime()
   inc checksRun
-  if not cond:
+  let chkOk = cond
+  if not chkOk:
     inc failures
     if quietChecks:
       failNotes.add msg
     else:
       echo "FAIL: ", msg
+  recordCheck(msg, chkOk, int((epochTime() - chkT0) * 1000.0))
 
 template checkEq(a, b: untyped; msg: string) =
+  let chkT0 = epochTime()
   inc checksRun
-  if a != b:
-    inc failures
-    if quietChecks:
-      failNotes.add msg
+  when typeof(a) is string and typeof(b) is string:
+    let chkGot = a
+    let chkWant = b
+    let chkOk = chkGot == chkWant
+    if not chkOk:
+      inc failures
+      if quietChecks:
+        failNotes.add msg
+      else:
+        echo "FAIL: ", msg, " (got ", chkGot, ", want ", chkWant, ")"
+    let chkCode = isDiagCode(chkWant)
+    recordCheck(msg, chkOk, int((epochTime() - chkT0) * 1000.0), chkCode,
+                (if chkCode: chkWant else: ""), (if chkCode: chkGot else: ""))
+  else:
+    if a != b:
+      inc failures
+      if quietChecks:
+        failNotes.add msg
+      else:
+        echo "FAIL: ", msg, " (got ", a, ", want ", b, ")"
+      recordCheck(msg, false, int((epochTime() - chkT0) * 1000.0))
     else:
-      echo "FAIL: ", msg, " (got ", a, ", want ", b, ")"
+      recordCheck(msg, true, int((epochTime() - chkT0) * 1000.0))
 
 proc ellipse(s: string; n = 160): string =
   ## Обрезка длинного вывода компилятора в сводке xfail.
@@ -70,11 +117,14 @@ proc xfail(id, name: string; body: proc () {.closure.}) =
   let failBefore = failures
   let noteBefore = failNotes.len
   let quietBefore = quietChecks
+  let xfailBefore = inXfail
   quietChecks = true
+  inXfail = true
   try:
     body()
   finally:
     quietChecks = quietBefore
+    inXfail = xfailBefore
   let delta = failures - failBefore
   if delta > 0:
     failures = failBefore  # ожидаемое падение не валит прогон
@@ -406,7 +456,10 @@ template group(name: string; body: untyped) =
     let gFails = failures
     let gXfails = xfails
     let gXpasses = xpasses
+    let gSavedGroup = currentGroup
+    currentGroup = name
     body
+    currentGroup = gSavedGroup
     let gDt = epochTime() - gStart
     inc groupsExecuted
     let gCur = groupStats.getOrDefault(name, (0, 0, 0, 0, 0.0))
@@ -6573,6 +6626,47 @@ if groupsExecuted > 0:
 
 if timingsEnabled:
   printTimings()
+
+# Машинный отчёт о проверках: tests/tmp/test-report.json (или CVN_TEST_REPORT).
+proc writeTestReport(fullRun: bool) =
+  if groupsExecuted == 0 and checkRecords.len == 0:
+    return
+  if not dirExists(tmp):
+    createDir(tmp)
+  var checks = newJArray()
+  for r in checkRecords:
+    var o = %*{"group": r.groupName, "name": r.name, "ms": r.ms}
+    if r.ok:
+      o["status"] = %"pass"
+    elif r.xfailed:
+      o["status"] = %"xfail"
+    else:
+      o["status"] = %"fail"
+    if r.hasCode:
+      o["expected"] = %r.expected
+      o["actual"] = %r.actual
+    checks.add o
+  var groups = newJArray()
+  for name, st in groupStats.pairs:
+    groups.add %*{"name": name, "checks": st.checks,
+                  "failures": st.failures, "xfails": st.xfails,
+                  "xpasses": st.xpasses, "seconds": st.seconds}
+  let doc = %*{
+    "schema": "cvn-test-report-1",
+    "os": hostTag(),
+    "commit": testCommit,
+    "mode": (if fullRun: "full" else: "part"),
+    "seconds": epochTime() - testStartedAt,
+    "totals": {"checks": checksRun, "failures": failures,
+               "xfails": xfails, "xpasses": xpasses},
+    "groups": groups,
+    "checks": checks
+  }
+  let envPath = getEnv("CVN_TEST_REPORT")
+  let path = if envPath.len > 0: envPath else: (tmp / "test-report.json")
+  writeFile(path, $doc & "\n")
+
+writeTestReport(fullRun)
 
 if xpasses > 0:
   echo "\nустаревших xfail-маркеров: ", xpasses,

@@ -429,6 +429,37 @@ debug-аллокатора) массив пуст. Реализация: `dbg_ho
 Правила подробно: `docs/ERRORS.md` §1–§6. Линт не меняет код выхода:
 предупреждения видны в `warnings[]` при exit 0, `--no-warnings` их подавляет.
 
+## Тестовый отчёт `test-report.json` (схема cvn-test-report-1)
+
+Тестовый раннер (`tests/tester.nim`) после прогона пишет
+`tests/tmp/test-report.json` (или путь из `CVN_TEST_REPORT`) — машинный
+список всех выполненных проверок:
+
+```json
+{
+  "schema": "cvn-test-report-1",
+  "os": "windows",
+  "commit": "",
+  "mode": "part",
+  "seconds": 12.3,
+  "totals": { "checks": 135, "failures": 0, "xfails": 0, "xpasses": 0 },
+  "groups": [ { "name": "unit", "checks": 135, "failures": 0, "xfails": 0,
+                "xpasses": 0, "seconds": 1.2 } ],
+  "checks": [
+    { "group": "unit", "name": "код ошибки", "ms": 0,
+      "status": "pass", "expected": "E-TAB", "actual": "E-TAB" }
+  ]
+}
+```
+
+`mode` — `full` (все группы) или `part` (выбранные группы аргументами);
+`totals` — итоги прогона; `groups[]` — по группам (`seconds` — время);
+`checks[]` — каждая проверка: `group`, `name`, `ms` (длительность), `status`
+(`pass` | `fail` | `xfail` — ожидаемое падение внутри xfail-маркера). У
+проверок, сравнивающих код диагностики (`checkEq e.code, "E-…"`),
+заполнены `expected` и `actual` — ожидаемый и фактический E-код (W-код).
+Элемент `checks[]` без `expected` — обычная проверка.
+
 ## Переменные окружения
 
 ### Компилятор `cvn`
