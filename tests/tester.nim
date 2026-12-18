@@ -3996,6 +3996,23 @@ group("e2e-runtime"):
         checkEq rd["reason"].getStr, "allocator", "report alloc: reason"
         checkEq rd["exitCode"].getInt, 3, "report alloc: exitCode"
 
+# -------------------------------------------- e2e: trackingAllocator (счётчики)
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("alloc_tracking_counts.conv", "alloc_tracking_counts")
+    checkEq b.code, 0, "alloc-tracking: собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 0, "alloc-tracking: exit code (" & r.output & ")"
+      check "tracking-ok" in r.output, "alloc-tracking: stdout"
+      check "label=demo" in r.output, "alloc-tracking: метка"
+      check "live_blocks=0" in r.output, "alloc-tracking: живые блоки"
+      check "live_bytes=0" in r.output, "alloc-tracking: живые байты"
+      check "total_bytes=158" in r.output, "alloc-tracking: суммарный трафик"
+      check "peak_bytes=150" in r.output, "alloc-tracking: пик"
+      check "site " in r.output and "(Node)" in r.output,
+            "alloc-tracking: сайт аллокации с типом"
+
 # ---------------------------------------------- e2e: бюджет памяти allocLimit
 group("e2e-runtime"):
   block:

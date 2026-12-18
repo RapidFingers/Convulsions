@@ -1,0 +1,225 @@
+/* trackingAllocator: обёртка над аллокатором, считающая живые блоки и байты,
+ * суммарный трафик, пик и сайты аллокаций (метки cvn_alloc_tagged).
+ *
+ * Живые блоки/байты дают ответ «сколько сейчас занято», total_bytes — трафик
+ * за всё время, peak_bytes — водяной знак. Для arena/fixed, где free — no-op,
+ * live_bytes не убывает: это видно как «живых = трафик» и означает, что
+ * область не сбрасывали (arenaReset/destroy), а не отдельную утечку.
+ */
+#include "cvnrt_alloc_internal.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CVN_TRACK_MAGIC 0x54524B31u
+#define CVN_TRACK_SITES 16
+
+typedef struct {
+  const char *where;
+  const char *tag;
+  int64_t count;
+  int64_t bytes;
+} track_site;
+
+typedef struct {
+  uint32_t magic;
+  cvn_allocator backing;
+  char label[64];
+  int64_t live_blocks;
+  int64_t live_bytes;
+  int64_t total_bytes;
+  int64_t peak_bytes;
+  int64_t allocs;
+  int64_t frees;
+  int site_count;
+  track_site sites[CVN_TRACK_SITES];
+} track_state;
+
+static _Thread_local const char *tls_track_tag = NULL;
+static _Thread_local const char *tls_track_where = NULL;
+
+static track_state *track_state_ok(void *st) {
+  track_state *s = (track_state *)st;
+  if (s == NULL || s->magic != CVN_TRACK_MAGIC)
+    return NULL;
+  return s;
+}
+
+static void track_note_site(track_state *s, const char *where,
+                            const char *tag, int64_t bytes) {
+  int i;
+  if (where == NULL)
+    return;
+  for (i = 0; i < s->site_count; i++) {
+    if (s->sites[i].where == where ||
+        (s->sites[i].where != NULL && strcmp(s->sites[i].where, where) == 0)) {
+      s->sites[i].count++;
+      s->sites[i].bytes += bytes;
+      return;
+    }
+  }
+  if (s->site_count < CVN_TRACK_SITES) {
+    s->sites[s->site_count].where = where;
+    s->sites[s->site_count].tag = tag;
+    s->sites[s->site_count].count = 1;
+    s->sites[s->site_count].bytes = bytes;
+    s->site_count++;
+  }
+}
+
+static void *track_alloc(void *st, size_t size, size_t align) {
+  track_state *s = track_state_ok(st);
+  void *p;
+  if (s == NULL || s->backing.vtable == NULL ||
+      s->backing.vtable->alloc == NULL)
+    return NULL;
+  p = s->backing.vtable->alloc(s->backing.state, size, align);
+  if (p == NULL)
+    return NULL;
+  s->live_blocks++;
+  s->live_bytes += (int64_t)size;
+  s->total_bytes += (int64_t)size;
+  s->allocs++;
+  if (s->live_bytes > s->peak_bytes)
+    s->peak_bytes = s->live_bytes;
+  track_note_site(s, tls_track_where, tls_track_tag, (int64_t)size);
+  return p;
+}
+
+static void *track_realloc(void *st, void *oldp, size_t old_size,
+                           size_t new_size, size_t align) {
+  track_state *s = track_state_ok(st);
+  void *p;
+  if (s == NULL)
+    return NULL;
+  if (oldp == NULL)
+    return track_alloc(st, new_size, align);
+  if (s->backing.vtable == NULL || s->backing.vtable->realloc == NULL)
+    return NULL;
+  p = s->backing.vtable->realloc(s->backing.state, oldp, old_size, new_size,
+                                 align);
+  if (p == NULL)
+    return NULL;
+  s->live_bytes -= (int64_t)old_size;
+  s->live_bytes += (int64_t)new_size;
+  s->total_bytes += (int64_t)new_size;
+  s->allocs++;
+  if (s->live_bytes > s->peak_bytes)
+    s->peak_bytes = s->live_bytes;
+  track_note_site(s, tls_track_where, tls_track_tag, (int64_t)new_size);
+  return p;
+}
+
+static void track_free(void *st, void *p, size_t size) {
+  track_state *s = track_state_ok(st);
+  if (s == NULL)
+    return;
+  if (s->backing.vtable != NULL && s->backing.vtable->free != NULL)
+    s->backing.vtable->free(s->backing.state, p, size);
+  if (p == NULL)
+    return;
+  s->live_blocks--;
+  s->live_bytes -= (int64_t)size;
+  if (s->live_bytes < 0)
+    s->live_bytes = 0;
+  s->frees++;
+}
+
+static void track_destroy(void *st) {
+  track_state *s = track_state_ok(st);
+  if (s != NULL) {
+    s->magic = 0;
+    free(s);
+  }
+}
+
+static void track_tag(void *st, const char *tag, const char *where) {
+  track_state *s = (track_state *)st;
+  tls_track_tag = tag;
+  tls_track_where = where;
+  if (s != NULL && s->magic == CVN_TRACK_MAGIC &&
+      s->backing.vtable != NULL && s->backing.vtable->tag != NULL)
+    s->backing.vtable->tag(s->backing.state, tag, where);
+}
+
+static const cvn_allocator_vtable track_vtable = {
+    2u, 0u, "trackingAllocator", track_alloc, track_realloc, track_free,
+    track_destroy, track_tag};
+
+cvn_allocator cvn_tracking_allocator(cvn_allocator backing, cvn_string label) {
+  track_state *s;
+  cvn_allocator a;
+  size_t n;
+  s = (track_state *)calloc(1, sizeof *s);
+  if (s == NULL)
+    return cvn_null_allocator();
+  s->magic = CVN_TRACK_MAGIC;
+  s->backing = backing;
+  n = (label.ptr != NULL && label.len > 0) ? (size_t)label.len : 0;
+  if (n > sizeof s->label - 1)
+    n = sizeof s->label - 1;
+  if (n > 0)
+    memcpy(s->label, label.ptr, n);
+  s->label[n] = '\0';
+  a.vtable = &track_vtable;
+  a.state = s;
+  return a;
+}
+
+int64_t cvn_tracking_live_blocks(cvn_allocator a) {
+  track_state *s = track_state_ok(a.state);
+  return s != NULL ? s->live_blocks : 0;
+}
+
+int64_t cvn_tracking_live_bytes(cvn_allocator a) {
+  track_state *s = track_state_ok(a.state);
+  return s != NULL ? s->live_bytes : 0;
+}
+
+int64_t cvn_tracking_total_bytes(cvn_allocator a) {
+  track_state *s = track_state_ok(a.state);
+  return s != NULL ? s->total_bytes : 0;
+}
+
+int64_t cvn_tracking_peak_bytes(cvn_allocator a) {
+  track_state *s = track_state_ok(a.state);
+  return s != NULL ? s->peak_bytes : 0;
+}
+
+const char *cvn_tracking_label(cvn_allocator a) {
+  track_state *s = track_state_ok(a.state);
+  return s != NULL ? s->label : "";
+}
+
+void cvn_tracking_report(cvn_allocator a) {
+  track_state *s = track_state_ok(a.state);
+  int order[CVN_TRACK_SITES];
+  int i, j, n;
+  if (s == NULL)
+    return;
+  fprintf(stderr,
+          "[tracking allocator] label=%s live_blocks=%lld live_bytes=%lld "
+          "total_bytes=%lld peak_bytes=%lld allocs=%lld frees=%lld\n",
+          s->label, (long long)s->live_blocks, (long long)s->live_bytes,
+          (long long)s->total_bytes, (long long)s->peak_bytes,
+          (long long)s->allocs, (long long)s->frees);
+  n = s->site_count;
+  for (i = 0; i < n; i++)
+    order[i] = i;
+  for (i = 0; i < n; i++)
+    for (j = i + 1; j < n; j++)
+      if (s->sites[order[j]].bytes > s->sites[order[i]].bytes) {
+        int t = order[i];
+        order[i] = order[j];
+        order[j] = t;
+      }
+  for (i = 0; i < n; i++) {
+    const track_site *site = &s->sites[order[i]];
+    fprintf(stderr, "  site %lld byte(s) x%lld: %s (%s)\n",
+            (long long)site->bytes, (long long)site->count,
+            site->where != NULL ? site->where : "?",
+            site->tag != NULL ? site->tag : "?");
+  }
+  fflush(stderr);
+}

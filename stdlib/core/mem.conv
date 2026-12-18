@@ -22,6 +22,19 @@ proc stackAllocator*(backing: Allocator, size: int): Allocator
 proc initDebug*(backing: Allocator): Allocator
   {.importc: "cvn_debug_allocator", cdecl.}
 
+proc trackingAllocator*(backing: Allocator, label: string): Allocator
+  {.importc: "cvn_tracking_allocator", cdecl.}
+proc trackingLiveBlocks*(a: Allocator): int
+  {.importc: "cvn_tracking_live_blocks", cdecl.}
+proc trackingLiveBytes*(a: Allocator): int
+  {.importc: "cvn_tracking_live_bytes", cdecl.}
+proc trackingTotalBytes*(a: Allocator): int
+  {.importc: "cvn_tracking_total_bytes", cdecl.}
+proc trackingPeakBytes*(a: Allocator): int
+  {.importc: "cvn_tracking_peak_bytes", cdecl.}
+proc trackingReport*(a: Allocator): void
+  {.importc: "cvn_tracking_report", cdecl.}
+
 proc allocBytes*(a: Allocator, n: int): !ptr char
   {.importc: "cvn_alloc_bytes", cdecl.}
 

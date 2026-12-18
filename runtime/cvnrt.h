@@ -221,6 +221,17 @@ void              cvn_arena_destroy(cvn_allocator a);
 int64_t           cvn_stack_mark(cvn_allocator a);
 void              cvn_stack_reset(cvn_allocator a, int64_t mark);
 void              cvn_stack_destroy(cvn_allocator a);
+/* trackingAllocator: обёртка над аллокатором, считающая живые блоки и байты,
+   суммарный трафик, пик и сайты аллокаций (метки cvn_alloc_tagged). */
+cvn_allocator     cvn_tracking_allocator(cvn_allocator backing, cvn_string label);
+int64_t           cvn_tracking_live_blocks(cvn_allocator a);
+int64_t           cvn_tracking_live_bytes(cvn_allocator a);
+int64_t           cvn_tracking_total_bytes(cvn_allocator a);
+int64_t           cvn_tracking_peak_bytes(cvn_allocator a);
+const char       *cvn_tracking_label(cvn_allocator a);
+/* Сводка в stderr: label, живые/трафик/пик, топ-N сайтов по байтам. */
+void              cvn_tracking_report(cvn_allocator a);
+
 bool              cvn_debug_check(cvn_allocator a);
 int64_t           cvn_debug_report(cvn_allocator a);
 /* Бюджет памяти debug-аллокатора: bytes > 0 — максимум живых байт,

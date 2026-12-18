@@ -1,0 +1,32 @@
+{.profile: system.}
+from core/mem import cAllocator, trackingAllocator, allocBytes, freeBytes, trackingLiveBlocks, trackingLiveBytes, trackingTotalBytes, trackingPeakBytes, trackingReport
+from core/console import println
+
+type
+  Node* = object
+    id*: int
+
+proc main(): !void =
+  let t = trackingAllocator(cAllocator(), "demo")
+  defer: t.destroy()
+  let p1 = try allocBytes(t, 100)
+  let p2 = try allocBytes(t, 50)
+  assert(trackingLiveBlocks(t) == 2)
+  assert(trackingLiveBytes(t) == 150)
+  assert(trackingPeakBytes(t) == 150)
+  assert(trackingTotalBytes(t) == 150)
+  freeBytes(t, p1, 100)
+  assert(trackingLiveBlocks(t) == 1)
+  assert(trackingLiveBytes(t) == 50)
+  freeBytes(t, p2, 50)
+  assert(trackingLiveBlocks(t) == 0)
+  assert(trackingLiveBytes(t) == 0)
+  assert(trackingTotalBytes(t) == 150)
+  assert(trackingPeakBytes(t) == 150)
+  let n = try t.create(Node)
+  n.id = 7
+  assert(trackingLiveBlocks(t) == 1)
+  t.free(n)
+  assert(trackingLiveBlocks(t) == 0)
+  trackingReport(t)
+  try println("tracking-ok")
