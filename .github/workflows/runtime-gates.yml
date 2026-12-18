@@ -82,6 +82,16 @@ jobs:
           name: test-timings-windows
           path: tests/tmp/timings.jsonl
           if-no-files-found: ignore
+      - name: Upload test report (JSON artifacts)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-windows
+          path: |
+            tests/tmp/test-report.json
+            tests/tmp/report_*/cvn-report.json
+            tests/tmp/report_*/cvn-stats.json
+          if-no-files-found: ignore
       - name: Windows channel_pingpong gate
         run: pwsh -NoProfile -File bench/channel_pingpong/run_bench.ps1 -Repeats 1
       - name: Windows echo gate

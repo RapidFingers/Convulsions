@@ -485,7 +485,11 @@ debug-аллокатора) массив пуст. Реализация: `dbg_ho
 (`pass` | `fail` | `xfail` — ожидаемое падение внутри xfail-маркера). У
 проверок, сравнивающих код диагностики (`checkEq e.code, "E-…"`),
 заполнены `expected` и `actual` — ожидаемый и фактический E-код (W-код).
-Элемент `checks[]` без `expected` — обычная проверка.
+Элемент `checks[]` без `expected` — обычная проверка. В CI
+(`.github/workflows/runtime-gates.yml`, job `windows`) артефакт
+`test-report-windows` публикует `tests/tmp/test-report.json`,
+`tests/tmp/timings.jsonl` и отчёты `tests/tmp/report_*/cvn-report.json`,
+`cvn-stats.json` (upload-artifact, `if-no-files-found: ignore`).
 
 ## Переменные окружения
 
