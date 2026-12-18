@@ -1,7 +1,7 @@
 ## cvn — компилятор Convulsions (system profile, MVP).
 
 import std/[os, strutils]
-import cvnc/[diag, options, driver, progress, cacheclean, style, explain]
+import cvnc/[diag, options, driver, progress, cacheclean, style, explain, bench]
 
 const Version = CvnVersion
 
@@ -31,7 +31,16 @@ proc usage() =
   cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
             [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
   cvn explain <E-...|W-...>
+  cvn bench <каталог> [--baseline <prev results.json>] [--threshold=5]
+            [--runs=7] [--warmup=2] [--workers=N] [--out=FILE] [-q|--verbose]
   cvn version
+
+cvn bench — единый раннер бенчмарков: собирает <каталог>/<имя каталога>.conv в
+release, греет warmup раз, меряет runs прогонов (мс, монотонные часы), пишет
+cvn-bench.json (схема cvn-bench-1): окружение, выборка, медиана, MAD, выбросы.
+С --baseline сравнивает медиану с прошлым cvn-bench.json: рост выше
+--threshold процентов — регрессия, код выхода 3; diff-отчёт
+cvn-bench-diff.json (схема cvn-bench-diff-1) кладётся рядом с результатом.
 
 cvn check прогоняет модули, семантику, HIR и анализы без кодогенерации и
 C-компилятора. --diagnostics=json печатает в stdout документ cvn-diag-1
@@ -467,6 +476,8 @@ proc realMain(argv: seq[string]): int =
     return 0
   if cmd == "explain":
     return explainMain(argv)
+  if cmd == "bench":
+    return benchMain(argv)
   if cmd notin ["build", "run", "check"]:
     emit(stderr, kFailure, "cvn: неизвестная команда: " & cmd)
     usage()

@@ -5260,6 +5260,65 @@ group("e2e-runtime"):
           prev = e["t"].getInt
         check monotonic, "trace: времена событий не убывают"
 
+# cvn bench: единый раннер бенчмарков — сборка в release, прогрев, медиана,
+# MAD, выбросы; cvn-bench.json (схема cvn-bench-1) и diff против baseline
+# (cvn-bench-diff.json, схема cvn-bench-diff-1); регрессия выше --threshold —
+# код выхода 3.
+group("e2e-runtime"):
+  block:
+    let bdir = tmp / "bench_demo"
+    if dirExists(bdir):
+      removeDir(bdir)
+    createDir(bdir)
+    copyFile(root / "examples" / "hello.conv", bdir / "bench_demo.conv")
+    let bres = tmp / "bench_demo_results.json"
+    let r = run(cvn, @["bench", bdir, "--runs=3", "--warmup=1", "--workers=2",
+                       "--out=" & bres])
+    checkEq r.code, 0, "bench: код 0 (" & r.output & ")"
+    check "медиана" in r.output, "bench: отчёт с медианой"
+    check fileExists(bres), "bench: cvn-bench.json создан"
+    if fileExists(bres):
+      let bd = parseJson(readFile(bres))
+      checkEq bd["schema"].getStr, "cvn-bench-1", "bench: схема"
+      checkEq bd["bench"].getStr, "bench_demo", "bench: имя"
+      checkEq bd["unit"].getStr, "ms", "bench: единица"
+      checkEq bd["samples"].len, 3, "bench: 3 прогона"
+      check bd["median"].getFloat > 0.0, "bench: медиана > 0"
+      check bd["min"].getFloat <= bd["median"].getFloat, "bench: min <= медианы"
+      check bd["median"].getFloat <= bd["max"].getFloat, "bench: медиана <= max"
+      check bd.hasKey("outliers"), "bench: поле outliers"
+      check bd.hasKey("outlierRule"), "bench: правило выбросов"
+      check bd["environment"].hasKey("logicalCores"), "bench: окружение"
+      checkEq bd["environment"]["workers"].getInt, 2, "bench: воркеры в окружении"
+      checkEq bd["parameters"]["runs"].getInt, 3, "bench: параметры runs"
+    let r2 = run(cvn, @["bench", bdir, "--runs=2", "--warmup=1", "--workers=2",
+                        "--out=" & (tmp / "bench_demo_cur.json"),
+                        "--baseline=" & bres, "--threshold=100000"])
+    checkEq r2.code, 0, "bench: diff с baseline код 0 (" & r2.output & ")"
+    let dpath = tmp / "cvn-bench-diff.json"
+    check fileExists(dpath), "bench: cvn-bench-diff.json создан"
+    if fileExists(dpath):
+      let dd = parseJson(readFile(dpath))
+      checkEq dd["schema"].getStr, "cvn-bench-diff-1", "bench: схема diff"
+      checkEq dd["metric"].getStr, "median", "bench: метрика diff"
+      checkEq dd["status"].getStr, "ok", "bench: статус ok при большом пороге"
+      check dd.hasKey("environmentChanged"), "bench: окружение в diff"
+    var tiny = parseJson(readFile(bres))
+    tiny["median"] = %0.001
+    let tinyPath = tmp / "bench_demo_tiny.json"
+    writeFile(tinyPath, $tiny)
+    let r3 = run(cvn, @["bench", bdir, "--runs=2", "--warmup=0", "--workers=2",
+                        "--out=" & (tmp / "bench_demo_cur2.json"),
+                        "--baseline=" & tinyPath, "--threshold=5"])
+    checkEq r3.code, 3, "bench: регрессия выше порога — код 3 (" & r3.output & ")"
+    check "regression" in r3.output, "bench: статус regression в отчёте"
+    if fileExists(dpath):
+      let dd2 = parseJson(readFile(dpath))
+      checkEq dd2["status"].getStr, "regression", "bench: diff-отчёт фиксирует регрессию"
+      check dd2["deltaPct"].getFloat > 5.0, "bench: deltaPct выше порога"
+    let r4 = run(cvn, @["bench", bdir & "_nope"])
+    checkEq r4.code, 64, "bench: нет каталога — код 64 (E-CLI)"
+
 # Кодогенерация: пул уходит в аргумент spawn, таблица пулов — в main.c только
 # когда домены объявлены. Программа без прагм остаётся прежней.
 group("e2e-runtime"):

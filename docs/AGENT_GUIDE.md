@@ -11,6 +11,8 @@ cvn check <entry.conv> [флаги разрешения модулей] [--diagn
 cvn build <entry.conv> -o build/app [--leak-check=fail] [--diagnostics=json]
 cvn run   <entry.conv> [-- <args>]
 cvn explain <E-...|W-...>
+cvn bench <каталог> [--baseline <prev results.json>] [--threshold=5]
+          [--runs=7] [--warmup=2] [--workers=N] [--out=FILE]
 ```
 
 `cvn check` проходит стадии `build` до кодогенерации: импорт модулей →
@@ -478,10 +480,50 @@ cgen оборачивает каждую достижимую процедуру
 | падение в C/системе | `build/app` завершился 139/134/… | `cvn-report.json` `reason: "signal"`, `site`, `fiber`, `logTail` |
 | горячие процедуры | debug-сборка, запуск с `CVN_PROF=1` | `cvn-prof.json`: `procs[]` (calls, inclusive/exclusive мкс), `top[]`, `modules[]`, `pools[]`; `overflow.calls > 0` — таблица мала |
 | что было перед сбоем/зависанием | запуск с `CVN_TRACE=1`, затем паника/watchdog | `cvn-report.json` `trace[]`: последние до 100 событий `{ t, kind, detail }` — spawn, park/unpark, fd_wait, chan-send/recv, alloc |
+| регрессия бенчмарка | `cvn bench bench/fiber_spawn --baseline <prev cvn-bench.json> --threshold=5` | `cvn-bench.json` (медиана, MAD, выбросы) и `cvn-bench-diff.json`; код 3 — регрессия выше порога |
 | зависание/дедлок | `CVN_WATCHDOG_MS=500 build/app` (debug) | stderr `cvn-watchdog`, `cvn-fibers`, `cvn-fiber`; `cvn-report.json` `reason: "watchdog"`, `fibers[]` (`state`, `mark`, `wait`) |
 | превышение бюджета памяти | `allocLimit(a, bytes)` в коде (debug) | exit 3 → `reason: "allocator"`, `message` с лимитом и сайтом |
 | порча памяти/двойное освобождение | debug-сборка | exit 3 → `reason: "allocator"`, `message` (`double free of …`, `redzone corrupted …`) |
 | трафик арены | `CVN_ARENA_STATS=1 build/app` | stderr `[arena] reset\|destroy: traffic=… byte(s), allocs=…` (и `(not reset)`) |
+
+## Бенчмарки `cvn bench` (схемы `cvn-bench-1`, `cvn-bench-diff-1`)
+
+Единый раннер замеров по протоколу `docs/native/measurement.md`:
+
+```console
+cvn bench bench/fiber_spawn --runs=7 --warmup=2 --workers=4
+cvn bench bench/fiber_spawn --baseline bench/fiber_spawn/cvn-bench.json --threshold=5
+```
+
+Что делает: берёт `<каталог>/<имя каталога>.conv` (или единственный `.conv` в
+каталоге), собирает его в release (`--fiber-workers=<--workers>`) через
+`bin/cvn`, делает `--warmup` (по умолчанию 2) прогонов без учёта и меряет
+`--runs` (по умолчанию 7) прогонов — время процесса по монотонным часам в
+миллисекундах.
+
+`cvn-bench.json` (схема `cvn-bench-1`, в каталоге бенчмарка или `--out=FILE`):
+`bench`, `entry`, `environment` (`os`, `logicalCores`, `workers`,
+`convVersion`, `date` — фиксация окружения), `parameters` (`runs`, `warmup`,
+`workers`, `release`), `unit: "ms"`, `samples[]`, `median`, `mean`, `min`,
+`max`, `mad` (медианное абсолютное отклонение), `outliers[]` и `outlierRule`:
+`mad3` — выброс, если `|x - медиана| > 3 * 1.4826 * MAD`; при `MAD = 0` —
+правило Тьюки `iqr` (за `Q1 - 1.5*IQR .. Q3 + 1.5*IQR`). Выбросы не
+исключаются из медианы (они перечислены отдельно).
+
+С `--baseline <прошлый cvn-bench.json>`: сравнивает медиану с базовой,
+`deltaPct = (текущая - база) / база * 100`; `status`: `ok` при
+`|deltaPct| <= threshold`, `regression` при `deltaPct > threshold`,
+`improvement` при `deltaPct < -threshold`. Рядом с результатом пишется
+`cvn-bench-diff.json` (схема `cvn-bench-diff-1`: `baseline`, `current`,
+`deltaPct`, `thresholdPct`, `status`, `environmentChanged[]` — какие поля
+окружения отличаются от baseline). Текстовая строка отчёта — в stdout.
+Коды выхода: 0 — ok/improvement; **3** — регрессия выше порога; 1 — сборка
+или прогон бенчмарка не удались; 64 — ошибка командной строки (E-CLI,
+например, нет каталога или baseline не схемы `cvn-bench-1`).
+Реализация: `src/cvnc/bench.nim`, вызов — `cvn bench` в `src/cvn.nim`.
+В CI (`.github/workflows/runtime-gates.yml`, job `posix`) шаг `Bench diff
+gate` прогоняет `cvn bench bench/fiber_spawn` и сравнивает результат с только
+что снятым baseline (`--threshold=30`) — diff бенчей входит в гейты.
 
 ## Рабочий цикл
 

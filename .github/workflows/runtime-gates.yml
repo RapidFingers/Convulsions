@@ -21,6 +21,10 @@ jobs:
           nim c -d:release --path:src -o:bin/cvn src/cvn.nim
           cd bench/echo_server
           sh run_bench.sh
+      - name: Bench diff gate
+        run: |
+          ./bin/cvn bench bench/fiber_spawn --runs=5 --warmup=1 --workers=2 --out build/cvn-bench-baseline.json
+          ./bin/cvn bench bench/fiber_spawn --runs=5 --warmup=1 --workers=2 --baseline build/cvn-bench-baseline.json --threshold=30
 
   windows:
     runs-on: windows-latest
@@ -96,4 +100,8 @@ jobs:
         run: pwsh -NoProfile -File bench/channel_pingpong/run_bench.ps1 -Repeats 1
       - name: Windows echo gate
         run: pwsh -NoProfile -File bench/echo_server/run_bench.ps1 -Repeats 1
+      - name: Windows bench diff gate
+        run: |
+          .\bin\cvn.exe bench bench/fiber_spawn --runs=5 --warmup=1 --workers=2 --out build/cvn-bench-baseline.json
+          .\bin\cvn.exe bench bench/fiber_spawn --runs=5 --warmup=1 --workers=2 --baseline build/cvn-bench-baseline.json --threshold=30
 

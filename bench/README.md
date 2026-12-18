@@ -13,6 +13,24 @@
 | [`timer_churn/`](timer_churn/README.md) | циклов `sleep(1)` в секунду из многих фибер; коалесинг команд и батчинг таймеров | этап 6 |
 | [`error_path/`](error_path/README.md) | стоимость `!T`-вызова, `catch` на 1/4/13 ветвей, очистки 1/3/7 `defer`, ошибка `spawn`+`await`, ABI ошибки | этап 5 — приёмка Н11/Н14 и регресс happy path (>5 % к снимку `results_baseline.json`) |
 
+## Единый раннер `cvn bench` и diff-режим
+
+Помимо скриптов конкретных бенчмарков есть общий раннер:
+
+```console
+bin/cvn bench bench/fiber_spawn --runs=7 --warmup=2 --workers=4
+bin/cvn bench bench/fiber_spawn --baseline build/cvn-bench-baseline.json --threshold=5
+```
+
+Он собирает `<каталог>/<имя каталога>.conv` в release, греет программу и
+меряет `--runs` прогонов; пишет `cvn-bench.json` (схема `cvn-bench-1`:
+окружение, выборка, медиана, MAD, выбросы) и с `--baseline` — diff-отчёт
+`cvn-bench-diff.json` (схема `cvn-bench-diff-1`); регрессия медианы выше
+`--threshold` процентов завершает команду кодом 3. Диффы бенчей входят в
+CI-гейты (`Bench diff gate` / `Windows bench diff gate` в
+`runtime-gates.yml`). Подробнее — `docs/AGENT_GUIDE.md`, раздел «Бенчмарки
+`cvn bench`».
+
 ## POSIX-прогон (этап 6)
 
 Правки event loop 6.1 — это epoll/eventfd, то есть POSIX-ветка. Она
