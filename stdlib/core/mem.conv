@@ -54,6 +54,8 @@ proc debugCheck*(a: Allocator): bool
   {.importc: "cvn_debug_check", cdecl.}
 proc debugReport*(a: Allocator): int
   {.importc: "cvn_debug_report", cdecl.}
+proc allocLimit*(a: Allocator, bytes: int): void
+  {.importc: "cvn_alloc_limit", cdecl.}
 proc debugFailOnLeak*(a: Allocator): void
   {.importc: "cvn_debug_fail_on_leak", cdecl.}
 

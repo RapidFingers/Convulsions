@@ -59,6 +59,9 @@ typedef struct dbg_state_s {
   const char *pending_tag;
   const char *pending_where;
   int fail_on_leak;
+  /* Бюджет памяти (cvn_alloc_limit): живые байты и лимит (0 — без лимита). */
+  int64_t live_bytes;
+  int64_t limit;
   struct dbg_state_s *next_global;
 } dbg_state;
 
@@ -262,6 +265,21 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   node->next = s->live;
   s->live = node;
   h->node = node;
+  s->live_bytes += (int64_t)size;
+  if (s->limit > 0 && s->live_bytes > s->limit) {
+    /* Бюджет памяти: превышение фатально, с сайтом и типом блока. */
+    const char *tag = node->tag;
+    const char *where = node->where;
+    int64_t live = s->live_bytes;
+    int64_t lim = s->limit;
+    int64_t sz = node->size;
+    dbg_unlock();
+    cvn_alloc_fatalf(
+        "allocation limit exceeded: live %lld byte(s) > limit %lld byte(s)\n"
+        "  allocation of %lld byte(s) %s at %s",
+        (long long)live, (long long)lim, (long long)sz, tag, where);
+    return NULL;
+  }
   dbg_unlock();
   return user;
 }
@@ -333,6 +351,7 @@ static void dbg_free(void *st, void *p, size_t size) {
       cvn_alloc_fatalf("redzone corrupted for %s at %s", h->node->tag,
                    h->node->where);
   dbg_unlink(s, h->node);
+  s->live_bytes -= h->node->size;
   h->magic = CVN_DBG_DEAD;
   h->node->free_where = where;
   h->node->next = s->freed;
@@ -396,6 +415,8 @@ cvn_allocator cvn_debug_allocator(cvn_allocator backing) {
   s->pending_tag = NULL;
   s->pending_where = NULL;
   s->fail_on_leak = 0;
+  s->live_bytes = 0;
+  s->limit = 0;
   dbg_lock();
   s->next_global = g_dbg_states;
   g_dbg_states = s;
@@ -807,6 +828,15 @@ static void dbg_atexit(void) {
           "CVN_DEBUG_FAIL_ON_LEAK=1 or build with --leak-check=fail "
           "to exit 3\n");
   fflush(stderr);
+}
+
+void cvn_alloc_limit(cvn_allocator a, int64_t bytes) {
+  dbg_state *s = (dbg_state *)a.state;
+  if (!dbg_state_ok(s))
+    return;
+  dbg_lock();
+  s->limit = bytes > 0 ? bytes : 0;
+  dbg_unlock();
 }
 
 void cvn_debug_fail_on_leak(cvn_allocator a) {

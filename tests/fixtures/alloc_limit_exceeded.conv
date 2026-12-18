@@ -1,0 +1,15 @@
+{.profile: system.}
+from core/mem import cAllocator, initDebug, allocBytes, allocLimit, freeBytes
+from core/console import println
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  allocLimit(d, 32)
+  let a = try allocBytes(d, 16)
+  let b = try allocBytes(d, 16)
+  try println("within-limit")
+  freeBytes(d, a, 16)
+  freeBytes(d, b, 16)
+  let p = try allocBytes(d, 64)
+  discard p

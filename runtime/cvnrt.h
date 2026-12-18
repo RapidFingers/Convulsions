@@ -223,6 +223,9 @@ void              cvn_stack_reset(cvn_allocator a, int64_t mark);
 void              cvn_stack_destroy(cvn_allocator a);
 bool              cvn_debug_check(cvn_allocator a);
 int64_t           cvn_debug_report(cvn_allocator a);
+/* Бюджет памяти debug-аллокатора: bytes > 0 — максимум живых байт,
+   превышение фатально (exit 3 + cvn-report.json); bytes <= 0 снимает лимит. */
+void              cvn_alloc_limit(cvn_allocator a, int64_t bytes);
 void              cvn_debug_fail_on_leak(cvn_allocator a);
 void              cvn_debug_destroy(cvn_allocator a);
 void              cvn_debug_global_init(void);

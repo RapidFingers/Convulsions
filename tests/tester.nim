@@ -3996,6 +3996,21 @@ group("e2e-runtime"):
         checkEq rd["reason"].getStr, "allocator", "report alloc: reason"
         checkEq rd["exitCode"].getInt, 3, "report alloc: exitCode"
 
+# ---------------------------------------------- e2e: бюджет памяти allocLimit
+group("e2e-runtime"):
+  block:
+    let b = buildFixture("alloc_limit_exceeded.conv", "alloc_limit_exceeded",
+                         @["--debug"])
+    checkEq b.code, 0, "alloc-limit: собирается (" & b.output & ")"
+    if b.code == 0:
+      let r = run(b.exe, @[])
+      checkEq r.code, 3, "alloc-limit: код 3 (" & r.output & ")"
+      check "within-limit" in r.output, "alloc-limit: в бюджете работает"
+      check "allocation limit exceeded" in r.output,
+            "alloc-limit: превышение бюджета"
+      check "limit 32 byte(s)" in r.output, "alloc-limit: размер лимита"
+      check "at " in r.output, "alloc-limit: сайт аллокации"
+
 group("e2e-runtime"):
   block:
     let b = buildFixture("alloc_destroy_after_free.conv",
