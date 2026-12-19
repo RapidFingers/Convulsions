@@ -52,5 +52,10 @@ proc main(): !void {.propagate.} =
   while i < lane.len:
     discard spawn in lane[i]: acceptor(l, router)
     i = i + 1
-  while true:
-    sleep(60000)
+  # BENCH_LIFETIME_MS: штатное завершение после заданного времени (для cvn-stats).
+  let lifeMs = envInt("BENCH_LIFETIME_MS", 0, 0, 3600000)
+  if lifeMs > 0:
+    sleep(lifeMs)
+  else:
+    while true:
+      sleep(60000)

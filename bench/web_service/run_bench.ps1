@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Сравнение производительности веб-сервиса на Convulsions и на Go.
 
@@ -26,7 +26,8 @@ param(
   [switch]$PinCores,
   [int]$StackKb = 128,
   [int]$LoopWorkers = 0,
-  [switch]$StealingLanes
+  [switch]$StealingLanes,
+  [switch]$SkipPoolCross
 )
 
 if ($Workers -le 0) { $Workers = [Environment]::ProcessorCount }
@@ -68,6 +69,49 @@ if (-not $SkipBuild) {
   if ($LASTEXITCODE -ne 0) { throw 'сборка Go-сервера провалилась' }
   & $GoExe build -o $LoadExe (Join-Path $Here 'loadgen\main.go')
   if ($LASTEXITCODE -ne 0) { throw 'сборка нагрузчика провалилась' }
+}
+
+# --- проверка pool_cross на accepting-пути (CVN_STATS=1, штатное завершение) ---
+$poolCross = $null
+$poolDepthTotal = $null
+$poolCrossOk = $true
+if (-not $SkipPoolCross) {
+  Write-Host '== проверка pool_cross ==' -ForegroundColor Cyan
+  $pcOut = Join-Path $BuildDir 'pool_cross.out'
+  $pcErr = Join-Path $BuildDir 'pool_cross.err'
+  Remove-Item $pcOut, $pcErr -ErrorAction SilentlyContinue
+  $pcPort = $PortConv + 3
+  $env:BENCH_PORT = "$pcPort"
+  $env:BENCH_DOMAINS = "$Domains"
+  $env:BENCH_LIFETIME_MS = '2500'
+  $env:CVN_STATS = '1'
+  $pc = Start-Process -FilePath $ConvExe -RedirectStandardOutput $pcOut -RedirectStandardError $pcErr -PassThru -NoNewWindow
+  Remove-Item Env:BENCH_PORT, Env:BENCH_DOMAINS, Env:BENCH_LIFETIME_MS, Env:CVN_STATS -ErrorAction SilentlyContinue
+  $pcReady = $false
+  $pcDeadline = (Get-Date).AddSeconds(10)
+  while ((Get-Date) -lt $pcDeadline) {
+    Start-Sleep -Milliseconds 50
+    if (Test-Path $pcOut) {
+      $pcReadyText = Get-Content -LiteralPath $pcOut -Raw -ErrorAction SilentlyContinue
+      if ($pcReadyText -match 'ready=1') { $pcReady = $true; break }
+    }
+    if ($pc.HasExited) { break }
+  }
+  if ($pcReady) {
+    & $LoadExe -url "http://127.0.0.1:$pcPort/ping" -c 4 -n 25 | Out-Null
+  }
+  $pc.WaitForExit(10000) | Out-Null
+  try { if (-not $pc.HasExited) { $pc.Kill() } } catch {}
+  $pcText = if (Test-Path $pcErr) { [string](Get-Content -LiteralPath $pcErr -Raw -ErrorAction SilentlyContinue) } else { '' }
+  $mCross = [regex]::Match($pcText, 'pool_cross=(\d+)')
+  if ($mCross.Success) { $poolCross = [int]$mCross.Groups[1].Value }
+  $mDepth = [regex]::Match($pcText, 'pool_depth_total=(\d+)')
+  if ($mDepth.Success) { $poolDepthTotal = [int]$mDepth.Groups[1].Value }
+  # Ожидание: pool_cross == Domains — ровно стартовые acceptor-спавны из main
+  # (spawn in lane[i]), на каждое соединение — ноль (spawn без in наследует домен).
+  $poolCrossOk = ($pcReady -and $null -ne $poolCross -and $poolCross -eq $Domains)
+  $pcStatus = if ($poolCrossOk) { 'ok' } else { 'FAIL' }
+  Write-Host ("  ready={0} pool_cross={1} domains={2} pool_depth_total={3} -> {4}" -f $pcReady, $poolCross, $Domains, $poolDepthTotal, $pcStatus) -ForegroundColor $(if ($poolCrossOk) { 'DarkGray' } else { 'Red' })
 }
 
 function Get-Median([double[]]$values) {
@@ -156,7 +200,10 @@ function Invoke-ServerRun([string]$exe, [int]$port, [string]$path, [int]$conns, 
     }
     foreach ($job in $jobs) {
       $job.p.WaitForExit() | Out-Null
-      if ($job.p.ExitCode -ne 0) { $code = $job.p.ExitCode }
+      # Windows PowerShell 5.1 может отдавать ExitCode = $null у Start-Process -PassThru.
+      $jobExit = 0
+      try { if ($null -ne $job.p.ExitCode) { $jobExit = [int]$job.p.ExitCode } } catch {}
+      if ($jobExit -ne 0) { $code = $jobExit }
       $lines = @()
       if (Test-Path $job.out) { $lines += Get-Content -LiteralPath $job.out }
       if (Test-Path $job.err) { $lines += Get-Content -LiteralPath $job.err }
@@ -243,7 +290,8 @@ foreach ($path in $PathList) {
   }
 }
 
-$checksOk = (@($rows | Where-Object { $_.exitCode -ne 0 -or $_.errors -ne 0 -or $_.ok -ne '1' }).Count -eq 0)
+$rowsOk = (@($rows | Where-Object { $_.exitCode -ne 0 -or $_.errors -ne 0 -or $_.ok -ne '1' }).Count -eq 0)
+$checksOk = $rowsOk -and $poolCrossOk
 
 # --- сырые прогоны -----------------------------------------------------------
 $tsv = New-Object System.Collections.Generic.List[string]
@@ -287,6 +335,12 @@ $paramsInfo = [ordered]@{
   platform    = 'windows'
   environment = $envInfo
   parameters  = $paramsInfo
+  poolCrossCheck = [ordered]@{
+    checked        = (-not $SkipPoolCross)
+    poolCross      = $poolCross
+    poolDepthTotal = $poolDepthTotal
+    ok             = $poolCrossOk
+  }
   runs        = $rows
   summary     = $summary
   ok          = $checksOk
@@ -308,6 +362,14 @@ $md.Add('')
 $md.Add('| Параметр | Значение |')
 $md.Add('|---|---|')
 foreach ($key in $envInfo.Keys) { $md.Add("| $key | $($envInfo[$key]) |") }
+$md.Add("| repeats | $Repeats |")
+$md.Add("| loadgens | $Loadgens |")
+$md.Add("| pinCores | $([bool]$PinCores) |")
+$md.Add("| stackKb | $StackKb |")
+$md.Add("| loopWorkers | $LoopWorkers |")
+$md.Add("| stealingLanes | $([bool]$StealingLanes) |")
+$md.Add("| poolCross | $poolCross |")
+$md.Add("| poolDepthTotal | $poolDepthTotal |")
 $md.Add('')
 $md.Add('## Медианы')
 $md.Add('')
@@ -333,7 +395,9 @@ foreach ($path in $PathList) {
 $md.Add('')
 $md.Add('## Проверки')
 $md.Add('')
-$md.Add("- [$(if ($checksOk) { 'x' } else { ' ' })] все прогоны без ошибок и ok=1 ($($rows.Count) прогонов)")
+$md.Add("- [$(if ($poolCrossOk) { 'x' } else { ' ' })] pool_cross = domains, на соединение 0 (pool_cross=$poolCross, domains=$Domains, pool_depth_total=$poolDepthTotal)")
+$md.Add("- [$(if ($rowsOk) { 'x' } else { ' ' })] все прогоны без ошибок и ok=1 ($($rows.Count) прогонов)")
+$md.Add("- [$(if ($checksOk) { 'x' } else { ' ' })] все проверки пройдены")
 $md.Add('')
 $md.Add('Сырые прогоны: `results.tsv`, `results.json`.')
 $md | Set-Content -LiteralPath (Join-Path $Here 'results.md') -Encoding UTF8
