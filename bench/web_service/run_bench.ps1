@@ -27,7 +27,8 @@ param(
   [int]$StackKb = 128,
   [int]$LoopWorkers = 0,
   [switch]$StealingLanes,
-  [switch]$SkipPoolCross
+  [switch]$SkipPoolCross,
+  [switch]$RawLoadgen
 )
 
 if ($Workers -le 0) { $Workers = [Environment]::ProcessorCount }
@@ -54,6 +55,7 @@ $GoExe = 'C:\golang\bin\go.exe'
 $ConvExe = Join-Path $BuildDir 'web_service_conv.exe'
 $GoSrvExe = Join-Path $BuildDir 'web_service_go.exe'
 $LoadExe = Join-Path $BuildDir 'loadgen.exe'
+if ($RawLoadgen) { $LoadExe = Join-Path $BuildDir 'loadgen_raw.exe' }
 
 New-Item -ItemType Directory -Force $BuildDir | Out-Null
 
@@ -67,7 +69,11 @@ if (-not $SkipBuild) {
   if ($LASTEXITCODE -ne 0) { throw 'сборка Convulsions-сервера провалилась' }
   & $GoExe build -o $GoSrvExe (Join-Path $Here 'go\main.go')
   if ($LASTEXITCODE -ne 0) { throw 'сборка Go-сервера провалилась' }
-  & $GoExe build -o $LoadExe (Join-Path $Here 'loadgen\main.go')
+  if ($RawLoadgen) {
+    & $GoExe build -o $LoadExe (Join-Path $Here 'loadgen_raw\main.go')
+  } else {
+    & $GoExe build -o $LoadExe (Join-Path $Here 'loadgen\main.go')
+  }
   if ($LASTEXITCODE -ne 0) { throw 'сборка нагрузчика провалилась' }
 }
 
@@ -327,7 +333,8 @@ $paramsInfo = [ordered]@{
   stackKb     = $StackKb
   loopWorkers = $LoopWorkers
   stealingLanes = [bool]$StealingLanes
-  loadgen     = 'bench/web_service/loadgen/main.go (Go net/http, keep-alive, 1 conn = 1 keep-alive client; qps summed over loadgens)'
+  rawLoadgen  = [bool]$RawLoadgen
+  loadgen     = if ($RawLoadgen) { 'bench/web_service/loadgen_raw/main.go (сырой TCP, предсобранный запрос, Content-Length; qps summed over loadgens)' } else { 'bench/web_service/loadgen/main.go (Go net/http, keep-alive, 1 conn = 1 keep-alive client; qps summed over loadgens)' }
 }
 
 [ordered]@{
@@ -355,7 +362,11 @@ $md.Add('')
 $md.Add('## Условия замера')
 $md.Add('')
 $md.Add('Одинаковые эндпоинты (`/ping` — text/plain `pong`, `/json` — `{"message":"pong"}`),')
-$md.Add('одинаковый нагрузчик (`loadgen`, Go net/http, keep-alive, 1 соединение = 1 keep-alive клиент),')
+if ($RawLoadgen) {
+  $md.Add('нагрузчик `loadgen_raw` (Go, сырой TCP: один предсобранный запрос, keep-alive, разбор Content-Length вручную),')
+} else {
+  $md.Add('одинаковый нагрузчик (`loadgen`, Go net/http, keep-alive, 1 соединение = 1 keep-alive клиент),')
+}
 $md.Add("по $Repeats повтора, медианы. Число одновременных соединений: $($Conns -join ', ').")
 $md.Add("Запросов на соединение: $Msgs. Конкурентные сервисы не запускаются одновременно.")
 $md.Add('')
@@ -364,6 +375,7 @@ $md.Add('|---|---|')
 foreach ($key in $envInfo.Keys) { $md.Add("| $key | $($envInfo[$key]) |") }
 $md.Add("| repeats | $Repeats |")
 $md.Add("| loadgens | $Loadgens |")
+$md.Add("| rawLoadgen | $([bool]$RawLoadgen) |")
 $md.Add("| pinCores | $([bool]$PinCores) |")
 $md.Add("| stackKb | $StackKb |")
 $md.Add("| loopWorkers | $LoopWorkers |")
