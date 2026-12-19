@@ -30,7 +30,7 @@ proc runCC(cc: string; args: seq[string]): tuple[code: int, output: string] =
     result.output = p.outputStream.readAll()
     result.code = p.waitForExit()
     p.close()
-  except OSError:
+  except IOError, OSError:
     fail("E-CC-NOT-FOUND", "", 0, 0, "не удалось запустить C-компилятор: " & cc)
 
 proc hashText(s: string): string =
@@ -94,6 +94,25 @@ proc runtimeHeadersHash(runtimeDir: string): string =
     acc.add "\0"
   result = hashText(acc)
 
+proc createBuildTempDir(prefix: string): string =
+  ## Временный каталог сборки: системный TEMP, а если запись туда запрещена
+  ## (ограниченный токен, песочница) — каталог в текущей папке. Найденный
+  ## каталог отдаётся дочернему cc через TEMP/TMP, иначе компилятор C упрётся
+  ## в ту же недоступную папку.
+  try:
+    return createTempDir(prefix, "")
+  except CatchableError:
+    discard
+  let base = getCurrentDir()
+  try:
+    let d = createTempDir(prefix, "", base)
+    putEnv("TMP", d)
+    putEnv("TEMP", d)
+    return d
+  except CatchableError:
+    raise newException(IOError,
+      "не удалось создать временный каталог: недоступны TEMP и " & base)
+
 proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCache =
   if opts.noCache:
     return
@@ -108,7 +127,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
              "кэш сейчас очищается", "повторите позже")
       else:
         removeFile(lock)
-    except OSError:
+    except IOError, OSError:
       discard
   let ns = CvnVersion & "\0" & hostOS & "\0" & hostCPU & "\0" &
            absolutePath(runtimeDir) & "\0" & cc & "\0" & ccVersion & "\0" &
@@ -130,7 +149,7 @@ proc openCache(opts: BuildOptions; cc, ccVersion, runtimeDir: string): BuildCach
     result.activePath = root / (".active." & $getCurrentProcessId())
     writeFile(result.activePath, $getCurrentProcessId())
     progress.verbose("cache: " & root)
-  except OSError:
+  except CatchableError:
     progress.info("cache недоступен: " & root & "; сборка без кэша")
     result.enabled = false
 
@@ -139,7 +158,7 @@ proc closeCache(cache: var BuildCache) =
     try:
       if fileExists(cache.activePath):
         removeFile(cache.activePath)
-    except OSError:
+    except IOError, OSError:
       discard
 
 proc cacheObjectPath(cache: BuildCache; objSuffix, unitName, content,
@@ -191,7 +210,7 @@ proc preprocessRuntime(cache: var BuildCache; cc: CcDriver;
     try:
       touchPath(path)
       return readFile(path)
-    except OSError:
+    except IOError, OSError:
       discard
   let tmp = tempDir / (key & ".raw.i")
   let r = runCC(cc.exe, cc.preprocessArgs(compileArgs, tmp, sourcePath))
@@ -201,11 +220,11 @@ proc preprocessRuntime(cache: var BuildCache; cc: CcDriver;
   var body = ""
   try:
     body = extractSourceBody(readFile(tmp), sourcePath)
-  except OSError:
+  except IOError, OSError:
     body = content
   try:
     removeFile(tmp)
-  except OSError:
+  except IOError, OSError:
     discard
   if body.len == 0:
     body = content
@@ -218,7 +237,7 @@ proc preprocessRuntime(cache: var BuildCache; cc: CcDriver;
         removeFile(outTmp)
       else:
         moveFile(outTmp, path)
-  except OSError:
+  except IOError, OSError:
     discard
   result = body
 
@@ -253,7 +272,7 @@ proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
     if fileExists(obj):
       try:
         hit = getFileSize(obj) > 0
-      except OSError:
+      except IOError, OSError:
         hit = false
     if hit:
       inc cache.hits
@@ -276,7 +295,7 @@ proc compileUnit(cache: var BuildCache; cc: CcDriver; compileArgs: seq[string];
     else:
       try:
         moveFile(tmpObj, obj)
-      except OSError:
+      except IOError, OSError:
         if fileExists(tmpObj):
           removeFile(tmpObj)
         if not fileExists(obj):
@@ -794,7 +813,7 @@ proc build*(opts0: BuildOptions): string =
     let outDir = parentDir(outAbs)
     if outDir.len > 0 and not dirExists(outDir):
       createDir(outDir)
-    let tmp = createTempDir("cvn-native-", "")
+    let tmp = createBuildTempDir("cvn-native-")
     try:
       writeGenerated(tmp, generated)
       if opts.linker == lkBuiltin:
@@ -824,7 +843,7 @@ proc build*(opts0: BuildOptions): string =
   var cache = openCache(opts, cc.exe, cc.version, runtimeDir)
 
   progress.stage("подготовка")
-  let tmp = createTempDir("cvn-", "")
+  let tmp = createBuildTempDir("cvn-")
   try:
     let buildHash = generatedHash(generated)
     let genDir =
@@ -861,14 +880,31 @@ proc build*(opts0: BuildOptions): string =
     # сборки (по умолчанию build/ — туда же, куда по умолчанию идёт бинарник).
     if artifact.mapJson.len > 0:
       let envDir = getEnv("CVN_REPORT_DIR")
-      let mapDir =
+      var mapDir =
         if envDir.len > 0: envDir
         elif outDir.len > 0: outDir
         else: "build"
-      if not dirExists(mapDir):
-        createDir(mapDir)
-      writeFile(mapDir / "cvn.map.json", artifact.mapJson)
-      progress.verbose("карта исходников: " & (mapDir / "cvn.map.json"))
+      var mapWritten = false
+      try:
+        if not dirExists(mapDir):
+          createDir(mapDir)
+        writeFile(mapDir / "cvn.map.json", artifact.mapJson)
+        mapWritten = true
+      except IOError, OSError:
+        discard
+      if not mapWritten and envDir.len > 0:
+        # CVN_REPORT_DIR недоступен — карта не должна валить сборку:
+        # пробуем положить её рядом с результатом.
+        mapDir = if outDir.len > 0: outDir else: "build"
+        try:
+          if not dirExists(mapDir):
+            createDir(mapDir)
+          writeFile(mapDir / "cvn.map.json", artifact.mapJson)
+          mapWritten = true
+        except IOError, OSError:
+          discard
+      if mapWritten:
+        progress.verbose("карта исходников: " & (mapDir / "cvn.map.json"))
 
     var headers = initTable[string, string]()
     for f in generated:

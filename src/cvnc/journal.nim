@@ -16,7 +16,7 @@ proc journalOpen*(dir: string) =
     if dir.len > 0 and not dirExists(dir):
       createDir(dir)
     gOpen = true
-  except OSError:
+  except CatchableError:
     gOpen = false
 
 proc journalClose*() =
@@ -32,5 +32,5 @@ proc journalEvent*(fields: JsonNode) =
     var f = open(gPath, fmAppend)
     f.writeLine($obj)
     f.close()
-  except OSError:
+  except CatchableError:
     discard
