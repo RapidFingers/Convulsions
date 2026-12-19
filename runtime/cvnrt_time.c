@@ -5,6 +5,9 @@
 #endif
 
 #include "cvnrt_time.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <stdint.h>
 #include <time.h>
@@ -13,10 +16,23 @@
 #include <windows.h>
 #endif
 
-static _Thread_local int64_t g_sec = 0;
-static _Thread_local int64_t g_nsec = 0;
+typedef struct cvn_time_tls {
+  int64_t sec;
+  int64_t nsec;
+} cvn_time_tls;
+
+static cvn_time_tls *time_tls(void) {
+#ifdef _WIN32
+  return (cvn_time_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_TIME,
+                                       sizeof(cvn_time_tls));
+#else
+  static _Thread_local cvn_time_tls t;
+  return &t;
+#endif
+}
 
 void cvn_time_snapshot(void) {
+  cvn_time_tls *t = time_tls();
 #ifdef _WIN32
   FILETIME ft;
   ULARGE_INTEGER u;
@@ -26,27 +42,23 @@ void cvn_time_snapshot(void) {
   u.HighPart = ft.dwHighDateTime;
   /* 100-нс тики с 1601-01-01 → секунды/наносекунды с 1970-01-01. */
   ticks = (int64_t)(u.QuadPart - 116444736000000000ULL);
-  g_sec = ticks / 10000000;
-  g_nsec = (ticks % 10000000) * 100;
+  t->sec = ticks / 10000000;
+  t->nsec = (ticks % 10000000) * 100;
 #else
   struct timespec ts;
   if (clock_gettime(CLOCK_REALTIME, &ts) == 0) {
-    g_sec = (int64_t)ts.tv_sec;
-    g_nsec = (int64_t)ts.tv_nsec;
+    t->sec = (int64_t)ts.tv_sec;
+    t->nsec = (int64_t)ts.tv_nsec;
   } else {
-    g_sec = (int64_t)time(NULL);
-    g_nsec = 0;
+    t->sec = (int64_t)time(NULL);
+    t->nsec = 0;
   }
 #endif
 }
 
-int64_t cvn_time_snapshot_sec(void) {
-  return g_sec;
-}
+int64_t cvn_time_snapshot_sec(void) { return time_tls()->sec; }
 
-int64_t cvn_time_snapshot_nsec(void) {
-  return g_nsec;
-}
+int64_t cvn_time_snapshot_nsec(void) { return time_tls()->nsec; }
 
 cvn_result_string cvn_time_str_from_bytes(cvn_allocator a, const uint8_t *p,
                                           int64_t n) {

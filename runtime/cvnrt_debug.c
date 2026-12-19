@@ -9,6 +9,9 @@
 #endif
 #include "cvnrt_alloc_internal.h"
 #include "cvnrt_report.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <limits.h>
 #include <stdarg.h>
@@ -270,9 +273,22 @@ int cvn_dbg_hot_snapshot(cvn_stats_hot_alloc *out, int max) {
 
 static dbg_state *g_dbg_states = NULL;
 static dbg_state *g_global_dbg = NULL;
-static _Thread_local const char *tls_dbg_tag = NULL;
-static _Thread_local const char *tls_dbg_where = NULL;
-static _Thread_local const char *tls_dbg_free_where = NULL;
+typedef struct cvn_dbg_tls {
+  const char *tag;
+  const char *where;
+  const char *free_where;
+  const char *destroy_site;
+} cvn_dbg_tls;
+
+static cvn_dbg_tls *dbg_tls(void) {
+#ifdef _WIN32
+  return (cvn_dbg_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_DEBUG,
+                                      sizeof(cvn_dbg_tls));
+#else
+  static _Thread_local cvn_dbg_tls t;
+  return &t;
+#endif
+}
 #ifdef CVN_DEBUG_ALLOC
 static cvn_allocator g_global_alloc;
 static int g_global_dbg_active = 0;
@@ -421,8 +437,11 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
     }
   }
   node->user = user;
-  node->tag = tls_dbg_tag != NULL ? tls_dbg_tag : "bytes";
-  node->where = tls_dbg_where != NULL ? tls_dbg_where : "?";
+  {
+    cvn_dbg_tls *tls = dbg_tls();
+    node->tag = tls->tag != NULL ? tls->tag : "bytes";
+    node->where = tls->where != NULL ? tls->where : "?";
+  }
   node->free_where = NULL;
   node->size = (int64_t)size;
   node->qnext = NULL;
@@ -452,13 +471,14 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
 }
 
 static void dbg_free(void *st, void *p, size_t size) {
-  const char *where = tls_dbg_free_where;
+  cvn_dbg_tls *tls = dbg_tls();
+  const char *where = tls->free_where;
   dbg_state *s = (dbg_state *)st;
   dbg_hdr *h;
   dbg_node *cur;
   int64_t i;
   int guarded;
-  tls_dbg_free_where = NULL;
+  tls->free_where = NULL;
   if (p == NULL)
     return;
   if (!dbg_state_ok(s))
@@ -589,16 +609,17 @@ static void *dbg_realloc(void *st, void *oldp, size_t old_size,
 static void debug_destroy_state(void *st);
 
 static void debug_tag_state(void *st, const char *tag, const char *where) {
+  cvn_dbg_tls *tls = dbg_tls();
   (void)st;
-  tls_dbg_tag = tag;
-  tls_dbg_where = where;
+  tls->tag = tag;
+  tls->where = where;
 }
 
 void cvn_debug_free_site(cvn_allocator a, const char *where) {
   dbg_state *s = (dbg_state *)a.state;
   if (!dbg_state_ok(s))
     return;
-  tls_dbg_free_where = where;
+  dbg_tls()->free_where = where;
 }
 
 static const cvn_allocator_vtable debug_vtable = {
@@ -729,9 +750,9 @@ void cvn_dbg_check_destroy(void *p, const char *type_name,
    повторный destroy, а новая жизнь. В release ни проверки, ни заполнения
    нет. Яд CVN_DBG_POISON определён выше (рядом с карантином). */
 
-static _Thread_local const char *tls_destroy_site = NULL;
-
-void cvn_dbg_destroy_site(const char *where) { tls_destroy_site = where; }
+void cvn_dbg_destroy_site(const char *where) {
+  dbg_tls()->destroy_site = where;
+}
 
 static int dbg_all_poison(const unsigned char *b, int64_t n) {
   int64_t i;
@@ -743,7 +764,7 @@ static int dbg_all_poison(const unsigned char *b, int64_t n) {
 
 void cvn_dbg_destroy_begin(void *p, int64_t size, const char *type_name) {
   const char *tn = type_name != NULL ? type_name : "?";
-  const char *now = tls_destroy_site != NULL ? tls_destroy_site : "?";
+  const char *now = dbg_tls()->destroy_site != NULL ? dbg_tls()->destroy_site : "?";
   dbg_destroy_slot *prev;
   int poisonous;
   int64_t n;

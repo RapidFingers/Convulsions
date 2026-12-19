@@ -16,6 +16,9 @@
 #define _DEFAULT_SOURCE 1
 #endif
 #include "cvnrt_report.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <stdatomic.h>
 #include <stdint.h>
@@ -239,30 +242,55 @@ void cvn_trace_event(const char *kind, const char *detail) {
 
 #define CVN_ERR_PATH_MAX 16
 
-static _Thread_local const char *g_err_path[CVN_ERR_PATH_MAX];
-static _Thread_local int g_err_path_n = 0;
+typedef struct cvn_err_path_tls {
+  const char *path[CVN_ERR_PATH_MAX];
+  int n;
+} cvn_err_path_tls;
+
+static cvn_err_path_tls *err_path_tls(void) {
+#ifdef _WIN32
+  return (cvn_err_path_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_REPORT,
+                                           sizeof(cvn_err_path_tls));
+#else
+  static _Thread_local cvn_err_path_tls t;
+  return &t;
+#endif
+}
+
+static const cvn_err_path_tls *err_path_tls_peek(void) {
+#ifdef _WIN32
+  return (const cvn_err_path_tls *)cvn_thread_tls_peek(CVN_TLS_SLOT_REPORT);
+#else
+  return err_path_tls();
+#endif
+}
 
 void cvn_err_path_push(const char *site) {
+  cvn_err_path_tls *t = err_path_tls();
   int i;
   if (site == NULL)
     return;
-  if (g_err_path_n < CVN_ERR_PATH_MAX) {
-    g_err_path[g_err_path_n++] = site;
+  if (t->n < CVN_ERR_PATH_MAX) {
+    t->path[t->n++] = site;
     return;
   }
   for (i = 1; i < CVN_ERR_PATH_MAX; i++)
-    g_err_path[i - 1] = g_err_path[i];
-  g_err_path[CVN_ERR_PATH_MAX - 1] = site;
+    t->path[i - 1] = t->path[i];
+  t->path[CVN_ERR_PATH_MAX - 1] = site;
 }
 
-void cvn_err_path_reset(void) { g_err_path_n = 0; }
+void cvn_err_path_reset(void) { err_path_tls()->n = 0; }
 
-int cvn_err_path_count(void) { return g_err_path_n; }
+int cvn_err_path_count(void) {
+  const cvn_err_path_tls *t = err_path_tls_peek();
+  return t != NULL ? t->n : 0;
+}
 
 const char *cvn_err_path_at(int idx) {
-  if (idx < 0 || idx >= g_err_path_n)
+  const cvn_err_path_tls *t = err_path_tls_peek();
+  if (t == NULL || idx < 0 || idx >= t->n)
     return "";
-  return g_err_path[idx];
+  return t->path[idx];
 }
 
 const char *cvn_report_log_tail_at(int idx) {

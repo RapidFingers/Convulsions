@@ -7,6 +7,9 @@
  * область не сбрасывали (arenaReset/destroy), а не отдельную утечку.
  */
 #include "cvnrt_alloc_internal.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,8 +39,20 @@ typedef struct {
   track_site sites[CVN_TRACK_SITES];
 } track_state;
 
-static _Thread_local const char *tls_track_tag = NULL;
-static _Thread_local const char *tls_track_where = NULL;
+typedef struct cvn_track_tls {
+  const char *tag;
+  const char *where;
+} cvn_track_tls;
+
+static cvn_track_tls *track_tls(void) {
+#ifdef _WIN32
+  return (cvn_track_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_TRACK,
+                                        sizeof(cvn_track_tls));
+#else
+  static _Thread_local cvn_track_tls t;
+  return &t;
+#endif
+}
 
 static track_state *track_state_ok(void *st) {
   track_state *s = (track_state *)st;
@@ -83,7 +98,10 @@ static void *track_alloc(void *st, size_t size, size_t align) {
   s->allocs++;
   if (s->live_bytes > s->peak_bytes)
     s->peak_bytes = s->live_bytes;
-  track_note_site(s, tls_track_where, tls_track_tag, (int64_t)size);
+  {
+    cvn_track_tls *tls = track_tls();
+    track_note_site(s, tls->where, tls->tag, (int64_t)size);
+  }
   return p;
 }
 
@@ -107,7 +125,10 @@ static void *track_realloc(void *st, void *oldp, size_t old_size,
   s->allocs++;
   if (s->live_bytes > s->peak_bytes)
     s->peak_bytes = s->live_bytes;
-  track_note_site(s, tls_track_where, tls_track_tag, (int64_t)new_size);
+  {
+    cvn_track_tls *tls = track_tls();
+    track_note_site(s, tls->where, tls->tag, (int64_t)new_size);
+  }
   return p;
 }
 
@@ -136,8 +157,9 @@ static void track_destroy(void *st) {
 
 static void track_tag(void *st, const char *tag, const char *where) {
   track_state *s = (track_state *)st;
-  tls_track_tag = tag;
-  tls_track_where = where;
+  cvn_track_tls *tls = track_tls();
+  tls->tag = tag;
+  tls->where = where;
   if (s != NULL && s->magic == CVN_TRACK_MAGIC &&
       s->backing.vtable != NULL && s->backing.vtable->tag != NULL)
     s->backing.vtable->tag(s->backing.state, tag, where);

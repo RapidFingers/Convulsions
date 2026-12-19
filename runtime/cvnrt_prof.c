@@ -10,6 +10,9 @@
 #endif
 
 #include "cvnrt.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,8 +66,20 @@ static unsigned long long g_overflow_excl = 0;
 static unsigned long long g_stack_overflow = 0;
 static unsigned long long g_unmatched = 0;
 static int g_max_depth = 0;
-static _Thread_local prof_frame g_stack[PROF_DEPTH];
-static _Thread_local int g_depth = 0;
+typedef struct cvn_prof_tls {
+  prof_frame stack[PROF_DEPTH];
+  int depth;
+} cvn_prof_tls;
+
+static cvn_prof_tls *prof_tls(void) {
+#ifdef _WIN32
+  return (cvn_prof_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_PROF,
+                                       sizeof(cvn_prof_tls));
+#else
+  static _Thread_local cvn_prof_tls t;
+  return &t;
+#endif
+}
 #ifdef _WIN32
 static long long g_qpc_freq = 0;
 #endif
@@ -344,6 +359,7 @@ static void prof_init(void) {
 
 void cvn_prof_enter(int id) {
   prof_frame *fr;
+  cvn_prof_tls *tls;
   if (!g_on) {
     if (g_checked)
       return;
@@ -351,13 +367,14 @@ void cvn_prof_enter(int id) {
     if (!g_on)
       return;
   }
-  if (g_depth >= PROF_DEPTH) {
+  tls = prof_tls();
+  if (tls->depth >= PROF_DEPTH) {
     g_stack_overflow++;
     return;
   }
-  if (g_depth + 1 > g_max_depth)
-    g_max_depth = g_depth + 1;
-  fr = &g_stack[g_depth++];
+  if (tls->depth + 1 > g_max_depth)
+    g_max_depth = tls->depth + 1;
+  fr = &tls->stack[tls->depth++];
   fr->id = id;
   fr->t0 = prof_now();
   fr->child = 0;
@@ -368,14 +385,16 @@ void cvn_prof_exit(int id) {
   int k;
   unsigned long long now, dt, excl;
   const char *pool;
+  cvn_prof_tls *tls;
   if (!g_on)
     return;
-  if (g_depth <= 0) {
+  tls = prof_tls();
+  if (tls->depth <= 0) {
     g_unmatched++;
     return;
   }
-  k = g_depth - 1;
-  while (k >= 0 && g_stack[k].id != id)
+  k = tls->depth - 1;
+  while (k >= 0 && tls->stack[k].id != id)
     k--;
   if (k < 0) {
     /* Кадр не найден: enter не было (или longjmp паники уже снял кадр). */
@@ -383,13 +402,13 @@ void cvn_prof_exit(int id) {
     return;
   }
   /* Снимаем кадр k и «сирот» выше него (длинный прыжок паники). */
-  g_depth = k;
+  tls->depth = k;
   now = prof_now();
-  dt = now >= g_stack[k].t0 ? now - g_stack[k].t0 : 0;
-  excl = dt >= g_stack[k].child ? dt - g_stack[k].child : 0;
+  dt = now >= tls->stack[k].t0 ? now - tls->stack[k].t0 : 0;
+  excl = dt >= tls->stack[k].child ? dt - tls->stack[k].child : 0;
   if (k > 0)
-    g_stack[k - 1].child += dt;
-  pool = g_stack[k].pool;
+    tls->stack[k - 1].child += dt;
+  pool = tls->stack[k].pool;
   if (id >= 0 && id < g_limit) {
     g_procs[id].calls++;
     g_procs[id].incl += dt;

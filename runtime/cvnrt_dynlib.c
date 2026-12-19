@@ -14,6 +14,9 @@
 
 #include "cvnrt_dynlib.h"
 #include "cvnrt_panic.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -32,9 +35,22 @@
 #define CVN_DYNLIB_TRIED_MAX 640
 
 /* thread-local: последняя ошибка и подробность от платформенного слоя.
-   Разделены, чтобы при композиции сообщения не перезаписывать источник. */
-static _Thread_local char g_err[CVN_DYNLIB_ERR_MAX];
-static _Thread_local char g_detail[CVN_DYNLIB_ERR_MAX];
+   Разделены, чтобы при композиции сообщения не перезаписывать источник.
+   На Windows — блок в TLS-слое (cvnrt_thread_tls.c), на POSIX — _Thread_local. */
+typedef struct cvn_dynlib_tls {
+  char err[CVN_DYNLIB_ERR_MAX];
+  char detail[CVN_DYNLIB_ERR_MAX];
+} cvn_dynlib_tls;
+
+static cvn_dynlib_tls *dynlib_tls(void) {
+#ifdef _WIN32
+  return (cvn_dynlib_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_DYNLIB,
+                                         sizeof(cvn_dynlib_tls));
+#else
+  static _Thread_local cvn_dynlib_tls t;
+  return &t;
+#endif
+}
 
 struct cvn_dynlib {
   void *handle;
@@ -43,16 +59,18 @@ struct cvn_dynlib {
 };
 
 static void set_error(const char *fmt, ...) {
+  cvn_dynlib_tls *t = dynlib_tls();
   va_list ap;
   va_start(ap, fmt);
-  vsnprintf(g_err, sizeof g_err, fmt, ap);
+  vsnprintf(t->err, sizeof t->err, fmt, ap);
   va_end(ap);
 }
 
 static void set_detail(const char *fmt, ...) {
+  cvn_dynlib_tls *t = dynlib_tls();
   va_list ap;
   va_start(ap, fmt);
-  vsnprintf(g_detail, sizeof g_detail, fmt, ap);
+  vsnprintf(t->detail, sizeof t->detail, fmt, ap);
   va_end(ap);
 }
 
@@ -135,7 +153,7 @@ static void *platform_load(const char *path) {
   wchar_t *w = to_wide(path);
   HMODULE h;
   DWORD err;
-  g_detail[0] = '\0';
+  dynlib_tls()->detail[0] = '\0';
   if (w == NULL) {
     set_detail("invalid UTF-8 path");
     return NULL;
@@ -156,7 +174,7 @@ static void platform_unload(void *h) {
 static void *platform_symbol(void *h, const char *name) {
   FARPROC p;
   void *out = NULL;
-  g_detail[0] = '\0';
+  dynlib_tls()->detail[0] = '\0';
   p = GetProcAddress((HMODULE)h, name);
   if (p == NULL) {
     set_detail("GetProcAddress(\"%s\") failed (error %lu)", name,
@@ -171,7 +189,7 @@ static void *platform_symbol(void *h, const char *name) {
 #else
 static void *platform_load(const char *path) {
   void *h = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-  g_detail[0] = '\0';
+  dynlib_tls()->detail[0] = '\0';
   if (h == NULL) {
     const char *e = dlerror();
     set_detail("%s", e != NULL ? e : "unknown dlopen error");
@@ -187,7 +205,7 @@ static void platform_unload(void *h) {
 static void *platform_symbol(void *h, const char *name) {
   const char *e;
   void *p;
-  g_detail[0] = '\0';
+  dynlib_tls()->detail[0] = '\0';
   dlerror();
   p = dlsym(h, name);
   if (p == NULL) {
@@ -242,13 +260,14 @@ static struct cvn_dynlib *new_entry(const char *name, void *handle) {
 static struct cvn_dynlib *open_entry(const char *name) {
   char tried[CVN_DYNLIB_TRIED_MAX];
   struct cvn_dynlib *e;
+  cvn_dynlib_tls *t = dynlib_tls();
   void *h;
 
   tried[0] = '\0';
   h = try_open(name, tried, sizeof tried);
   if (h == NULL) {
     set_error("cannot load dynamic library '%s' (tried: %s): %s", name, tried,
-              g_detail[0] != '\0' ? g_detail : "not found");
+              t->detail[0] != '\0' ? t->detail : "not found");
     return NULL;
   }
   e = new_entry(name, h);
@@ -273,6 +292,7 @@ cvn_dynlib *cvn_dynlib_open(const char *name) {
 void *cvn_dynlib_symbol(cvn_dynlib *lib, const char *name) {
   void *p;
   char detail[CVN_DYNLIB_ERR_MAX];
+  cvn_dynlib_tls *t = dynlib_tls();
 
   if (lib == NULL || lib->handle == NULL) {
     set_error("dynamic library: invalid handle");
@@ -284,7 +304,7 @@ void *cvn_dynlib_symbol(cvn_dynlib *lib, const char *name) {
   }
   p = platform_symbol(lib->handle, name);
   if (p == NULL) {
-    memcpy(detail, g_detail, sizeof detail);
+    memcpy(detail, t->detail, sizeof detail);
     set_error("dynamic library '%s': symbol '%s' not found%s%s", lib->name,
               name, detail[0] != '\0' ? ": " : "", detail);
   }
@@ -300,7 +320,7 @@ void cvn_dynlib_close(cvn_dynlib *lib) {
   free(lib);
 }
 
-const char *cvn_dynlib_error(void) { return g_err; }
+const char *cvn_dynlib_error(void) { return dynlib_tls()->err; }
 
 /* ---------------------------------------------- поддержка сгенерированного кода */
 
@@ -353,9 +373,10 @@ void *cvn_dynlib_proc(_Atomic(void *) *slot, const char *lib, const char *sym) {
     }
     if (e != NULL) {
       char detail[CVN_DYNLIB_ERR_MAX];
+      cvn_dynlib_tls *t = dynlib_tls();
       p = platform_symbol(e->handle, sym);
       if (p == NULL) {
-        memcpy(detail, g_detail, sizeof detail);
+        memcpy(detail, t->detail, sizeof detail);
         set_error("dynamic library '%s': symbol '%s' not found%s%s", lib, sym,
                   detail[0] != '\0' ? ": " : "", detail);
       } else {
@@ -369,8 +390,9 @@ void *cvn_dynlib_proc(_Atomic(void *) *slot, const char *lib, const char *sym) {
 
 CVN_NORETURN void cvn_dynlib_fail(const char *lib, const char *sym) {
   char msg[CVN_DYNLIB_ERR_MAX + 64];
-  if (g_err[0] != '\0')
-    snprintf(msg, sizeof msg, "%s", g_err);
+  cvn_dynlib_tls *t = dynlib_tls();
+  if (t->err[0] != '\0')
+    snprintf(msg, sizeof msg, "%s", t->err);
   else
     snprintf(msg, sizeof msg,
              "dynamic library '%s': symbol '%s' is unavailable",

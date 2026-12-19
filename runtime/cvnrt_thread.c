@@ -18,6 +18,7 @@
 #include "cvnrt.h"
 #include "cvnrt_internal.h"
 #include "cvnrt_panic.h"
+#include "cvnrt_thread_tls.h"
 
 #include <errno.h>
 #include <stdatomic.h>
@@ -105,11 +106,13 @@ static void thread_body(cvn_thread_rec *t) {
 #ifdef _WIN32
 static DWORD WINAPI thread_tramp(LPVOID arg) {
   thread_body((cvn_thread_rec *)arg);
+  cvn_thread_tls_cleanup();
   return 0;
 }
 #else
 static void *thread_tramp(void *arg) {
   thread_body((cvn_thread_rec *)arg);
+  cvn_thread_tls_cleanup();
   return NULL;
 }
 #endif

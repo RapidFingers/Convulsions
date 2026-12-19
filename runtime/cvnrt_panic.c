@@ -6,6 +6,9 @@
 
 #include "cvnrt_panic.h"
 #include "cvnrt_report.h"
+#ifdef _WIN32
+#include "cvnrt_thread_tls.h"
+#endif
 
 #include <setjmp.h>
 #include <stdio.h>
@@ -18,18 +21,32 @@ typedef struct cvn_panic_frame {
   char msg[CVN_PANIC_MSG_MAX];
 } cvn_panic_frame;
 
-static _Thread_local cvn_panic_frame *g_top;
-static _Thread_local char g_last[CVN_PANIC_MSG_MAX];
-static _Thread_local int64_t g_last_len;
-/* Сайт паники: последняя метка cvn_task_mark текущего потока (вызывает
-   cvn_task_mark). Хранится здесь, чтобы cvnrt_panic.c не ссылался на
-   cvnrt_fiber.c: иначе fiber-рантайм попадал бы в каждую сборку. */
-static _Thread_local const char *g_site = NULL;
+/* Состояние паники потока. На POSIX — _Thread_local-структура, на Windows —
+   блок в TLS-слое (cvnrt_thread_tls.c): это убирает emutls и libwinpthread. */
+typedef struct cvn_panic_tls {
+  cvn_panic_frame *top;
+  char last[CVN_PANIC_MSG_MAX];
+  int64_t last_len;
+  /* Сайт паники: последняя метка cvn_task_mark текущего потока (вызывает
+     cvn_task_mark). Хранится здесь, чтобы cvnrt_panic.c не ссылался на
+     cvnrt_fiber.c: иначе fiber-рантайм попадал бы в каждую сборку. */
+  const char *site;
+} cvn_panic_tls;
+
+static cvn_panic_tls *panic_tls(void) {
+#ifdef _WIN32
+  return (cvn_panic_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_PANIC,
+                                        sizeof(cvn_panic_tls));
+#else
+  static _Thread_local cvn_panic_tls t;
+  return &t;
+#endif
+}
 /* Провайдер контекста фибры (пул/воркер): регистрирует исполнитель, если
    он слинкован; в release-сборках без fiber.c остаётся NULL. */
 static cvn_panic_info_fn g_info_fn = NULL;
 
-void cvn_panic_note_mark(const char *where) { g_site = where; }
+void cvn_panic_note_mark(const char *where) { panic_tls()->site = where; }
 
 void cvn_panic_set_info_fn(cvn_panic_info_fn fn) { g_info_fn = fn; }
 
@@ -38,18 +55,29 @@ void cvn_panic_get_info(cvn_panic_info *out) {
     return;
   out->pool = NULL;
   out->worker = -1;
-  out->mark = g_site;
+  {
+    cvn_panic_tls *t = NULL;
+#ifdef _WIN32
+    t = (cvn_panic_tls *)cvn_thread_tls_peek(CVN_TLS_SLOT_PANIC);
+#else
+    t = panic_tls();
+#endif
+    out->mark = t != NULL ? t->site : NULL;
+  }
   if (g_info_fn != NULL)
     g_info_fn(out);
 }
 
 void *cvn_panic_top_take(void) {
-  void *p = (void *)g_top;
-  g_top = NULL;
+  cvn_panic_tls *t = panic_tls();
+  void *p = (void *)t->top;
+  t->top = NULL;
   return p;
 }
 
-void cvn_panic_top_restore(void *p) { g_top = (cvn_panic_frame *)p; }
+void cvn_panic_top_restore(void *p) {
+  panic_tls()->top = (cvn_panic_frame *)p;
+}
 
 static void copy_msg(cvn_panic_frame *f, const char *msg, int64_t len) {
   int64_t n;
@@ -63,7 +91,8 @@ static void copy_msg(cvn_panic_frame *f, const char *msg, int64_t len) {
 }
 
 static CVN_NORETURN void panic_raise(const char *msg, int64_t len) {
-  cvn_panic_frame *f = g_top;
+  cvn_panic_tls *t = panic_tls();
+  cvn_panic_frame *f = t->top;
   if (f == NULL) {
     char mbuf[CVN_PANIC_MSG_MAX];
     int64_t mlen = msg != NULL && len > 0 ? len : 0;
@@ -91,7 +120,7 @@ static CVN_NORETURN void panic_raise(const char *msg, int64_t len) {
     exit(2);
   }
   copy_msg(f, msg, len);
-  g_top = f->prev;
+  t->top = f->prev;
   longjmp(f->jb, 1);
 }
 
@@ -119,6 +148,7 @@ void cvn_rt_assert_fail(const char *where, const char *msg) {
 
 cvn_error cvn_recover_call(cvn_panic_handler fn, void *ctx) {
   cvn_panic_frame f;
+  cvn_panic_tls *t;
   cvn_error e;
   if (fn == NULL) {
     e.code = CVN_ERR_INVALID;
@@ -126,40 +156,48 @@ cvn_error cvn_recover_call(cvn_panic_handler fn, void *ctx) {
     e.detail = 0;
     return e;
   }
-  f.prev = g_top;
+  t = panic_tls();
+  f.prev = t->top;
   f.msg[0] = '\0';
-  g_top = &f;
+  t->top = &f;
   if (setjmp(f.jb) == 0) {
     e = fn(ctx);
-    g_top = f.prev;
+    t->top = f.prev;
     return e;
   }
   /* panic longjmp: cvn_panic уже снял рамку. */
-  g_top = f.prev;
-  g_last_len = (int64_t)strlen(f.msg);
-  if (g_last_len >= CVN_PANIC_MSG_MAX)
-    g_last_len = CVN_PANIC_MSG_MAX - 1;
-  memcpy(g_last, f.msg, (size_t)g_last_len);
-  g_last[g_last_len] = '\0';
+  t->top = f.prev;
+  t->last_len = (int64_t)strlen(f.msg);
+  if (t->last_len >= CVN_PANIC_MSG_MAX)
+    t->last_len = CVN_PANIC_MSG_MAX - 1;
+  memcpy(t->last, f.msg, (size_t)t->last_len);
+  t->last[t->last_len] = '\0';
   e.code = CVN_ERR_PANIC;
   e.origin = 0;
   e.detail = 0;
   return e;
 }
 
-const char *cvn_last_panic(void) { return g_last; }
+const char *cvn_last_panic(void) {
+  cvn_panic_tls *t = panic_tls();
+  return t != NULL ? t->last : "";
+}
 
-int64_t cvn_last_panic_len(void) { return g_last_len; }
+int64_t cvn_last_panic_len(void) {
+  cvn_panic_tls *t = panic_tls();
+  return t != NULL ? t->last_len : 0;
+}
 
 void cvn_panic_set_last(const char *msg, int64_t len) {
+  cvn_panic_tls *t = panic_tls();
   int64_t n;
   if (msg == NULL || len <= 0) {
-    g_last[0] = '\0';
-    g_last_len = 0;
+    t->last[0] = '\0';
+    t->last_len = 0;
     return;
   }
   n = len < CVN_PANIC_MSG_MAX - 1 ? len : CVN_PANIC_MSG_MAX - 1;
-  memcpy(g_last, msg, (size_t)n);
-  g_last[n] = '\0';
-  g_last_len = n;
+  memcpy(t->last, msg, (size_t)n);
+  t->last[n] = '\0';
+  t->last_len = n;
 }

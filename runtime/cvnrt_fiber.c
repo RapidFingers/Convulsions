@@ -12,6 +12,7 @@
 #include "cvnrt_panic.h"
 #include "cvnrt_report.h"
 #include "cvnrt_stats.h"
+#include "cvnrt_thread_tls.h"
 
 #include <stdint.h>
 #include <stdatomic.h>
@@ -345,14 +346,28 @@ static int worker_wait_idle(cvn_worker *w, int ms) {
 static void worker_wakeup(cvn_worker *w) { (void)sem_post(&w->wake_sem); }
 #endif
 
-static _Thread_local cvn_worker *tls_worker = NULL;
-static _Thread_local cvn_task *tls_task = NULL;
-/* Текущая фибра потока. Нужна отдельно от tls_task: в цикле фибры между
-   задачами текущей задачи нет, а переключаться к планировщику надо. */
-static _Thread_local cvn_fiber *tls_fiber = NULL;
-/* Куда отметить завершение текущей задачи (поле фибры либо локальная
-   переменная run_task для задачи без стека). */
-static _Thread_local int *tls_completed = NULL;
+/* Потоковое состояние исполнителя. На POSIX — _Thread_local-структура, на
+   Windows — блок в TLS-слое (cvnrt_thread_tls.c), чтобы не тянуть emutls/libwinpthread. */
+typedef struct cvn_fiber_tls {
+  cvn_worker *worker;
+  cvn_task *task;
+  /* Текущая фибра потока. Нужна отдельно от task: в цикле фибры между
+     задачами текущей задачи нет, а переключаться к планировщику надо. */
+  cvn_fiber *fiber;
+  /* Куда отметить завершение текущей задачи (поле фибры либо локальная
+     переменная run_task для задачи без стека). */
+  int *completed;
+} cvn_fiber_tls;
+
+static cvn_fiber_tls *fiber_tls(void) {
+#ifdef _WIN32
+  return (cvn_fiber_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_FIBER,
+                                        sizeof(cvn_fiber_tls));
+#else
+  static _Thread_local cvn_fiber_tls t;
+  return &t;
+#endif
+}
 
 static cvn_worker *g_workers = NULL;
 static int g_worker_count = 0;
@@ -595,7 +610,7 @@ static void enqueue_local_locked(cvn_worker *w, cvn_task *t) {
   int more;
   if (t->queued)
     fatal("double enqueue"); /* та же задача уже в очереди */
-  if (w == tls_worker && task_ring_eligible(t)) {
+  if (w == fiber_tls()->worker && task_ring_eligible(t)) {
     size_t rt = atomic_load_explicit(&w->ring_top, memory_order_relaxed);
     size_t rb = atomic_load_explicit(&w->ring_bottom, memory_order_relaxed);
     if (ring_push(w, t)) {
@@ -682,7 +697,7 @@ static void enqueue_pool_locked(cvn_pool *p, cvn_task *t) {
    работы на этапе 5) она будет исполнена дважды. Именно эту гонку в этапе 0
    приходилось глушить заплаткой в хвосте run_task. */
 static void enqueue_ready_locked(cvn_task *t) {
-  cvn_worker *cw = tls_worker;
+  cvn_worker *cw = fiber_tls()->worker;
   cvn_pool *p = task_pool(t);
   int target;
   if (task_state(t) != CVN_TASK_READY)
@@ -767,7 +782,7 @@ static void enqueue_ready_locked(cvn_task *t) {
    путём. Пробуждение спящих (если в деке уже была задача) — редкий путь под
    g_lock. */
 static int try_enqueue_ready_fast(cvn_task *t) {
-  cvn_worker *cw = tls_worker;
+  cvn_worker *cw = fiber_tls()->worker;
   cvn_pool *p;
   int target;
   int keep = 0;
@@ -1059,14 +1074,20 @@ typedef struct {
   int release; /* таймер держал ссылку на запись задачи */
 } cvn_wake_item;
 
-#if defined(_MSC_VER)
-#define CVN_THREAD_LOCAL __declspec(thread)
-#else
-#define CVN_THREAD_LOCAL __thread
-#endif
+typedef struct cvn_wake_tls {
+  cvn_wake_item batch[CVN_WAKE_BATCH];
+  int count;
+} cvn_wake_tls;
 
-static CVN_THREAD_LOCAL cvn_wake_item g_wake_batch[CVN_WAKE_BATCH];
-static CVN_THREAD_LOCAL int g_wake_count = 0;
+static cvn_wake_tls *wake_tls(void) {
+#ifdef _WIN32
+  return (cvn_wake_tls *)cvn_thread_tls_get(CVN_TLS_SLOT_FIBER_WAKE,
+                                       sizeof(cvn_wake_tls));
+#else
+  static _Thread_local cvn_wake_tls t;
+  return &t;
+#endif
+}
 
 /* Микросекундные метки для таймеров: событие/сон с deadline в µs не обязаны
    ждать следующей миллисекунды. */
@@ -1360,34 +1381,34 @@ static void wake_task_io(cvn_task *t, int64_t bytes, int32_t code) {
    отпускаем уже без замка (`task_release_ref` берёт его сам). */
 static void wake_flush(void) {
   int i;
-  int n = g_wake_count;
+  int n = wake_tls()->count;
   if (n == 0)
     return;
-  g_wake_count = 0;
+  wake_tls()->count = 0;
   for (i = 0; i < n; i++) {
-    cvn_task *t = g_wake_batch[i].task;
+    cvn_task *t = wake_tls()->batch[i].task;
     if (t == NULL)
       continue;
     task_enter(t);
-    t->io_events = g_wake_batch[i].events;
+    t->io_events = wake_tls()->batch[i].events;
     (void)wake_parked_locked_held(t);
     task_leave(t);
   }
   for (i = 0; i < n; i++) {
-    if (g_wake_batch[i].release)
-      task_release_ref(g_wake_batch[i].task);
+    if (wake_tls()->batch[i].release)
+      task_release_ref(wake_tls()->batch[i].task);
   }
 }
 
 static void wake_add(cvn_task *t, uint32_t events, int release) {
   if (t == NULL)
     return;
-  if (g_wake_count == CVN_WAKE_BATCH)
+  if (wake_tls()->count == CVN_WAKE_BATCH)
     wake_flush();
-  g_wake_batch[g_wake_count].task = t;
-  g_wake_batch[g_wake_count].events = events;
-  g_wake_batch[g_wake_count].release = release;
-  g_wake_count++;
+  wake_tls()->batch[wake_tls()->count].task = t;
+  wake_tls()->batch[wake_tls()->count].events = events;
+  wake_tls()->batch[wake_tls()->count].release = release;
+  wake_tls()->count++;
 }
 
 #ifdef _WIN32
@@ -1571,6 +1592,7 @@ static DWORD WINAPI loop_thread_proc(LPVOID p) {
       wake_flush();
     }
   }
+  cvn_thread_tls_cleanup();
   return 0;
 }
 
@@ -1733,6 +1755,7 @@ static DWORD WINAPI winfd_thread_proc(LPVOID p) {
     free(ents);
     free(pfds);
   }
+  cvn_thread_tls_cleanup();
   return 0;
 }
 
@@ -2401,7 +2424,7 @@ static void switch_to_sched(void); /* определён ниже */
    возобновляется уже с новым назначением в f->assigned, кадры прошлой задачи
    разматываются штатным возвратом, и цикл берёт следующую задачу. */
 static void fiber_loop(cvn_fiber *f) {
-  tls_fiber = f;
+  fiber_tls()->fiber = f;
   for (;;) {
     cvn_task *t = f->assigned;
     f->assigned = NULL;
@@ -2411,16 +2434,16 @@ static void fiber_loop(cvn_fiber *f) {
       continue;
     }
     f->completed = 0; /* прошлая размотка уже завершилась */
-    tls_task = t;
+    fiber_tls()->task = t;
     task_trampoline_body(t, &f->completed);
-    tls_task = NULL;
+    fiber_tls()->task = NULL;
   }
 }
 
 #ifdef _WIN32
 static VOID CALLBACK fiber_main(void *p) { fiber_loop((cvn_fiber *)p); }
 #else
-static void fiber_main(void) { fiber_loop(tls_fiber); }
+static void fiber_main(void) { fiber_loop(fiber_tls()->fiber); }
 #ifdef CVN_ASM_SWITCH
 static void *asm_make_initial_sp(void *stack_base, size_t stack_len) {
   uintptr_t top = ((uintptr_t)stack_base + stack_len) & ~(uintptr_t)15;
@@ -2565,22 +2588,22 @@ static void fiber_pool_drain(cvn_worker *w) {
 }
 
 static void switch_to_sched(void) {
-  if (tls_fiber == NULL)
+  if (fiber_tls()->fiber == NULL)
     fatal("park on stackless task"); /* означает ошибку анализа эффектов */
   cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
-  if (tls_task != NULL)
-    tls_task->panic_top = cvn_panic_top_take();
+  if (fiber_tls()->task != NULL)
+    fiber_tls()->task->panic_top = cvn_panic_top_take();
 #ifdef _WIN32
-  SwitchToFiber(tls_worker->sched->handle);
+  SwitchToFiber(fiber_tls()->worker->sched->handle);
 #else
-  tls_fiber->saved_sp = (uintptr_t)__builtin_frame_address(0);
+  fiber_tls()->fiber->saved_sp = (uintptr_t)__builtin_frame_address(0);
 #ifdef CVN_ASM_SWITCH
   if (g_fiber_context_asm) {
-    cvn_asm_switch(&tls_fiber->asm_sp, tls_worker->sched_sp);
+    cvn_asm_switch(&fiber_tls()->fiber->asm_sp, fiber_tls()->worker->sched_sp);
     return;
   }
 #endif
-  swapcontext(&tls_fiber->ctx, &tls_worker->sched_ctx);
+  swapcontext(&fiber_tls()->fiber->ctx, &fiber_tls()->worker->sched_ctx);
 #endif
 }
 
@@ -2597,7 +2620,7 @@ static cvn_task *task_alloc(cvn_task_fn fn, const void *env, int64_t env_size,
   int64_t inline_sz = env_size + result_size;
   int use_inline = inline_sz > 0 && inline_sz <= CVN_TASK_INLINE_MAX;
   cvn_task *t;
-  cvn_worker *w = tls_worker;
+  cvn_worker *w = fiber_tls()->worker;
   if (w != NULL && w->task_freelist != NULL) {
     t = w->task_freelist;
     w->task_freelist = t->next;
@@ -2661,7 +2684,7 @@ static void task_destroy(cvn_task *t) {
   }
   cvn_stats_inc(CVN_ST_TASKS_FREED);
   (void)atomic_fetch_sub_explicit(&g_live_tasks, 1, memory_order_relaxed);
-  w = tls_worker;
+  w = fiber_tls()->worker;
   if (w != NULL && w->task_free_count < CVN_TASK_FREELIST_MAX) {
     t->next = w->task_freelist;
     w->task_freelist = t;
@@ -2712,7 +2735,7 @@ static cvn_task *task_spawn_impl(cvn_task_fn fn, const void *env,
                                  int32_t stackless, int32_t detached,
                                  int32_t pool) {
   cvn_task *t;
-  int spawner_pool = tls_worker != NULL ? tls_worker->pool : 0;
+  int spawner_pool = fiber_tls()->worker != NULL ? fiber_tls()->worker->pool : 0;
   if (fn == NULL || result_size <= 0)
     return NULL;
   /* -1 — наследовать домен порождающей задачи (так программы без прагм
@@ -2766,7 +2789,7 @@ cvn_task *cvn_task_spawn(cvn_task_fn fn, const void *env, int64_t env_size,
 }
 
 void cvn_task_finish_current(const void *result, int64_t result_size) {
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   cvn_task *w;
   if (t == NULL)
     fatal("task_finish outside task");
@@ -2790,8 +2813,8 @@ void cvn_task_finish_current(const void *result, int64_t result_size) {
       w = next;
     }
   }
-  if (tls_completed != NULL)
-    *tls_completed = 1;
+  if (fiber_tls()->completed != NULL)
+    *fiber_tls()->completed = 1;
   if (!t->stackless)
     switch_to_sched();
   /* Возврат штатный. Для задачи без стека управление уже в run_task; для
@@ -2838,7 +2861,7 @@ static void *task_result_of(cvn_task *t) {
 }
 
 void *cvn_task_await(cvn_task *t) {
-  cvn_task *cur = tls_task;
+  cvn_task *cur = fiber_tls()->task;
   if (t == NULL)
     return NULL;
   if (cur == NULL)
@@ -2865,7 +2888,7 @@ void cvn_task_yield(void) {
      поднимаем pending — будить нас некому, планировщик поставит задачу в хвост
      локальной очереди сам. Справедливость FIFO сохраняется, цена — одно
      переключение контекста. */
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   if (t == NULL)
     return;
   task_enter(t);
@@ -2882,10 +2905,10 @@ void cvn_task_yield(void) {
  * отпускает свой замок перед cvn_rt_switch; поля задачи защищает task->lock. */
 
 void cvn_rt_switch(void) { switch_to_sched(); }
-bool cvn_rt_in_task(void) { return tls_task != NULL; }
+bool cvn_rt_in_task(void) { return fiber_tls()->task != NULL; }
 
 void cvn_rt_park_locked(cvn_task **list) {
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   if (t == NULL)
     fatal("park outside task");
   if (t->wait_next != NULL)
@@ -2976,7 +2999,7 @@ bool cvn_event_is_set(cvn_event *e) {
 }
 
 void cvn_event_wait(cvn_event *e) {
-  cvn_task *cur = tls_task;
+  cvn_task *cur = fiber_tls()->task;
   if (e == NULL || cur == NULL)
     return; /* вне фиберы ждать нечего */
   event_enter(e);
@@ -2995,7 +3018,7 @@ void cvn_event_wait(cvn_event *e) {
 }
 
 bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
-  cvn_task *cur = tls_task;
+  cvn_task *cur = fiber_tls()->task;
   bool ok;
   if (e == NULL)
     return true;
@@ -3052,7 +3075,7 @@ bool cvn_event_wait_timeout(cvn_event *e, int64_t ms) {
 }
 
 void cvn_sleep_ms(int64_t ms) {
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   if (t == NULL)
     fatal("sleep outside task");
   if (ms <= 0) {
@@ -3074,7 +3097,7 @@ void cvn_sleep_ms(int64_t ms) {
 
 int cvn_task_wait_fd(int fd, uint32_t events) {
 #ifdef _WIN32
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   if (t == NULL)
     fatal("wait_fd outside task");
   if (fd < 0)
@@ -3144,7 +3167,7 @@ int cvn_task_wait_fd(int fd, uint32_t events) {
     return got;
   }
 #else
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   if (t == NULL)
     fatal("wait_fd outside task");
   cvn_stats_inc(CVN_ST_FD_WAITS);
@@ -3192,16 +3215,16 @@ void cvn_task_notify_fd_close(int fd) {
 static void (*g_io_shutdown_hook)(void) = NULL;
 
 cvn_task *cvn_task_current(void) {
-  return tls_task;
+  return fiber_tls()->task;
 }
 
 void *cvn_task_panic_top(void) {
-  return tls_task != NULL ? tls_task->panic_top : NULL;
+  return fiber_tls()->task != NULL ? fiber_tls()->task->panic_top : NULL;
 }
 
 void cvn_task_panic_set_top(void *frame) {
-  if (tls_task != NULL)
-    tls_task->panic_top = frame;
+  if (fiber_tls()->task != NULL)
+    fiber_tls()->task->panic_top = frame;
 }
 
 void cvn_io_set_shutdown_hook(void (*fn)(void)) {
@@ -3212,7 +3235,7 @@ void cvn_io_set_shutdown_hook(void (*fn)(void)) {
    Вызывается из async-backend'а после submit: если завершение пришло раньше,
    результат уже лежит в задаче и парковки не будет. */
 int32_t cvn_io_wait(int64_t *bytes_out) {
-  cvn_task *t = tls_task;
+  cvn_task *t = fiber_tls()->task;
   int32_t code;
   if (t == NULL)
     return CVN_ERR_IO;
@@ -3244,14 +3267,14 @@ void cvn_io_complete(cvn_task *t, int64_t bytes, int32_t code) {
 }
 
 int cvn_worker_id(void) {
-  return tls_worker != NULL ? tls_worker->id : -1;
+  return fiber_tls()->worker != NULL ? fiber_tls()->worker->id : -1;
 }
 
 int cvn_pool_id(void) {
-  if (tls_task != NULL)
-    return tls_task->pool;
-  if (tls_worker != NULL)
-    return tls_worker->pool;
+  if (fiber_tls()->task != NULL)
+    return fiber_tls()->task->pool;
+  if (fiber_tls()->worker != NULL)
+    return fiber_tls()->worker->pool;
   return -1;
 }
 
@@ -3374,10 +3397,10 @@ static void fatal_pool_mismatch(int task_pool, int worker_pool) {
 
 void cvn_task_mark(const char *where) {
   cvn_panic_note_mark(where);
-  if (tls_worker != NULL)
-    atomic_store_explicit(&tls_worker->busy_mark, where, memory_order_relaxed);
-  if (tls_task != NULL)
-    atomic_store_explicit(&tls_task->mark, where, memory_order_relaxed);
+  if (fiber_tls()->worker != NULL)
+    atomic_store_explicit(&fiber_tls()->worker->busy_mark, where, memory_order_relaxed);
+  if (fiber_tls()->task != NULL)
+    atomic_store_explicit(&fiber_tls()->task->mark, where, memory_order_relaxed);
 }
 
 static const char *task_state_name(int s) {
@@ -3545,6 +3568,7 @@ static void *watchdog_thread_proc(void *p) {
       break;
     watchdog_scan();
   }
+  cvn_thread_tls_cleanup();
   return 0;
 }
 
@@ -3616,7 +3640,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   if (g_serial_lane && !t->no_lock && (p == NULL || w->id != p->lane))
     fatal("serial task outside serial lane");
   if (t->stackless) {
-    int *saved_completed = tls_completed;
+    int *saved_completed = fiber_tls()->completed;
     int completed = 0;
     cvn_stats_inc((p != NULL && w->id == p->lane) ? CVN_ST_TASKS_RUN_SERIAL
                                                   : CVN_ST_TASKS_RUN_PARALLEL);
@@ -3630,12 +3654,12 @@ static void run_task(cvn_worker *w, cvn_task *t) {
     if (t->home < 0)
       t->home = w->id;
     CVN_WATCHDOG_BEGIN(w);
-    tls_task = t;
+    fiber_tls()->task = t;
     cvn_panic_top_restore(t->panic_top);
-    tls_completed = &completed;
+    fiber_tls()->completed = &completed;
     task_trampoline_body(t, &completed);
-    tls_completed = saved_completed;
-    tls_task = NULL;
+    fiber_tls()->completed = saved_completed;
+    fiber_tls()->task = NULL;
     CVN_WATCHDOG_END(w);
     task_release_ref(t);
     return;
@@ -3668,21 +3692,21 @@ static void run_task(cvn_worker *w, cvn_task *t) {
   /* Watchdog: эпизод занятости воркера. Метка обнуляется — задачу помечает
      либо её spawn-пролог, либо первый вызов внутри неё. */
   CVN_WATCHDOG_BEGIN(w);
-  tls_task = t;
+  fiber_tls()->task = t;
   cvn_panic_top_restore(t->panic_top);
   {
     /* Куда finish_current отметит завершение. Указатель ставится на каждый
        запуск задачи и восстанавливается при возврате: пока задача припаркована,
        на этом же потоке успевают отработать другие задачи. */
-    int *saved_completed = tls_completed;
+    int *saved_completed = fiber_tls()->completed;
     if (t->stackless) {
       /* Задача, которая не паркуется: обычный вызов на стеке воркера. */
       int completed = 0;
-      tls_completed = &completed;
+      fiber_tls()->completed = &completed;
       task_trampoline_body(t, &completed);
     } else {
-      tls_completed = &f->completed;
-      tls_fiber = f;
+      fiber_tls()->completed = &f->completed;
+      fiber_tls()->fiber = f;
 #ifdef _WIN32
       SwitchToFiber(f->handle);
 #else
@@ -3693,11 +3717,11 @@ static void run_task(cvn_worker *w, cvn_task *t) {
 #endif
         swapcontext(&w->sched_ctx, &f->ctx);
 #endif
-      tls_fiber = NULL;
+      fiber_tls()->fiber = NULL;
     }
-    tls_completed = saved_completed;
+    fiber_tls()->completed = saved_completed;
   }
-  tls_task = NULL;
+  fiber_tls()->task = NULL;
   /* Задача вернула управление: с этой точки она больше не исполняется, и
      только теперь её можно считать припаркованной. Если разбудили раньше —
      pending поднят, и очередь пополняем здесь. Именно этого окна не хватало
@@ -3735,7 +3759,7 @@ static void run_task(cvn_worker *w, cvn_task *t) {
 }
 
 static void worker_loop(cvn_worker *w) {
-  tls_worker = w;
+  fiber_tls()->worker = w;
   for (;;) {
     cvn_task *t;
     cvn_pool *p = pool_of(w->pool);
@@ -3817,7 +3841,7 @@ static void worker_loop(cvn_worker *w) {
 #ifdef _WIN32
 static DWORD WINAPI worker_thread_proc(LPVOID p) {
   cvn_worker *w = (cvn_worker *)p;
-  tls_worker = w;
+  fiber_tls()->worker = w;
   w->sched_handle = ConvertThreadToFiberEx(NULL, FIBER_FLAG_FLOAT_SWITCH);
   if (w->sched_handle == NULL)
     fatal("ConvertThreadToFiberEx failed");
@@ -3827,16 +3851,18 @@ static DWORD WINAPI worker_thread_proc(LPVOID p) {
   w->sched->handle = w->sched_handle;
   worker_loop(w);
   ConvertFiberToThread();
+  cvn_thread_tls_cleanup();
   return 0;
 }
 #else
 static void *worker_thread_proc(void *p) {
   cvn_worker *w = (cvn_worker *)p;
-  tls_worker = w;
+  fiber_tls()->worker = w;
   w->sched = (cvn_fiber *)calloc(1, sizeof *w->sched);
   if (w->sched == NULL)
     fatal("sched allocation failed");
   worker_loop(w);
+  cvn_thread_tls_cleanup();
   return NULL;
 }
 #endif
@@ -4114,8 +4140,8 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
   free(g_pools);
   g_pools = NULL;
   g_pool_count = 0;
-  tls_worker = NULL;
-  tls_task = NULL;
+  fiber_tls()->worker = NULL;
+  fiber_tls()->task = NULL;
   return result;
 }
 
