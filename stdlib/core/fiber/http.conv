@@ -193,9 +193,11 @@ proc sameString(a: Slice[byte], b: string): bool =
   let bs = b.bytes()
   if a.len != bs.len:
     return false
+  let pa = a.data
+  let pb = bs.data
   var i = 0
   while i < a.len:
-    if a.at(i) != bs.at(i):
+    if ptrOffset(pa, i)[] != ptrOffset(pb, i)[]:
       return false
     i = i + 1
   return true
@@ -210,48 +212,59 @@ proc sameStringCI(a: Slice[byte], b: string): bool =
   let bs = b.bytes()
   if a.len != bs.len:
     return false
+  let pa = a.data
+  let pb = bs.data
   var i = 0
   while i < a.len:
-    if lowerCode(a.at(i)) != lowerCode(bs.at(i)):
+    let ca = ptrOffset(pa, i)[]
+    let cb = ptrOffset(pb, i)[]
+    if ca != cb and lowerCode(ca) != lowerCode(cb):
       return false
     i = i + 1
   return true
 
 proc findByte(data: Slice[byte], start: int, b: byte): int =
+  let p = data.data
+  let n = data.len
   var i = start
-  while i < data.len:
-    if data.at(i) == b:
+  while i < n:
+    if ptrOffset(p, i)[] == b:
       return i
     i = i + 1
   return (0 - 1)
 
 proc findCRLF(data: Slice[byte], start: int): int =
+  let p = data.data
+  let n = data.len
   var i = start
-  while i + 1 < data.len:
-    if data.at(i) == '\r' and data.at(i + 1) == '\n':
+  while i + 1 < n:
+    if ptrOffset(p, i)[] == '\r' and ptrOffset(p, i + 1)[] == '\n':
       return i
     i = i + 1
   return (0 - 1)
 
 proc findHeadEnd(data: Slice[byte]): int =
+  let p = data.data
+  let n = data.len
   var i = 0
-  while i + 3 < data.len:
-    if data.at(i) == '\r' and data.at(i + 1) == '\n' and data.at(i + 2) == '\r' and data.at(i + 3) == '\n':
+  while i + 3 < n:
+    if ptrOffset(p, i)[] == '\r' and ptrOffset(p, i + 1)[] == '\n' and ptrOffset(p, i + 2)[] == '\r' and ptrOffset(p, i + 3)[] == '\n':
       return i + 4
     i = i + 1
   return (0 - 1)
 
 proc trimSlice(s: Slice[byte]): Slice[byte] =
+  let p = s.data
   var a = 0
   var b = s.len
   while a < b:
-    let c = s.at(a)
+    let c = ptrOffset(p, a)[]
     if c == ' ' or c == '\t':
       a = a + 1
     else:
       break
   while b > a:
-    let c = s.at(b - 1)
+    let c = ptrOffset(p, b - 1)[]
     if c == ' ' or c == '\t':
       b = b - 1
     else:

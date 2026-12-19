@@ -33,7 +33,29 @@ pwsh -File bench/web_service/run_bench.ps1 -Workers 12 -Domains 4
 Итог — `results.md` (условия, медианы, отношение qps и примечания).
 
 Полезные флаги: `-Conns 1,64,256`, `-Msgs 200`, `-Repeats 3`, `-Workers 12`,
-`-Domains 4`, `-Loadgens 2 -PinCores`, `-StackKb 128`, `-LoopWorkers 4`, `-StealingLanes`, `-SkipBuild`.
+`-Domains 4`, `-Loadgens 2 -PinCores`, `-StackKb 128`, `-LoopWorkers 4`, `-StealingLanes`,
+`-SkipPoolCross`, `-SkipBuild`.
+
+## Определение «стабильно» (ворота §7.6)
+
+Победа считается устойчивой, только если одновременно выполнено:
+
+- медиана по **≥ 5 прогонам** в одной сессии (каждый прогон — новый запуск сервиса),
+  из них минимум 3 повтора на точку;
+- межпрогонный разброс медиан qps **≤ 5 %** — иначе серия бракуется как шумная и в зачёт не идёт;
+- машина, ОС, версии `cvn` / Go / `gcc` и флаги (`repeats`, `loadgens`, `pinCores`,
+  `stackKb`, `loopWorkers`, `stealingLanes`) записаны в шапке `results.md`;
+- победа подтверждена в **≥ 3 последовательных сериях** на той же машине;
+- `errors = 0` у обеих реализаций и `pool_cross = domains` (на соединение 0).
+
+Стандарт стенда: `-Repeats 5 -Loadgens 2 -PinCores -StackKb 128 -Workers 12 -Domains 4`
+(дефолт рантайма стека остаётся 256 КБ; стенд собирается с `--stack-size=128`,
+это видно в шапке `results.md` как `stackKb = 128`).
+
+Профиль: `CVN_PROF=1 CVN_REPORT_DIR=<dir>` на debug-сборке
+(`cvn build … --fiber-workers=12 --stack-size=128` без `--release`) пишет
+`cvn-prof.json`; замер 19.12 показал основным горячим местом побайтовые вызовы
+`slice.at()` в `http.conv` — заменены прямой адресацией через `ptrOffset`.
 
 ## Ручной запуск
 
