@@ -103,4 +103,3 @@ try {
 }
 
 Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, live prof P0/P1 with reset)'
-
