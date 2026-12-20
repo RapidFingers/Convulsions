@@ -65,4 +65,42 @@ $diff = Read-Json (Join-Path $OutFixed 'cvn-mem-diff-1.json')
 Assert-Schema $diff 'cvn-mem-diff-1' 'fixed cvn-mem-diff-1.json'
 if (@($diff.growth).Count -ne 0) { throw 'fixed fixture: growth[] is not empty' }
 
-Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1)'
+$Echo = Join-Path $Root 'bench\echo_server\echo_server.conv'
+$EchoExe = Join-Path $Build 'obs-smoke-echo.exe'
+$OutProf = Join-Path $Build 'obs-smoke-prof'
+if (Test-Path -LiteralPath $OutProf) { Remove-Item -LiteralPath $OutProf -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $OutProf | Out-Null
+Invoke-Cvn @('build', $Echo, '--debug', '-o', $EchoExe, '--quiet', '--no-cache')
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = $EchoExe
+$psi.UseShellExecute = $false
+$psi.CreateNoWindow = $true
+$psi.EnvironmentVariables['CVN_SNAPSHOT_ENABLE'] = '1'
+$psi.EnvironmentVariables['CVN_PROF'] = '1'
+$psi.EnvironmentVariables['CVN_REPORT_DIR'] = $OutProf
+$proc = [System.Diagnostics.Process]::Start($psi)
+try {
+  $pidFile = Join-Path $OutProf 'cvn-pid.txt'
+  $deadline = (Get-Date).AddSeconds(8)
+  while (-not (Test-Path -LiteralPath $pidFile)) {
+    if ($proc.HasExited) { throw 'echo_server exited before pid file' }
+    if ((Get-Date) -gt $deadline) { throw 'echo_server pid file timeout' }
+    Start-Sleep -Milliseconds 50
+  }
+  $serverPid = (Get-Content -LiteralPath $pidFile -Raw -Encoding UTF8).Trim()
+  Start-Sleep -Milliseconds 400
+  Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P0', ('--report-dir=' + $OutProf), '--timeout=8000')
+  Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P1', ('--report-dir=' + $OutProf), '--reset', '--timeout=8000')
+  $p0 = Read-Json (Join-Path $OutProf 'cvn-prof-1.P0.json')
+  $p1 = Read-Json (Join-Path $OutProf 'cvn-prof-1.P1.json')
+  Assert-Schema $p0 'cvn-prof-1' 'live cvn-prof-1.P0.json'
+  Assert-Schema $p1 'cvn-prof-1' 'live cvn-prof-1.P1.json'
+  if ($p0.label -ne 'P0' -or $p1.label -ne 'P1') { throw 'live prof: label mismatch' }
+  if (@($p0.procs).Count -eq 0) { throw 'live prof: P0 has no procs' }
+} finally {
+  if (-not $proc.HasExited) { $proc.Kill() }
+  $proc.WaitForExit()
+}
+
+Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, live prof P0/P1 with reset)'
+
