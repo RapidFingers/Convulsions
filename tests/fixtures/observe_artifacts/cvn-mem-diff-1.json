@@ -1,0 +1,16 @@
+{
+  "schema": "cvn-mem-diff-1",
+  "a": "cvn-mem-1.T0.json",
+  "b": "cvn-mem-1.T1.json",
+  "elapsedSec": 60.0,
+  "rssDelta": 800,
+  "growth": [
+    {
+      "where": "tests/fixtures/observe_artifacts/leak.conv:42",
+      "tag": "Node",
+      "deltaCount": 100,
+      "deltaBytes": 800,
+      "bytesPerSec": 13.3
+    }
+  ]
+}

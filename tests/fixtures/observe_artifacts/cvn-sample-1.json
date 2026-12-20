@@ -1,0 +1,20 @@
+{
+  "schema": "cvn-sample-1",
+  "ts": "2026-12-20T12:01:00Z",
+  "phase": "serve",
+  "label": "hot1",
+  "periodMs": 10,
+  "samples": 1000,
+  "hotProcs": [
+    {
+      "name": "cvn_m_slow",
+      "file": "tests/fixtures/observe_artifacts/slow.conv",
+      "line": 17,
+      "selfPct": 42.5,
+      "totalPct": 55.0
+    }
+  ],
+  "stacks": [],
+  "folded": [],
+  "counters": {}
+}

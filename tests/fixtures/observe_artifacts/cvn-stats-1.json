@@ -1,0 +1,40 @@
+{
+  "schema": "cvn-stats-1",
+  "ts": "2026-12-20T12:03:00Z",
+  "phase": "serve",
+  "label": "stats1",
+  "counters": {
+    "spawns": 50,
+    "spawnedParallel": 4,
+    "tasksDone": 100,
+    "contextSwitches": 5000,
+    "loopRounds": 500,
+    "steals": 0,
+    "fdWaits": 10,
+    "fdConflicts": 2,
+    "ioPolls": 5000,
+    "watchdogHits": 0
+  },
+  "hotAllocations": [
+    {
+      "site": "tests/fixtures/observe_artifacts/alloc.conv:9",
+      "tag": "Node",
+      "count": 200,
+      "bytes": 1600
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "fd-conflicts",
+      "text": "fdConflicts=2: несколько задач ждут один дескриптор"
+    },
+    {
+      "id": "steals-zero",
+      "text": "steals=0 при spawnedParallel=4: воркеры не крадут работу"
+    },
+    {
+      "id": "watchdog-hits",
+      "text": "watchdogHits=1: задача держала воркер дольше порога"
+    }
+  ]
+}

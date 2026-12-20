@@ -1,0 +1,7 @@
+{
+  "schema": "cvn-bench-diff-1",
+  "deltaPct": 12.5,
+  "threshold": 5.0,
+  "baseline": 100.0,
+  "current": 112.5
+}

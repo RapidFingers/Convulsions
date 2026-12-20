@@ -1,0 +1,54 @@
+{
+  "schema": "cvn-prof-1",
+  "unit": "us",
+  "enabled": true,
+  "ts": "2026-12-20T12:02:00Z",
+  "since": "start",
+  "phase": "serve",
+  "label": "P0",
+  "tableSize": 4096,
+  "tableLimit": 4096,
+  "maxDepth": 8,
+  "overflow": {
+    "calls": 0,
+    "inclusive": 0,
+    "exclusive": 0,
+    "stackOverflow": 0,
+    "unmatchedExits": 0
+  },
+  "totals": {
+    "calls": 5,
+    "inclusive": 1000,
+    "exclusive": 10
+  },
+  "procs": [
+    {
+      "id": 1,
+      "name": "cvn_m_container",
+      "file": "tests/fixtures/observe_artifacts/slow.conv",
+      "line": 10,
+      "calls": 5,
+      "inclusive": 1000,
+      "exclusive": 10
+    }
+  ],
+  "top": [
+    {
+      "id": 1,
+      "name": "cvn_m_container",
+      "file": "tests/fixtures/observe_artifacts/slow.conv",
+      "line": 10,
+      "calls": 5,
+      "inclusive": 1000,
+      "exclusive": 10,
+      "exclusiveShare": 0.01,
+      "since": {
+        "calls": 5,
+        "inclusive": 1000,
+        "exclusive": 10
+      }
+    }
+  ],
+  "modules": [],
+  "pools": []
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "cvn-mem-1",
+  "ts": "2026-12-20T12:00:00Z",
+  "phase": "serve",
+  "label": "T1",
+  "consistent": false,
+  "rssBytes": 1000000,
+  "totals": {
+    "liveBlocks": 100,
+    "liveBytes": 3200,
+    "peakBytes": 4000,
+    "totalBytes": 9000
+  },
+  "byTag": [
+    {
+      "tag": "Small",
+      "count": 100,
+      "bytes": 3200
+    }
+  ],
+  "bySite": [
+    {
+      "where": "tests/fixtures/observe_artifacts/alloc.conv:9",
+      "tag": "Small",
+      "count": 100,
+      "bytes": 3200
+    }
+  ],
+  "byAllocator": [],
+  "arenas": [],
+  "fibers": {
+    "count": 1,
+    "stackBytes": 0
+  },
+  "sources": [
+    "debug",
+    "process"
+  ]
+}

@@ -7139,6 +7139,65 @@ group("e2e-lang"):
       check "#line " notin relC, "line-map release: нет #line"
       check fileExists(relDir / "cvn.map.json"), "line-map release: карта есть"
 
+
+# ------------------------------------------------ онлайн-наблюдение: схемы M0–M2
+group("cli-docs"):
+  block:
+    let obsDir = tmp / "observe_schema"
+    if dirExists(obsDir):
+      removeDir(obsDir)
+    createDir(obsDir)
+    withEnv("CVN_REPORT_DIR", obsDir):
+      withEnv("CVN_SNAPSHOT_FULL", "1"):
+        let r = runRaw(cvn, @["run", root / "examples" / "observe_demo.conv",
+                              "--debug", "--observe", "--mem=T0,T1",
+                              "--profile", "--analyze", "--quiet"])
+        checkEq r.code, 0, "observe: demo run (" & r.output & ")"
+    let mem0Path = obsDir / "cvn-mem-1.T0.json"
+    let mem1Path = obsDir / "cvn-mem-1.T1.json"
+    let analysisPath = obsDir / "cvn-analysis-1.json"
+    let profPath = obsDir / "cvn-prof-1.json"
+    check fileExists(mem0Path), "observe: cvn-mem-1.T0.json создан"
+    check fileExists(mem1Path), "observe: cvn-mem-1.T1.json создан"
+    check fileExists(analysisPath), "observe: cvn-analysis-1.json создан"
+    check fileExists(profPath), "observe: cvn-prof-1.json создан"
+    if fileExists(mem0Path) and fileExists(mem1Path):
+      let mem0 = parseJson(readFile(mem0Path))
+      let mem1 = parseJson(readFile(mem1Path))
+      checkEq mem0["schema"].getStr, "cvn-mem-1", "observe: схема T0"
+      checkEq mem1["schema"].getStr, "cvn-mem-1", "observe: схема T1"
+      checkEq mem0["phase"].getStr, "T0", "observe: phase T0"
+      checkEq mem1["phase"].getStr, "T1", "observe: phase T1"
+      check mem0.hasKey("consistent") and mem0["consistent"].kind == JBool,
+            "observe: consistent — bool"
+      check mem0.hasKey("blocks") and mem0["blocks"].kind == JArray,
+            "observe: CVN_SNAPSHOT_FULL=1 добавляет blocks[]"
+      check mem1["totals"]["liveBytes"].getInt >
+            mem0["totals"]["liveBytes"].getInt,
+            "observe: liveBytes растёт между T0 и T1"
+    if fileExists(profPath):
+      let prof = parseJson(readFile(profPath))
+      checkEq prof["schema"].getStr, "cvn-prof-1", "observe: схема live-дампа"
+    let diffPath = obsDir / "cvn-mem-diff-1.json"
+    let md = runRaw(cvn, @["memdiff", mem0Path, mem1Path,
+                           "--out=" & diffPath])
+    checkEq md.code, 0, "observe: cvn memdiff (" & md.output & ")"
+    if fileExists(diffPath):
+      let diff = parseJson(readFile(diffPath))
+      checkEq diff["schema"].getStr, "cvn-mem-diff-1", "observe: схема diff"
+      check diff["growth"].len > 0, "observe: diff нашёл рост"
+    if fileExists(analysisPath):
+      let analysis = parseJson(readFile(analysisPath))
+      checkEq analysis["schema"].getStr, "cvn-analysis-1",
+              "observe: схема analysis"
+      var found = false
+      for h in analysis["hypotheses"]:
+        if h["id"].getStr == "mem-growth" and
+           "observe_demo.conv" in h["site"].getStr:
+          found = true
+      check found, "observe: analyze нашёл mem-growth с сайтом"
+
+
 if groupsExecuted > 0:
   if not dirExists(tmp):
     createDir(tmp)
