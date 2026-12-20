@@ -1,7 +1,7 @@
 import std/os
 import std/strutils
 
-version       = "0.31.0"
+version       = "0.32.0"
 author        = "Convulsions contributors"
 description   = "Convulsions compiler (system profile, MVP: hello world via C11)"
 license       = "MIT"
