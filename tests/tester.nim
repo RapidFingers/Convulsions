@@ -7198,6 +7198,61 @@ group("cli-docs"):
       check found, "observe: analyze нашёл mem-growth с сайтом"
 
 
+
+group("cli-docs"):
+  block:
+    let obsDir = tmp / "observe_schema"
+    if dirExists(obsDir):
+      removeDir(obsDir)
+    createDir(obsDir)
+    withEnv("CVN_REPORT_DIR", obsDir):
+      withEnv("CVN_SNAPSHOT_FULL", "1"):
+        let r = runRaw(cvn, @["run", root / "examples" / "observe_demo.conv",
+                              "--debug", "--observe", "--mem=T0,T1",
+                              "--profile", "--analyze", "--quiet"])
+        checkEq r.code, 0, "observe: demo run"
+    let mem0Path = obsDir / "cvn-mem-1.T0.json"
+    let mem1Path = obsDir / "cvn-mem-1.T1.json"
+    if fileExists(mem0Path) and fileExists(mem1Path):
+      let mem0 = parseJson(readFile(mem0Path))
+      let mem1 = parseJson(readFile(mem1Path))
+      checkEq mem0["schema"].getStr, "cvn-mem-1", "observe: схема T0"
+      checkEq mem0["phase"].getStr, "T0", "observe: phase T0"
+      check mem0.hasKey("blocks") and mem0["blocks"].kind == JArray,
+            "observe: CVN_SNAPSHOT_FULL=1 добавляет blocks[]"
+      check mem1["totals"]["liveBytes"].getInt >
+            mem0["totals"]["liveBytes"].getInt,
+            "observe: liveBytes растёт между T0 и T1"
+    let analysisPath = obsDir / "cvn-analysis-1.json"
+    if fileExists(analysisPath):
+      let analysis = parseJson(readFile(analysisPath))
+      var found = false
+      for h in analysis["hypotheses"]:
+        if h["id"].getStr == "mem-growth" and
+           "observe_demo.conv" in h["site"].getStr:
+          found = true
+      check found, "observe: analyze нашёл mem-growth с сайтом"
+
+group("cli-docs"):
+  block:
+    let fixtureDir = fixtures / "observe_artifacts"
+    let outPath = tmp / "observe_artifacts_analysis.json"
+    let r = runRaw(cvn, @["analyze", fixtureDir, "--out=" & outPath])
+    checkEq r.code, 0, "observe: analyze фикстур"
+    if fileExists(outPath):
+      let doc = parseJson(readFile(outPath))
+      checkEq doc["schema"].getStr, "cvn-analysis-1",
+              "observe: схема analysis фикстур"
+      var ids: seq[string] = @[]
+      for h in doc["hypotheses"]:
+        ids.add h["id"].getStr
+      for expected in ["mem-growth", "small-allocs", "hot-proc-self",
+                       "hot-proc-container", "fd-conflicts", "exec-imbalance",
+                       "alloc-in-loop", "fine-grain-tasks", "busy-loop",
+                       "bench-regression"]:
+        check expected in ids, "observe: analyze правило " & expected
+
+
 if groupsExecuted > 0:
   if not dirExists(tmp):
     createDir(tmp)
