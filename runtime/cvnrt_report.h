@@ -50,6 +50,14 @@ typedef struct cvn_report_fiber {
 } cvn_report_fiber;
 typedef int (*cvn_report_fibers_fn)(cvn_report_fiber *out, int max);
 void cvn_report_set_fibers_fn(cvn_report_fibers_fn fn);
+/* Безопасный доступ к провайдерам для онлайн-снимков: если исполнитель или
+   stats.c не слинкованы, возвращают 0 и не тянут их в сборку. */
+int  cvn_report_fibers_snapshot(cvn_report_fiber *out, int max);
+int  cvn_report_stats_snapshot(const char **names, unsigned long long *vals,
+                               int max);
+/* Общий API backtrace и расшифровки по встроенной карте (для семплера). */
+int  cvn_report_backtrace(void **frames, int max);
+int  cvn_report_resolve(unsigned long long addr, const cvn_map_proc **out);
 
 /* Перехват SIGSEGV/SIGABRT (SIGBUS/SIGFPE/SIGILL; Windows — VEH): обработчик
    пишет минимальный отчёт reason "signal" из статического буфера только

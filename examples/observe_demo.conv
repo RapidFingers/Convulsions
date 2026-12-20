@@ -1,0 +1,34 @@
+{.profile: system.}
+import core/diag
+import core/mem
+import core/console
+
+type
+  Node* = object
+    id*: int
+
+# Демонстрационный сценарий наблюдаемости: фазы T0/T1 помечают снимки памяти,
+# намеренная утечка в цикле видна в cvn-mem-diff-1 и в cvn-analysis-1.
+proc main(): !void =
+  phaseMark("parse")
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+
+  var i = 0
+  while i < 20:
+    let n = try d.create(Node)
+    n.id = i
+    discard n
+    i = i + 1
+
+  phaseMark("T0")
+
+  i = 0
+  while i < 30:
+    let n = try d.create(Node)
+    n.id = i
+    discard n
+    i = i + 1
+
+  phaseMark("T1")
+  try println("observe-demo-ok")

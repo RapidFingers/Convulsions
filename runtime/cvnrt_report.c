@@ -64,6 +64,15 @@ static cvn_report_fibers_fn g_fibers_fn = NULL;
 void cvn_report_set_stats_fn(cvn_report_stats_fn fn) { g_stats_fn = fn; }
 void cvn_report_set_fibers_fn(cvn_report_fibers_fn fn) { g_fibers_fn = fn; }
 
+int cvn_report_fibers_snapshot(cvn_report_fiber *out, int max) {
+  return g_fibers_fn != NULL ? g_fibers_fn(out, max) : 0;
+}
+
+int cvn_report_stats_snapshot(const char **names, unsigned long long *vals,
+                              int max) {
+  return g_stats_fn != NULL ? g_stats_fn(names, vals, max) : 0;
+}
+
 /* --- Встроенная карта процедур и backtrace --------------------------------- */
 
 static const cvn_map_proc *g_map = NULL;
@@ -119,6 +128,16 @@ static int rep_map_resolve(unsigned long long addr,
     }
   }
   return 0;
+}
+
+static int rep_capture_backtrace(void **frames, int max);
+
+int cvn_report_resolve(unsigned long long addr, const cvn_map_proc **out) {
+  return rep_map_resolve(addr, out);
+}
+
+int cvn_report_backtrace(void **frames, int max) {
+  return rep_capture_backtrace(frames, max);
 }
 
 /* Захват адресов возврата текущего стека (в т.ч. фибры): CaptureStackBackTrace

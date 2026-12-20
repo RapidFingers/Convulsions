@@ -1,0 +1,25 @@
+{.profile: system.}
+{.header: "<cvnrt.h>".}
+
+# core/diag — программный API онлайновой диагностики Convulsions:
+# phaseMark ставит именованную метку фазы (попадает в снимки/профиль),
+# snapshotMem и snapshotProf снимают снимки в известных точках кода.
+# Работают только при CVN_SNAPSHOT_ENABLE=1; без неё — no-op.
+
+import core/string
+
+proc cvn_diag_phase_mark(name: pointer): void
+  {.importc: "cvn_diag_phase_mark", cdecl.}
+proc cvn_diag_snapshot_mem(label: pointer): void
+  {.importc: "cvn_diag_snapshot_mem", cdecl.}
+proc cvn_diag_snapshot_prof(label: pointer): void
+  {.importc: "cvn_diag_snapshot_prof", cdecl.}
+
+proc phaseMark*(name: string): void =
+  cvn_diag_phase_mark(toCString(name))
+
+proc snapshotMem*(label: string): void =
+  cvn_diag_snapshot_mem(toCString(label))
+
+proc snapshotProf*(label: string): void =
+  cvn_diag_snapshot_prof(toCString(label))

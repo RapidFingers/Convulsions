@@ -3822,6 +3822,14 @@ static void worker_loop(cvn_worker *w) {
       if (t == NULL)
         continue;
     }
+    if (cvn_sample_enabled()) {
+      cvn_sample_tick();
+      if (t != NULL) {
+        const char *mark = (const char *)atomic_load_explicit(&t->mark, memory_order_relaxed);
+        if (mark != NULL)
+          cvn_sample_add_self(mark);
+      }
+    }
     run_task(w, t);
     if (w->id == 0 && g_root != NULL &&
         task_state_acquire(g_root) == CVN_TASK_DONE) {

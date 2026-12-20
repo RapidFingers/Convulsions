@@ -1,7 +1,8 @@
 ## cvn — компилятор Convulsions (system profile, MVP).
 
 import std/[os, strutils]
-import cvnc/[diag, options, driver, progress, cacheclean, style, explain, bench]
+import cvnc/[diag, options, driver, progress, cacheclean, style, explain, bench,
+             observe]
 
 const Version = CvnVersion
 
@@ -336,7 +337,12 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
     elif a.startsWith("--profile="):
       result.opts.profile = a["--profile=".len .. ^1]
     elif a == "--profile":
-      result.opts.profile = needValue(argv, i, a)
+      if "--observe" in argv and
+         (i + 1 >= argv.len or argv[i + 1].startsWith("-")):
+        # cvn run --observe --profile: булев флаг включения CVN_PROF=1.
+        discard
+      else:
+        result.opts.profile = needValue(argv, i, a)
     elif a.startsWith("--target-os="):
       result.opts.targetOs = a["--target-os=".len .. ^1]
     elif a == "--target-os":
@@ -392,6 +398,14 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.noLineMap = true
     elif a == "--error-path":
       result.opts.errorPath = true
+    elif a == "--observe":
+      result.opts.observe = true
+    elif a == "--analyze":
+      result.opts.analyzeObserve = true
+    elif a.startsWith("--mem="):
+      result.opts.observeMem = a["--mem=".len .. ^1]
+    elif a == "--mem":
+      result.opts.observeMem = needValue(argv, i, a)
     elif a == "--keep-temp":
       result.opts.keepTemp = true
     elif a == "-q" or a == "--quiet":
@@ -478,6 +492,12 @@ proc realMain(argv: seq[string]): int =
     return explainMain(argv)
   if cmd == "bench":
     return benchMain(argv)
+  if cmd == "memdiff":
+    return memdiffMain(argv)
+  if cmd == "analyze":
+    return analyzeMain(argv)
+  if cmd == "snapshot":
+    return snapshotMain(argv)
   if cmd notin ["build", "run", "check"]:
     emit(stderr, kFailure, "cvn: неизвестная команда: " & cmd)
     usage()
@@ -508,6 +528,8 @@ proc realMain(argv: seq[string]): int =
       fail("E-CLI", opts.entry, 0, 0,
            "--lib несовместим с run",
            "соберите библиотеку командой cvn build --lib и вызывайте её из C")
+    if opts.observe:
+      return runObserveMain(opts, parsed.progArgs)
     return runMain(opts, parsed.progArgs)
 
 const ExitUsage* = 64

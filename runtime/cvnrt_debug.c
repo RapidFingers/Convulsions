@@ -86,6 +86,8 @@ typedef struct dbg_state_s {
   int fail_on_leak;
   /* Бюджет памяти (cvn_alloc_limit): живые байты и лимит (0 — без лимита). */
   int64_t live_bytes;
+  int64_t peak_bytes;
+  int64_t total_bytes;
   int64_t limit;
   /* Карантин освобождённых блоков (use-after-free). */
   dbg_node *quar_head;
@@ -273,6 +275,44 @@ int cvn_dbg_hot_snapshot(cvn_stats_hot_alloc *out, int max) {
 
 static dbg_state *g_dbg_states = NULL;
 static dbg_state *g_global_dbg = NULL;
+static int dbg_state_ok(dbg_state *s);
+
+/* Обход живых блоков для онлайн-снимка памяти (cvn-mem-1): под dbg_lock, без
+   выделений памяти. totals заполняется суммой по всем состояниям. */
+int cvn_dbg_live_visit(cvn_live_block_fn fn, void *ctx,
+                       cvn_mem_totals *totals) {
+  dbg_state *s;
+  int count = 0;
+  if (totals != NULL) {
+    totals->liveBlocks = 0;
+    totals->liveBytes = 0;
+    totals->peakBytes = 0;
+    totals->totalBytes = 0;
+  }
+  dbg_lock();
+  for (s = g_dbg_states; s != NULL; s = s->next_global) {
+    dbg_node *cur;
+    if (!dbg_state_ok(s))
+      continue;
+    if (totals != NULL) {
+      totals->peakBytes += (unsigned long long)(s->peak_bytes > 0 ? s->peak_bytes : 0);
+      totals->totalBytes += (unsigned long long)(s->total_bytes > 0 ? s->total_bytes : 0);
+    }
+    for (cur = s->live; cur != NULL; cur = cur->next) {
+      count++;
+      if (totals != NULL) {
+        totals->liveBlocks++;
+        totals->liveBytes += (unsigned long long)(cur->size > 0 ? cur->size : 0);
+      }
+      if (fn != NULL)
+        fn(ctx, cur->user, (unsigned long long)(cur->size > 0 ? cur->size : 0),
+           cur->tag != NULL ? cur->tag : "?",
+           cur->where != NULL ? cur->where : "?");
+    }
+  }
+  dbg_unlock();
+  return count;
+}
 typedef struct cvn_dbg_tls {
   const char *tag;
   const char *where;
@@ -297,6 +337,7 @@ static int g_dbg_atexit_installed = 0;
 static void dbg_atexit(void);
 static int64_t dbg_report_state(dbg_state *s);
 static void dbg_write_leak_json(dbg_state **states, int nstates);
+
 
 static dbg_hdr *hdr_of(void *p) {
   return (dbg_hdr *)((char *)p - CVN_DBG_HDR);
@@ -452,6 +493,9 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   h->node = node;
   dbg_hot_note_locked(node->where, node->tag, size);
   s->live_bytes += (int64_t)size;
+  s->total_bytes += (int64_t)size;
+  if (s->live_bytes > s->peak_bytes)
+    s->peak_bytes = s->live_bytes;
   if (s->limit > 0 && s->live_bytes > s->limit) {
     /* Бюджет памяти: превышение фатально, с сайтом и типом блока. */
     const char *tag = node->tag;
@@ -643,6 +687,8 @@ cvn_allocator cvn_debug_allocator(cvn_allocator backing) {
   s->pending_where = NULL;
   s->fail_on_leak = 0;
   s->live_bytes = 0;
+  s->peak_bytes = 0;
+  s->total_bytes = 0;
   s->limit = 0;
   s->quar_head = NULL;
   s->quar_tail = NULL;

@@ -683,6 +683,93 @@ gate` прогоняет `cvn bench bench/fiber_spawn` и сравнивает �
 | `CVN_LOG_QUEUE=<N>` | размер очереди асинхронного журнала (без блокировки пишущего потока) |
 | `NO_COLOR`, `TERM` | стандартные: отключение цветов журнала и признак терминала |
 
+## Онлайн-наблюдение за работающей программой
+
+Контур наблюдения включается `CVN_SNAPSHOT_ENABLE=1`. Нить-наблюдатель в
+рантайме раз в 200 мс проверяет `CVN_REPORT_DIR` (по умолчанию `build/`):
+файл-команда `cvnctl.json` атомарно переименовывается в `cvnctl.done` и
+выполняется. PID процесса лежит в `cvn-pid.txt`. Формат команды:
+
+```json
+{"cmd": "mem", "label": "T0", "reset": false}
+```
+
+Допустимы `cmd`: `mem`, `prof`, `sample`, `stats`. Основной канал — файл, он
+одинаков на Windows/POSIX; на POSIX `CVN_SNAPSHOT_SIGNAL=usr1,usr2` дополнительно
+вешает `SIGUSR1` на снимок памяти и `SIGUSR2` на live-дамп производительности
+(обработчик только выставляет флаг).
+
+### Команды
+
+```console
+cvn run <entry.conv> --observe [--mem=T0,T1] [--profile] [--analyze] [-- <args>]
+cvn snapshot <pid> mem|prof|sample|stats [--label=NAME] [--report-dir=DIR] [--reset]
+cvn memdiff a.json b.json [--top=N] [--out=FILE]
+cvn analyze <каталог> [--out=FILE]
+```
+
+- `cvn run --observe` включает `CVN_SNAPSHOT_ENABLE=1`, `CVN_PROF=1`,
+  `CVN_STATS=json`, `CVN_TRACE=1`. `--mem=T0,T1` задаёт `CVN_SNAPSHOT_PHASES`:
+  вызов `phaseMark("T0")` в программе сразу снимает `cvn-mem-1.T0.json`.
+  `--profile` — булев флаг (процедурные таймеры), `--analyze` запускает
+  `cvn analyze` после завершения программы.
+- `cvn snapshot` кладёт `cvnctl.json` в `CVN_REPORT_DIR` (или `--report-dir`),
+  сверяет PID с `cvn-pid.txt` и ждёт файл результата с указанной меткой.
+- `cvn memdiff` принимает два снимка схемы `cvn-mem-1`, печатает в stdout
+  `cvn-mem-diff-1` и при `--out` пишет его в файл.
+- `cvn analyze` читает все артефакты каталога (`cvn-mem-1*.json`,
+  `cvn-mem-diff-1*.json`, `cvn-prof-1*.json`, `cvn-sample-1*.json`,
+  `cvn-stats*.json`, `cvn-bench-diff-1*.json`), печатает `cvn-analysis-1` в
+  stdout и пишет `cvn-analysis-1.json` в каталог (или `--out`).
+- Программный API: модуль `core/diag` — `phaseMark(name)`, `snapshotMem(label)`,
+  `snapshotProf(label)`; без `CVN_SNAPSHOT_ENABLE=1` это no-op.
+
+### Артефакты и схемы
+
+| Файл | Схема и основные поля |
+|---|---|
+| `cvn-mem-1.<label>.json` / `cvn-mem-1.json` | `schema: "cvn-mem-1"`, `ts`, `phase`, `label`, `consistent` (пока `false`: барьер stop-the-world не реализован), `rssBytes`, `totals` (`liveBlocks`, `liveBytes`, `peakBytes`, `totalBytes`), `byTag[]`, `bySite[]` (`where`, `tag`, `count`, `bytes`), `byAllocator[]`, `arenas[]`, `fibers`, `sources[]`; при `CVN_SNAPSHOT_FULL=1` — `blocks[]` (адрес, размер, `tag`, `where`) до `CVN_SNAPSHOT_MAX` записей |
+| `cvn-mem-diff-1.json` | `schema: "cvn-mem-diff-1"`, `a`, `b`, `elapsedSec`, `rssDelta`, `growth[]` (`where`, `tag`, `deltaCount`, `deltaBytes`, `bytesPerSec`) |
+| `cvn-prof-1.<label>.json` | live-дамп процедурных таймеров: `ts`, `since` (`start`/`last`), `phase`, `label`, `procs[]` с `since`, `top[]`, `modules[]`, `pools[]`; `cvn snapshot ... prof --reset` обнуляет счётчики после дампа. Штатный `cvn-prof.json` на выходе сохранён |
+| `cvn-sample-1.<label>.json` / `cvn-sample-1.json` | `schema: "cvn-sample-1"`, `ts`, `phase`, `label`, `periodMs`, `samples`, `hotProcs[]` (`name`, `file`, `line`, `selfPct`, `totalPct`), `stacks[]`, `folded[]`, `counters`; рядом пишется `cvn-sample-1.<label>.folded` |
+| `cvn-stats-1.<label>.json` / `cvn-stats-1.json` | `schema: "cvn-stats-1"`, `ts`, `phase`, `label`, `counters`, `hypotheses` (снимок по команде `stats`) |
+| `cvn-analysis-1.json` | `schema: "cvn-analysis-1"`, `artifacts[]`, `hypotheses[]` (`id`, `severity`, `title`, `evidence`, `site`, `suggestion`); стартовые правила: `mem-growth`, `hot-proc-self`, `hot-proc-container`, `small-allocs`, `alloc-in-loop`, `exec-imbalance`, `fd-conflicts`, `fine-grain-tasks`, `busy-loop`, `bench-regression` |
+
+### Переменные окружения
+
+| Переменная | Назначение |
+|---|---|
+| `CVN_SNAPSHOT_ENABLE=1` | включить нить-наблюдатель, `cvnctl.json`, `cvn-pid.txt` |
+| `CVN_SNAPSHOT_PHASES=T0,T1` | имена фаз, на которых `phaseMark` автоматически снимает `cvn-mem-1.<phase>.json` |
+| `CVN_SNAPSHOT_SIGNAL=usr1,usr2` | POSIX-быстрый путь: `SIGUSR1` — память, `SIGUSR2` — live-профиль |
+| `CVN_SNAPSHOT_FULL=1` | включить полные записи `blocks[]` в `cvn-mem-1` |
+| `CVN_SNAPSHOT_MAX=N` | лимит записей `blocks[]`/ротации снимков |
+| `CVN_SAMPLE=1` | включить семплирующий профайлер `cvn-sample-1` (по умолчанию выключен) |
+| `CVN_SAMPLE_MS=N` | период семплирования в миллисекундах (по умолчанию 10) |
+
+Сброс процедурных таймеров для live-дампа задаётся `--reset` у
+`cvn snapshot ... prof`; флаг `CVN_PROF_RESET_AFTER_DUMP` пока не реализован.
+
+### MCP-сервер
+
+`python tools/cvn-mcp/server.py` — минимальный JSON-RPC 2.0 MCP-сервер поверх
+stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
+`cvn_check`, `cvn_build`, `cvn_run_observe`, `cvn_snapshot`, `cvn_memdiff`,
+`cvn_analyze`, `cvn_bench`, `cvn_explain`. Сервер вызывает `bin/cvn.exe` (или
+`CVN_BIN`) и возвращает stdout команды (JSON схемы) как MCP `content`.
+
+### Ограничения текущей реализации
+
+- Барьер stop-the-world не реализован: `cvn-mem-1` содержит
+  `"consistent": false`.
+- POSIX-ветка `SIGUSR1/2` не проверялась на POSIX-раннере.
+- `cvn-sample-1` пока использует метки задач и coop-сэмплирование из
+  `worker_loop`/потока наблюдателя; на Windows стеки могут быть `external`,
+  ворота по накладным расходам (<2% на `bench/fiber_spawn`/`echo_server`) ещё
+  не измерены.
+- `cvn analyze` содержит стартовый набор правил; фикстуры всех дефектов и
+  freezе-тест `cvn-analysis-1` в `tests/tester.nim` ещё не добавлены.
+
 ## Чего не делать
 
 - Не парсить stderr регулярками и не добавлять флаги в `build` наугад ради

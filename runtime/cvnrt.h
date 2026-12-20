@@ -456,6 +456,45 @@ void        cvn_panic_get_info(cvn_panic_info *out);
 int         cvn_trace_enabled(void);
 void        cvn_trace_event(const char *kind, const char *detail);
 
+/* --- Онлайн-наблюдение (CVN_SNAPSHOT_ENABLE=1) -----------------------------
+ * Нить-наблюдатель читает cvnctl.json из CVN_REPORT_DIR, пишет PID в
+ * cvn-pid.txt и снимает cvn-mem-1/cvn-prof-1 без остановки программы.
+ * cvn_diag_* — программный API модуля core/diag. */
+typedef struct cvn_mem_totals {
+  unsigned long long liveBlocks;
+  unsigned long long liveBytes;
+  unsigned long long peakBytes;
+  unsigned long long totalBytes;
+} cvn_mem_totals;
+
+typedef void (*cvn_live_block_fn)(void *ctx, const void *addr,
+                                  unsigned long long size,
+                                  const char *tag, const char *where);
+
+/* Обход живых блоков debug-аллокатора под его блокировкой. Возвращает число
+   переданных блоков; totals может быть NULL. */
+int cvn_dbg_live_visit(cvn_live_block_fn fn, void *ctx,
+                       cvn_mem_totals *totals);
+
+/* Инициализация контура наблюдения (вызывается из cvn_rt_init всегда;
+   без CVN_SNAPSHOT_ENABLE=1 не создаёт нить и ничего не пишет). */
+void cvn_rt_observe_init(void);
+/* Семплирующий профайлер (CVN_SAMPLE=1, CVN_SAMPLE_MS=10): cvn-sample-1. */
+void cvn_sample_init(void);
+int  cvn_sample_enabled(void);
+int  cvn_sample_period_ms(void);
+void cvn_sample_tick(void);
+int  cvn_sample_dump(const char *label);
+typedef int (*cvn_sample_worker_provider_fn)(char *folded, size_t cap,
+                                             char *self_name, size_t self_cap);
+void cvn_sample_set_worker_provider(cvn_sample_worker_provider_fn fn);
+void cvn_sample_note(const char *folded, const char *self_name);
+void cvn_sample_add_self(const char *self_name);
+/* Программный API core/diag. */
+void cvn_diag_phase_mark(const char *name);
+void cvn_diag_snapshot_mem(const char *label);
+void cvn_diag_snapshot_prof(const char *label);
+
 /* --- Процедурные таймеры (CVN_PROF=1, только debug) -----------------------
  * Кодогенератор в debug оборачивает каждую достижимую процедуру вызовами
  * cvn_prof_enter(id) / cvn_prof_exit(id), где id — номер процедуры во
@@ -476,6 +515,10 @@ void        cvn_trace_event(const char *kind, const char *detail);
 #define CVN_PROF_STACK_DEPTH 256
 void        cvn_prof_enter(int id);
 void        cvn_prof_exit(int id);
+/* Live-дамп таблицы таймеров в cvn-prof-1.<label>.json (пустая метка —
+   cvn-prof-1.json) с полями ts/since; reset обнуляет счётчики после дампа.
+   Возвращает 0 при успехе, -1 если таймеры выключены/ошибка записи. */
+int         cvn_prof_dump(const char *label, int reset);
 
 /* --- OS threads: без исполнителя, только ОС-примитивы -----------------
  * Режим {.threads: threads.}: поток создаётся ОС, планировщика и парковки нет.

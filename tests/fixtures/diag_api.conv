@@ -1,0 +1,14 @@
+{.profile: system.}
+import core/diag
+import core/console
+
+proc work(n: int): int =
+  return n + 1
+
+proc main(): !void =
+  phaseMark("parse")
+  let v = work(41)
+  assert(v == 42)
+  snapshotMem("api")
+  snapshotProf("api")
+  try println("diag-api-ok")

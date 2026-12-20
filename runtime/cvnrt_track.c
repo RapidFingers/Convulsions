@@ -7,6 +7,7 @@
  * область не сбрасывали (arenaReset/destroy), а не отдельную утечку.
  */
 #include "cvnrt_alloc_internal.h"
+#include "cvnrt_ctl.h"
 #ifdef _WIN32
 #include "cvnrt_thread_tls.h"
 #endif
@@ -25,7 +26,7 @@ typedef struct {
   int64_t bytes;
 } track_site;
 
-typedef struct {
+typedef struct track_state_s {
   uint32_t magic;
   cvn_allocator backing;
   char label[64];
@@ -37,7 +38,39 @@ typedef struct {
   int64_t frees;
   int site_count;
   track_site sites[CVN_TRACK_SITES];
+  struct track_state_s *next_global;
 } track_state;
+
+static track_state *track_state_ok(void *st);
+
+static void track_visit(void *st, int mode, FILE *f, int *first,
+                        cvn_mem_totals *totals) {
+  track_state *s = track_state_ok(st);
+  if (s == NULL)
+    return;
+  if (mode == 0) {
+    if (totals != NULL) {
+      totals->liveBlocks += (unsigned long long)s->live_blocks;
+      totals->liveBytes += (unsigned long long)s->live_bytes;
+      totals->peakBytes += (unsigned long long)s->peak_bytes;
+      totals->totalBytes += (unsigned long long)s->total_bytes;
+    }
+    return;
+  }
+  if (f != NULL) {
+    fputs(*first ? "\n    " : ",\n    ", f);
+    fputs("{ \"label\": ", f);
+    cvn_ctl_json_str(f, s->label);
+    fprintf(f,
+            ", \"liveBlocks\": %lld, \"liveBytes\": %lld, "
+            "\"peakBytes\": %lld, \"totalBytes\": %lld, \"allocs\": %lld, "
+            "\"frees\": %lld }",
+            (long long)s->live_blocks, (long long)s->live_bytes,
+            (long long)s->peak_bytes, (long long)s->total_bytes,
+            (long long)s->allocs, (long long)s->frees);
+    *first = 0;
+  }
+}
 
 typedef struct cvn_track_tls {
   const char *tag;
@@ -150,6 +183,7 @@ static void track_free(void *st, void *p, size_t size) {
 static void track_destroy(void *st) {
   track_state *s = track_state_ok(st);
   if (s != NULL) {
+    cvn_ctl_unregister_allocator(CVN_CTL_REG_TRACKING, st);
     s->magic = 0;
     free(s);
   }
@@ -186,6 +220,7 @@ cvn_allocator cvn_tracking_allocator(cvn_allocator backing, cvn_string label) {
   s->label[n] = '\0';
   a.vtable = &track_vtable;
   a.state = s;
+  cvn_ctl_register_allocator(CVN_CTL_REG_TRACKING, s, track_visit);
   return a;
 }
 

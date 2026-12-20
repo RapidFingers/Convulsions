@@ -10,6 +10,7 @@
 #endif
 
 #include "cvnrt.h"
+#include "cvnrt_ctl.h"
 #ifdef _WIN32
 #include "cvnrt_thread_tls.h"
 #endif
@@ -17,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -56,6 +58,8 @@ static int g_on = 0;
 static int g_checked = 0;
 static int g_limit = PROF_MAX; /* CVN_PROF_MAX: активная часть таблицы */
 static prof_stat g_procs[PROF_MAX];
+/* Снимок счётчиков на момент предыдущего live-дампа (поле since="last"). */
+static prof_stat g_prev_procs[PROF_MAX];
 static prof_bucket g_pools[PROF_POOLS];
 static int g_pool_count = 0;
 static prof_bucket g_modules[PROF_MODULES];
@@ -176,10 +180,34 @@ static void prof_json_str(FILE *f, const char *s) {
   fputc('"', f);
 }
 
+static void prof_iso_utc(char *out, size_t cap) {
+  time_t t = time(NULL);
+  struct tm g;
+#ifdef _WIN32
+  if (gmtime_s(&g, &t) != 0) {
+    snprintf(out, cap, "1970-01-01T00:00:00Z");
+    return;
+  }
+#else
+  if (gmtime_r(&t, &g) == NULL) {
+    snprintf(out, cap, "1970-01-01T00:00:00Z");
+    return;
+  }
+#endif
+  snprintf(out, cap, "%04d-%02d-%02dT%02d:%02d:%02dZ", g.tm_year + 1900,
+           g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec);
+}
+
 static void prof_write_proc(FILE *f, int id, int with_share,
-                            unsigned long long total_excl) {
+                            unsigned long long total_excl,
+                            unsigned long long *since_calls,
+                            unsigned long long *since_incl,
+                            unsigned long long *since_excl) {
   const cvn_map_proc *mp = cvn_rt_map_proc(id);
   const prof_stat *s = &g_procs[id];
+  unsigned long long pv_calls = since_calls ? s->calls - g_prev_procs[id].calls : 0;
+  unsigned long long pv_incl = since_incl ? s->incl - g_prev_procs[id].incl : 0;
+  unsigned long long pv_excl = since_excl ? s->excl - g_prev_procs[id].excl : 0;
   fprintf(f, "    { \"id\": %d, \"name\": ", id);
   if (mp != NULL && mp->cname != NULL)
     prof_json_str(f, mp->cname);
@@ -193,6 +221,11 @@ static void prof_write_proc(FILE *f, int id, int with_share,
   fprintf(f, ", \"line\": %d, \"calls\": %llu, \"inclusive\": %llu, "
              "\"exclusive\": %llu",
           mp != NULL ? mp->line : 0, s->calls, s->incl, s->excl);
+  if (since_calls) {
+    fprintf(f, ", \"since\": { \"calls\": %llu, \"inclusive\": %llu, "
+               "\"exclusive\": %llu }",
+            pv_calls, pv_incl, pv_excl);
+  }
   if (with_share) {
     double share = total_excl > 0 ? (double)s->excl / (double)total_excl : 0.0;
     fprintf(f, ", \"exclusiveShare\": %.4f", share);
@@ -200,20 +233,31 @@ static void prof_write_proc(FILE *f, int id, int with_share,
   fputs(" }", f);
 }
 
-static void prof_write_json(void) {
+/* Пишет cvn-prof-1.<label>.json (пустая метка — cvn-prof-1.json).
+ * live=1: добавляет ts, since ("start" — накопление от старта, "last" —
+ * разница с предыдущим live-дампом), phase из phaseMark; live=0 — прежний
+ * файл на выходе (cvn-prof.json без ts/since). */
+static int prof_write_json_ex(const char *label, int live, int reset) {
   char path[1024];
+  char ts[40];
   const char *dir;
+  const char *ph;
   FILE *f;
   int i, k;
   int chosen[PROF_TOP];
   int chosen_n = 0;
   unsigned long long total_calls = 0, total_incl = 0, total_excl = 0;
   if (!g_on)
-    return;
+    return -1;
   dir = getenv("CVN_REPORT_DIR");
   if (dir == NULL || dir[0] == '\0')
     dir = "build";
-  snprintf(path, sizeof path, "%s/cvn-prof.json", dir);
+  if (label == NULL)
+    label = "";
+  if (label[0] != '\0')
+    snprintf(path, sizeof path, "%s/cvn-prof-1.%s.json", dir, label);
+  else
+    snprintf(path, sizeof path, "%s/cvn-prof-1.json", dir);
   f = fopen(path, "wb");
   if (f == NULL) {
 #ifdef _WIN32
@@ -225,9 +269,9 @@ static void prof_write_json(void) {
   }
   if (f == NULL) {
     fputs("[cvn-prof] cannot write cvn-prof.json\n", stderr);
-    return;
+    return -1;
   }
-  /* Агрегаты по модулям (файл .conv из встроенной карты) — из таблицы. */
+  prof_iso_utc(ts, sizeof ts);
   g_module_count = 0;
   for (i = 0; i < g_limit; i++) {
     const cvn_map_proc *mp;
@@ -259,6 +303,18 @@ static void prof_write_json(void) {
   fputs("{\n  \"schema\": \"cvn-prof-1\",\n  \"unit\": \"us\",\n"
         "  \"enabled\": true,\n",
         f);
+  if (live) {
+    fprintf(f, "  \"ts\": \"%s\",\n  \"since\": \"%s\",\n  \"phase\": ",
+            ts, reset ? "last" : "start");
+    ph = cvn_ctl_phase();
+    prof_json_str(f, ph != NULL ? ph : "");
+    fputs(",\n", f);
+    if (label[0] != '\0') {
+      fputs("  \"label\": ", f);
+      prof_json_str(f, label);
+      fputs(",\n", f);
+    }
+  }
   fprintf(f,
           "  \"tableSize\": %d,\n  \"tableLimit\": %d,\n  \"maxDepth\": %d,\n"
           "  \"overflow\": { \"calls\": %llu, \"inclusive\": %llu, "
@@ -275,13 +331,13 @@ static void prof_write_json(void) {
     if (g_procs[i].calls == 0)
       continue;
     fputs(k > 0 ? ",\n" : "\n", f);
-    prof_write_proc(f, i, 0, total_excl);
+    prof_write_proc(f, i, 0, total_excl, live ? &total_calls : NULL,
+                    live ? &total_incl : NULL, live ? &total_excl : NULL);
     k++;
   }
   if (k > 0)
     fputs("\n  ", f);
   fputs("],\n  \"top\": [", f);
-  /* Топ-N по exclusive (при равенстве — меньший id), выбором без сортировки. */
   for (k = 0; k < PROF_TOP; k++) {
     int best = -1, j;
     for (i = 0; i < g_limit; i++) {
@@ -302,7 +358,8 @@ static void prof_write_json(void) {
     if (best < 0)
       break;
     fputs(k > 0 ? ",\n" : "\n", f);
-    prof_write_proc(f, best, 1, total_excl);
+    prof_write_proc(f, best, 1, total_excl, live ? &total_calls : NULL,
+                    live ? &total_incl : NULL, live ? &total_excl : NULL);
     chosen[chosen_n++] = best;
   }
   if (chosen_n > 0)
@@ -330,10 +387,49 @@ static void prof_write_json(void) {
   fputs("]\n}\n", f);
   if (fclose(f) != 0) {
     fputs("[cvn-prof] cannot write cvn-prof.json\n", stderr);
+    return -1;
   }
+  if (live) {
+    /* since="last" фиксирует интервал до этого дампа; reset обнуляет итоги
+       так, что следующий дамп показывает только следующий интервал. */
+    if (reset) {
+      for (i = 0; i < g_limit; i++) {
+        g_procs[i].calls = 0;
+        g_procs[i].incl = 0;
+        g_procs[i].excl = 0;
+        g_prev_procs[i].calls = 0;
+        g_prev_procs[i].incl = 0;
+        g_prev_procs[i].excl = 0;
+      }
+      g_overflow_calls = 0;
+      g_overflow_incl = 0;
+      g_overflow_excl = 0;
+      g_pool_count = 0;
+      g_module_count = 0;
+    } else {
+      for (i = 0; i < g_limit; i++)
+        g_prev_procs[i] = g_procs[i];
+    }
+  }
+  return 0;
 }
 
-static void prof_atexit(void) { prof_write_json(); }
+static void prof_init(void);
+
+int cvn_prof_dump(const char *label, int reset) {
+  int rc;
+  if (!g_on) {
+    if (g_checked)
+      return -1;
+    prof_init();
+    if (!g_on)
+      return -1;
+  }
+  rc = prof_write_json_ex(label, 1, reset);
+  return rc;
+}
+
+static void prof_atexit(void) { (void)prof_write_json_ex("", 0, 0); }
 
 static void prof_init(void) {
   const char *v, *lim;

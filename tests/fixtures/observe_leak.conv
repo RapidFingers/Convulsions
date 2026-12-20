@@ -1,0 +1,28 @@
+{.profile: system.}
+import core/fiber/concurrency
+import core/mem
+import core/console
+
+type
+  Node* = object
+    id*: int
+
+# Фикстура онлайнового снимка памяти: задача в цикле выделяет объекты
+# debug-аллокатора и не освобождает их, оставаясь живой между снимками T0/T1.
+proc worker(d: Allocator): !int =
+  var i = 0
+  while i < 80:
+    let n = try d.create(Node)
+    n.id = i
+    discard n
+    sleep(40)
+    i = i + 1
+  return 1
+
+proc main(): !void =
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+  let t = spawn worker(d)
+  let v = try await t
+  assert(v == 1)
+  try println("observe-leak-ok")

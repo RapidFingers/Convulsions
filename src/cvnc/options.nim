@@ -99,6 +99,10 @@ type
     ## --error-path: кольцо последних сайтов ошибки (cvn_err_path_push) в
     ## debug-C; сбрасывается при входе в catch. Только debug-сборка.
     errorPath*: bool
+    ## --observe: запуск с контуром наблюдения; --analyze рядом с ним.
+    observe*: bool
+    analyzeObserve*: bool
+    observeMem*: string
 
 proc defaultSearchPaths*(): seq[string] =
   let app = getAppDir()

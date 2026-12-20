@@ -58,6 +58,8 @@ void cvn_rt_init(void) {
 #ifdef CVN_DEBUG_ALLOC
   cvn_debug_global_init();
 #endif
+  cvn_rt_observe_init();
+  cvn_sample_init();
 #ifdef _WIN32
   _setmode(_fileno(stdout), _O_BINARY);
   _setmode(_fileno(stderr), _O_BINARY);

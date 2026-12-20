@@ -1,5 +1,6 @@
 /* arenaAllocator. */
 #include "cvnrt_alloc_internal.h"
+#include "cvnrt_ctl.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +15,7 @@ typedef struct arena_chunk {
   int64_t used;
 } arena_chunk;
 
-typedef struct {
+typedef struct arena_state_s {
   uint32_t magic;
   cvn_allocator backing;
   int64_t chunk_size;
@@ -27,7 +28,39 @@ typedef struct {
   int64_t alloc_count;
   int64_t traffic_since_reset;
   int64_t allocs_since_reset;
+  struct arena_state_s *next_global;
 } arena_state;
+
+static void arena_visit(void *st, int mode, FILE *f, int *first,
+                        cvn_mem_totals *totals) {
+  arena_state *s = (arena_state *)st;
+  int chunks = 0;
+  int64_t used = 0;
+  arena_chunk *c;
+  if (s == NULL || s->magic != CVN_ARENA_MAGIC)
+    return;
+  if (mode == 0) {
+    (void)totals;
+    return;
+  }
+  for (c = s->head; c != NULL; c = c->next) {
+    chunks++;
+    used += c->used;
+  }
+  if (f != NULL) {
+    fputs(*first ? "\n    " : ",\n    ", f);
+    fputs("{ \"label\": ", f);
+    cvn_ctl_json_str(f, cvn_ctl_phase());
+    fprintf(f,
+            ", \"chunks\": %d, \"usedBytes\": %lld, \"traffic\": %lld, "
+            "\"allocs\": %lld, \"sinceReset\": %lld, "
+            "\"allocsSinceReset\": %lld }",
+            chunks, (long long)used, (long long)s->traffic_bytes,
+            (long long)s->alloc_count, (long long)s->traffic_since_reset,
+            (long long)s->allocs_since_reset);
+    *first = 0;
+  }
+}
 
 static int arena_stats_enabled(void) {
   const char *env = getenv("CVN_ARENA_STATS");
@@ -123,6 +156,7 @@ static void arena_destroy_state(void *st) {
   arena_state *s = (arena_state *)st;
   if (s != NULL && s->magic == CVN_ARENA_MAGIC) {
     arena_stats_report("destroy", s);
+    cvn_ctl_unregister_allocator(CVN_CTL_REG_ARENA, st);
     arena_free_chunks(s);
     s->magic = 0;
     free(s);
@@ -152,6 +186,7 @@ cvn_allocator cvn_arena_allocator(cvn_allocator backing, int64_t chunk) {
   s->allocs_since_reset = 0;
   a.vtable = &arena_vtable;
   a.state = s;
+  cvn_ctl_register_allocator(CVN_CTL_REG_ARENA, s, arena_visit);
   return a;
 }
 
