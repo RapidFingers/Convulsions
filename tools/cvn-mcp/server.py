@@ -70,6 +70,8 @@ def cli_args(name, a):
             args.append("--label=" + str(a["label"]))
         if a.get("reportDir"):
             args.append("--report-dir=" + str(a["reportDir"]))
+        if a.get("reset"):
+            args.append("--reset")
         return args
     if name == "cvn_memdiff":
         return ["memdiff", a["a"], a["b"], "--top=" + str(a.get("top", 10))]
@@ -134,6 +136,7 @@ TOOLS = [
                 "kind": {"type": "string"},
                 "label": {"type": "string"},
                 "reportDir": {"type": "string"},
+                "reset": {"type": "boolean"},
             },
             "required": ["pid", "kind"],
         },

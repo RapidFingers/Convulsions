@@ -757,6 +757,9 @@ stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
 `cvn_check`, `cvn_build`, `cvn_run_observe`, `cvn_snapshot`, `cvn_memdiff`,
 `cvn_analyze`, `cvn_bench`, `cvn_explain`. Сервер вызывает `bin/cvn.exe` (или
 `CVN_BIN`) и возвращает stdout команды (JSON схемы) как MCP `content`.
+`cvn_snapshot` принимает `pid`, `kind`, `label`, `reportDir` и `reset`
+(`--reset` для live-дампа профиля); для снимка `prof` процесс должен быть
+запущен с `CVN_SNAPSHOT_ENABLE=1` и `CVN_PROF=1`.
 
 ### Ограничения текущей реализации
 
@@ -768,7 +771,9 @@ stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
   ворота по накладным расходам (<2% на `bench/fiber_spawn`/`echo_server`) ещё
   не измерены.
 - `cvn analyze` содержит стартовый набор правил; фикстуры всех дефектов и
-  freezе-тест `cvn-analysis-1` в `tests/tester.nim` ещё не добавлены.
+  freeze-тест `cvn-analysis-1` добавлены в `tests/tester.nim`; связка
+  `bench-regression` с `cvn bench --baseline`/`cvn-journal.jsonl` проверена
+  только на статической фикстуре.
 
 ## Чего не делать
 

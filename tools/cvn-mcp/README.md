@@ -13,6 +13,9 @@
 python tools/cvn-mcp/server.py
 ```
 
+`cvn_snapshot` принимает `pid` (строка или число), `kind` (`mem|prof|sample|stats`),
+необязательные `label`, `reportDir` и `reset` (сброс счётчиков профиля после дампа).
+
 Сервер не интерпретирует артефакты: он возвращает stdout соответствующей команды
 `cvn` как содержимое MCP `content` (JSON фиксированной схемы) и выставляет
 `isError` по коду возврата.
