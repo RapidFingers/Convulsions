@@ -32,6 +32,7 @@
 #include <process.h>
 #include <windows.h>
 #else
+#include <dirent.h>
 #include <errno.h>
 #include <pthread.h>
 #include <signal.h>
@@ -394,6 +395,118 @@ static void mem_live_cb(void *ctx, const void *addr, unsigned long long size,
   }
 }
 
+typedef struct {
+  char name[256];
+  unsigned long long mtime;
+} ctl_snap_entry;
+
+static int ctl_snap_entry_cmp(const void *a, const void *b) {
+  const ctl_snap_entry *x = (const ctl_snap_entry *)a;
+  const ctl_snap_entry *y = (const ctl_snap_entry *)b;
+  if (x->mtime < y->mtime)
+    return -1;
+  if (x->mtime > y->mtime)
+    return 1;
+  return strcmp(x->name, y->name);
+}
+
+static int ctl_snap_name_ok(const char *name, const char *prefix) {
+  size_t plen = strlen(prefix);
+  size_t nlen = strlen(name);
+  if (strncmp(name, prefix, plen) != 0)
+    return 0;
+  if (nlen < plen + 5)
+    return 0;
+  return strcmp(name + nlen - 5, ".json") == 0;
+}
+
+static void ctl_snap_add(ctl_snap_entry **arr, int *n, int *cap,
+                         const char *name, unsigned long long mtime) {
+  if (*n >= *cap) {
+    int nc = (*cap == 0) ? 16 : *cap * 2;
+    ctl_snap_entry *na =
+        (ctl_snap_entry *)realloc(*arr, (size_t)nc * sizeof **arr);
+    if (na == NULL)
+      return;
+    *arr = na;
+    *cap = nc;
+  }
+  snprintf((*arr)[*n].name, sizeof (*arr)[*n].name, "%s", name);
+  (*arr)[*n].mtime = mtime;
+  (*n)++;
+}
+
+static void ctl_rotate_snapshots(const char *prefix, const char *keep,
+                                 int limit) {
+  char dir[512];
+  char path[1024];
+  ctl_snap_entry *arr = NULL;
+  int n = 0;
+  int cap = 0;
+  int total = 0;
+  int remaining = 0;
+  int i;
+  if (limit <= 0)
+    return;
+  ctl_report_dir(dir, sizeof dir);
+#ifdef _WIN32
+  {
+    char pattern[1024];
+    WIN32_FIND_DATAA fd;
+    HANDLE h;
+    snprintf(pattern, sizeof pattern, "%s/%s*.json", dir, prefix);
+    h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+      return;
+    do {
+      ULARGE_INTEGER ft;
+      if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0)
+        continue;
+      if (!ctl_snap_name_ok(fd.cFileName, prefix))
+        continue;
+      ft.LowPart = fd.ftLastWriteTime.dwLowDateTime;
+      ft.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+      ctl_snap_add(&arr, &n, &cap, fd.cFileName,
+                   (unsigned long long)ft.QuadPart);
+    } while (FindNextFileA(h, &fd));
+    FindClose(h);
+  }
+#else
+  {
+    DIR *dh = opendir(dir);
+    struct dirent *de;
+    if (dh == NULL)
+      return;
+    while ((de = readdir(dh)) != NULL) {
+      struct stat st;
+      if (!ctl_snap_name_ok(de->d_name, prefix))
+        continue;
+      snprintf(path, sizeof path, "%s/%s", dir, de->d_name);
+      if (stat(path, &st) != 0 || !S_ISREG(st.st_mode))
+        continue;
+      ctl_snap_add(&arr, &n, &cap, de->d_name,
+                   (unsigned long long)st.st_mtime);
+    }
+    closedir(dh);
+  }
+#endif
+  if (arr == NULL)
+    return;
+  total = n;
+  remaining = n;
+  if (remaining > limit) {
+    qsort(arr, (size_t)total, sizeof *arr, ctl_snap_entry_cmp);
+    for (i = 0; i < total && remaining > limit; i++) {
+      if (keep != NULL && strcmp(arr[i].name, keep) == 0)
+        continue;
+      snprintf(path, sizeof path, "%s/%s", dir, arr[i].name);
+      (void)remove(path);
+      remaining--;
+    }
+  }
+  free(arr);
+}
+
 int cvn_mem_snapshot_write(const char *label) {
   char path[1024];
   char fname[256];
@@ -572,6 +685,7 @@ int cvn_mem_snapshot_write(const char *label) {
   }
   fputs("\n}\n", f);
   fclose(f);
+  ctl_rotate_snapshots("cvn-mem-1", fname, full_max);
   free(agg.by_site);
   free(agg.by_tag);
   return 0;

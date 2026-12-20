@@ -65,6 +65,18 @@ $diff = Read-Json (Join-Path $OutFixed 'cvn-mem-diff-1.json')
 Assert-Schema $diff 'cvn-mem-diff-1' 'fixed cvn-mem-diff-1.json'
 if (@($diff.growth).Count -ne 0) { throw 'fixed fixture: growth[] is not empty' }
 
+$OutLimit = Join-Path $Build 'obs-smoke-limit'
+if (Test-Path -LiteralPath $OutLimit) { Remove-Item -LiteralPath $OutLimit -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $OutLimit | Out-Null
+$env:CVN_REPORT_DIR = $OutLimit
+$env:CVN_SNAPSHOT_FULL = '1'
+$env:CVN_SNAPSHOT_MAX = '2'
+Invoke-Cvn @('run', $Demo, '--observe', '--mem=T0,T1') | Out-Null
+$lim0 = Read-Json (Join-Path $OutLimit 'cvn-mem-1.T0.json')
+if (@($lim0.blocks).Count -eq 0) { throw 'CVN_SNAPSHOT_MAX: blocks[] unexpectedly empty' }
+if (@($lim0.blocks).Count -gt 2) { throw 'CVN_SNAPSHOT_MAX: blocks[] exceeds limit' }
+Remove-Item Env:CVN_SNAPSHOT_MAX -ErrorAction SilentlyContinue
+
 $Echo = Join-Path $Root 'bench\echo_server\echo_server.conv'
 $EchoExe = Join-Path $Build 'obs-smoke-echo.exe'
 $OutProf = Join-Path $Build 'obs-smoke-prof'
@@ -78,6 +90,7 @@ $psi.CreateNoWindow = $true
 $psi.EnvironmentVariables['CVN_SNAPSHOT_ENABLE'] = '1'
 $psi.EnvironmentVariables['CVN_PROF'] = '1'
 $psi.EnvironmentVariables['CVN_REPORT_DIR'] = $OutProf
+$psi.EnvironmentVariables['CVN_SNAPSHOT_MAX'] = '2'
 $proc = [System.Diagnostics.Process]::Start($psi)
 try {
   $pidFile = Join-Path $OutProf 'cvn-pid.txt'
@@ -89,8 +102,15 @@ try {
   }
   $serverPid = (Get-Content -LiteralPath $pidFile -Raw -Encoding UTF8).Trim()
   Start-Sleep -Milliseconds 400
-  Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P0', ('--report-dir=' + $OutProf), '--timeout=8000')
-  Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P1', ('--report-dir=' + $OutProf), '--reset', '--timeout=8000')
+  Invoke-Cvn @('snapshot', $serverPid, 'mem', '--label=m0', ('--report-dir=' + $OutProf), '--timeout=8000') | Out-Null
+  Invoke-Cvn @('snapshot', $serverPid, 'mem', '--label=m1', ('--report-dir=' + $OutProf), '--timeout=8000') | Out-Null
+  Invoke-Cvn @('snapshot', $serverPid, 'mem', '--label=m2', ('--report-dir=' + $OutProf), '--timeout=8000') | Out-Null
+  $memFiles = @(Get-ChildItem -LiteralPath $OutProf -Filter 'cvn-mem-1*.json')
+  if ($memFiles.Count -ne 2) { throw ("snapshot rotation: expected 2 mem snapshots, got {0}" -f $memFiles.Count) }
+  if (-not (Test-Path -LiteralPath (Join-Path $OutProf 'cvn-mem-1.m2.json'))) { throw 'snapshot rotation: newest mem snapshot missing' }
+  if (Test-Path -LiteralPath (Join-Path $OutProf 'cvn-mem-1.m0.json')) { throw 'snapshot rotation: oldest mem snapshot not removed' }
+  Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P0', ('--report-dir=' + $OutProf), '--timeout=8000') | Out-Null
+  Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P1', ('--report-dir=' + $OutProf), '--reset', '--timeout=8000') | Out-Null
   $p0 = Read-Json (Join-Path $OutProf 'cvn-prof-1.P0.json')
   $p1 = Read-Json (Join-Path $OutProf 'cvn-prof-1.P1.json')
   Assert-Schema $p0 'cvn-prof-1' 'live cvn-prof-1.P0.json'
@@ -102,4 +122,4 @@ try {
   $proc.WaitForExit()
 }
 
-Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, live prof P0/P1 with reset)'
+Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'
