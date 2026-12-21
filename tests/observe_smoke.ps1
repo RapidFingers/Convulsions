@@ -10,9 +10,11 @@ $Build = Join-Path $Root 'build'
 $Demo = Join-Path $Root 'examples\observe_demo.conv'
 $Fixed = Join-Path $Root 'tests\fixtures\observe_fixed.conv'
 $LeakFix = Join-Path $Root 'tests\fixtures\observe_leak_fix.conv'
+$Heap = Join-Path $Root 'tests\fixtures\observe_heap.conv'
 $OutDemo = Join-Path $Build 'obs-smoke-demo'
 $OutFixed = Join-Path $Build 'obs-smoke-fixed'
 $OutThree = Join-Path $Build 'obs-smoke-three'
+$OutHeap = Join-Path $Build 'obs-smoke-heap'
 
 if (-not (Test-Path -LiteralPath $Cvn)) {
   throw "compiler missing: $Cvn"
@@ -20,6 +22,8 @@ if (-not (Test-Path -LiteralPath $Cvn)) {
 New-Item -ItemType Directory -Force -Path $OutDemo, $OutFixed | Out-Null
 if (Test-Path -LiteralPath $OutThree) { Remove-Item -LiteralPath $OutThree -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $OutThree | Out-Null
+if (Test-Path -LiteralPath $OutHeap) { Remove-Item -LiteralPath $OutHeap -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $OutHeap | Out-Null
 
 function Invoke-Cvn {
   param([string[]]$Arguments)
@@ -96,6 +100,21 @@ $growthBytes = ($d01.growth | Measure-Object -Property deltaBytes -Sum).Sum
 if ($growthBytes -le 0) { throw 'three-snapshot fixture: T0->T1 deltaBytes is not positive' }
 if (@($d12.growth).Count -ne 0) { throw 'three-snapshot fixture: T1->T2 growth[] is not empty after the fix' }
 
+# M1: нагрузочная проверка на большой куче (25 000 -> 50 000 живых блоков):
+# снимок под барьером остаётся консистентным, пауза барьера не больше 5 мс.
+# Проверяем агрегатный снимок (без blocks[]: CVN_SNAPSHOT_FULL=1 пишет до
+# CVN_SNAPSHOT_MAX записей блоков и держит барьер дольше).
+Remove-Item Env:CVN_SNAPSHOT_FULL -ErrorAction SilentlyContinue
+$env:CVN_REPORT_DIR = $OutHeap
+Invoke-Cvn @('run', $Heap, '--observe', '--mem=T0,T1') | Out-Null
+$h0 = Read-Json (Join-Path $OutHeap 'cvn-mem-1.T0.json')
+$h1 = Read-Json (Join-Path $OutHeap 'cvn-mem-1.T1.json')
+Assert-Schema $h0 'cvn-mem-1' 'heap cvn-mem-1.T0.json'
+Assert-Schema $h1 'cvn-mem-1' 'heap cvn-mem-1.T1.json'
+if (-not ($h0.consistent -eq $true -and $h1.consistent -eq $true)) { throw 'heap fixture: snapshots are not consistent' }
+if ($h0.totals.liveBlocks -lt 25000 -or $h1.totals.liveBlocks -lt 50000) { throw ("heap fixture: unexpected liveBlocks T0={0} T1={1}" -f $h0.totals.liveBlocks, $h1.totals.liveBlocks) }
+if ($h0.barrierPauseUs -gt 5000 -or $h1.barrierPauseUs -gt 5000) { throw ("heap fixture: stop-the-world pause exceeds 5 ms (T0={0} us, T1={1} us)" -f $h0.barrierPauseUs, $h1.barrierPauseUs) }
+
 $OutLimit = Join-Path $Build 'obs-smoke-limit'
 if (Test-Path -LiteralPath $OutLimit) { Remove-Item -LiteralPath $OutLimit -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $OutLimit | Out-Null
@@ -164,4 +183,4 @@ if ($Py) {
   Write-Warning 'python not found; MCP smoke skipped'
 }
 
-Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, stop-the-world consistent snapshots, three snapshots T0->T1->T2 with deltaBytes=0 after fix, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'
+Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, stop-the-world consistent snapshots, three snapshots T0->T1->T2 with deltaBytes=0 after fix, large-heap 25k->50k blocks pause<=5ms, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'

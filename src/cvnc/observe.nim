@@ -187,6 +187,76 @@ proc sortedFiles(dir: string; pattern: string): seq[string] =
     result.add p
   result.sort()
 
+proc journalSummary(dir: string): JsonNode =
+  ## Сводка последней сборки из cvn-journal.jsonl для evidence bench-regression.
+  ## Журнал ищем в каталоге анализа, затем в CVN_REPORT_DIR и в build/.
+  ## Возвращает JNull, если журнала нет или в нём нет событий сборки.
+  var jp = ""
+  var candidates = @[dir / "cvn-journal.jsonl"]
+  let envDir = getEnv("CVN_REPORT_DIR")
+  if envDir.len > 0:
+    candidates.add(envDir / "cvn-journal.jsonl")
+  candidates.add("build" / "cvn-journal.jsonl")
+  for c in candidates:
+    if fileExists(c):
+      jp = c
+      break
+  if jp.len == 0:
+    return newJNull()
+  var lines: seq[string]
+  try:
+    lines = readFile(jp).splitLines()
+  except CatchableError:
+    return newJNull()
+  var total = 0
+  for ln in lines:
+    if ln.strip().len > 0:
+      inc total
+  var stages: seq[JsonNode]
+  var doneEv: JsonNode = nil
+  var buildEv: JsonNode = nil
+  var i = lines.len - 1
+  while i >= 0:
+    let ln = lines[i].strip()
+    dec i
+    if ln.len == 0:
+      continue
+    var ev: JsonNode
+    try:
+      ev = parseJson(ln)
+    except CatchableError:
+      continue
+    if ev.kind != JObject:
+      continue
+    let kind = jsonStr(ev, "event")
+    if kind == "build":
+      buildEv = ev
+      break
+    if kind == "done":
+      if doneEv == nil:
+        doneEv = ev
+      continue
+    if kind == "stage":
+      stages.add ev
+  if doneEv == nil and buildEv == nil and stages.len == 0:
+    return newJNull()
+  var stArr = newJArray()
+  var k = stages.len - 1
+  while k >= 0:
+    stArr.add(%*{"name": jsonStr(stages[k], "name"),
+                 "ms": jsonInt(stages[k], "ms")})
+    dec k
+  result = %*{"file": extractFilename(jp), "path": jp, "entries": total,
+               "stages": stArr}
+  if doneEv != nil:
+    result["status"] = %jsonStr(doneEv, "status")
+    result["ts"] = %jsonStr(doneEv, "ts")
+  if buildEv != nil:
+    result["entry"] = %jsonStr(buildEv, "entry")
+    result["release"] = %(buildEv.hasKey("release") and
+                          buildEv["release"].kind == JBool and
+                          buildEv["release"].getBool)
+
 proc analyzeDir(dir: string): JsonNode =
   var hyps: seq[Hyp]
   var artifacts: seq[string]
@@ -351,9 +421,13 @@ proc analyzeDir(dir: string): JsonNode =
         if bd.hasKey("thresholdPct"): jsonFloat(bd, "thresholdPct", 5.0)
         else: jsonFloat(bd, "threshold", 5.0)
       if delta > thr:
+        var ev = %*{"deltaPct": delta, "threshold": thr}
+        let js = journalSummary(dir)
+        if js.kind == JObject:
+          ev["journal"] = js
         addHyp(hyps, "bench-regression", "high",
                "Регрессия производительности: " & $delta & "% выше порога " & $thr & "%",
-               %*{"deltaPct": delta, "threshold": thr}, "",
+               ev, "",
                "Связать с журналом сборки cvn-journal.jsonl")
 
   var harr = newJArray()

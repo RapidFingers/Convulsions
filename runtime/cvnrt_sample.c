@@ -36,8 +36,7 @@
 #define SAMPLE_FOLDED 4096
 
 typedef struct {
-  char frames[160][96];
-  int depth;
+  char folded[512];
   unsigned long long count;
 } sample_stack;
 
@@ -122,6 +121,20 @@ static int sample_json_str(FILE *f, const char *s) {
   return n;
 }
 
+static void sample_map_lookup(const char *cname, char *file, size_t fcap,
+                              int *line) {
+  int n = 0;
+  const cvn_map_proc *mp;
+  while ((mp = cvn_rt_map_proc(n)) != NULL) {
+    if (mp->cname != NULL && strcmp(mp->cname, cname) == 0) {
+      snprintf(file, fcap, "%s", mp->file != NULL ? mp->file : "");
+      *line = mp->line;
+      return;
+    }
+    n++;
+  }
+}
+
 static sample_proc *sample_proc_for(const char *name, const char *file,
                                     int line) {
   int i;
@@ -135,8 +148,12 @@ static sample_proc *sample_proc_for(const char *name, const char *file,
     sample_proc *p = &g_procs[g_proc_n++];
     memset(p, 0, sizeof *p);
     snprintf(p->name, sizeof p->name, "%s", name);
-    snprintf(p->file, sizeof p->file, "%s", file != NULL ? file : "");
-    p->line = line;
+    if (file != NULL && file[0] != '\0') {
+      snprintf(p->file, sizeof p->file, "%s", file);
+      p->line = line;
+    } else {
+      sample_map_lookup(name, p->file, sizeof p->file, &p->line);
+    }
     return p;
   }
 }
@@ -146,24 +163,24 @@ static void sample_note_stack(const char *stack, unsigned long long depth,
   int i;
   int si = -1;
   unsigned long long total_after = 0;
+  char buf[512];
+  char *p;
+  sample_proc *seen[32];
+  int seen_n = 0;
+  (void)depth;
   if (stack == NULL || stack[0] == '\0')
     return;
   for (i = 0; i < g_stack_n; i++) {
-    if (strcmp(g_stacks[i].frames[0], "") != 0) {
-      /* Сравниваем folded-префикс по первому кадру и глубине. */
-      if (g_stacks[i].depth == (int)depth &&
-          strncmp(g_stacks[i].frames[0], stack, 95) == 0) {
-        si = i;
-        break;
-      }
+    if (g_stacks[i].folded[0] != '\0' &&
+        strcmp(g_stacks[i].folded, stack) == 0) {
+      si = i;
+      break;
     }
   }
   if (si < 0 && g_stack_n < SAMPLE_MAX_STACKS) {
     si = g_stack_n++;
     memset(&g_stacks[si], 0, sizeof g_stacks[si]);
-    g_stacks[si].depth = (int)depth;
-    snprintf(g_stacks[si].frames[0], sizeof g_stacks[si].frames[0], "%s",
-             stack);
+    snprintf(g_stacks[si].folded, sizeof g_stacks[si].folded, "%s", stack);
   }
   if (si >= 0)
     g_stacks[si].count++;
@@ -180,10 +197,38 @@ static void sample_note_stack(const char *stack, unsigned long long depth,
     g_folded_counts[g_folded_n] = 1;
     g_folded_n++;
   }
-  if (self_name != NULL && self_name[0] != '\0') {
-    sample_proc *sp = sample_proc_for(self_name, "", 0);
-    if (sp != NULL)
-      sp->self++;
+  /* Кадры стека для hotProcs: total — доля стеков, где процедура есть
+     (один раз на стек); self — внутренний расшифрованный кадр (self_name).
+     «external» в hotProcs не попадает. */
+  snprintf(buf, sizeof buf, "%s", stack);
+  p = buf;
+  while (*p != '\0') {
+    char *e = strchr(p, ';');
+    if (e != NULL)
+      *e = '\0';
+    if (p[0] != '\0' && strcmp(p, "external") != 0) {
+      sample_proc *sp = sample_proc_for(p, "", 0);
+      if (sp != NULL) {
+        int dup = 0;
+        for (i = 0; i < seen_n; i++) {
+          if (seen[i] == sp) {
+            dup = 1;
+            break;
+          }
+        }
+        if (!dup) {
+          if (seen_n < 32)
+            seen[seen_n++] = sp;
+          sp->total++;
+        }
+        if (self_name != NULL && self_name[0] != '\0' &&
+            strcmp(sp->name, self_name) == 0)
+          sp->self++;
+      }
+    }
+    if (e == NULL)
+      break;
+    p = e + 1;
   }
 }
 
@@ -250,11 +295,7 @@ void cvn_sample_worker_tick(int worker_id, const char *mark) {
                           memory_order_relaxed);
     sample_record_worker();
   }
-  if (mark != NULL && mark[0] != '\0') {
-    sample_proc *sp = sample_proc_for(mark, "", 0);
-    if (sp != NULL)
-      sp->self++;
-  }
+  (void)mark;
 }
 
 static void sample_record_worker(void) {
@@ -324,6 +365,10 @@ static void sample_write_json(const char *label, int live) {
     double self_pct = g_samples > 0
                           ? (double)g_procs[i].self / (double)g_samples * 100.0
                           : 0.0;
+    double total_pct = g_samples > 0
+                           ? (double)g_procs[i].total / (double)g_samples *
+                                 100.0
+                           : 0.0;
     fputs(i > 0 ? ",\n    " : "\n    ", f);
     fputs("{ \"name\": ", f);
     sample_json_str(f, g_procs[i].name);
@@ -331,7 +376,7 @@ static void sample_write_json(const char *label, int live) {
     sample_json_str(f, g_procs[i].file);
     fprintf(f,
             ", \"line\": %d, \"selfPct\": %.1f, \"totalPct\": %.1f }",
-            g_procs[i].line, self_pct, self_pct);
+            g_procs[i].line, self_pct, total_pct);
   }
   if (g_proc_n > 0)
     fputs("\n  ", f);
@@ -342,7 +387,25 @@ static void sample_write_json(const char *label, int live) {
                        : 0.0;
     fputs(i > 0 ? ",\n    " : "\n    ", f);
     fputs("{ \"frames\": [", f);
-    sample_json_str(f, g_stacks[i].frames[0]);
+    {
+      const char *s = g_stacks[i].folded;
+      int first = 1;
+      while (*s != '\0') {
+        const char *e = strchr(s, ';');
+        size_t len = e != NULL ? (size_t)(e - s) : strlen(s);
+        char tok[128];
+        size_t l = len < sizeof tok - 1 ? len : sizeof tok - 1;
+        memcpy(tok, s, l);
+        tok[l] = '\0';
+        if (!first)
+          fputs(", ", f);
+        first = 0;
+        sample_json_str(f, tok);
+        if (e == NULL)
+          break;
+        s = e + 1;
+      }
+    }
     fputs("], ", f);
     fprintf(f, "\"count\": %llu, \"share\": %.1f }", g_stacks[i].count, share);
   }

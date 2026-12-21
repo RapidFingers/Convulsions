@@ -1,0 +1,41 @@
+{.profile: system.}
+import core/diag
+import core/mem
+import core/console
+
+type
+  Node* = object
+    id*: int
+    payload*: int64
+
+# Нагрузочная фикстура M1: большая живая куча debug-аллокатора (50 000
+# объектов к снимку T1 в одном сайте). Исполнитель фибр запущен (spawn/await),
+# поэтому снимок T0/T1 снимается под барьером stop-the-world; пауза барьера
+# должна оставаться в пределах 5 мс на тестовой куче.
+proc fill(d: Allocator, count: int): !int =
+  var i = 0
+  while i < count:
+    let n = try d.create(Node)
+    n.id = i
+    n.payload = i
+    discard n
+    i = i + 1
+  return 1
+
+proc main(): !void =
+  phaseMark("parse")
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+
+  let t0 = spawn fill(d, 25000)
+  let v0 = try await t0
+  assert(v0 == 1)
+
+  phaseMark("T0")
+
+  let t1 = spawn fill(d, 25000)
+  let v1 = try await t1
+  assert(v1 == 1)
+
+  phaseMark("T1")
+  try println("observe-heap-ok")
