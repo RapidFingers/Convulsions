@@ -760,6 +760,8 @@ stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
 `cvn_snapshot` принимает `pid`, `kind`, `label`, `reportDir` и `reset`
 (`--reset` для live-дампа профиля); для снимка `prof` процесс должен быть
 запущен с `CVN_SNAPSHOT_ENABLE=1` и `CVN_PROF=1`.
+Сквозной smoke-тест MCP-цикла: `python tests/observe_mcp_smoke.py`
+(запускается из `tests/observe_smoke.ps1`, если найден `python`).
 
 ### Ограничения текущей реализации
 

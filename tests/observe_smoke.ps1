@@ -122,4 +122,12 @@ try {
   $proc.WaitForExit()
 }
 
+$Py = Get-Command python -ErrorAction SilentlyContinue
+if ($Py) {
+  & $Py.Source (Join-Path $PSScriptRoot 'observe_mcp_smoke.py') $EchoExe
+  if ($LASTEXITCODE -ne 0) { throw 'observe_mcp_smoke.py failed' }
+} else {
+  Write-Warning 'python not found; MCP smoke skipped'
+}
+
 Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'
