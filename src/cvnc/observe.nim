@@ -195,7 +195,9 @@ proc analyzeDir(dir: string): JsonNode =
   let profFiles = sortedFiles(dir, "cvn-prof-1*.json")
   let statsFiles = sortedFiles(dir, "cvn-stats*.json")
   let diffFiles = sortedFiles(dir, "cvn-mem-diff-1*.json")
-  let benchFiles = sortedFiles(dir, "cvn-bench-diff-1*.json")
+  # cvn bench --baseline пишет cvn-bench-diff.json (схема cvn-bench-diff-1),
+  # статические фикстуры — cvn-bench-diff-1*.json; берём оба имени.
+  let benchFiles = sortedFiles(dir, "cvn-bench-diff*.json")
 
   # 1) Дифы памяти, затем свежайшая пара снимков, если дифа ещё нет.
   var diffs: seq[JsonNode]
@@ -343,7 +345,11 @@ proc analyzeDir(dir: string): JsonNode =
     let bd = readArtifact(p)
     if bd.kind == JObject:
       let delta = jsonFloat(bd, "deltaPct")
-      let thr = jsonFloat(bd, "threshold", 5.0)
+      # cvn bench --baseline пишет порог как thresholdPct; старые фикстуры —
+      # threshold. Без порога в документе действует значение по умолчанию 5%.
+      let thr =
+        if bd.hasKey("thresholdPct"): jsonFloat(bd, "thresholdPct", 5.0)
+        else: jsonFloat(bd, "threshold", 5.0)
       if delta > thr:
         addHyp(hyps, "bench-regression", "high",
                "Регрессия производительности: " & $delta & "% выше порога " & $thr & "%",

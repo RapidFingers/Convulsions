@@ -714,7 +714,9 @@ cvn analyze <каталог> [--out=FILE]
   `--profile` — булев флаг (процедурные таймеры), `--analyze` запускает
   `cvn analyze` после завершения программы.
 - `cvn snapshot` кладёт `cvnctl.json` в `CVN_REPORT_DIR` (или `--report-dir`),
-  сверяет PID с `cvn-pid.txt` и ждёт файл результата с указанной меткой.
+  сверяет PID с `cvn-pid.txt` и ждёт файл результата с указанной меткой. Рантайм
+  публикует снимки атомарно (временный файл + замена), поэтому `cvn snapshot`
+  никогда не читает недописанный JSON.
 - `cvn memdiff` принимает два снимка схемы `cvn-mem-1`, печатает в stdout
   `cvn-mem-diff-1` и при `--out` пишет его в файл.
 - `cvn analyze` читает все артефакты каталога (`cvn-mem-1*.json`,
@@ -728,7 +730,7 @@ cvn analyze <каталог> [--out=FILE]
 
 | Файл | Схема и основные поля |
 |---|---|
-| `cvn-mem-1.<label>.json` / `cvn-mem-1.json` | `schema: "cvn-mem-1"`, `ts`, `phase`, `label`, `consistent` (пока `false`: барьер stop-the-world не реализован), `rssBytes`, `totals` (`liveBlocks`, `liveBytes`, `peakBytes`, `totalBytes`), `byTag[]`, `bySite[]` (`where`, `tag`, `count`, `bytes`), `byAllocator[]`, `arenas[]`, `fibers`, `sources[]`; при `CVN_SNAPSHOT_FULL=1` — `blocks[]` (адрес, размер, `tag`, `where`) до `CVN_SNAPSHOT_MAX` записей |
+| `cvn-mem-1.<label>.json` / `cvn-mem-1.json` | `schema: "cvn-mem-1"`, `ts`, `phase`, `label`, `consistent` (`true` — снимок снят под барьером stop-the-world; `false` — барьер не собрался за 50 мс или есть живые пользовательские OS-потоки мимо исполнителя), `barrierPauseUs` (длительность удерживаемой паузы барьера к моменту сериализации, мкс; `0` — паузы не было), `rssBytes`, `totals` (`liveBlocks`, `liveBytes`, `peakBytes`, `totalBytes`), `byTag[]`, `bySite[]` (`where`, `tag`, `count`, `bytes`), `byAllocator[]`, `arenas[]`, `fibers`, `sources[]`; при `CVN_SNAPSHOT_FULL=1` — `blocks[]` (адрес, размер, `tag`, `where`) до `CVN_SNAPSHOT_MAX` записей |
 | `cvn-mem-diff-1.json` | `schema: "cvn-mem-diff-1"`, `a`, `b`, `elapsedSec`, `rssDelta`, `growth[]` (`where`, `tag`, `deltaCount`, `deltaBytes`, `bytesPerSec`) |
 | `cvn-prof-1.<label>.json` | live-дамп процедурных таймеров: `ts`, `since` (`start`/`last`), `phase`, `label`, `procs[]` с `since`, `top[]`, `modules[]`, `pools[]`; `cvn snapshot ... prof --reset` обнуляет счётчики после дампа. Штатный `cvn-prof.json` на выходе сохранён |
 | `cvn-sample-1.<label>.json` / `cvn-sample-1.json` | `schema: "cvn-sample-1"`, `ts`, `phase`, `label`, `periodMs`, `samples`, `hotProcs[]` (`name`, `file`, `line`, `selfPct`, `totalPct`), `stacks[]`, `folded[]`, `counters`; рядом пишется `cvn-sample-1.<label>.folded` |
@@ -745,7 +747,7 @@ cvn analyze <каталог> [--out=FILE]
 | `CVN_SNAPSHOT_FULL=1` | включить полные записи `blocks[]` в `cvn-mem-1` |
 | `CVN_SNAPSHOT_MAX=N` | лимит записей `blocks[]`/ротации снимков |
 | `CVN_SAMPLE=1` | включить семплирующий профайлер `cvn-sample-1` (по умолчанию выключен) |
-| `CVN_SAMPLE_MS=N` | период семплирования в миллисекундах (по умолчанию 10) |
+| `CVN_SAMPLE_MS=N` | период семплирования на воркера в миллисекундах (по умолчанию 10) |
 
 Сброс процедурных таймеров для live-дампа задаётся `--reset` у
 `cvn snapshot ... prof`; флаг `CVN_PROF_RESET_AFTER_DUMP` пока не реализован.
@@ -765,17 +767,31 @@ stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
 
 ### Ограничения текущей реализации
 
-- Барьер stop-the-world не реализован: `cvn-mem-1` содержит
-  `"consistent": false`.
+- Барьер stop-the-world реализован для воркеров исполнителя: перед сборкой
+  `cvn-mem-1` они встают на точке безопасности (верх `worker_loop`, между
+  задачами) и возобновляются после записи снимка. Ожидание — не дольше 50 мс;
+  при таймауте (например, задача занята долгим счётом без парковки) или при
+  живых пользовательских OS-потоках мимо исполнителя снимок честно получает
+  `"consistent": false` и `barrierPauseUs: 0`. На тестовых фикстурах и
+  `echo_server` пауза — доли миллисекунды (`barrierPauseUs` в снимке).
 - POSIX-ветка `SIGUSR1/2` не проверялась на POSIX-раннере.
-- `cvn-sample-1` пока использует метки задач и coop-сэмплирование из
-  `worker_loop`/потока наблюдателя; на Windows стеки могут быть `external`,
-  ворота по накладным расходам (<2% на `bench/fiber_spawn`/`echo_server`) ещё
-  не измерены.
+- `cvn-sample-1` семплирует кооперативно: период `CVN_SAMPLE_MS` на воркера
+  (прореживание — каждая 64-я задача/парковка), сэмпл снимается в
+  `switch_to_sched` (стек фибры ещё активен, поэтому в folded-стек попадают
+  `.conv`-процедуры задачи) и в `worker_loop`. Встроенная карта процедур
+  (`cvn_map_procs`) эмитится в образ и в release, поэтому `.conv`-кадры
+  расшифровываются и в release-сборке (при `-O2` часть мелких процедур
+  встраивается). Сэмплы снимаются только в точках парковки/завершения задач —
+  это качественная, а не строго количественная оценка горячих процедур;
+  первый расшифрованный кадр (`self`) может относиться к обёртке или задаче.
+  Измерено: `bench/fiber_spawn` (N=1 000 000) — ~0% к времени; `bench/echo_server`
+  (release, conns=64, msgs=200, 6 повторов) — медиана qps в пределах шума (≤2%).
 - `cvn analyze` содержит стартовый набор правил; фикстуры всех дефектов и
-  freeze-тест `cvn-analysis-1` добавлены в `tests/tester.nim`; связка
-  `bench-regression` с `cvn bench --baseline`/`cvn-journal.jsonl` проверена
-  только на статической фикстуре.
+  freeze-тест `cvn-analysis-1` добавлены в `tests/tester.nim`. Связка
+  `bench-regression` с `cvn bench --baseline` работает на живом прогоне:
+  `cvn analyze` читает `cvn-bench-diff.json` (`cvn-bench-diff*.json`) и порог из
+  `thresholdPct`; подсказка ссылается на `cvn-journal.jsonl`, но сам журнал в
+  evidence не читается.
 
 ## Чего не делать
 

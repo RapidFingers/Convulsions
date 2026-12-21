@@ -484,6 +484,9 @@ void cvn_sample_init(void);
 int  cvn_sample_enabled(void);
 int  cvn_sample_period_ms(void);
 void cvn_sample_tick(void);
+/* Периодический семпл из горячего пути воркера: не чаще раза в CVN_SAMPLE_MS
+   на воркера (проверка периода — каждая 64-я задача); mark — метка задачи. */
+void cvn_sample_worker_tick(int worker_id, const char *mark);
 int  cvn_sample_dump(const char *label);
 typedef int (*cvn_sample_worker_provider_fn)(char *folded, size_t cap,
                                              char *self_name, size_t self_cap);
@@ -494,6 +497,22 @@ void cvn_sample_add_self(const char *self_name);
 void cvn_diag_phase_mark(const char *name);
 void cvn_diag_snapshot_mem(const char *label);
 void cvn_diag_snapshot_prof(const char *label);
+
+/* Барьер stop-the-world для консистентного снимка памяти (cvn-mem-1).
+   cvn_rt_barrier_begin просит воркеров исполнителя встать на точках
+   безопасности (верх worker_loop, между задачами) и ждёт не дольше
+   timeout_ms (<=0 — 50 мс). Возвращает 1, если все воркеры остановлены (или
+   исполнителя нет и нет пользовательских OS-потоков), и 0 при таймауте или
+   живых OS-потоках мимо исполнителя — тогда снимок пишется с
+   consistent=false. cvn_rt_barrier_end снимает запрос и будит воркеров;
+   cvn_rt_barrier_last_pause_us — длительность последней паузы в мкс. */
+int  cvn_rt_barrier_begin(int timeout_ms);
+void cvn_rt_barrier_end(void);
+int  cvn_rt_barrier_last_pause_us(void);
+int  cvn_rt_barrier_elapsed_us(void);
+/* Число живых пользовательских OS-потоков (cvn_thread_start), не считая
+   потоков самого рантайма (нить-наблюдатель, событийный цикл, воркеры). */
+int  cvn_rt_os_threads_live(void);
 
 /* --- Процедурные таймеры (CVN_PROF=1, только debug) -----------------------
  * Кодогенератор в debug оборачивает каждую достижимую процедуру вызовами

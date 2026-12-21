@@ -9,13 +9,17 @@ $Cvn = Join-Path $Root 'bin\cvn.exe'
 $Build = Join-Path $Root 'build'
 $Demo = Join-Path $Root 'examples\observe_demo.conv'
 $Fixed = Join-Path $Root 'tests\fixtures\observe_fixed.conv'
+$LeakFix = Join-Path $Root 'tests\fixtures\observe_leak_fix.conv'
 $OutDemo = Join-Path $Build 'obs-smoke-demo'
 $OutFixed = Join-Path $Build 'obs-smoke-fixed'
+$OutThree = Join-Path $Build 'obs-smoke-three'
 
 if (-not (Test-Path -LiteralPath $Cvn)) {
   throw "compiler missing: $Cvn"
 }
 New-Item -ItemType Directory -Force -Path $OutDemo, $OutFixed | Out-Null
+if (Test-Path -LiteralPath $OutThree) { Remove-Item -LiteralPath $OutThree -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $OutThree | Out-Null
 
 function Invoke-Cvn {
   param([string[]]$Arguments)
@@ -48,6 +52,8 @@ Assert-Schema $mem1 'cvn-mem-1' 'cvn-mem-1.T1.json'
 Assert-Schema $analysis 'cvn-analysis-1' 'cvn-analysis-1.json'
 Assert-Schema $prof 'cvn-prof-1' 'cvn-prof-1.json'
 if ($mem0.phase -ne 'T0' -or $mem1.phase -ne 'T1') { throw 'T0/T1 phase mismatch' }
+if (-not ($mem0.consistent -eq $true -and $mem1.consistent -eq $true)) { throw 'demo fixture: snapshots are not consistent (stop-the-world barrier)' }
+if ($mem0.barrierPauseUs -gt 5000 -or $mem1.barrierPauseUs -gt 5000) { throw ("demo fixture: stop-the-world pause exceeds 5 ms (T0={0} us, T1={1} us)" -f $mem0.barrierPauseUs, $mem1.barrierPauseUs) }
 if ($mem0.totals.liveBytes -ge $mem1.totals.liveBytes) { throw 'demo fixture: liveBytes did not grow' }
 if (-not ($mem0.PSObject.Properties.Name -contains 'blocks')) { throw 'CVN_SNAPSHOT_FULL=1: blocks[] missing' }
 $growth = @($analysis.hypotheses | Where-Object { $_.id -eq 'mem-growth' })
@@ -59,11 +65,36 @@ $f0 = Read-Json (Join-Path $OutFixed 'cvn-mem-1.T0.json')
 $f1 = Read-Json (Join-Path $OutFixed 'cvn-mem-1.T1.json')
 Assert-Schema $f0 'cvn-mem-1' 'fixed cvn-mem-1.T0.json'
 Assert-Schema $f1 'cvn-mem-1' 'fixed cvn-mem-1.T1.json'
+if (-not ($f0.consistent -eq $true -and $f1.consistent -eq $true)) { throw 'fixed fixture: snapshots are not consistent' }
 if ($f0.totals.liveBytes -ne $f1.totals.liveBytes) { throw 'fixed fixture: liveBytes grew' }
 Invoke-Cvn @('memdiff', (Join-Path $OutFixed 'cvn-mem-1.T0.json'), (Join-Path $OutFixed 'cvn-mem-1.T1.json'), ('--out=' + (Join-Path $OutFixed 'cvn-mem-diff-1.json')))
 $diff = Read-Json (Join-Path $OutFixed 'cvn-mem-diff-1.json')
 Assert-Schema $diff 'cvn-mem-diff-1' 'fixed cvn-mem-diff-1.json'
 if (@($diff.growth).Count -ne 0) { throw 'fixed fixture: growth[] is not empty' }
+
+# M1: три снимка в одном процессе — до T1 утечка, после T1 объекты
+# освобождаются; диф T0->T1 указывает рост, диф T1->T2 даёт deltaBytes = 0.
+$env:CVN_REPORT_DIR = $OutThree
+Invoke-Cvn @('run', $LeakFix, '--observe', '--mem=T0,T1,T2') | Out-Null
+$t0 = Read-Json (Join-Path $OutThree 'cvn-mem-1.T0.json')
+$t1 = Read-Json (Join-Path $OutThree 'cvn-mem-1.T1.json')
+$t2 = Read-Json (Join-Path $OutThree 'cvn-mem-1.T2.json')
+Assert-Schema $t0 'cvn-mem-1' 'three cvn-mem-1.T0.json'
+Assert-Schema $t1 'cvn-mem-1' 'three cvn-mem-1.T1.json'
+Assert-Schema $t2 'cvn-mem-1' 'three cvn-mem-1.T2.json'
+if (-not ($t0.consistent -eq $true -and $t1.consistent -eq $true -and $t2.consistent -eq $true)) { throw 'three-snapshot fixture: snapshots are not consistent' }
+if ($t1.totals.liveBytes -le $t0.totals.liveBytes) { throw 'three-snapshot fixture: no growth before the fix (T0->T1)' }
+if ($t2.totals.liveBytes -ne $t1.totals.liveBytes) { throw 'three-snapshot fixture: liveBytes changed after the fix (T1->T2)' }
+Invoke-Cvn @('memdiff', (Join-Path $OutThree 'cvn-mem-1.T0.json'), (Join-Path $OutThree 'cvn-mem-1.T1.json'), ('--out=' + (Join-Path $OutThree 'cvn-mem-diff-1.T0-T1.json')))
+Invoke-Cvn @('memdiff', (Join-Path $OutThree 'cvn-mem-1.T1.json'), (Join-Path $OutThree 'cvn-mem-1.T2.json'), ('--out=' + (Join-Path $OutThree 'cvn-mem-diff-1.T1-T2.json')))
+$d01 = Read-Json (Join-Path $OutThree 'cvn-mem-diff-1.T0-T1.json')
+$d12 = Read-Json (Join-Path $OutThree 'cvn-mem-diff-1.T1-T2.json')
+Assert-Schema $d01 'cvn-mem-diff-1' 'three cvn-mem-diff-1.T0-T1.json'
+Assert-Schema $d12 'cvn-mem-diff-1' 'three cvn-mem-diff-1.T1-T2.json'
+if (@($d01.growth).Count -eq 0) { throw 'three-snapshot fixture: T0->T1 growth[] is empty' }
+$growthBytes = ($d01.growth | Measure-Object -Property deltaBytes -Sum).Sum
+if ($growthBytes -le 0) { throw 'three-snapshot fixture: T0->T1 deltaBytes is not positive' }
+if (@($d12.growth).Count -ne 0) { throw 'three-snapshot fixture: T1->T2 growth[] is not empty after the fix' }
 
 $OutLimit = Join-Path $Build 'obs-smoke-limit'
 if (Test-Path -LiteralPath $OutLimit) { Remove-Item -LiteralPath $OutLimit -Recurse -Force }
@@ -109,6 +140,9 @@ try {
   if ($memFiles.Count -ne 2) { throw ("snapshot rotation: expected 2 mem snapshots, got {0}" -f $memFiles.Count) }
   if (-not (Test-Path -LiteralPath (Join-Path $OutProf 'cvn-mem-1.m2.json'))) { throw 'snapshot rotation: newest mem snapshot missing' }
   if (Test-Path -LiteralPath (Join-Path $OutProf 'cvn-mem-1.m0.json')) { throw 'snapshot rotation: oldest mem snapshot not removed' }
+  $liveMem = Read-Json (Join-Path $OutProf 'cvn-mem-1.m2.json')
+  Assert-Schema $liveMem 'cvn-mem-1' 'live cvn-mem-1.m2.json'
+  if (-not ($liveMem.consistent -eq $true)) { throw 'live mem snapshot of echo_server is not consistent (stop-the-world barrier)' }
   Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P0', ('--report-dir=' + $OutProf), '--timeout=8000') | Out-Null
   Invoke-Cvn @('snapshot', $serverPid, 'prof', '--label=P1', ('--report-dir=' + $OutProf), '--reset', '--timeout=8000') | Out-Null
   $p0 = Read-Json (Join-Path $OutProf 'cvn-prof-1.P0.json')
@@ -130,4 +164,4 @@ if ($Py) {
   Write-Warning 'python not found; MCP smoke skipped'
 }
 
-Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'
+Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, stop-the-world consistent snapshots, three snapshots T0->T1->T2 with deltaBytes=0 after fix, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'

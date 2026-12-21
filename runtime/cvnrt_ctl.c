@@ -104,6 +104,14 @@ void cvn_ctl_report_path(char *out, size_t cap, const char *name) {
   snprintf(out, cap, "%s/%s", dir, name);
 }
 
+int cvn_ctl_atomic_replace(const char *tmp, const char *dst) {
+#ifdef _WIN32
+  return MoveFileExA(tmp, dst, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+#else
+  return rename(tmp, dst);
+#endif
+}
+
 static int ctl_truthy(const char *v) {
   if (v == NULL || v[0] == '\0')
     return 0;
@@ -188,13 +196,6 @@ void cvn_ctl_visit_allocators(int kind, cvn_ctl_reg_visit_fn visit, int mode,
 }
 
 /* --------------------------------------------------------------- время ---- */
-
-static int ctl_snapshot_consistent(void) {
-  /* Барьер stop-the-world не реализован в базовом варианте: сторонние и
-     воркеры могут менять память во время снимка, поэтому честно помечаем
-     consistent=false, пока нет кооперативной парковки воркеров. */
-  return 0;
-}
 
 static void ctl_iso_utc(char *out, size_t cap) {
   time_t t = time(NULL);
@@ -523,17 +524,25 @@ int cvn_mem_snapshot_write(const char *label) {
   int live_blocks;
   int sources = 0;
   char fullpath[1024];
+  char tmppath[1040];
   const char *full_env;
   int full_max = 0;
+  int barrier_ok;
 
   memset(&agg, 0, sizeof agg);
   memset(&totals, 0, sizeof totals);
+  /* Барьер stop-the-world: на время сборки снимка воркеры исполнителя стоят
+     на точках безопасности, поэтому обход живых списков консистентен. Если
+     барьер не собрался (таймаут или живые OS-потоки), честно пишем
+     consistent=false. */
+  barrier_ok = cvn_rt_barrier_begin(50);
   cvn_ctl_sanitize_label(label != NULL ? label : "", slabel, sizeof slabel);
   if (slabel[0] != '\0')
     snprintf(fname, sizeof fname, "cvn-mem-1.%s.json", slabel);
   else
     snprintf(fname, sizeof fname, "cvn-mem-1.json");
   cvn_ctl_report_path(path, sizeof path, fname);
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
 
   env = getenv("CVN_SNAPSHOT_FULL");
   full_env = getenv("CVN_SNAPSHOT_MAX");
@@ -570,9 +579,15 @@ int cvn_mem_snapshot_write(const char *label) {
   if (cvn_ctl_registry_count(CVN_CTL_REG_ARENA) > 0)
     sources = 1;
 
-  f = fopen(path, "wb");
-  if (f == NULL)
+  f = fopen(tmppath, "wb");
+  if (f == NULL) {
+    if (full != NULL) {
+      fclose(full);
+      remove(fullpath);
+    }
+    cvn_rt_barrier_end();
     return -1;
+  }
   ctl_iso_utc(sts, sizeof sts);
   fputs("{\n  \"schema\": \"cvn-mem-1\",\n  \"ts\": \"", f);
   fputs(sts, f);
@@ -580,9 +595,10 @@ int cvn_mem_snapshot_write(const char *label) {
   cvn_ctl_json_str(f, g_phase);
   fputs(",\n  \"label\": ", f);
   cvn_ctl_json_str(f, slabel);
-  fputs(ctl_snapshot_consistent() ? ",\n  \"consistent\": true,\n  \"rssBytes\": "
-                                   : ",\n  \"consistent\": false,\n  \"rssBytes\": ",
+  fputs(barrier_ok ? ",\n  \"consistent\": true" : ",\n  \"consistent\": false",
         f);
+  fprintf(f, ",\n  \"barrierPauseUs\": %d,\n  \"rssBytes\": ",
+          barrier_ok ? cvn_rt_barrier_elapsed_us() : 0);
   fprintf(f, "%llu,\n", ctl_rss_bytes());
   fprintf(f,
           "  \"totals\": { \"liveBlocks\": %llu, \"liveBytes\": %llu, "
@@ -685,6 +701,13 @@ int cvn_mem_snapshot_write(const char *label) {
   }
   fputs("\n}\n", f);
   fclose(f);
+  cvn_rt_barrier_end();
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0) {
+    remove(tmppath);
+    free(agg.by_site);
+    free(agg.by_tag);
+    return -1;
+  }
   ctl_rotate_snapshots("cvn-mem-1", fname, full_max);
   free(agg.by_site);
   free(agg.by_tag);
@@ -834,7 +857,7 @@ static long ctl_file_size(const char *path) {
 }
 
 static void ctl_stats_snapshot(const char *label) {
-  char fname[256], path[1024], slabel[96], ts[40];
+  char fname[256], path[1024], tmppath[1040], slabel[96], ts[40];
   const char *names[24];
   unsigned long long vals[24];
   int n, i;
@@ -845,7 +868,8 @@ static void ctl_stats_snapshot(const char *label) {
   else
     snprintf(fname, sizeof fname, "cvn-stats-1.json");
   cvn_ctl_report_path(path, sizeof path, fname);
-  f = fopen(path, "wb");
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
+  f = fopen(tmppath, "wb");
   if (f == NULL)
     return;
   ctl_iso_utc(ts, sizeof ts);
@@ -866,6 +890,8 @@ static void ctl_stats_snapshot(const char *label) {
     fputs(" ", f);
   fputs("},\n  \"hypotheses\": []\n}\n", f);
   fclose(f);
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0)
+    remove(tmppath);
 }
 
 static void ctl_run_command(const char *cmd, const char *label, int reset) {

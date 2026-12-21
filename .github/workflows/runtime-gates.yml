@@ -63,6 +63,8 @@ jobs:
           & (Join-Path $nimBin 'nimble.exe') --version
       - name: Windows runtime and compiler tests
         run: nimble test
+      - name: Observe smoke (M0-M5: memory/profile snapshots, analyze, MCP)
+        run: pwsh -NoProfile -File tests/observe_smoke.ps1
       - name: Test timings summary
         if: always()
         shell: pwsh

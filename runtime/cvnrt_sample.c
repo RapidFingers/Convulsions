@@ -52,6 +52,12 @@ typedef struct {
 static int g_sample_on = 0;
 static int g_sample_checked = 0;
 static int g_sample_ms = 10;
+/* Периодичность: снимает стек не чаще раза в CVN_SAMPLE_MS на воркера; слоты
+   последнего семпла — по номеру воркера. Прореживание вызовов (каждый 64-й)
+   делает вызывающий воркер своим локальным счётчиком, чтобы в горячем пути
+   не было атомика. */
+#define SAMPLE_MAX_WORKERS 256
+static _Atomic unsigned long long g_last_worker_us[SAMPLE_MAX_WORKERS];
 static unsigned long long g_samples = 0;
 static unsigned long long g_self_total = 0;
 static sample_stack g_stacks[SAMPLE_MAX_STACKS];
@@ -207,6 +213,50 @@ static void sample_record_worker(void);
 static int sample_default_provider(char *folded, size_t cap, char *self_name,
                                    size_t self_cap);
 
+static unsigned long long sample_now_us(void) {
+#ifdef _WIN32
+  LARGE_INTEGER freq;
+  LARGE_INTEGER ctr;
+  QueryPerformanceFrequency(&freq);
+  QueryPerformanceCounter(&ctr);
+  return (unsigned long long)((ctr.QuadPart / freq.QuadPart) * 1000000LL +
+                              ((ctr.QuadPart % freq.QuadPart) * 1000000LL) /
+                                  freq.QuadPart);
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (unsigned long long)ts.tv_sec * 1000000ULL +
+         (unsigned long long)(ts.tv_nsec / 1000);
+#endif
+}
+
+/* Вызывается из worker_loop и switch_to_sched (только каждая 64-я задача/парковка
+   воркера) при включённом CVN_SAMPLE: проверяет период CVN_SAMPLE_MS для этого
+   воркера и по его истечении снимает семпл и учитывает метку задачи. */
+void cvn_sample_worker_tick(int worker_id, const char *mark) {
+  unsigned long long now, period_us, last;
+  if (!g_sample_on)
+    return;
+  now = sample_now_us();
+  period_us = (unsigned long long)g_sample_ms * 1000ULL;
+  if (worker_id < 0 || worker_id >= SAMPLE_MAX_WORKERS) {
+    sample_record_worker();
+  } else {
+    last = atomic_load_explicit(&g_last_worker_us[worker_id],
+                                memory_order_relaxed);
+    if (last != 0 && now - last < period_us)
+      return;
+    atomic_store_explicit(&g_last_worker_us[worker_id], now,
+                          memory_order_relaxed);
+    sample_record_worker();
+  }
+  if (mark != NULL && mark[0] != '\0') {
+    sample_proc *sp = sample_proc_for(mark, "", 0);
+    if (sp != NULL)
+      sp->self++;
+  }
+}
+
 static void sample_record_worker(void) {
   char folded[512];
   char self[96];
@@ -224,6 +274,7 @@ static void sample_record_worker(void) {
 
 static void sample_write_json(const char *label, int live) {
   char path[1024];
+  char tmppath[1040];
   char ts[40];
   const char *dir;
   const char *ph;
@@ -242,14 +293,15 @@ static void sample_write_json(const char *label, int live) {
     snprintf(path, sizeof path, "%s/cvn-sample-1.%s.json", dir, label);
   else
     snprintf(path, sizeof path, "%s/cvn-sample-1.json", dir);
-  f = fopen(path, "wb");
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
+  f = fopen(tmppath, "wb");
   if (f == NULL) {
 #ifdef _WIN32
     (void)_mkdir(dir);
 #else
     (void)mkdir(dir, 0755);
 #endif
-    f = fopen(path, "wb");
+    f = fopen(tmppath, "wb");
   }
   if (f == NULL)
     return;
@@ -321,6 +373,8 @@ static void sample_write_json(const char *label, int live) {
   }
   fputs("} }\n", f);
   fclose(f);
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0)
+    remove(tmppath);
   (void)total_self;
   (void)total;
   if (live) {

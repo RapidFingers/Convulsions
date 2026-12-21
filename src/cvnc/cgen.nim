@@ -1131,14 +1131,14 @@ proc emitLiterals(prog: Program): string =
   if prog.opts.lib:
     # Явная инициализация библиотеки: C-хост обязан вызвать её до первого
     # обращения к экспортам (атрибуты-конструкторы намеренно не используются).
-    if lineMapEnabled(prog.opts):
-      acc.add "\nextern const cvn_map_proc cvn_map_procs[];\n"
-      acc.add "extern const int cvn_map_proc_count;\n"
+    # Встроенная карта процедур есть в образе всегда (в том числе в release),
+    # чтобы backtrace и семплирующий профайлер расшифровывали кадры .conv.
+    acc.add "\nextern const cvn_map_proc cvn_map_procs[];\n"
+    acc.add "extern const int cvn_map_proc_count;\n"
     acc.add "\nvoid cvn_lib_init(void) {\n"
     acc.add "  cvn_rt_init();\n"
     acc.add "  cvn_rt_set_diag_table(cvn_diag_table, cvn_diag_count);\n"
-    if lineMapEnabled(prog.opts):
-      acc.add "  cvn_rt_set_map_table(cvn_map_procs, cvn_map_proc_count);\n"
+    acc.add "  cvn_rt_set_map_table(cvn_map_procs, cvn_map_proc_count);\n"
     acc.add "}\n"
   result = acc
 
@@ -1348,10 +1348,9 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
   acc.add "/* Таблица происхождения ошибок (генерируется компилятором). */\n"
   acc.add "extern const cvn_errdiag cvn_diag_table[];\n"
   acc.add "extern const int cvn_diag_count;\n\n"
-  if lineMapEnabled(prog.opts):
-    acc.add "/* Встроенная карта процедур (cvn-map-1): адрес → .conv:строка. */\n"
-    acc.add "extern const cvn_map_proc cvn_map_procs[];\n"
-    acc.add "extern const int cvn_map_proc_count;\n\n"
+  acc.add "/* Встроенная карта процедур (cvn-map-1): адрес → .conv:строка. */\n"
+  acc.add "extern const cvn_map_proc cvn_map_procs[];\n"
+  acc.add "extern const int cvn_map_proc_count;\n\n"
   # Домены-пулы (этап 7): таблица объявленных пулов. При одном пуле main.c
   # остаётся ровно таким, как до этапа 7 (main — неявный пул 0).
   let multiPool = prog.poolNames.len > 1 and usesFiber
@@ -1370,8 +1369,7 @@ proc emitMain(prog: Program; hirs: seq[HirProc];
     acc.add "int main(void) {\n"
     acc.add "  cvn_rt_init();\n"
   acc.add "  cvn_rt_set_diag_table(cvn_diag_table, cvn_diag_count);\n"
-  if lineMapEnabled(prog.opts):
-    acc.add "  cvn_rt_set_map_table(cvn_map_procs, cvn_map_proc_count);\n"
+  acc.add "  cvn_rt_set_map_table(cvn_map_procs, cvn_map_proc_count);\n"
   if usesFiber:
     let workers =
       if prog.opts.fiberWorkers > 0: $prog.opts.fiberWorkers else: "0"
@@ -1645,17 +1643,17 @@ proc emitProgramImpl(prog: Program; hirs: seq[HirProc];
       mprocs.add MapProc(cname: sym.cname, name: sym.name, file: file,
                          line: startLine, endLine: maxLine,
                          cLine: cLine, cEndLine: cEndLine)
-    if lineMapEnabled(prog.opts):
-      # Маркер конца модуля для встроенной карты (cvn_map.c): адрес сразу за
-      # процедурами модуля позволяет отличить его кадры от external.
-      acc.add "\nvoid cvn_map_end_" & moduleFileBase(mp) & "(void) {}\n"
+    # Маркер конца модуля для встроенной карты (cvn_map.c): адрес сразу за
+    # процедурами модуля позволяет отличить его кадры от external. Встроенная
+    # карта эмитится всегда (и в release): по ней расшифровывают кадры
+    # backtrace отчёта и семплирующий профайлер.
+    acc.add "\nvoid cvn_map_end_" & moduleFileBase(mp) & "(void) {}\n"
     mapOut.add MapModule(path: mp, cfile: cfileName,
                          header: moduleFileBase(mp) & ".h", procs: mprocs)
     result.add GeneratedFile(name: cfileName, content: acc)
 
-  if lineMapEnabled(prog.opts):
-    result.add GeneratedFile(name: "cvn_map.c",
-                             content: emitMapTable(mapOut))
+  result.add GeneratedFile(name: "cvn_map.c",
+                           content: emitMapTable(mapOut))
 
   # Библиотека (--lib): точки входа — экспортируемые процедуры входного
   # модуля, а `main` и main.c не нужны: линковку делает вызывающая сторона

@@ -1,0 +1,45 @@
+{.profile: system.}
+import core/diag
+import core/mem
+import core/console
+
+type
+  Node* = object
+    id*: int
+
+# Третий снимок в одном процессе (M1): до T1 цикл «течёт» (объекты не
+# освобождаются), после T1 — «исправленное» поведение (каждый объект
+# освобождается сразу). Диф T0->T1 показывает рост по сайту, диф T1->T2 после
+# правки — пустой growth[] (deltaBytes = 0).
+proc main(): !void =
+  phaseMark("parse")
+  let d = initDebug(cAllocator())
+  defer: d.destroy()
+
+  var i = 0
+  while i < 20:
+    let n = try d.create(Node)
+    n.id = i
+    discard n
+    i = i + 1
+
+  phaseMark("T0")
+
+  i = 0
+  while i < 30:
+    let n = try d.create(Node)
+    n.id = i
+    discard n
+    i = i + 1
+
+  phaseMark("T1")
+
+  i = 0
+  while i < 30:
+    let n = try d.create(Node)
+    n.id = i
+    d.free(n)
+    i = i + 1
+
+  phaseMark("T2")
+  try println("observe-leak-fix-ok")

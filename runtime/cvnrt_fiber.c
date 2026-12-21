@@ -267,6 +267,8 @@ struct cvn_worker {
   CVN_ALIGNAS(64) _Atomic int64_t busy_since;
   _Atomic int64_t busy_reported;
   _Atomic(const char *) busy_mark;
+  /* Прореживание семплирующего профайлера: владелец — поток воркера. */
+  unsigned sample_gate;
 #ifdef _WIN32
   CVN_ALIGNAS(64) LPVOID sched_handle;
   HANDLE wake_event;
@@ -387,6 +389,142 @@ static cvn_task *g_root = NULL;
 /* Реестр живых задач для дампа фибр (watchdog / fibers отчёта). */
 static cvn_task *g_task_reg = NULL;
 static atomic_flag g_task_reg_lock = ATOMIC_FLAG_INIT;
+
+/* Барьер stop-the-world для консистентного снимка памяти (CVN_SNAPSHOT_ENABLE).
+   Запросчик выставляет g_barrier_req, будит воркеров и ждёт, пока каждый
+   незапросивший воркер отметится в g_barrier_ack. Воркер проходит точку
+   безопасности на верху worker_loop (между задачами); задача, занятая долгим
+   счётом без парковки, барьер не пропускает — запрос истекает по таймауту, и
+   снимок честно помечается consistent=false. */
+static _Atomic int g_barrier_req = 0;
+static _Atomic int g_barrier_ack = 0;
+static _Atomic int g_barrier_active = 0;
+/* Время в мкс от начала отсчёта now_us(): 64 бита, чтобы не переполнять
+   int на монотонных часах с большим аптаймом. */
+static _Atomic long long g_barrier_start_us = 0;
+static _Atomic long long g_barrier_last_us = 0;
+
+int cvn_rt_os_threads_live(void);
+static int64_t now_us(void);
+
+static int barrier_self_worker(void) {
+  cvn_worker *self = fiber_tls()->worker;
+  int i;
+  if (self == NULL || g_workers == NULL)
+    return 0;
+  for (i = 0; i < g_worker_count; i++)
+    if (&g_workers[i] == self)
+      return 1;
+  return 0;
+}
+
+static void worker_barrier_park(cvn_worker *w) {
+  atomic_fetch_add_explicit(&g_barrier_ack, 1, memory_order_acq_rel);
+  while (atomic_load_explicit(&g_barrier_req, memory_order_acquire) != 0)
+    (void)worker_wait_idle(w, 1);
+  atomic_fetch_sub_explicit(&g_barrier_ack, 1, memory_order_acq_rel);
+}
+
+int cvn_rt_barrier_begin(int timeout_ms) {
+  int self_worker;
+  int target;
+  int i;
+  long long t0;
+  if (timeout_ms <= 0)
+    timeout_ms = 50;
+  if (atomic_exchange_explicit(&g_barrier_active, 1, memory_order_acq_rel) != 0)
+    return 0;
+  atomic_store_explicit(&g_barrier_last_us, 0, memory_order_relaxed);
+  /* Пользовательские OS-потоки мимо исполнителя барьер не остановит. */
+  if (cvn_rt_os_threads_live() > 0 || g_worker_count <= 0) {
+    if (cvn_rt_os_threads_live() == 0 && g_worker_count <= 0)
+      return 1;
+    atomic_store_explicit(&g_barrier_active, 0, memory_order_release);
+    return 0;
+  }
+  self_worker = barrier_self_worker();
+  target = g_worker_count - (self_worker ? 1 : 0);
+  t0 = (long long)now_us();
+  atomic_store_explicit(&g_barrier_start_us, t0, memory_order_relaxed);
+  atomic_store_explicit(&g_barrier_ack, 0, memory_order_relaxed);
+  atomic_store_explicit(&g_barrier_req, 1, memory_order_release);
+  for (i = 0; i < g_worker_count; i++)
+    worker_wakeup(&g_workers[i]);
+  for (;;) {
+    if (atomic_load_explicit(&g_barrier_ack, memory_order_acquire) >= target)
+      return 1;
+    if ((long long)now_us() - t0 >= (long long)timeout_ms * 1000)
+      break;
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+  }
+  /* Таймаут: снимаем запрос, чтобы уже остановленные воркеры вернулись. */
+  atomic_store_explicit(&g_barrier_req, 0, memory_order_release);
+  for (i = 0; i < g_worker_count; i++)
+    worker_wakeup(&g_workers[i]);
+  for (i = 0; i < 100000; i++) {
+    if (atomic_load_explicit(&g_barrier_ack, memory_order_acquire) <= 0)
+      break;
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+  }
+  atomic_store_explicit(&g_barrier_last_us,
+                        (long long)now_us() - t0, memory_order_relaxed);
+  atomic_store_explicit(&g_barrier_active, 0, memory_order_release);
+  return 0;
+}
+
+void cvn_rt_barrier_end(void) {
+  int i;
+  if (atomic_exchange_explicit(&g_barrier_active, 0, memory_order_acq_rel) == 0)
+    return;
+  if (g_worker_count > 0) {
+    atomic_store_explicit(&g_barrier_req, 0, memory_order_release);
+    for (i = 0; i < g_worker_count; i++)
+      worker_wakeup(&g_workers[i]);
+    for (i = 0; i < 100000; i++) {
+      if (atomic_load_explicit(&g_barrier_ack, memory_order_acquire) <= 0)
+        break;
+#ifdef _WIN32
+      SwitchToThread();
+#else
+      sched_yield();
+#endif
+    }
+  }
+  atomic_store_explicit(
+      &g_barrier_last_us,
+      (long long)now_us() -
+          atomic_load_explicit(&g_barrier_start_us, memory_order_relaxed),
+      memory_order_relaxed);
+}
+
+int cvn_rt_barrier_last_pause_us(void) {
+  long long v = atomic_load_explicit(&g_barrier_last_us, memory_order_relaxed);
+  return v > 2147483647LL ? 2147483647 : (int)v;
+}
+
+/* Длительность текущей удерживаемой паузы в мкс (0, если барьер не удержан):
+   используется при сериализации снимка, пока барьер ещё держится. */
+int cvn_rt_barrier_elapsed_us(void) {
+  long long start;
+  long long dt;
+  if (atomic_load_explicit(&g_barrier_active, memory_order_acquire) == 0)
+    return 0;
+  start = atomic_load_explicit(&g_barrier_start_us, memory_order_relaxed);
+  if (start <= 0)
+    return 0;
+  dt = (long long)now_us() - start;
+  if (dt < 0)
+    dt = 0;
+  return dt > 2147483647LL ? 2147483647 : (int)dt;
+}
 
 static void task_register(cvn_task *t) {
   while (atomic_flag_test_and_set_explicit(&g_task_reg_lock,
@@ -2590,6 +2728,19 @@ static void fiber_pool_drain(cvn_worker *w) {
 static void switch_to_sched(void) {
   if (fiber_tls()->fiber == NULL)
     fatal("park on stackless task"); /* означает ошибку анализа эффектов */
+  /* Семплирующий профайлер: сэмпл снимается здесь, пока стек фибры ещё
+     активен, поэтому в folded-стек попадают .conv-процедуры задачи (а не
+     только кадры планировщика). Период — CVN_SAMPLE_MS на воркера. */
+  if (cvn_sample_enabled() && fiber_tls()->worker != NULL &&
+      ((++fiber_tls()->worker->sample_gate & 63u) == 0u)) {
+    cvn_worker *sw = fiber_tls()->worker;
+    cvn_task *st = fiber_tls()->task;
+    const char *sm =
+        st != NULL ? (const char *)atomic_load_explicit(&st->mark,
+                                                        memory_order_relaxed)
+                   : NULL;
+    cvn_sample_worker_tick(sw->id, sm);
+  }
   cvn_stats_inc(CVN_ST_CONTEXT_SWITCHES);
   if (fiber_tls()->task != NULL)
     fiber_tls()->task->panic_top = cvn_panic_top_take();
@@ -3763,6 +3914,8 @@ static void worker_loop(cvn_worker *w) {
   for (;;) {
     cvn_task *t;
     cvn_pool *p = pool_of(w->pool);
+    if (atomic_load_explicit(&g_barrier_req, memory_order_acquire) != 0)
+      worker_barrier_park(w);
     if (atomic_load_explicit(&g_stop, memory_order_acquire))
       break;
     t = pop_runnext_locked(w);
@@ -3804,6 +3957,8 @@ static void worker_loop(cvn_worker *w) {
       for (;;) {
         if (atomic_load_explicit(&g_stop, memory_order_acquire))
           break;
+        if (atomic_load_explicit(&g_barrier_req, memory_order_acquire) != 0)
+          break;
         t = pop_runnext_locked(w);
         if (t == NULL)
           t = pop_local_locked(w);
@@ -3822,13 +3977,12 @@ static void worker_loop(cvn_worker *w) {
       if (t == NULL)
         continue;
     }
-    if (cvn_sample_enabled()) {
-      cvn_sample_tick();
-      if (t != NULL) {
-        const char *mark = (const char *)atomic_load_explicit(&t->mark, memory_order_relaxed);
-        if (mark != NULL)
-          cvn_sample_add_self(mark);
-      }
+    if (cvn_sample_enabled() && ((++w->sample_gate & 63u) == 0u)) {
+      const char *mark =
+          t != NULL ? (const char *)atomic_load_explicit(&t->mark,
+                                                         memory_order_relaxed)
+                    : NULL;
+      cvn_sample_worker_tick(w->id, mark);
     }
     run_task(w, t);
     if (w->id == 0 && g_root != NULL &&

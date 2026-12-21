@@ -102,6 +102,8 @@ def main():
             doc = tool_json(rid)
             if doc.get("schema") != "cvn-mem-1" or doc.get("label") != label:
                 fail("unexpected mem snapshot for %s" % label)
+            if doc.get("consistent") is not True:
+                fail("live mem snapshot %s is not consistent (stop-the-world barrier)" % label)
         diff = tool_json(4)
         if diff.get("schema") != "cvn-mem-diff-1":
             fail("unexpected memdiff schema: %s" % diff.get("schema"))

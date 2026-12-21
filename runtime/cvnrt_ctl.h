@@ -42,6 +42,11 @@ void cvn_ctl_sanitize_label(const char *in, char *out, size_t cap);
 /* Записывает cvn-mem-1.<label>.json (пустая метка — cvn-mem-1.json). */
 int cvn_mem_snapshot_write(const char *label);
 
+/* Атомарная публикация файла-снимка: временный файл tmp переименовывается в
+   dst с заменой. Нужна, чтобы cvn snapshot, ждущий появления dst, никогда не
+   прочитал недописанный JSON. Возвращает 0 при успехе. */
+int cvn_ctl_atomic_replace(const char *tmp, const char *dst);
+
 #ifdef __cplusplus
 }
 #endif

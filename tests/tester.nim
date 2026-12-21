@@ -6924,7 +6924,7 @@ group("cli-docs"):
   block:
     let r = run(cvn, @["version"])
     checkEq r.code, 0, "version: exit code"
-    check "0.31.0" in r.output, "version: номер версии"
+    check "0.32.0" in r.output, "version: номер версии"
 
 # ------------------------------------------------------------ e2e: стиль ANSI
 group("cli-docs"):
@@ -6937,9 +6937,9 @@ group("cli-docs"):
   block:
     withEnv("CVN_COLOR", "1"):
       let r = run(cvn, @["version"])
-      check "\x1b[1m92mcvn 0.31.0\x1b[0m" in r.output,
+      check "\x1b[1m92mcvn 0.32.0\x1b[0m" in r.output,
             "style: точная SGR-последовательность"
-      check "0.31.0" in r.output, "style: версия сохранена"
+      check "0.32.0" in r.output, "style: версия сохранена"
 
 group("cli-docs"):
   block:
@@ -7170,6 +7170,10 @@ group("cli-docs"):
       checkEq mem1["phase"].getStr, "T1", "observe: phase T1"
       check mem0.hasKey("consistent") and mem0["consistent"].kind == JBool,
             "observe: consistent — bool"
+      check mem0["consistent"].getBool and mem1["consistent"].getBool,
+            "observe: снимки консистентны (барьер stop-the-world)"
+      check mem0.hasKey("barrierPauseUs") and mem0["barrierPauseUs"].kind == JInt,
+            "observe: barrierPauseUs — число микросекунд паузы барьера"
       check mem0.hasKey("blocks") and mem0["blocks"].kind == JArray,
             "observe: CVN_SNAPSHOT_FULL=1 добавляет blocks[]"
       check mem1["totals"]["liveBytes"].getInt >

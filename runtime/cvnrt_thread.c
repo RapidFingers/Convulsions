@@ -34,6 +34,14 @@
 #include <time.h>
 #endif
 
+/* Живые пользовательские OS-потоки: по счётчику барьер снимка памяти
+   понимает, что остановить их нельзя, и помечает снимок consistent=false. */
+static _Atomic int g_os_threads_live = 0;
+
+int cvn_rt_os_threads_live(void) {
+  return atomic_load_explicit(&g_os_threads_live, memory_order_acquire);
+}
+
 typedef struct cvn_thread_rec {
   cvn_thread_fn fn;
   void *ctx;
@@ -99,6 +107,7 @@ static void thread_body(cvn_thread_rec *t) {
       fflush(stderr);
     }
   }
+  atomic_fetch_sub_explicit(&g_os_threads_live, 1, memory_order_acq_rel);
   /* Отпускаем ссылку потока последней: после неё записи может уже не быть. */
   rec_release(t);
 }
@@ -135,11 +144,13 @@ cvn_result_ptr cvn_thread_start(cvn_allocator a, cvn_thread_fn fn, void *ctx,
   t->result = cvn_error_make(CVN_OK);
   atomic_init(&t->refs, 2);
   atomic_init(&t->detached, 0);
+  atomic_fetch_add_explicit(&g_os_threads_live, 1, memory_order_acq_rel);
 #ifdef _WIN32
   t->handle = CreateThread(NULL, stack_bytes > 0 ? (SIZE_T)stack_bytes : 0,
                            thread_tramp, t, 0, NULL);
   if (t->handle == NULL) {
     DWORD err = GetLastError();
+    atomic_fetch_sub_explicit(&g_os_threads_live, 1, memory_order_acq_rel);
     cvn_free_bytes(a, t, (int64_t)sizeof *t);
     return thread_ptr_err(
         cvn_make_error_payload(CVN_ERR_TASK, (int32_t)err));
@@ -163,6 +174,7 @@ cvn_result_ptr cvn_thread_start(cvn_allocator a, cvn_thread_fn fn, void *ctx,
     if (attrp != NULL)
       (void)pthread_attr_destroy(&attr);
     if (rc != 0) {
+      atomic_fetch_sub_explicit(&g_os_threads_live, 1, memory_order_acq_rel);
       cvn_free_bytes(a, t, (int64_t)sizeof *t);
       return thread_ptr_err(
           cvn_make_error_payload(CVN_ERR_TASK, (int32_t)rc));

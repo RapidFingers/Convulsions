@@ -239,6 +239,7 @@ static void prof_write_proc(FILE *f, int id, int with_share,
  * файл на выходе (cvn-prof.json без ts/since). */
 static int prof_write_json_ex(const char *label, int live, int reset) {
   char path[1024];
+  char tmppath[1040];
   char ts[40];
   const char *dir;
   const char *ph;
@@ -258,14 +259,15 @@ static int prof_write_json_ex(const char *label, int live, int reset) {
     snprintf(path, sizeof path, "%s/cvn-prof-1.%s.json", dir, label);
   else
     snprintf(path, sizeof path, "%s/cvn-prof-1.json", dir);
-  f = fopen(path, "wb");
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
+  f = fopen(tmppath, "wb");
   if (f == NULL) {
 #ifdef _WIN32
     (void)_mkdir(dir);
 #else
     (void)mkdir(dir, 0755);
 #endif
-    f = fopen(path, "wb");
+    f = fopen(tmppath, "wb");
   }
   if (f == NULL) {
     fputs("[cvn-prof] cannot write cvn-prof.json\n", stderr);
@@ -387,6 +389,12 @@ static int prof_write_json_ex(const char *label, int live, int reset) {
   fputs("]\n}\n", f);
   if (fclose(f) != 0) {
     fputs("[cvn-prof] cannot write cvn-prof.json\n", stderr);
+    remove(tmppath);
+    return -1;
+  }
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0) {
+    fputs("[cvn-prof] cannot publish cvn-prof.json\n", stderr);
+    remove(tmppath);
     return -1;
   }
   if (live) {
