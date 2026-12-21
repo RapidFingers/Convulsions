@@ -264,6 +264,26 @@ proc findLink(a: Allocator, db: Db, code: string, nowSec: int): !Option[LinkRow]
   return some(LinkRow(code: code, url: u, createdAt: created,
                       expiresAt: exp, hits: hits, lastAccessAt: last))
 
+proc findStatsRow(db: Db, code: string, nowSec: int): !Option[LinkRow] =
+  var st = try prepare(db, "SELECT created_at, expires_at, hits, last_access_at FROM links WHERE code = ?")
+  defer: st.destroy()
+  try st.bindText(1, code)
+  let rc = try st.step()
+  if rc != sqliteRow():
+    return none[LinkRow]()
+  let created = st.columnInt(0)
+  var exp = 0
+  if st.columnType(1) != sqliteNull():
+    exp = st.columnInt(1)
+  let hits = st.columnInt(2)
+  var last = 0
+  if st.columnType(3) != sqliteNull():
+    last = st.columnInt(3)
+  if exp > 0 and exp <= nowSec:
+    return none[LinkRow]()
+  return some(LinkRow(code: code, url: "", createdAt: created,
+                      expiresAt: exp, hits: hits, lastAccessAt: last))
+
 proc countLinks(db: Db, nowSec: int): !int =
   var st = try prepare(db, "SELECT COUNT(*) FROM links WHERE expires_at IS NULL OR expires_at > ?")
   defer: st.destroy()
@@ -298,13 +318,17 @@ proc recentLinks(a: Allocator, db: Db, nowSec: int, limit: int,
     try out.add(row)
   return out
 
-proc hitLink(db: Db, code: string, nowSec: int): !void =
-  var st = try prepare(db, "UPDATE links SET hits = hits + 1, last_access_at = ? WHERE code = ? AND (expires_at IS NULL OR expires_at > ?)")
+proc hitLinkUrl(a: Allocator, db: Db, code: string, nowSec: int): !Option[string] =
+  var st = try prepare(db, "UPDATE links SET hits = hits + 1, last_access_at = ? WHERE code = ? AND (expires_at IS NULL OR expires_at > ?) RETURNING url")
   defer: st.destroy()
   try st.bindInt(1, nowSec)
   try st.bindText(2, code)
   try st.bindInt(3, nowSec)
-  discard try st.step()
+  let rc = try st.step()
+  if rc != sqliteRow():
+    return none[string]()
+  let url = try textInto(a, st, 0)
+  return some(url)
 
 proc removeLink(db: Db, code: string, nowSec: int): !bool =
   var st = try prepare(db, "DELETE FROM links WHERE code = ? AND (expires_at IS NULL OR expires_at > ?)")
@@ -487,7 +511,7 @@ proc hStats(ctx: pointer, req: Request, res: var Response): !void =
   let app = ptrCast[App](ctx)
   let a = responseAllocator(res)
   let code = try paramString(a, req, "code")
-  let maybe = try findLink(a, app.db, code, nowUnix())
+  let maybe = try findStatsRow(app.db, code, nowUnix())
   if not maybe.has:
     try jsonError(a, res, 404, "link not found")
     return
@@ -581,15 +605,13 @@ proc hRedirect(ctx: pointer, req: Request, res: var Response): !void =
   let a = responseAllocator(res)
   let code = try paramString(a, req, "code")
   let nowSec = nowUnix()
-  let maybe = try findLink(a, app.db, code, nowSec)
-  if not maybe.has:
+  let target = try hitLinkUrl(a, app.db, code, nowSec)
+  if not target.has:
     try jsonError(a, res, 404, "link not found")
     return
-  let row = maybe.value
-  try hitLink(app.db, code, nowSec)
   res.status = 302
   try res.setContentType("text/html; charset=utf-8")
-  try res.addHeader("Location", row.url)
+  try res.addHeader("Location", target.value)
   try res.setBody("")
 
 proc hStatic(ctx: pointer, req: Request, res: var Response): !void =
@@ -632,9 +654,9 @@ proc hIndex(ctx: pointer, req: Request, res: var Response): !void =
     try htmlWrite(b, "\">")
     try b.writeEscaped(r.url)
     try htmlWrite(b, "</a></td><td>")
-    try b.writeEscaped(hitsText)
+    try htmlWrite(b, hitsText)
     try htmlWrite(b, "</td><td>")
-    try b.writeEscaped(createdText)
+    try htmlWrite(b, createdText)
     try htmlWrite(b, "</td></tr>\n")
     i = i + 1
   try htmlWrite(b, "</table>\n<script>\nvar f=document.getElementById('f');\nf.addEventListener('submit',function(e){e.preventDefault();\nfetch('/api/links',{method:'POST',headers:{'Content-Type':'application/json'},\nbody:JSON.stringify({url:document.getElementById('u').value})})\n.then(function(r){return r.json();}).then(function(j){\ndocument.getElementById('m').textContent=j.code?('/'+j.code):(j.error||'error');\n}).catch(function(){document.getElementById('m').textContent='error';});});\n</script>\n</body>\n</html>\n")
@@ -784,6 +806,7 @@ proc handleConn(c: Socket, router: Router, wg: WaitGroup,
   defer: respA.destroy()
   var conn = try newHttpConn(a, c, apiConfig())
   defer: conn.destroy()
+  var reqSeq = try randomInt(1000000000) + 1
 
   while true:
     arenaReset(respA)
@@ -797,8 +820,10 @@ proc handleConn(c: Socket, router: Router, wg: WaitGroup,
       break
 
     var res = try newResponse(respA, 404)
-    let rnd = try randomInt(2147483647)
-    let rid = try formatInt(respA, rnd)
+    if reqSeq >= 2000000000:
+      reqSeq = 1
+    let rid = try formatInt(respA, reqSeq)
+    reqSeq = reqSeq + 1
     try res.addHeader("X-Request-Id", rid)
     try addCommonHeaders(res)
 
