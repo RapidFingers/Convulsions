@@ -103,6 +103,16 @@ type
     observe*: bool
     analyzeObserve*: bool
     observeMem*: string
+    ## cvn run --json: неблокирующий запуск, дескриптор cvn-run-1; --wait —
+    ## дождаться завершения; --report-dir — каталог артефактов прогона;
+    ## --json-out — файл для дескриптора (когда stdout занят логами).
+    runJson*: bool
+    runWait*: bool
+    reportDir*: string
+    jsonOut*: string
+    ## --profile-functions: инструментация процедур и карта процедур даже в
+    ## release и в режиме {:threads: threads:}; по умолчанию выключено.
+    profileFunctions*: bool
 
 proc defaultSearchPaths*(): seq[string] =
   let app = getAppDir()

@@ -237,6 +237,8 @@ proc profEnabled(prog: Program): bool =
   ## cvn_prof_enter(id)/cvn_prof_exit(id). Только debug со встроенной картой
   ## процедур (id — номер процедуры в cvn_map_procs); в release и в режиме
   ## ОС-потоков обёртки не генерируются.
+  if prog.opts.profileFunctions:
+    return true
   lineMapEnabled(prog.opts) and not prog.opts.release and
     prog.opts.threads != tmThreads
 

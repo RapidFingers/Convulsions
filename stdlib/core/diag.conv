@@ -14,6 +14,10 @@ proc cvn_diag_snapshot_mem(label: pointer): void
   {.importc: "cvn_diag_snapshot_mem", cdecl.}
 proc cvn_diag_snapshot_prof(label: pointer): void
   {.importc: "cvn_diag_snapshot_prof", cdecl.}
+proc cvn_prof_region_begin(label: pointer): void
+  {.importc: "cvn_prof_region_begin", cdecl.}
+proc cvn_prof_region_end(): void
+  {.importc: "cvn_prof_region_end", cdecl.}
 
 proc phaseMark*(name: string): void =
   cvn_diag_phase_mark(toCString(name))
@@ -23,3 +27,11 @@ proc snapshotMem*(label: string): void =
 
 proc snapshotProf*(label: string): void =
   cvn_diag_snapshot_prof(toCString(label))
+
+# Пользовательские регионы времени: работают в debug и release при CVN_PROF=1
+# и попадают в regions[] профиля cvn-prof-1.
+proc regionBegin*(label: string): void =
+  cvn_prof_region_begin(toCString(label))
+
+proc regionEnd*(): void =
+  cvn_prof_region_end()

@@ -1,10 +1,10 @@
 /*
- * cvnrt.h — минимальный рантайм Convulsions (system profile, MVP).
+ * cvnrt.h вЂ” РјРёРЅРёРјР°Р»СЊРЅС‹Р№ СЂР°РЅС‚Р°Р№Рј Convulsions (system profile, MVP).
  *
- * ABI (0.31): ошибка уплотнена до 8 байт.
- *   cvn_allocator : 16 байт  {vtable, state}
- *   cvn_string    : 40 байт  {ptr, len, cap, alloc}
- *   cvn_error     : 8 байт   {code, origin, detail}
+ * ABI (0.31): РѕС€РёР±РєР° СѓРїР»РѕС‚РЅРµРЅР° РґРѕ 8 Р±Р°Р№С‚.
+ *   cvn_allocator : 16 Р±Р°Р№С‚  {vtable, state}
+ *   cvn_string    : 40 Р±Р°Р№С‚  {ptr, len, cap, alloc}
+ *   cvn_error     : 8 Р±Р°Р№С‚   {code, origin, detail}
  */
 #ifndef CVNRT_H
 #define CVNRT_H
@@ -13,8 +13,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
-/* «Функция не возвращает управление» без привязки к C11/C++ в публичных
-   заголовках (cvn_panic_cstr и подобные). */
+/* В«Р¤СѓРЅРєС†РёСЏ РЅРµ РІРѕР·РІСЂР°С‰Р°РµС‚ СѓРїСЂР°РІР»РµРЅРёРµВ» Р±РµР· РїСЂРёРІСЏР·РєРё Рє C11/C++ РІ РїСѓР±Р»РёС‡РЅС‹С…
+   Р·Р°РіРѕР»РѕРІРєР°С… (cvn_panic_cstr Рё РїРѕРґРѕР±РЅС‹Рµ). */
 #if !defined(CVN_NORETURN)
 #  if defined(__cplusplus)
 #    define CVN_NORETURN [[noreturn]]
@@ -29,7 +29,7 @@
 extern "C" {
 #endif
 
-/* Коды ошибок; порядок совпадает с docs/DESIGN.md §5.1. */
+/* РљРѕРґС‹ РѕС€РёР±РѕРє; РїРѕСЂСЏРґРѕРє СЃРѕРІРїР°РґР°РµС‚ СЃ docs/DESIGN.md В§5.1. */
 enum {
   CVN_OK             = 0,
   CVN_ERR_OOM        = 1,
@@ -57,18 +57,18 @@ typedef struct cvn_allocator {
 
 struct cvn_allocator_vtable {
   uint32_t abi_version;
-  uint32_t flags; /* bit0: alloc зануляет; bit2: потокобезопасен */
+  uint32_t flags; /* bit0: alloc Р·Р°РЅСѓР»СЏРµС‚; bit2: РїРѕС‚РѕРєРѕР±РµР·РѕРїР°СЃРµРЅ */
   const char *name;
   void *(*alloc)(void *state, size_t size, size_t align);
   void *(*realloc)(void *state, void *oldp, size_t old_size,
                    size_t new_size, size_t align);
   void  (*free)(void *state, void *p, size_t size);
-  /* abi_version >= 2: освобождение состояния и отладочные теги. */
+  /* abi_version >= 2: РѕСЃРІРѕР±РѕР¶РґРµРЅРёРµ СЃРѕСЃС‚РѕСЏРЅРёСЏ Рё РѕС‚Р»Р°РґРѕС‡РЅС‹Рµ С‚РµРіРё. */
   void  (*destroy)(void *state);
   void  (*tag)(void *state, const char *tag, const char *where);
 };
 
-/* NUL-инвариант: ptr[len] == '\0', cap >= len + 1. */
+/* NUL-РёРЅРІР°СЂРёР°РЅС‚: ptr[len] == '\0', cap >= len + 1. */
 typedef struct cvn_string {
   char *ptr;
   int64_t len;
@@ -76,8 +76,8 @@ typedef struct cvn_string {
   cvn_allocator alloc;
 } cvn_string;
 
-/* UTF-16: code units uint16_t, NUL-инвариант ptr[len] == 0,
-   cap — размер буфера в байтах (>= (len + 1) * 2). */
+/* UTF-16: code units uint16_t, NUL-РёРЅРІР°СЂРёР°РЅС‚ ptr[len] == 0,
+   cap вЂ” СЂР°Р·РјРµСЂ Р±СѓС„РµСЂР° РІ Р±Р°Р№С‚Р°С… (>= (len + 1) * 2). */
 typedef struct cvn_wstring {
   uint16_t *ptr;
   int64_t len;
@@ -85,16 +85,16 @@ typedef struct cvn_wstring {
   cvn_allocator alloc;
 } cvn_wstring;
 
-/* Валидная пустая строка: ptr[len] == '\0', cap = 1, аллокатор нулевой. */
+/* Р’Р°Р»РёРґРЅР°СЏ РїСѓСЃС‚Р°СЏ СЃС‚СЂРѕРєР°: ptr[len] == '\0', cap = 1, Р°Р»Р»РѕРєР°С‚РѕСЂ РЅСѓР»РµРІРѕР№. */
 extern const cvn_string cvn_str_empty;
 
-/* Пустая UTF-16-строка: ptr[len] == 0, cap = 2, аллокатор нулевой. */
+/* РџСѓСЃС‚Р°СЏ UTF-16-СЃС‚СЂРѕРєР°: ptr[len] == 0, cap = 2, Р°Р»Р»РѕРєР°С‚РѕСЂ РЅСѓР»РµРІРѕР№. */
 extern const cvn_wstring cvn_wstr_empty;
 
-/* Часть форматированного вывода: текст, целое, bool или строка.
-   Массив частей собирает кодогенератор `print`; аллокаций нет. */
+/* Р§Р°СЃС‚СЊ С„РѕСЂРјР°С‚РёСЂРѕРІР°РЅРЅРѕРіРѕ РІС‹РІРѕРґР°: С‚РµРєСЃС‚, С†РµР»РѕРµ, bool РёР»Рё СЃС‚СЂРѕРєР°.
+   РњР°СЃСЃРёРІ С‡Р°СЃС‚РµР№ СЃРѕР±РёСЂР°РµС‚ РєРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂ `print`; Р°Р»Р»РѕРєР°С†РёР№ РЅРµС‚. */
 typedef struct cvn_print_part {
-  int32_t kind; /* 0 — текст, 1 — int, 2 — bool, 3 — string */
+  int32_t kind; /* 0 вЂ” С‚РµРєСЃС‚, 1 вЂ” int, 2 вЂ” bool, 3 вЂ” string */
   int64_t i;
   const char *ptr;
   int64_t len;
@@ -105,10 +105,10 @@ cvn_print_part cvn_pp_int(int64_t v);
 cvn_print_part cvn_pp_bool(bool v);
 cvn_print_part cvn_pp_str(cvn_string s);
 
-/* Ошибка: 8 байт. `origin` — индекс в таблице происхождения (0 = нет),
-   `detail` — 32-битная нагрузка (errno/WinError/смещение/0). Поля читаются
-   через accessor'ы: тип `code` сужен до uint16_t, прямой доступ из старого
-   C-кода несовместим по ABI. */
+/* РћС€РёР±РєР°: 8 Р±Р°Р№С‚. `origin` вЂ” РёРЅРґРµРєСЃ РІ С‚Р°Р±Р»РёС†Рµ РїСЂРѕРёСЃС…РѕР¶РґРµРЅРёСЏ (0 = РЅРµС‚),
+   `detail` вЂ” 32-Р±РёС‚РЅР°СЏ РЅР°РіСЂСѓР·РєР° (errno/WinError/СЃРјРµС‰РµРЅРёРµ/0). РџРѕР»СЏ С‡РёС‚Р°СЋС‚СЃСЏ
+   С‡РµСЂРµР· accessor'С‹: С‚РёРї `code` СЃСѓР¶РµРЅ РґРѕ uint16_t, РїСЂСЏРјРѕР№ РґРѕСЃС‚СѓРї РёР· СЃС‚Р°СЂРѕРіРѕ
+   C-РєРѕРґР° РЅРµСЃРѕРІРјРµСЃС‚РёРј РїРѕ ABI. */
 typedef struct cvn_error {
   uint16_t code;
   uint16_t origin;
@@ -121,18 +121,18 @@ static inline uint32_t cvn_error_origin(cvn_error e) {
 }
 static inline int32_t cvn_error_detail(cvn_error e) { return e.detail; }
 
-/* Таблица происхождения: генерируется компилятором, регистрируется при старте.
-   Индекс 0 — «нет происхождения» (ошибки рантайма: await, panic, errno). */
+/* РўР°Р±Р»РёС†Р° РїСЂРѕРёСЃС…РѕР¶РґРµРЅРёСЏ: РіРµРЅРµСЂРёСЂСѓРµС‚СЃСЏ РєРѕРјРїРёР»СЏС‚РѕСЂРѕРј, СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚СЃСЏ РїСЂРё СЃС‚Р°СЂС‚Рµ.
+   РРЅРґРµРєСЃ 0 вЂ” В«РЅРµС‚ РїСЂРѕРёСЃС…РѕР¶РґРµРЅРёСЏВ» (РѕС€РёР±РєРё СЂР°РЅС‚Р°Р№РјР°: await, panic, errno). */
 typedef struct cvn_errdiag {
-  const char *origin;  /* "file:line" — готовая статическая строка */
-  const char *message; /* NULL — стандартное сообщение по коду */
+  const char *origin;  /* "file:line" вЂ” РіРѕС‚РѕРІР°СЏ СЃС‚Р°С‚РёС‡РµСЃРєР°СЏ СЃС‚СЂРѕРєР° */
+  const char *message; /* NULL вЂ” СЃС‚Р°РЅРґР°СЂС‚РЅРѕРµ СЃРѕРѕР±С‰РµРЅРёРµ РїРѕ РєРѕРґСѓ */
 } cvn_errdiag;
 
-/* Встроенная карта процедур (cvn-map-1): заполняется кодогенератором при
-   lineMapEnabled (debug по умолчанию, --line-map в release) и регистрируется
-   из main/библиотечной инициализации. Запись с cname == NULL — маркер конца
-   модуля: addr сразу за последней процедурой модуля. Рантайм расшифровывает
-   по этой таблице адреса backtrace (procedure at file:line). */
+/* Р’СЃС‚СЂРѕРµРЅРЅР°СЏ РєР°СЂС‚Р° РїСЂРѕС†РµРґСѓСЂ (cvn-map-1): Р·Р°РїРѕР»РЅСЏРµС‚СЃСЏ РєРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂРѕРј РїСЂРё
+   lineMapEnabled (debug РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ, --line-map РІ release) Рё СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚СЃСЏ
+   РёР· main/Р±РёР±Р»РёРѕС‚РµС‡РЅРѕР№ РёРЅРёС†РёР°Р»РёР·Р°С†РёРё. Р—Р°РїРёСЃСЊ СЃ cname == NULL вЂ” РјР°СЂРєРµСЂ РєРѕРЅС†Р°
+   РјРѕРґСѓР»СЏ: addr СЃСЂР°Р·Сѓ Р·Р° РїРѕСЃР»РµРґРЅРµР№ РїСЂРѕС†РµРґСѓСЂРѕР№ РјРѕРґСѓР»СЏ. Р Р°РЅС‚Р°Р№Рј СЂР°СЃС€РёС„СЂРѕРІС‹РІР°РµС‚
+   РїРѕ СЌС‚РѕР№ С‚Р°Р±Р»РёС†Рµ Р°РґСЂРµСЃР° backtrace (procedure at file:line). */
 typedef struct cvn_map_proc {
   const void *addr;
   const char *cname;
@@ -140,14 +140,14 @@ typedef struct cvn_map_proc {
   int line;
 } cvn_map_proc;
 void cvn_rt_set_map_table(const cvn_map_proc *procs, int count);
-/* n-я процедура образа (порядок cgen: модули по имени, процедуры как в
-   модуле); NULL, если карты нет или n вне диапазона. Нужна процедурным
-   таймерам: id в cvn_prof_enter/exit — это номер процедуры в этой карте. */
+/* n-СЏ РїСЂРѕС†РµРґСѓСЂР° РѕР±СЂР°Р·Р° (РїРѕСЂСЏРґРѕРє cgen: РјРѕРґСѓР»Рё РїРѕ РёРјРµРЅРё, РїСЂРѕС†РµРґСѓСЂС‹ РєР°Рє РІ
+   РјРѕРґСѓР»Рµ); NULL, РµСЃР»Рё РєР°СЂС‚С‹ РЅРµС‚ РёР»Рё n РІРЅРµ РґРёР°РїР°Р·РѕРЅР°. РќСѓР¶РЅР° РїСЂРѕС†РµРґСѓСЂРЅС‹Рј
+   С‚Р°Р№РјРµСЂР°Рј: id РІ cvn_prof_enter/exit вЂ” СЌС‚Рѕ РЅРѕРјРµСЂ РїСЂРѕС†РµРґСѓСЂС‹ РІ СЌС‚РѕР№ РєР°СЂС‚Рµ. */
 const cvn_map_proc *cvn_rt_map_proc(int n);
 
-/* Hot-allocations (поле hotAllocations в cvn-stats.json): топ сайтов
-   аллокаций debug-аллокатора — число и байты за всю жизнь процесса.
-   Заполняет cvn_dbg_hot_snapshot (cvnrt_debug.c, weak в cvnrt_stats.c). */
+/* Hot-allocations (РїРѕР»Рµ hotAllocations РІ cvn-stats.json): С‚РѕРї СЃР°Р№С‚РѕРІ
+   Р°Р»Р»РѕРєР°С†РёР№ debug-Р°Р»Р»РѕРєР°С‚РѕСЂР° вЂ” С‡РёСЃР»Рѕ Рё Р±Р°Р№С‚С‹ Р·Р° РІСЃСЋ Р¶РёР·РЅСЊ РїСЂРѕС†РµСЃСЃР°.
+   Р—Р°РїРѕР»РЅСЏРµС‚ cvn_dbg_hot_snapshot (cvnrt_debug.c, weak РІ cvnrt_stats.c). */
 typedef struct cvn_stats_hot_alloc {
   const char *site;
   const char *tag;
@@ -175,7 +175,7 @@ typedef struct cvn_result_wstring {
   } u;
 } cvn_result_wstring;
 
-/* !Rune (uint32_t) и !int — канонические типы: cgen их не дублирует. */
+/* !Rune (uint32_t) Рё !int вЂ” РєР°РЅРѕРЅРёС‡РµСЃРєРёРµ С‚РёРїС‹: cgen РёС… РЅРµ РґСѓР±Р»РёСЂСѓРµС‚. */
 typedef struct cvn_result_u32 {
   uint32_t tag;
   uint32_t _pad;
@@ -194,7 +194,7 @@ typedef struct cvn_result_i64 {
   } u;
 } cvn_result_i64;
 
-/* !ptr T — указатель (в C хранится как void*, конверсия в T* неявная). */
+/* !ptr T вЂ” СѓРєР°Р·Р°С‚РµР»СЊ (РІ C С…СЂР°РЅРёС‚СЃСЏ РєР°Рє void*, РєРѕРЅРІРµСЂСЃРёСЏ РІ T* РЅРµСЏРІРЅР°СЏ). */
 typedef struct cvn_result_ptr {
   uint32_t tag;
   uint32_t _pad;
@@ -210,6 +210,7 @@ cvn_allocator     cvn_page_allocator(void);
 cvn_allocator     cvn_fixed_allocator(void *buf, int64_t size);
 cvn_allocator     cvn_arena_allocator(cvn_allocator backing, int64_t chunk);
 cvn_allocator     cvn_stack_allocator(cvn_allocator backing, int64_t size);
+cvn_allocator     cvn_limit_allocator(cvn_allocator backing, int64_t limit);
 cvn_allocator     cvn_debug_allocator(cvn_allocator backing);
 
 cvn_result_ptr    cvn_alloc_bytes(cvn_allocator a, int64_t n);
@@ -222,19 +223,19 @@ cvn_result_ptr    cvn_realloc_bytes(cvn_allocator a, void *p, int64_t oldn,
 cvn_result_ptr    cvn_realloc_aligned(cvn_allocator a, void *p, int64_t oldn,
                                       int64_t newn, int64_t align);
 void              cvn_free_bytes(cvn_allocator a, void *p, int64_t n);
-/* free с сайтом вызова: debug-аллокатор печатает его в отчёте о повторном
- * освобождении. Для остальных аллокаторов where игнорируется. */
+/* free СЃ СЃР°Р№С‚РѕРј РІС‹Р·РѕРІР°: debug-Р°Р»Р»РѕРєР°С‚РѕСЂ РїРµС‡Р°С‚Р°РµС‚ РµРіРѕ РІ РѕС‚С‡С‘С‚Рµ Рѕ РїРѕРІС‚РѕСЂРЅРѕРј
+ * РѕСЃРІРѕР±РѕР¶РґРµРЅРёРё. Р”Р»СЏ РѕСЃС‚Р°Р»СЊРЅС‹С… Р°Р»Р»РѕРєР°С‚РѕСЂРѕРІ where РёРіРЅРѕСЂРёСЂСѓРµС‚СЃСЏ. */
 void              cvn_free_tagged(cvn_allocator a, void *p, int64_t n,
                                   const char *where);
-/* Проверка destroy по адресу, который уже вернулся аллокатору. Вызывается
- * только из debug-сборки (см. сгенерированный C); на не-debug указателях
- * (стек, статика) ничего не делает. */
+/* РџСЂРѕРІРµСЂРєР° destroy РїРѕ Р°РґСЂРµСЃСѓ, РєРѕС‚РѕСЂС‹Р№ СѓР¶Рµ РІРµСЂРЅСѓР»СЃСЏ Р°Р»Р»РѕРєР°С‚РѕСЂСѓ. Р’С‹Р·С‹РІР°РµС‚СЃСЏ
+ * С‚РѕР»СЊРєРѕ РёР· debug-СЃР±РѕСЂРєРё (СЃРј. СЃРіРµРЅРµСЂРёСЂРѕРІР°РЅРЅС‹Р№ C); РЅР° РЅРµ-debug СѓРєР°Р·Р°С‚РµР»СЏС…
+ * (СЃС‚РµРє, СЃС‚Р°С‚РёРєР°) РЅРёС‡РµРіРѕ РЅРµ РґРµР»Р°РµС‚. */
 void              cvn_dbg_check_destroy(void *p, const char *type_name,
                                         const char *where);
-/* Контракт destroy: ровно один раз. В debug объект после уничтожения
- * заполняется отравой, а вход в destroy проверяет её и завершает процесс
- * кодом 3. В release проверок и заполнения нет: объект после destroy
- * не используется. */
+/* РљРѕРЅС‚СЂР°РєС‚ destroy: СЂРѕРІРЅРѕ РѕРґРёРЅ СЂР°Р·. Р’ debug РѕР±СЉРµРєС‚ РїРѕСЃР»Рµ СѓРЅРёС‡С‚РѕР¶РµРЅРёСЏ
+ * Р·Р°РїРѕР»РЅСЏРµС‚СЃСЏ РѕС‚СЂР°РІРѕР№, Р° РІС…РѕРґ РІ destroy РїСЂРѕРІРµСЂСЏРµС‚ РµС‘ Рё Р·Р°РІРµСЂС€Р°РµС‚ РїСЂРѕС†РµСЃСЃ
+ * РєРѕРґРѕРј 3. Р’ release РїСЂРѕРІРµСЂРѕРє Рё Р·Р°РїРѕР»РЅРµРЅРёСЏ РЅРµС‚: РѕР±СЉРµРєС‚ РїРѕСЃР»Рµ destroy
+ * РЅРµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ. */
 void              cvn_dbg_destroy_site(const char *where);
 void              cvn_dbg_destroy_begin(void *p, int64_t size,
                                         const char *type_name);
@@ -245,30 +246,30 @@ void              cvn_fixed_reset(cvn_allocator a);
 void              cvn_fixed_destroy(cvn_allocator a);
 void              cvn_arena_reset(cvn_allocator a);
 void              cvn_arena_destroy(cvn_allocator a);
-/* Трафик arenaAllocator: запрошенные байты и число выделений всего и с
-   последнего reset (для не-арены — 0). Отчёт при reset/destroy печатается
-   при CVN_ARENA_STATS=1. */
+/* РўСЂР°С„РёРє arenaAllocator: Р·Р°РїСЂРѕС€РµРЅРЅС‹Рµ Р±Р°Р№С‚С‹ Рё С‡РёСЃР»Рѕ РІС‹РґРµР»РµРЅРёР№ РІСЃРµРіРѕ Рё СЃ
+   РїРѕСЃР»РµРґРЅРµРіРѕ reset (РґР»СЏ РЅРµ-Р°СЂРµРЅС‹ вЂ” 0). РћС‚С‡С‘С‚ РїСЂРё reset/destroy РїРµС‡Р°С‚Р°РµС‚СЃСЏ
+   РїСЂРё CVN_ARENA_STATS=1. */
 int64_t           cvn_arena_traffic(cvn_allocator a);
 int64_t           cvn_arena_alloc_count(cvn_allocator a);
 int64_t           cvn_arena_traffic_since_reset(cvn_allocator a);
 int64_t           cvn_stack_mark(cvn_allocator a);
 void              cvn_stack_reset(cvn_allocator a, int64_t mark);
 void              cvn_stack_destroy(cvn_allocator a);
-/* trackingAllocator: обёртка над аллокатором, считающая живые блоки и байты,
-   суммарный трафик, пик и сайты аллокаций (метки cvn_alloc_tagged). */
+/* trackingAllocator: РѕР±С‘СЂС‚РєР° РЅР°Рґ Р°Р»Р»РѕРєР°С‚РѕСЂРѕРј, СЃС‡РёС‚Р°СЋС‰Р°СЏ Р¶РёРІС‹Рµ Р±Р»РѕРєРё Рё Р±Р°Р№С‚С‹,
+   СЃСѓРјРјР°СЂРЅС‹Р№ С‚СЂР°С„РёРє, РїРёРє Рё СЃР°Р№С‚С‹ Р°Р»Р»РѕРєР°С†РёР№ (РјРµС‚РєРё cvn_alloc_tagged). */
 cvn_allocator     cvn_tracking_allocator(cvn_allocator backing, cvn_string label);
 int64_t           cvn_tracking_live_blocks(cvn_allocator a);
 int64_t           cvn_tracking_live_bytes(cvn_allocator a);
 int64_t           cvn_tracking_total_bytes(cvn_allocator a);
 int64_t           cvn_tracking_peak_bytes(cvn_allocator a);
 const char       *cvn_tracking_label(cvn_allocator a);
-/* Сводка в stderr: label, живые/трафик/пик, топ-N сайтов по байтам. */
+/* РЎРІРѕРґРєР° РІ stderr: label, Р¶РёРІС‹Рµ/С‚СЂР°С„РёРє/РїРёРє, С‚РѕРї-N СЃР°Р№С‚РѕРІ РїРѕ Р±Р°Р№С‚Р°Рј. */
 void              cvn_tracking_report(cvn_allocator a);
 
 bool              cvn_debug_check(cvn_allocator a);
 int64_t           cvn_debug_report(cvn_allocator a);
-/* Бюджет памяти debug-аллокатора: bytes > 0 — максимум живых байт,
-   превышение фатально (exit 3 + cvn-report.json); bytes <= 0 снимает лимит. */
+/* Р‘СЋРґР¶РµС‚ РїР°РјСЏС‚Рё debug-Р°Р»Р»РѕРєР°С‚РѕСЂР°: bytes > 0 вЂ” РјР°РєСЃРёРјСѓРј Р¶РёРІС‹С… Р±Р°Р№С‚,
+   РїСЂРµРІС‹С€РµРЅРёРµ С„Р°С‚Р°Р»СЊРЅРѕ (exit 3 + cvn-report.json); bytes <= 0 СЃРЅРёРјР°РµС‚ Р»РёРјРёС‚. */
 void              cvn_alloc_limit(cvn_allocator a, int64_t bytes);
 void              cvn_debug_fail_on_leak(cvn_allocator a);
 void              cvn_debug_destroy(cvn_allocator a);
@@ -283,7 +284,7 @@ void              cvn_mem_copy(void *dst, void *src, int64_t n);
 uint8_t           cvn_mem_byte(void *p, int64_t i);
 void              cvn_mem_set_byte(void *p, int64_t i, uint8_t v);
 
-/* --- Fiber executor: задачи, пул воркеров, event loop ------------------ */
+/* --- Fiber executor: Р·Р°РґР°С‡Рё, РїСѓР» РІРѕСЂРєРµСЂРѕРІ, event loop ------------------ */
 
 typedef struct cvn_task cvn_task;
 typedef void (*cvn_task_fn)(void *env);
@@ -291,7 +292,7 @@ typedef cvn_error (*cvn_main_fn)(void);
 
 enum { CVN_IO_READ = 1, CVN_IO_WRITE = 2, CVN_IO_ERR = 4 };
 
-/* Модель потоков программы (числа синхронизированы с cvnc/threads.nim). */
+/* РњРѕРґРµР»СЊ РїРѕС‚РѕРєРѕРІ РїСЂРѕРіСЂР°РјРјС‹ (С‡РёСЃР»Р° СЃРёРЅС…СЂРѕРЅРёР·РёСЂРѕРІР°РЅС‹ СЃ cvnc/threads.nim). */
 typedef enum {
   CVN_THREADS_FIBER = 0,
   CVN_THREADS_TASKS = 1,
@@ -305,56 +306,56 @@ cvn_task *cvn_task_spawn_ex(cvn_task_fn fn, const void *env,
                             int64_t env_size, int64_t result_size,
                             int32_t no_lock);
 
-/* Вид буфера результата задачи: нужен, чтобы panic внутри задачи вернулся
-   через await как error.Panic, а не завершил процесс. Задачи, порождённые
-   кодогенератором, всегда ERROR_KIND (!void) или TAGGED_KIND (cvn_result_*);
-   OPAQUE_KIND — корневая задача, C-код и всё, что порождено через
-   cvn_task_spawn/cvn_task_spawn_ex (там сохраняется прежняя семантика). */
+/* Р’РёРґ Р±СѓС„РµСЂР° СЂРµР·СѓР»СЊС‚Р°С‚Р° Р·Р°РґР°С‡Рё: РЅСѓР¶РµРЅ, С‡С‚РѕР±С‹ panic РІРЅСѓС‚СЂРё Р·Р°РґР°С‡Рё РІРµСЂРЅСѓР»СЃСЏ
+   С‡РµСЂРµР· await РєР°Рє error.Panic, Р° РЅРµ Р·Р°РІРµСЂС€РёР» РїСЂРѕС†РµСЃСЃ. Р—Р°РґР°С‡Рё, РїРѕСЂРѕР¶РґС‘РЅРЅС‹Рµ
+   РєРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂРѕРј, РІСЃРµРіРґР° ERROR_KIND (!void) РёР»Рё TAGGED_KIND (cvn_result_*);
+   OPAQUE_KIND вЂ” РєРѕСЂРЅРµРІР°СЏ Р·Р°РґР°С‡Р°, C-РєРѕРґ Рё РІСЃС‘, С‡С‚Рѕ РїРѕСЂРѕР¶РґРµРЅРѕ С‡РµСЂРµР·
+   cvn_task_spawn/cvn_task_spawn_ex (С‚Р°Рј СЃРѕС…СЂР°РЅСЏРµС‚СЃСЏ РїСЂРµР¶РЅСЏСЏ СЃРµРјР°РЅС‚РёРєР°). */
 enum {
-  CVN_RESULT_ERROR_KIND = 0,  /* !void: cvn_error по смещению 0 */
-  CVN_RESULT_TAGGED_KIND = 1, /* cvn_result_*: tag=1, ошибка по смещению 8 */
-  CVN_RESULT_OPAQUE_KIND = 2  /* раскладка неизвестна */
+  CVN_RESULT_ERROR_KIND = 0,  /* !void: cvn_error РїРѕ СЃРјРµС‰РµРЅРёСЋ 0 */
+  CVN_RESULT_TAGGED_KIND = 1, /* cvn_result_*: tag=1, РѕС€РёР±РєР° РїРѕ СЃРјРµС‰РµРЅРёСЋ 8 */
+  CVN_RESULT_OPAQUE_KIND = 2  /* СЂР°СЃРєР»Р°РґРєР° РЅРµРёР·РІРµСЃС‚РЅР° */
 };
 
-/* Смещение поля err в сгенерированных cvn_result_*:
+/* РЎРјРµС‰РµРЅРёРµ РїРѕР»СЏ err РІ СЃРіРµРЅРµСЂРёСЂРѕРІР°РЅРЅС‹С… cvn_result_*:
    {uint32_t tag; uint32_t _pad; union { T ok; cvn_error err; } u;}. */
 #define CVN_RESULT_ERR_OFFSET 8
 
-/* stackless: тело доказано не паркуется (чистый калибр) — задача исполняется
-   прямым вызовом на стеке воркера, без фибры. Ставить 1 можно только из
-   кодогенератора, где это следует из анализа эффектов.
-   pool: домен-пул задачи (этап 7). -1 — наследовать пул порождающей задачи;
-   иначе id объявленного пула (0 — main). Задача исполняется только воркером
-   своего пула, нарушение — фатальная ошибка рантайма. */
+/* stackless: С‚РµР»Рѕ РґРѕРєР°Р·Р°РЅРѕ РЅРµ РїР°СЂРєСѓРµС‚СЃСЏ (С‡РёСЃС‚С‹Р№ РєР°Р»РёР±СЂ) вЂ” Р·Р°РґР°С‡Р° РёСЃРїРѕР»РЅСЏРµС‚СЃСЏ
+   РїСЂСЏРјС‹Рј РІС‹Р·РѕРІРѕРј РЅР° СЃС‚РµРєРµ РІРѕСЂРєРµСЂР°, Р±РµР· С„РёР±СЂС‹. РЎС‚Р°РІРёС‚СЊ 1 РјРѕР¶РЅРѕ С‚РѕР»СЊРєРѕ РёР·
+   РєРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂР°, РіРґРµ СЌС‚Рѕ СЃР»РµРґСѓРµС‚ РёР· Р°РЅР°Р»РёР·Р° СЌС„С„РµРєС‚РѕРІ.
+   pool: РґРѕРјРµРЅ-РїСѓР» Р·Р°РґР°С‡Рё (СЌС‚Р°Рї 7). -1 вЂ” РЅР°СЃР»РµРґРѕРІР°С‚СЊ РїСѓР» РїРѕСЂРѕР¶РґР°СЋС‰РµР№ Р·Р°РґР°С‡Рё;
+   РёРЅР°С‡Рµ id РѕР±СЉСЏРІР»РµРЅРЅРѕРіРѕ РїСѓР»Р° (0 вЂ” main). Р—Р°РґР°С‡Р° РёСЃРїРѕР»РЅСЏРµС‚СЃСЏ С‚РѕР»СЊРєРѕ РІРѕСЂРєРµСЂРѕРј
+   СЃРІРѕРµРіРѕ РїСѓР»Р°, РЅР°СЂСѓС€РµРЅРёРµ вЂ” С„Р°С‚Р°Р»СЊРЅР°СЏ РѕС€РёР±РєР° СЂР°РЅС‚Р°Р№РјР°. */
 cvn_task *cvn_task_spawn_typed(cvn_task_fn fn, const void *env,
                                int64_t env_size, int64_t result_size,
                                int32_t no_lock, int32_t result_kind,
                                int32_t stackless, int32_t detached,
                                int32_t pool);
 
-/* Освобождение хендла задачи. Хендл линеен: после обработки результата
-   `await` его нужно освободить ровно один раз. Отсоединённые задачи
-   (`discard spawn`) освобождаются рантаймом сами и release не требуют.
-   Без release запись живёт до завершения процесса (не падение, но утечка). */
+/* РћСЃРІРѕР±РѕР¶РґРµРЅРёРµ С…РµРЅРґР»Р° Р·Р°РґР°С‡Рё. РҐРµРЅРґР» Р»РёРЅРµРµРЅ: РїРѕСЃР»Рµ РѕР±СЂР°Р±РѕС‚РєРё СЂРµР·СѓР»СЊС‚Р°С‚Р°
+   `await` РµРіРѕ РЅСѓР¶РЅРѕ РѕСЃРІРѕР±РѕРґРёС‚СЊ СЂРѕРІРЅРѕ РѕРґРёРЅ СЂР°Р·. РћС‚СЃРѕРµРґРёРЅС‘РЅРЅС‹Рµ Р·Р°РґР°С‡Рё
+   (`discard spawn`) РѕСЃРІРѕР±РѕР¶РґР°СЋС‚СЃСЏ СЂР°РЅС‚Р°Р№РјРѕРј СЃР°РјРё Рё release РЅРµ С‚СЂРµР±СѓСЋС‚.
+   Р‘РµР· release Р·Р°РїРёСЃСЊ Р¶РёРІС‘С‚ РґРѕ Р·Р°РІРµСЂС€РµРЅРёСЏ РїСЂРѕС†РµСЃСЃР° (РЅРµ РїР°РґРµРЅРёРµ, РЅРѕ СѓС‚РµС‡РєР°). */
 void      cvn_task_release(cvn_task *t);
 
-/* Сколько записей задач живо прямо сейчас (включая корневую). После того как
-   все хендлы отпущены, остаётся 1 — корневая задача. Полезно для проверки
-   отсутствия утечки. */
+/* РЎРєРѕР»СЊРєРѕ Р·Р°РїРёСЃРµР№ Р·Р°РґР°С‡ Р¶РёРІРѕ РїСЂСЏРјРѕ СЃРµР№С‡Р°СЃ (РІРєР»СЋС‡Р°СЏ РєРѕСЂРЅРµРІСѓСЋ). РџРѕСЃР»Рµ С‚РѕРіРѕ РєР°Рє
+   РІСЃРµ С…РµРЅРґР»С‹ РѕС‚РїСѓС‰РµРЅС‹, РѕСЃС‚Р°С‘С‚СЃСЏ 1 вЂ” РєРѕСЂРЅРµРІР°СЏ Р·Р°РґР°С‡Р°. РџРѕР»РµР·РЅРѕ РґР»СЏ РїСЂРѕРІРµСЂРєРё
+   РѕС‚СЃСѓС‚СЃС‚РІРёСЏ СѓС‚РµС‡РєРё. */
 int64_t   cvn_task_live_count(void);
 void      cvn_task_finish_current(const void *result, int64_t result_size);
 void     *cvn_task_await(cvn_task *t);
 void      cvn_sleep_ms(int64_t ms);
 void      cvn_task_yield(void);
 
-/* Fiber-aware строковый канал (v0.12). */
+/* Fiber-aware СЃС‚СЂРѕРєРѕРІС‹Р№ РєР°РЅР°Р» (v0.12). */
 cvn_result_ptr    cvn_channel_new(cvn_allocator a, int64_t capacity);
 cvn_error         cvn_channel_send(void *state, cvn_string value);
 cvn_result_string cvn_channel_recv(void *state);
 void              cvn_channel_close(void *state);
 void              cvn_channel_free(void *state);
 
-/* Typed-array helpers для seq[T]. */
+/* Typed-array helpers РґР»СЏ seq[T]. */
 cvn_result_ptr    cvn_seq_alloc(cvn_allocator a, int64_t bytes,
                                 int64_t align);
 cvn_result_ptr    cvn_seq_realloc(cvn_allocator a, void *p,
@@ -366,11 +367,11 @@ void              cvn_seq_destroy_ptr_objs(void *seqp, int64_t ptrSize, int64_t 
 void             *cvn_null_ptr(void);
 int       cvn_worker_id(void);
 cvn_error cvn_error_make(int32_t code);
-/* Ошибка с происхождением: origin — индекс в зарегистрированной таблице. */
+/* РћС€РёР±РєР° СЃ РїСЂРѕРёСЃС…РѕР¶РґРµРЅРёРµРј: origin вЂ” РёРЅРґРµРєСЃ РІ Р·Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°РЅРЅРѕР№ С‚Р°Р±Р»РёС†Рµ. */
 cvn_error cvn_error_make_at(int32_t code, uint16_t origin);
-/* POSIX: ждать готовность дескриптора (epoll). Windows: сокеты работают через
-   IOCP, поэтому функция осталась legacy-совместимостью — опрашивает
-   готовность кооперативно, уступая воркер между проверками. */
+/* POSIX: Р¶РґР°С‚СЊ РіРѕС‚РѕРІРЅРѕСЃС‚СЊ РґРµСЃРєСЂРёРїС‚РѕСЂР° (epoll). Windows: СЃРѕРєРµС‚С‹ СЂР°Р±РѕС‚Р°СЋС‚ С‡РµСЂРµР·
+   IOCP, РїРѕСЌС‚РѕРјСѓ С„СѓРЅРєС†РёСЏ РѕСЃС‚Р°Р»Р°СЃСЊ legacy-СЃРѕРІРјРµСЃС‚РёРјРѕСЃС‚СЊСЋ вЂ” РѕРїСЂР°С€РёРІР°РµС‚
+   РіРѕС‚РѕРІРЅРѕСЃС‚СЊ РєРѕРѕРїРµСЂР°С‚РёРІРЅРѕ, СѓСЃС‚СѓРїР°СЏ РІРѕСЂРєРµСЂ РјРµР¶РґСѓ РїСЂРѕРІРµСЂРєР°РјРё. */
 int       cvn_task_wait_fd(int fd, uint32_t events);
 void      cvn_task_notify_fd_close(int fd);
 cvn_task *cvn_task_current(void);
@@ -380,22 +381,22 @@ void      cvn_task_panic_set_top(void *frame);
 cvn_error cvn_exec_run(cvn_main_fn fn, int workers, int stack_kb);
 cvn_error cvn_exec_run_mode(cvn_threads_mode mode, cvn_main_fn fn,
                             int workers, int stack_kb);
-/* Выбор переключателя контекста POSIX: 0 — ucontext (по умолчанию),
-   1 — рукописный asm x86-64. На Windows и не-x86-64 игнорируется. */
+/* Р’С‹Р±РѕСЂ РїРµСЂРµРєР»СЋС‡Р°С‚РµР»СЏ РєРѕРЅС‚РµРєСЃС‚Р° POSIX: 0 вЂ” ucontext (РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ),
+   1 вЂ” СЂСѓРєРѕРїРёСЃРЅС‹Р№ asm x86-64. РќР° Windows Рё РЅРµ-x86-64 РёРіРЅРѕСЂРёСЂСѓРµС‚СЃСЏ. */
 void cvn_exec_set_context_mode(int use_asm);
 
-/* Режим «крадущие лейны»: при 1 serial-lane пула может брать общую очередь и
-   красть параллельные задачи, оставаясь единственным исполнителем impure-
-   задач своего домена. По умолчанию 0 (поведение tmFiber не меняется). */
+/* Р РµР¶РёРј В«РєСЂР°РґСѓС‰РёРµ Р»РµР№РЅС‹В»: РїСЂРё 1 serial-lane РїСѓР»Р° РјРѕР¶РµС‚ Р±СЂР°С‚СЊ РѕР±С‰СѓСЋ РѕС‡РµСЂРµРґСЊ Рё
+   РєСЂР°СЃС‚СЊ РїР°СЂР°Р»Р»РµР»СЊРЅС‹Рµ Р·Р°РґР°С‡Рё, РѕСЃС‚Р°РІР°СЏСЃСЊ РµРґРёРЅСЃС‚РІРµРЅРЅС‹Рј РёСЃРїРѕР»РЅРёС‚РµР»РµРј impure-
+   Р·Р°РґР°С‡ СЃРІРѕРµРіРѕ РґРѕРјРµРЅР°. РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ 0 (РїРѕРІРµРґРµРЅРёРµ tmFiber РЅРµ РјРµРЅСЏРµС‚СЃСЏ). */
 void cvn_exec_set_stealing_lanes(int enabled);
 
-/* Число потоков event loop (сейчас Windows: несколько GQCS на одном IOCP; 1..16). */
+/* Р§РёСЃР»Рѕ РїРѕС‚РѕРєРѕРІ event loop (СЃРµР№С‡Р°СЃ Windows: РЅРµСЃРєРѕР»СЊРєРѕ GQCS РЅР° РѕРґРЅРѕРј IOCP; 1..16). */
 void cvn_exec_set_loop_workers(int count);
 
-/* Домены-пулы (этап 7). Таблица объявляется кодогенератором: пул 0 — main
-   (size игнорируется, ему достаётся остаток воркеров), остальные получают
-   size воркеров каждый (0 трактуется как 1). Общее число воркеров —
-   max(workers, 1 + сумма размеров), верхняя граница CVN_MAX_WORKERS. */
+/* Р”РѕРјРµРЅС‹-РїСѓР»С‹ (СЌС‚Р°Рї 7). РўР°Р±Р»РёС†Р° РѕР±СЉСЏРІР»СЏРµС‚СЃСЏ РєРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂРѕРј: РїСѓР» 0 вЂ” main
+   (size РёРіРЅРѕСЂРёСЂСѓРµС‚СЃСЏ, РµРјСѓ РґРѕСЃС‚Р°С‘С‚СЃСЏ РѕСЃС‚Р°С‚РѕРє РІРѕСЂРєРµСЂРѕРІ), РѕСЃС‚Р°Р»СЊРЅС‹Рµ РїРѕР»СѓС‡Р°СЋС‚
+   size РІРѕСЂРєРµСЂРѕРІ РєР°Р¶РґС‹Р№ (0 С‚СЂР°РєС‚СѓРµС‚СЃСЏ РєР°Рє 1). РћР±С‰РµРµ С‡РёСЃР»Рѕ РІРѕСЂРєРµСЂРѕРІ вЂ”
+   max(workers, 1 + СЃСѓРјРјР° СЂР°Р·РјРµСЂРѕРІ), РІРµСЂС…РЅСЏСЏ РіСЂР°РЅРёС†Р° CVN_MAX_WORKERS. */
 typedef struct cvn_pool_spec {
   const char *name;
   int32_t size;
@@ -405,61 +406,61 @@ cvn_error cvn_exec_run_pools(cvn_threads_mode mode, cvn_main_fn fn, int workers,
                              int stack_kb, const cvn_pool_spec *pools,
                              int pool_count);
 
-/* Домен текущей задачи/воркера; -1 вне исполнителя. */
+/* Р”РѕРјРµРЅ С‚РµРєСѓС‰РµР№ Р·Р°РґР°С‡Рё/РІРѕСЂРєРµСЂР°; -1 РІРЅРµ РёСЃРїРѕР»РЅРёС‚РµР»СЏ. */
 int         cvn_pool_id(void);
 int         cvn_pool_count(void);
-int         cvn_pool_size(int id);        /* -1, если пула нет */
-const char *cvn_pool_name(int id);        /* NULL, если пула нет */
-/* Автобаланс по семейству [base, base+count): минимальный depth, при
-   равенстве — round-robin курсор. Некорректный диапазон — фатальная ошибка. */
+int         cvn_pool_size(int id);        /* -1, РµСЃР»Рё РїСѓР»Р° РЅРµС‚ */
+const char *cvn_pool_name(int id);        /* NULL, РµСЃР»Рё РїСѓР»Р° РЅРµС‚ */
+/* РђРІС‚РѕР±Р°Р»Р°РЅСЃ РїРѕ СЃРµРјРµР№СЃС‚РІСѓ [base, base+count): РјРёРЅРёРјР°Р»СЊРЅС‹Р№ depth, РїСЂРё
+   СЂР°РІРµРЅСЃС‚РІРµ вЂ” round-robin РєСѓСЂСЃРѕСЂ. РќРµРєРѕСЂСЂРµРєС‚РЅС‹Р№ РґРёР°РїР°Р·РѕРЅ вЂ” С„Р°С‚Р°Р»СЊРЅР°СЏ РѕС€РёР±РєР°. */
 int         cvn_pool_pick(int base, int count);
-/* Жёсткий индекс в семействе: base + idx; выход за границы — фатальная ошибка. */
+/* Р–С‘СЃС‚РєРёР№ РёРЅРґРµРєСЃ РІ СЃРµРјРµР№СЃС‚РІРµ: base + idx; РІС‹С…РѕРґ Р·Р° РіСЂР°РЅРёС†С‹ вЂ” С„Р°С‚Р°Р»СЊРЅР°СЏ РѕС€РёР±РєР°. */
 int         cvn_pool_at(int base, int idx);
-/* Наблюдаемость домена: атомарный depth пула (-1, если пула нет) и сумма
-   по всем пулам; для cvn-stats и отладки. */
+/* РќР°Р±Р»СЋРґР°РµРјРѕСЃС‚СЊ РґРѕРјРµРЅР°: Р°С‚РѕРјР°СЂРЅС‹Р№ depth РїСѓР»Р° (-1, РµСЃР»Рё РїСѓР»Р° РЅРµС‚) Рё СЃСѓРјРјР°
+   РїРѕ РІСЃРµРј РїСѓР»Р°Рј; РґР»СЏ cvn-stats Рё РѕС‚Р»Р°РґРєРё. */
 int         cvn_pool_depth(int id);
 long long   cvn_pool_depth_total(void);
-/* Динамическое семейство доменов: материализуется в main до первых spawn;
-   забирает count воркеров из хвоста main. */
+/* Р”РёРЅР°РјРёС‡РµСЃРєРѕРµ СЃРµРјРµР№СЃС‚РІРѕ РґРѕРјРµРЅРѕРІ: РјР°С‚РµСЂРёР°Р»РёР·СѓРµС‚СЃСЏ РІ main РґРѕ РїРµСЂРІС‹С… spawn;
+   Р·Р°Р±РёСЂР°РµС‚ count РІРѕСЂРєРµСЂРѕРІ РёР· С…РІРѕСЃС‚Р° main. */
 void        cvn_pool_configure(int base, int count, const char *name);
 int         cvn_pool_family_count(int base);
 
-/* «Точка в коде» для watchdog (debug): дешёвый store статической строки.
-   В release кодогенератор метки не emit-ит, вызов становится no-op. */
+/* В«РўРѕС‡РєР° РІ РєРѕРґРµВ» РґР»СЏ watchdog (debug): РґРµС€С‘РІС‹Р№ store СЃС‚Р°С‚РёС‡РµСЃРєРѕР№ СЃС‚СЂРѕРєРё.
+   Р’ release РєРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂ РјРµС‚РєРё РЅРµ emit-РёС‚, РІС‹Р·РѕРІ СЃС‚Р°РЅРѕРІРёС‚СЃСЏ no-op. */
 void        cvn_task_mark(const char *where);
-/* Паника: запомнить последнюю метку (вызывает cvn_task_mark) и подключить
-   провайдера контекста фибры (регистрирует исполнитель, если слинкован).
-   Так cvnrt_panic.c не зависит от cvnrt_fiber.c в release-сборках. */
+/* РџР°РЅРёРєР°: Р·Р°РїРѕРјРЅРёС‚СЊ РїРѕСЃР»РµРґРЅСЋСЋ РјРµС‚РєСѓ (РІС‹Р·С‹РІР°РµС‚ cvn_task_mark) Рё РїРѕРґРєР»СЋС‡РёС‚СЊ
+   РїСЂРѕРІР°Р№РґРµСЂР° РєРѕРЅС‚РµРєСЃС‚Р° С„РёР±СЂС‹ (СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚ РёСЃРїРѕР»РЅРёС‚РµР»СЊ, РµСЃР»Рё СЃР»РёРЅРєРѕРІР°РЅ).
+   РўР°Рє cvnrt_panic.c РЅРµ Р·Р°РІРёСЃРёС‚ РѕС‚ cvnrt_fiber.c РІ release-СЃР±РѕСЂРєР°С…. */
 void        cvn_panic_note_mark(const char *where);
-/* Контекст фибры для паники и cvn-report.json: пул, воркер, последняя метка.
-   Провайдер регистрирует исполнитель фибр, если он слинкован. */
+/* РљРѕРЅС‚РµРєСЃС‚ С„РёР±СЂС‹ РґР»СЏ РїР°РЅРёРєРё Рё cvn-report.json: РїСѓР», РІРѕСЂРєРµСЂ, РїРѕСЃР»РµРґРЅСЏСЏ РјРµС‚РєР°.
+   РџСЂРѕРІР°Р№РґРµСЂ СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚ РёСЃРїРѕР»РЅРёС‚РµР»СЊ С„РёР±СЂ, РµСЃР»Рё РѕРЅ СЃР»РёРЅРєРѕРІР°РЅ. */
 typedef struct cvn_panic_info_s {
-  const char *pool;   /* имя пула; NULL вне исполнителя */
-  int worker;         /* номер воркера; -1 вне исполнителя */
-  const char *mark;   /* последняя метка cvn_task_mark; NULL или "" */
+  const char *pool;   /* РёРјСЏ РїСѓР»Р°; NULL РІРЅРµ РёСЃРїРѕР»РЅРёС‚РµР»СЏ */
+  int worker;         /* РЅРѕРјРµСЂ РІРѕСЂРєРµСЂР°; -1 РІРЅРµ РёСЃРїРѕР»РЅРёС‚РµР»СЏ */
+  const char *mark;   /* РїРѕСЃР»РµРґРЅСЏСЏ РјРµС‚РєР° cvn_task_mark; NULL РёР»Рё "" */
 } cvn_panic_info;
 typedef void (*cvn_panic_info_fn)(cvn_panic_info *out);
 void        cvn_panic_set_info_fn(cvn_panic_info_fn fn);
-/* Заполнить контекст текущего потока: mark всегда, pool/worker — если
-   исполнитель слинкован и зарегистрировал провайдера. */
+/* Р—Р°РїРѕР»РЅРёС‚СЊ РєРѕРЅС‚РµРєСЃС‚ С‚РµРєСѓС‰РµРіРѕ РїРѕС‚РѕРєР°: mark РІСЃРµРіРґР°, pool/worker вЂ” РµСЃР»Рё
+   РёСЃРїРѕР»РЅРёС‚РµР»СЊ СЃР»РёРЅРєРѕРІР°РЅ Рё Р·Р°СЂРµРіРёСЃС‚СЂРёСЂРѕРІР°Р» РїСЂРѕРІР°Р№РґРµСЂР°. */
 void        cvn_panic_get_info(cvn_panic_info *out);
 
-/* --- Трассировка событий (CVN_TRACE=1) ------------------------------------
- * Кольцо фиксированного размера (128 записей, в отчёт попадают последние
- * 100): spawn, park/unpark, fd_wait, отправка/приём канала и крупные
- * аллокации debug-аллокатора (>= 64 КиБ). Включение читается из CVN_TRACE
- * один раз при первом обращении (не "0"/"false"/"off"); пока выключено,
- * cvn_trace_event сразу возвращается. Память не выделяется; запись хвоста
- * trace[] в cvn-report.json — последние 100 событий с временем в мкс от
- * первого обращения. Предназначено, чтобы агент видел, что происходило перед
- * зависанием, без внешней трассировки. */
+/* --- РўСЂР°СЃСЃРёСЂРѕРІРєР° СЃРѕР±С‹С‚РёР№ (CVN_TRACE=1) ------------------------------------
+ * РљРѕР»СЊС†Рѕ С„РёРєСЃРёСЂРѕРІР°РЅРЅРѕРіРѕ СЂР°Р·РјРµСЂР° (128 Р·Р°РїРёСЃРµР№, РІ РѕС‚С‡С‘С‚ РїРѕРїР°РґР°СЋС‚ РїРѕСЃР»РµРґРЅРёРµ
+ * 100): spawn, park/unpark, fd_wait, РѕС‚РїСЂР°РІРєР°/РїСЂРёС‘Рј РєР°РЅР°Р»Р° Рё РєСЂСѓРїРЅС‹Рµ
+ * Р°Р»Р»РѕРєР°С†РёРё debug-Р°Р»Р»РѕРєР°С‚РѕСЂР° (>= 64 РљРёР‘). Р’РєР»СЋС‡РµРЅРёРµ С‡РёС‚Р°РµС‚СЃСЏ РёР· CVN_TRACE
+ * РѕРґРёРЅ СЂР°Р· РїСЂРё РїРµСЂРІРѕРј РѕР±СЂР°С‰РµРЅРёРё (РЅРµ "0"/"false"/"off"); РїРѕРєР° РІС‹РєР»СЋС‡РµРЅРѕ,
+ * cvn_trace_event СЃСЂР°Р·Сѓ РІРѕР·РІСЂР°С‰Р°РµС‚СЃСЏ. РџР°РјСЏС‚СЊ РЅРµ РІС‹РґРµР»СЏРµС‚СЃСЏ; Р·Р°РїРёСЃСЊ С…РІРѕСЃС‚Р°
+ * trace[] РІ cvn-report.json вЂ” РїРѕСЃР»РµРґРЅРёРµ 100 СЃРѕР±С‹С‚РёР№ СЃ РІСЂРµРјРµРЅРµРј РІ РјРєСЃ РѕС‚
+ * РїРµСЂРІРѕРіРѕ РѕР±СЂР°С‰РµРЅРёСЏ. РџСЂРµРґРЅР°Р·РЅР°С‡РµРЅРѕ, С‡С‚РѕР±С‹ Р°РіРµРЅС‚ РІРёРґРµР», С‡С‚Рѕ РїСЂРѕРёСЃС…РѕРґРёР»Рѕ РїРµСЂРµРґ
+ * Р·Р°РІРёСЃР°РЅРёРµРј, Р±РµР· РІРЅРµС€РЅРµР№ С‚СЂР°СЃСЃРёСЂРѕРІРєРё. */
 int         cvn_trace_enabled(void);
 void        cvn_trace_event(const char *kind, const char *detail);
 
-/* --- Онлайн-наблюдение (CVN_SNAPSHOT_ENABLE=1) -----------------------------
- * Нить-наблюдатель читает cvnctl.json из CVN_REPORT_DIR, пишет PID в
- * cvn-pid.txt и снимает cvn-mem-1/cvn-prof-1 без остановки программы.
- * cvn_diag_* — программный API модуля core/diag. */
+/* --- РћРЅР»Р°Р№РЅ-РЅР°Р±Р»СЋРґРµРЅРёРµ (CVN_SNAPSHOT_ENABLE=1) -----------------------------
+ * РќРёС‚СЊ-РЅР°Р±Р»СЋРґР°С‚РµР»СЊ С‡РёС‚Р°РµС‚ cvnctl.json РёР· CVN_REPORT_DIR, РїРёС€РµС‚ PID РІ
+ * cvn-pid.txt Рё СЃРЅРёРјР°РµС‚ cvn-mem-1/cvn-prof-1 Р±РµР· РѕСЃС‚Р°РЅРѕРІРєРё РїСЂРѕРіСЂР°РјРјС‹.
+ * cvn_diag_* вЂ” РїСЂРѕРіСЂР°РјРјРЅС‹Р№ API РјРѕРґСѓР»СЏ core/diag. */
 typedef struct cvn_mem_totals {
   unsigned long long liveBlocks;
   unsigned long long liveBytes;
@@ -471,21 +472,37 @@ typedef void (*cvn_live_block_fn)(void *ctx, const void *addr,
                                   unsigned long long size,
                                   const char *tag, const char *where);
 
-/* Обход живых блоков debug-аллокатора под его блокировкой. Возвращает число
-   переданных блоков; totals может быть NULL. */
+/* РћР±С…РѕРґ Р¶РёРІС‹С… Р±Р»РѕРєРѕРІ debug-Р°Р»Р»РѕРєР°С‚РѕСЂР° РїРѕРґ РµРіРѕ Р±Р»РѕРєРёСЂРѕРІРєРѕР№. Р’РѕР·РІСЂР°С‰Р°РµС‚ С‡РёСЃР»Рѕ
+   РїРµСЂРµРґР°РЅРЅС‹С… Р±Р»РѕРєРѕРІ; totals РјРѕР¶РµС‚ Р±С‹С‚СЊ NULL. */
 int cvn_dbg_live_visit(cvn_live_block_fn fn, void *ctx,
                        cvn_mem_totals *totals);
+/* id С‚РµРєСѓС‰РµРіРѕ С„РёР±РµСЂР° (РїРѕ TLS РёСЃРїРѕР»РЅРёС‚РµР»СЏ; -1 вЂ” РЅРµ РІ С„РёР±РµСЂ-Р·Р°РґР°С‡Рµ РёР»Рё
+   РёСЃРїРѕР»РЅРёС‚РµР»СЊ РЅРµ СЃР»РёРЅРєРѕРІР°РЅ). РЎР»Р°Р±РѕРµ РѕР±СЂР°С‰РµРЅРёРµ: Р±РµР· cvnrt_fiber.c вЂ” -1. */
+int cvn_fiber_current_id(void);
+/* Р Р°Р·Р±РёРІРєР° Р¶РёРІС‹С… Р±Р»РѕРєРѕРІ debug-Р°Р»Р»РѕРєР°С‚РѕСЂР° РїРѕ id С„РёР±РµСЂР° (-1 вЂ” РІРЅРµ Р·Р°РґР°С‡Рё). */
+int cvn_dbg_live_by_fiber(int *out_fiber, unsigned long long *out_blocks,
+                          unsigned long long *out_bytes, int max);
+/* РђРіСЂРµРіР°С‚С‹ Р°Р»Р»РѕРєР°С†РёР№ РїРѕ С†РµРїРѕС‡РєРµ РєР°РґСЂРѕРІ (CVN_ALLOC_STACKS=1): РІС‹Р·С‹РІР°РµС‚ fn
+   РґР»СЏ РєР°Р¶РґРѕРіРѕ СЃР°Р№С‚Р°; frames вЂ” Р°РґСЂРµСЃР° РєР°РґСЂРѕРІ (n <= 8). */
+typedef void (*cvn_alloc_site_fn)(void *ctx, void *const *frames, int n,
+                                  unsigned long long calls,
+                                  unsigned long long bytes);
+int cvn_dbg_alloc_sites(cvn_alloc_site_fn fn, void *ctx);
 
-/* Инициализация контура наблюдения (вызывается из cvn_rt_init всегда;
-   без CVN_SNAPSHOT_ENABLE=1 не создаёт нить и ничего не пишет). */
+/* РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ РєРѕРЅС‚СѓСЂР° РЅР°Р±Р»СЋРґРµРЅРёСЏ (РІС‹Р·С‹РІР°РµС‚СЃСЏ РёР· cvn_rt_init РІСЃРµРіРґР°;
+   Р±РµР· CVN_SNAPSHOT_ENABLE=1 РЅРµ СЃРѕР·РґР°С‘С‚ РЅРёС‚СЊ Рё РЅРёС‡РµРіРѕ РЅРµ РїРёС€РµС‚). */
 void cvn_rt_observe_init(void);
-/* Семплирующий профайлер (CVN_SAMPLE=1, CVN_SAMPLE_MS=10): cvn-sample-1. */
+/* Р РµРіРёСЃС‚СЂРёСЂСѓРµС‚ atexit-СЃРЅРёРјРѕРє cvn-mem-1.exit.json (CVN_SNAPSHOT_ENABLE=1);
+   РІС‹Р·С‹РІР°РµС‚СЃСЏ РґРѕ РёРЅРёС†РёР°Р»РёР·Р°С†РёРё debug-Р°Р»Р»РѕРєР°С‚РѕСЂР°, С‡С‚РѕР±С‹ СЃРЅРёРјРѕРє РїРёСЃР°Р»СЃСЏ РїРѕСЃР»Рµ
+   РѕС‚С‡С‘С‚Р° РѕР± СѓС‚РµС‡РєР°С…. */
+void cvn_rt_observe_atexit_init(void);
+/* РЎРµРјРїР»РёСЂСѓСЋС‰РёР№ РїСЂРѕС„Р°Р№Р»РµСЂ (CVN_SAMPLE=1, CVN_SAMPLE_MS=10): cvn-sample-1. */
 void cvn_sample_init(void);
 int  cvn_sample_enabled(void);
 int  cvn_sample_period_ms(void);
 void cvn_sample_tick(void);
-/* Периодический семпл из горячего пути воркера: не чаще раза в CVN_SAMPLE_MS
-   на воркера (проверка периода — каждая 64-я задача); mark — метка задачи. */
+/* РџРµСЂРёРѕРґРёС‡РµСЃРєРёР№ СЃРµРјРїР» РёР· РіРѕСЂСЏС‡РµРіРѕ РїСѓС‚Рё РІРѕСЂРєРµСЂР°: РЅРµ С‡Р°С‰Рµ СЂР°Р·Р° РІ CVN_SAMPLE_MS
+   РЅР° РІРѕСЂРєРµСЂР° (РїСЂРѕРІРµСЂРєР° РїРµСЂРёРѕРґР° вЂ” РєР°Р¶РґР°СЏ 64-СЏ Р·Р°РґР°С‡Р°); mark вЂ” РјРµС‚РєР° Р·Р°РґР°С‡Рё. */
 void cvn_sample_worker_tick(int worker_id, const char *mark);
 int  cvn_sample_dump(const char *label);
 typedef int (*cvn_sample_worker_provider_fn)(char *folded, size_t cap,
@@ -493,71 +510,75 @@ typedef int (*cvn_sample_worker_provider_fn)(char *folded, size_t cap,
 void cvn_sample_set_worker_provider(cvn_sample_worker_provider_fn fn);
 void cvn_sample_note(const char *folded, const char *self_name);
 void cvn_sample_add_self(const char *self_name);
-/* Программный API core/diag. */
+/* РџСЂРѕРіСЂР°РјРјРЅС‹Р№ API core/diag. */
 void cvn_diag_phase_mark(const char *name);
 void cvn_diag_snapshot_mem(const char *label);
 void cvn_diag_snapshot_prof(const char *label);
 
-/* Барьер stop-the-world для консистентного снимка памяти (cvn-mem-1).
-   cvn_rt_barrier_begin просит воркеров исполнителя встать на точках
-   безопасности (верх worker_loop, между задачами) и ждёт не дольше
-   timeout_ms (<=0 — 50 мс). Возвращает 1, если все воркеры остановлены (или
-   исполнителя нет и нет пользовательских OS-потоков), и 0 при таймауте или
-   живых OS-потоках мимо исполнителя — тогда снимок пишется с
-   consistent=false. cvn_rt_barrier_end снимает запрос и будит воркеров;
-   cvn_rt_barrier_last_pause_us — длительность последней паузы в мкс. */
+/* Р‘Р°СЂСЊРµСЂ stop-the-world РґР»СЏ РєРѕРЅСЃРёСЃС‚РµРЅС‚РЅРѕРіРѕ СЃРЅРёРјРєР° РїР°РјСЏС‚Рё (cvn-mem-1).
+   cvn_rt_barrier_begin РїСЂРѕСЃРёС‚ РІРѕСЂРєРµСЂРѕРІ РёСЃРїРѕР»РЅРёС‚РµР»СЏ РІСЃС‚Р°С‚СЊ РЅР° С‚РѕС‡РєР°С…
+   Р±РµР·РѕРїР°СЃРЅРѕСЃС‚Рё (РІРµСЂС… worker_loop, РјРµР¶РґСѓ Р·Р°РґР°С‡Р°РјРё) Рё Р¶РґС‘С‚ РЅРµ РґРѕР»СЊС€Рµ
+   timeout_ms (<=0 вЂ” 50 РјСЃ). Р’РѕР·РІСЂР°С‰Р°РµС‚ 1, РµСЃР»Рё РІСЃРµ РІРѕСЂРєРµСЂС‹ РѕСЃС‚Р°РЅРѕРІР»РµРЅС‹ (РёР»Рё
+   РёСЃРїРѕР»РЅРёС‚РµР»СЏ РЅРµС‚ Рё РЅРµС‚ РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёС… OS-РїРѕС‚РѕРєРѕРІ), Рё 0 РїСЂРё С‚Р°Р№РјР°СѓС‚Рµ РёР»Рё
+   Р¶РёРІС‹С… OS-РїРѕС‚РѕРєР°С… РјРёРјРѕ РёСЃРїРѕР»РЅРёС‚РµР»СЏ вЂ” С‚РѕРіРґР° СЃРЅРёРјРѕРє РїРёС€РµС‚СЃСЏ СЃ
+   consistent=false. cvn_rt_barrier_end СЃРЅРёРјР°РµС‚ Р·Р°РїСЂРѕСЃ Рё Р±СѓРґРёС‚ РІРѕСЂРєРµСЂРѕРІ;
+   cvn_rt_barrier_last_pause_us вЂ” РґР»РёС‚РµР»СЊРЅРѕСЃС‚СЊ РїРѕСЃР»РµРґРЅРµР№ РїР°СѓР·С‹ РІ РјРєСЃ. */
 int  cvn_rt_barrier_begin(int timeout_ms);
 void cvn_rt_barrier_end(void);
 int  cvn_rt_barrier_last_pause_us(void);
 int  cvn_rt_barrier_elapsed_us(void);
-/* Число живых пользовательских OS-потоков (cvn_thread_start), не считая
-   потоков самого рантайма (нить-наблюдатель, событийный цикл, воркеры). */
+/* Р§РёСЃР»Рѕ Р¶РёРІС‹С… РїРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёС… OS-РїРѕС‚РѕРєРѕРІ (cvn_thread_start), РЅРµ СЃС‡РёС‚Р°СЏ
+   РїРѕС‚РѕРєРѕРІ СЃР°РјРѕРіРѕ СЂР°РЅС‚Р°Р№РјР° (РЅРёС‚СЊ-РЅР°Р±Р»СЋРґР°С‚РµР»СЊ, СЃРѕР±С‹С‚РёР№РЅС‹Р№ С†РёРєР», РІРѕСЂРєРµСЂС‹). */
 int  cvn_rt_os_threads_live(void);
 
-/* --- Процедурные таймеры (CVN_PROF=1, только debug) -----------------------
- * Кодогенератор в debug оборачивает каждую достижимую процедуру вызовами
- * cvn_prof_enter(id) / cvn_prof_exit(id), где id — номер процедуры во
- * встроенной карте cvn_map_procs (cvn_rt_map_proc). По умолчанию таймеры
- * выключены: enter/exit сразу возвращаются. При CVN_PROF=1 (не "0"/"false"/
- * "off") накапливаются число вызовов и время (мкс, QPC на Windows,
- * CLOCK_MONOTONIC на POSIX): inclusive (вся процедура) и exclusive (без
- * дочерних вызовов). Память не выделяется: таблица фиксированного размера
- * CVN_PROF_TABLE_SIZE и теневой стек кадров CVN_PROF_STACK_DEPTH на поток;
- * сверх таблицы — счётный режим (overflow.calls/inclusive/exclusive и
- * stackOverflow/unmatchedExits), без имён. CVN_PROF_MAX=N (1..4096) сужает
- * активную часть таблицы — для проверки режима переполнения.
- * При выходе процесса пишется cvn-prof.json (схема cvn-prof-1) в
- * CVN_REPORT_DIR (по умолчанию build/): procs[], top[] (топ-N по exclusive),
- * modules[] (по файлам .conv), pools[] (по пулам исполнителя). Это coarse-
- * инструментация для агента, а не замена семплированию. */
+/* --- РџСЂРѕС†РµРґСѓСЂРЅС‹Рµ С‚Р°Р№РјРµСЂС‹ (CVN_PROF=1, С‚РѕР»СЊРєРѕ debug) -----------------------
+ * РљРѕРґРѕРіРµРЅРµСЂР°С‚РѕСЂ РІ debug РѕР±РѕСЂР°С‡РёРІР°РµС‚ РєР°Р¶РґСѓСЋ РґРѕСЃС‚РёР¶РёРјСѓСЋ РїСЂРѕС†РµРґСѓСЂСѓ РІС‹Р·РѕРІР°РјРё
+ * cvn_prof_enter(id) / cvn_prof_exit(id), РіРґРµ id вЂ” РЅРѕРјРµСЂ РїСЂРѕС†РµРґСѓСЂС‹ РІРѕ
+ * РІСЃС‚СЂРѕРµРЅРЅРѕР№ РєР°СЂС‚Рµ cvn_map_procs (cvn_rt_map_proc). РџРѕ СѓРјРѕР»С‡Р°РЅРёСЋ С‚Р°Р№РјРµСЂС‹
+ * РІС‹РєР»СЋС‡РµРЅС‹: enter/exit СЃСЂР°Р·Сѓ РІРѕР·РІСЂР°С‰Р°СЋС‚СЃСЏ. РџСЂРё CVN_PROF=1 (РЅРµ "0"/"false"/
+ * "off") РЅР°РєР°РїР»РёРІР°СЋС‚СЃСЏ С‡РёСЃР»Рѕ РІС‹Р·РѕРІРѕРІ Рё РІСЂРµРјСЏ (РјРєСЃ, QPC РЅР° Windows,
+ * CLOCK_MONOTONIC РЅР° POSIX): inclusive (РІСЃСЏ РїСЂРѕС†РµРґСѓСЂР°) Рё exclusive (Р±РµР·
+ * РґРѕС‡РµСЂРЅРёС… РІС‹Р·РѕРІРѕРІ). РџР°РјСЏС‚СЊ РЅРµ РІС‹РґРµР»СЏРµС‚СЃСЏ: С‚Р°Р±Р»РёС†Р° С„РёРєСЃРёСЂРѕРІР°РЅРЅРѕРіРѕ СЂР°Р·РјРµСЂР°
+ * CVN_PROF_TABLE_SIZE Рё С‚РµРЅРµРІРѕР№ СЃС‚РµРє РєР°РґСЂРѕРІ CVN_PROF_STACK_DEPTH РЅР° РїРѕС‚РѕРє;
+ * СЃРІРµСЂС… С‚Р°Р±Р»РёС†С‹ вЂ” СЃС‡С‘С‚РЅС‹Р№ СЂРµР¶РёРј (overflow.calls/inclusive/exclusive Рё
+ * stackOverflow/unmatchedExits), Р±РµР· РёРјС‘РЅ. CVN_PROF_MAX=N (1..4096) СЃСѓР¶Р°РµС‚
+ * Р°РєС‚РёРІРЅСѓСЋ С‡Р°СЃС‚СЊ С‚Р°Р±Р»РёС†С‹ вЂ” РґР»СЏ РїСЂРѕРІРµСЂРєРё СЂРµР¶РёРјР° РїРµСЂРµРїРѕР»РЅРµРЅРёСЏ.
+ * РџСЂРё РІС‹С…РѕРґРµ РїСЂРѕС†РµСЃСЃР° РїРёС€РµС‚СЃСЏ cvn-prof.json (СЃС…РµРјР° cvn-prof-1) РІ
+ * CVN_REPORT_DIR (РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ build/): procs[], top[] (С‚РѕРї-N РїРѕ exclusive),
+ * modules[] (РїРѕ С„Р°Р№Р»Р°Рј .conv), pools[] (РїРѕ РїСѓР»Р°Рј РёСЃРїРѕР»РЅРёС‚РµР»СЏ). Р­С‚Рѕ coarse-
+ * РёРЅСЃС‚СЂСѓРјРµРЅС‚Р°С†РёСЏ РґР»СЏ Р°РіРµРЅС‚Р°, Р° РЅРµ Р·Р°РјРµРЅР° СЃРµРјРїР»РёСЂРѕРІР°РЅРёСЋ. */
 #define CVN_PROF_TABLE_SIZE 4096
 #define CVN_PROF_STACK_DEPTH 256
 void        cvn_prof_enter(int id);
 void        cvn_prof_exit(int id);
-/* Live-дамп таблицы таймеров в cvn-prof-1.<label>.json (пустая метка —
-   cvn-prof-1.json) с полями ts/since; reset обнуляет счётчики после дампа.
-   Возвращает 0 при успехе, -1 если таймеры выключены/ошибка записи. */
+/* РџРѕР»СЊР·РѕРІР°С‚РµР»СЊСЃРєРёРµ СЂРµРіРёРѕРЅС‹ РІСЂРµРјРµРЅРё (core/diag regionBegin/regionEnd):
+   СЂР°Р±РѕС‚Р°СЋС‚ РІ debug Рё release РїСЂРё CVN_PROF=1, РїРѕРїР°РґР°СЋС‚ РІ regions[] РїСЂРѕС„РёР»СЏ. */
+void        cvn_prof_region_begin(const char *label);
+void        cvn_prof_region_end(void);
+/* Live-РґР°РјРї С‚Р°Р±Р»РёС†С‹ С‚Р°Р№РјРµСЂРѕРІ РІ cvn-prof-1.<label>.json (РїСѓСЃС‚Р°СЏ РјРµС‚РєР° вЂ”
+   cvn-prof-1.json) СЃ РїРѕР»СЏРјРё ts/since; reset РѕР±РЅСѓР»СЏРµС‚ СЃС‡С‘С‚С‡РёРєРё РїРѕСЃР»Рµ РґР°РјРїР°.
+   Р’РѕР·РІСЂР°С‰Р°РµС‚ 0 РїСЂРё СѓСЃРїРµС…Рµ, -1 РµСЃР»Рё С‚Р°Р№РјРµСЂС‹ РІС‹РєР»СЋС‡РµРЅС‹/РѕС€РёР±РєР° Р·Р°РїРёСЃРё. */
 int         cvn_prof_dump(const char *label, int reset);
 
-/* --- OS threads: без исполнителя, только ОС-примитивы -----------------
- * Режим {.threads: threads.}: поток создаётся ОС, планировщика и парковки нет.
- * Контракты (подробно — docs/THREADS.md):
- *   - тело потока — proc(ctx: pointer): !void; результаты — через разделяемую
- *     память, ошибка тела (включая Panic) возвращается из join;
- *   - хендл линеен: ровно один join, либо detach; повторный/перекрёстный
- *     вызов — UB. Деструктора у хендла нет: запись освобождает рантайм;
- *   - аллокатор хендла обязан пережить поток (запись освобождается из того
- *     потока, который отпустил последнюю ссылку);
- *   - join после Panic оставляет текст паники в TLS джойнера (panicMessage());
- *   - паника в отсоединённом потоке печатается в stderr и не убивает процесс.
- * В threads-сборке (-DCVN_THREADS_RUNTIME=1) fiber-единицы не линкуются. */
+/* --- OS threads: Р±РµР· РёСЃРїРѕР»РЅРёС‚РµР»СЏ, С‚РѕР»СЊРєРѕ РћРЎ-РїСЂРёРјРёС‚РёРІС‹ -----------------
+ * Р РµР¶РёРј {.threads: threads.}: РїРѕС‚РѕРє СЃРѕР·РґР°С‘С‚СЃСЏ РћРЎ, РїР»Р°РЅРёСЂРѕРІС‰РёРєР° Рё РїР°СЂРєРѕРІРєРё РЅРµС‚.
+ * РљРѕРЅС‚СЂР°РєС‚С‹ (РїРѕРґСЂРѕР±РЅРѕ вЂ” docs/THREADS.md):
+ *   - С‚РµР»Рѕ РїРѕС‚РѕРєР° вЂ” proc(ctx: pointer): !void; СЂРµР·СѓР»СЊС‚Р°С‚С‹ вЂ” С‡РµСЂРµР· СЂР°Р·РґРµР»СЏРµРјСѓСЋ
+ *     РїР°РјСЏС‚СЊ, РѕС€РёР±РєР° С‚РµР»Р° (РІРєР»СЋС‡Р°СЏ Panic) РІРѕР·РІСЂР°С‰Р°РµС‚СЃСЏ РёР· join;
+ *   - С…РµРЅРґР» Р»РёРЅРµРµРЅ: СЂРѕРІРЅРѕ РѕРґРёРЅ join, Р»РёР±Рѕ detach; РїРѕРІС‚РѕСЂРЅС‹Р№/РїРµСЂРµРєСЂС‘СЃС‚РЅС‹Р№
+ *     РІС‹Р·РѕРІ вЂ” UB. Р”РµСЃС‚СЂСѓРєС‚РѕСЂР° Сѓ С…РµРЅРґР»Р° РЅРµС‚: Р·Р°РїРёСЃСЊ РѕСЃРІРѕР±РѕР¶РґР°РµС‚ СЂР°РЅС‚Р°Р№Рј;
+ *   - Р°Р»Р»РѕРєР°С‚РѕСЂ С…РµРЅРґР»Р° РѕР±СЏР·Р°РЅ РїРµСЂРµР¶РёС‚СЊ РїРѕС‚РѕРє (Р·Р°РїРёСЃСЊ РѕСЃРІРѕР±РѕР¶РґР°РµС‚СЃСЏ РёР· С‚РѕРіРѕ
+ *     РїРѕС‚РѕРєР°, РєРѕС‚РѕСЂС‹Р№ РѕС‚РїСѓСЃС‚РёР» РїРѕСЃР»РµРґРЅСЋСЋ СЃСЃС‹Р»РєСѓ);
+ *   - join РїРѕСЃР»Рµ Panic РѕСЃС‚Р°РІР»СЏРµС‚ С‚РµРєСЃС‚ РїР°РЅРёРєРё РІ TLS РґР¶РѕР№РЅРµСЂР° (panicMessage());
+ *   - РїР°РЅРёРєР° РІ РѕС‚СЃРѕРµРґРёРЅС‘РЅРЅРѕРј РїРѕС‚РѕРєРµ РїРµС‡Р°С‚Р°РµС‚СЃСЏ РІ stderr Рё РЅРµ СѓР±РёРІР°РµС‚ РїСЂРѕС†РµСЃСЃ.
+ * Р’ threads-СЃР±РѕСЂРєРµ (-DCVN_THREADS_RUNTIME=1) fiber-РµРґРёРЅРёС†С‹ РЅРµ Р»РёРЅРєСѓСЋС‚СЃСЏ. */
 
 typedef cvn_error (*cvn_thread_fn)(void *ctx);
 
 cvn_result_ptr cvn_thread_start(cvn_allocator a, cvn_thread_fn fn,
                                 void *ctx, int64_t stack_bytes);
-cvn_error      cvn_thread_join(void *t);      /* освобождает запись */
-void           cvn_thread_detach(void *t);    /* освободит сама */
+cvn_error      cvn_thread_join(void *t);      /* РѕСЃРІРѕР±РѕР¶РґР°РµС‚ Р·Р°РїРёСЃСЊ */
+void           cvn_thread_detach(void *t);    /* РѕСЃРІРѕР±РѕРґРёС‚ СЃР°РјР° */
 int64_t        cvn_thread_self_id(void);
 void           cvn_thread_sleep_ms(int64_t ms);
 
@@ -603,7 +624,7 @@ cvn_error         cvn_io_println(cvn_string s);
 cvn_error         cvn_io_eprintln(cvn_string s);
 cvn_error         cvn_io_print_parts(const cvn_print_part *parts, int64_t n);
 
-/* UTF-8: декодирование, проверка, обратное кодирование. */
+/* UTF-8: РґРµРєРѕРґРёСЂРѕРІР°РЅРёРµ, РїСЂРѕРІРµСЂРєР°, РѕР±СЂР°С‚РЅРѕРµ РєРѕРґРёСЂРѕРІР°РЅРёРµ. */
 bool              cvn_utf8_validate(cvn_string s);
 cvn_result_u32    cvn_str_rune_at(cvn_string s, int64_t byte_idx);
 cvn_result_i64    cvn_str_rune_offset(cvn_string s, int64_t rune_idx);
@@ -611,7 +632,7 @@ int64_t           cvn_str_rune_len(cvn_string s);
 cvn_result_u32    cvn_rune_checked(int64_t x);
 cvn_result_string cvn_str_from_rune(cvn_allocator a, uint32_t r);
 
-/* UTF-16: конверсии, проверка, длина в code points. */
+/* UTF-16: РєРѕРЅРІРµСЂСЃРёРё, РїСЂРѕРІРµСЂРєР°, РґР»РёРЅР° РІ code points. */
 cvn_result_wstring cvn_wstr_from_utf8(cvn_allocator a, cvn_string s);
 cvn_result_string  cvn_wstr_to_utf8(cvn_allocator a, cvn_wstring s);
 void               cvn_wstr_destroy(cvn_wstring *s);
@@ -624,21 +645,21 @@ cvn_result_i64    cvn_error_i64(int32_t code);
 
 void              cvn_rt_init(void);
 void              cvn_rt_report_error(cvn_error e);
-/* Ошибка внутри defer/errdefer: репортится отдельным каналом (stderr) и не
-   подменяет исходную ошибку. original.code == 0 — успешный выход функции. */
+/* РћС€РёР±РєР° РІРЅСѓС‚СЂРё defer/errdefer: СЂРµРїРѕСЂС‚РёС‚СЃСЏ РѕС‚РґРµР»СЊРЅС‹Рј РєР°РЅР°Р»РѕРј (stderr) Рё РЅРµ
+   РїРѕРґРјРµРЅСЏРµС‚ РёСЃС…РѕРґРЅСѓСЋ РѕС€РёР±РєСѓ. original.code == 0 вЂ” СѓСЃРїРµС€РЅС‹Р№ РІС‹С…РѕРґ С„СѓРЅРєС†РёРё. */
 void              cvn_cleanup_failed(cvn_error original, cvn_error cleanup);
 void              cvn_rt_assert_fail(const char *where, const char *msg);
 void              cvn_panic(cvn_string msg);
 const char       *cvn_error_message(int32_t code);
-/* Регистрация таблицы происхождения (генерируется компилятором). */
+/* Р РµРіРёСЃС‚СЂР°С†РёСЏ С‚Р°Р±Р»РёС†С‹ РїСЂРѕРёСЃС…РѕР¶РґРµРЅРёСЏ (РіРµРЅРµСЂРёСЂСѓРµС‚СЃСЏ РєРѕРјРїРёР»СЏС‚РѕСЂРѕРј). */
 void              cvn_rt_set_diag_table(const cvn_errdiag *table, int count);
-/* "file:line" сайта fail или NULL, если происхождения нет. */
+/* "file:line" СЃР°Р№С‚Р° fail РёР»Рё NULL, РµСЃР»Рё РїСЂРѕРёСЃС…РѕР¶РґРµРЅРёСЏ РЅРµС‚. */
 const char       *cvn_error_origin_text(cvn_error e);
-/* Сообщение сайта fail либо стандартное сообщение по коду (не NULL). */
+/* РЎРѕРѕР±С‰РµРЅРёРµ СЃР°Р№С‚Р° fail Р»РёР±Рѕ СЃС‚Р°РЅРґР°СЂС‚РЅРѕРµ СЃРѕРѕР±С‰РµРЅРёРµ РїРѕ РєРѕРґСѓ (РЅРµ NULL). */
 const char       *cvn_error_text(cvn_error e);
-/* Путь ошибки (поле errorPath в cvn-report.json): кольцо последних сайтов
-   ошибки в TLS потока. Заполняется кодогенерацией при --error-path (debug):
-   push на fail и неявном propagate, reset при входе в catch. */
+/* РџСѓС‚СЊ РѕС€РёР±РєРё (РїРѕР»Рµ errorPath РІ cvn-report.json): РєРѕР»СЊС†Рѕ РїРѕСЃР»РµРґРЅРёС… СЃР°Р№С‚РѕРІ
+   РѕС€РёР±РєРё РІ TLS РїРѕС‚РѕРєР°. Р—Р°РїРѕР»РЅСЏРµС‚СЃСЏ РєРѕРґРѕРіРµРЅРµСЂР°С†РёРµР№ РїСЂРё --error-path (debug):
+   push РЅР° fail Рё РЅРµСЏРІРЅРѕРј propagate, reset РїСЂРё РІС…РѕРґРµ РІ catch. */
 void              cvn_err_path_push(const char *site);
 void              cvn_err_path_reset(void);
 int               cvn_err_path_count(void);

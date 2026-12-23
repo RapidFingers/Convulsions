@@ -71,6 +71,7 @@ typedef struct dbg_node {
   const char *tag;
   const char *where;
   const char *free_where;
+  int fiber; /* id фибера-аллокатора (-1 — вне фибер-задачи) */
   int64_t size;
   void *qbase;   /* backing base, пока блок в карантине (NULL — не в карантине) */
   size_t qtotal;
@@ -212,8 +213,67 @@ typedef struct {
   unsigned long long bytes;
 } dbg_hot_slot;
 
+#define CVN_AS_MAX 64
+#define CVN_AS_FRAMES 8
+typedef struct {
+  void *frames[CVN_AS_FRAMES];
+  int n;
+  unsigned long long calls;
+  unsigned long long bytes;
+} dbg_as_slot;
+static dbg_as_slot g_as[CVN_AS_MAX];
+static int g_as_n = 0;
+static int g_as_on = -1;
+
+static int dbg_alloc_stacks_on(void) {
+  const char *v;
+  if (g_as_on < 0) {
+    v = getenv("CVN_ALLOC_STACKS");
+    g_as_on = v != NULL && v[0] != '\0' && strcmp(v, "0") != 0 &&
+              strcmp(v, "false") != 0 && strcmp(v, "off") != 0;
+  }
+  return g_as_on;
+}
+
+static void dbg_alloc_site_note(size_t size) {
+  void *fr[CVN_AS_FRAMES];
+  int n, i;
+  if (!dbg_alloc_stacks_on())
+    return;
+  n = cvn_report_backtrace(fr, CVN_AS_FRAMES);
+  if (n <= 0)
+    return;
+  for (i = 0; i < g_as_n; i++) {
+    if (g_as[i].n == n &&
+        memcmp(g_as[i].frames, fr, (size_t)n * sizeof(void *)) == 0) {
+      g_as[i].calls++;
+      g_as[i].bytes += (unsigned long long)size;
+      return;
+    }
+  }
+  if (g_as_n < CVN_AS_MAX) {
+    memcpy(g_as[g_as_n].frames, fr, (size_t)n * sizeof(void *));
+    g_as[g_as_n].n = n;
+    g_as[g_as_n].calls = 1;
+    g_as[g_as_n].bytes = (unsigned long long)size;
+    g_as_n++;
+  }
+}
+
+int cvn_dbg_alloc_sites(cvn_alloc_site_fn fn, void *ctx) {
+  int i;
+  if (fn == NULL)
+    return 0;
+  dbg_lock();
+  for (i = 0; i < g_as_n; i++)
+    fn(ctx, g_as[i].frames, g_as[i].n, g_as[i].calls, g_as[i].bytes);
+  dbg_unlock();
+  return g_as_n;
+}
+
 static dbg_hot_slot g_hot[CVN_HOT_SLOTS];
 static int g_hot_n = 0;
+static int g_hot_drops = 0;
 
 static void dbg_hot_note_locked(const char *site, const char *tag,
                                 size_t size) {
@@ -225,8 +285,10 @@ static void dbg_hot_note_locked(const char *site, const char *tag,
       return;
     }
   }
-  if (g_hot_n >= CVN_HOT_SLOTS)
+  if (g_hot_n >= CVN_HOT_SLOTS) {
+    g_hot_drops++;
     return;
+  }
   g_hot[g_hot_n].site = site;
   g_hot[g_hot_n].tag = tag;
   g_hot[g_hot_n].count = 1;
@@ -273,8 +335,21 @@ int cvn_dbg_hot_snapshot(cvn_stats_hot_alloc *out, int max) {
   return k;
 }
 
+/* Полная статистика таблицы горячих аллокаций: сколько слотов занято и
+ * сколько аллокаций не поместилось (для поля truncated в cvn-stats-1).
+ * Вызывается из cvnrt_stats.c как weak-символ. */
+void cvn_dbg_hot_stats(int *total, int *dropped) {
+  dbg_lock();
+  if (total != NULL)
+    *total = g_hot_n;
+  if (dropped != NULL)
+    *dropped = g_hot_drops;
+  dbg_unlock();
+}
+
 static dbg_state *g_dbg_states = NULL;
 static dbg_state *g_global_dbg = NULL;
+static int g_leak_json_nonzero = 0;
 static int dbg_state_ok(dbg_state *s);
 
 /* Обход живых блоков для онлайн-снимка памяти (cvn-mem-1): под dbg_lock, без
@@ -313,6 +388,41 @@ int cvn_dbg_live_visit(cvn_live_block_fn fn, void *ctx,
   dbg_unlock();
   return count;
 }
+
+/* Разбивка живых блоков по фиберу (поле byFiber[] снимка cvn-mem-1):
+   out[].fiber — id фибера (-1 — вне задачи), out[].bytes/count — живые.
+   Возвращает число записей (не больше max). */
+int cvn_dbg_live_by_fiber(int *out_fiber, unsigned long long *out_blocks,
+                          unsigned long long *out_bytes, int max) {
+  dbg_state *s;
+  int n = 0, i;
+  if (max <= 0)
+    return 0;
+  dbg_lock();
+  for (s = g_dbg_states; s != NULL; s = s->next_global) {
+    dbg_node *cur;
+    if (!dbg_state_ok(s))
+      continue;
+    for (cur = s->live; cur != NULL; cur = cur->next) {
+      unsigned long long sz = (unsigned long long)(cur->size > 0 ? cur->size : 0);
+      for (i = 0; i < n; i++)
+        if (out_fiber[i] == cur->fiber)
+          break;
+      if (i == n) {
+        if (n >= max)
+          continue;
+        out_fiber[n] = cur->fiber;
+        out_blocks[n] = 0;
+        out_bytes[n] = 0;
+        n++;
+      }
+      out_blocks[i]++;
+      out_bytes[i] += sz;
+    }
+  }
+  dbg_unlock();
+  return n;
+}
 typedef struct cvn_dbg_tls {
   const char *tag;
   const char *where;
@@ -342,6 +452,15 @@ static void dbg_write_leak_json(dbg_state **states, int nstates);
 static dbg_hdr *hdr_of(void *p) {
   return (dbg_hdr *)((char *)p - CVN_DBG_HDR);
 }
+
+#if defined(__GNUC__) || defined(__clang__)
+extern int cvn_fiber_current_id(void) __attribute__((weak));
+static int dbg_current_fiber(void) {
+  return cvn_fiber_current_id != NULL ? cvn_fiber_current_id() : -1;
+}
+#else
+static int dbg_current_fiber(void) { return -1; }
+#endif
 
 static int dbg_state_ok(dbg_state *s) {
   return s != NULL && s->magic == CVN_DEBUG_MAGIC;
@@ -484,6 +603,7 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
     node->where = tls->where != NULL ? tls->where : "?";
   }
   node->free_where = NULL;
+  node->fiber = dbg_current_fiber();
   node->size = (int64_t)size;
   node->qnext = NULL;
   node->qbase = NULL;
@@ -492,6 +612,8 @@ static void *dbg_alloc(void *st, size_t size, size_t align) {
   s->live = node;
   h->node = node;
   dbg_hot_note_locked(node->where, node->tag, size);
+  if (dbg_alloc_stacks_on())
+    dbg_alloc_site_note(size);
   s->live_bytes += (int64_t)size;
   s->total_bytes += (int64_t)size;
   if (s->live_bytes > s->peak_bytes)
@@ -914,6 +1036,7 @@ static void dbg_write_leak_json(dbg_state **states, int nstates) {
   dir = getenv("CVN_REPORT_DIR");
   if (dir == NULL || dir[0] == '\0')
     dir = "build";
+  cvn_report_archive_artifact("cvn-leak.json", "cvn-leak-1", "leak");
   snprintf(path, sizeof path, "%s/cvn-leak.json", dir);
   f = fopen(path, "wb");
   if (f == NULL) {
@@ -942,6 +1065,8 @@ static void dbg_write_leak_json(dbg_state **states, int nstates) {
       bytes += cur->size;
     }
   }
+  if (blocks > 0)
+    g_leak_json_nonzero = 1;
   fprintf(f,
           "{\n  \"schema\": \"cvn-leak-1\",\n  \"blocks\": %lld,\n"
           "  \"bytes\": %lld,\n  \"sites\": [",
@@ -990,7 +1115,11 @@ static void dbg_write_leak_json(dbg_state **states, int nstates) {
   }
   if (!first)
     fputs("\n  ", f);
-  fputs("]\n}\n", f);
+  fputs("]", f);
+  if (g_destroy_reg_evictions > 0)
+    fprintf(f, ",\n  \"truncated\": { \"destroyedRegistry\": %lld }",
+            (long long)g_destroy_reg_evictions);
+  fputs("\n}\n", f);
   fclose(f);
   fprintf(stderr, "[debug allocator] leak JSON: %s\n", path);
   fflush(stderr);
@@ -1099,9 +1228,18 @@ static void dbg_atexit(void) {
   {
     dbg_state *all[128];
     int nall = 0;
-    for (s = g_dbg_states; s != NULL && nall < 128; s = s->next_global)
+    int64_t live_all = 0;
+    for (s = g_dbg_states; s != NULL && nall < 128; s = s->next_global) {
+      dbg_node *cur;
       all[nall++] = s;
-    dbg_write_leak_json(all, nall);
+      if (dbg_state_ok(s))
+        for (cur = s->live; cur != NULL; cur = cur->next)
+          live_all++;
+    }
+    /* Не затирать уже записанный непустой отчёт нулём: утечки могли быть
+       отчитаны при destroy отдельного аллокатора (например, defer d.destroy()). */
+    if (!(live_all == 0 && g_leak_json_nonzero))
+      dbg_write_leak_json(all, nall);
   }
   dbg_unlock();
   if (!leaked)

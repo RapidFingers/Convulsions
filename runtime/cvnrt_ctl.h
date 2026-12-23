@@ -17,7 +17,11 @@ extern "C" {
 
 enum {
   CVN_CTL_REG_TRACKING = 1,
-  CVN_CTL_REG_ARENA = 2
+  CVN_CTL_REG_ARENA = 2,
+  CVN_CTL_REG_FIXED = 3,
+  CVN_CTL_REG_STACK = 4,
+  CVN_CTL_REG_PAGE = 5,
+  CVN_CTL_REG_LIMIT = 6
 };
 
 /* mode 0 — накопить totals; mode 1 — записать JSON-объект в f (first

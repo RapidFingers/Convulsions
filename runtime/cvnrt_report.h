@@ -19,6 +19,14 @@ extern "C" {
 int cvn_report_write(const char *reason, int exitCode, const char *message,
                      const char *site, const cvn_panic_info *info);
 
+/* Архив прежнего артефакта перед перезаписью: файл name в CVN_REPORT_DIR
+ * (по умолчанию build/) переименовывается в name.<utc-ts>.json, а в
+ * cvn-artifacts.jsonl дописывается строка {ts, name, schema, command,
+ * archived}. Первая строка индекса — заголовок {"schema":"cvn-artifacts-1"}.
+ * Вызывается перед открытием канонического файла на запись. */
+void cvn_report_archive_artifact(const char *name, const char *schema,
+                                 const char *command);
+
 /* То же и немедленное завершение процесса с кодом exitCode. */
 CVN_NORETURN void cvn_report_fatal(const char *reason, int exitCode,
                                    const char *message, const char *site,

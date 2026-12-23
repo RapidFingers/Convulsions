@@ -1,0 +1,194 @@
+{
+  "schema": "cvn-analysis-1",
+  "artifacts": [
+    "cvn-mem-diff-1.json",
+    "cvn-mem-1.json",
+    "cvn-sample-1.json",
+    "cvn-prof-1.json",
+    "cvn-stats-1.json",
+    "cvn-bench-diff-1.json"
+  ],
+  "hypotheses": [
+    {
+      "id": "mem-growth",
+      "severity": "high",
+      "title": "Живая память растёт на сайте tests/fixtures/observe_artifacts/leak.conv:42",
+      "evidence": {
+        "deltaBytes": 800,
+        "deltaCount": 100,
+        "bytesPerSec": 13.3,
+        "tag": "Node"
+      },
+      "site": "tests/fixtures/observe_artifacts/leak.conv:42",
+      "suggestion": "Блоки типа Node не освобождаются: проверить defer/errdefer или передать арена-аллокатор запроса",
+      "suggestionEn": "Blocks of type Node are never freed: check defer/errdefer or route the request through an arena allocator",
+      "action": "use-arena-or-defer"
+    },
+    {
+      "id": "small-allocs",
+      "severity": "low",
+      "title": "Много живых блоков менее 64 байт: 100",
+      "evidence": {
+        "smallBlocks": 100,
+        "smallBytes": 3200.0
+      },
+      "site": "",
+      "suggestion": "Заменить мелкие аллокации на арену или пул объектов",
+      "suggestionEn": "Replace many small allocations with an arena or an object pool",
+      "action": "use-arena-or-pool"
+    },
+    {
+      "id": "hot-proc-self",
+      "severity": "high",
+      "title": "Горячая процедура cvn_m_slow: 42.5% self",
+      "evidence": {
+        "selfPct": 42.5,
+        "totalPct": 55.0,
+        "samples": 1000
+      },
+      "site": "tests/fixtures/observe_artifacts/slow.conv:17",
+      "suggestion": "Начать оптимизацию с процедуры cvn_m_slow (переиспользование буфера или алгоритм)",
+      "suggestionEn": "Start with procedure cvn_m_slow (buffer reuse or algorithm)",
+      "action": "optimize-hot-proc"
+    },
+    {
+      "id": "hot-proc-container",
+      "severity": "medium",
+      "title": "Время уплывает в вызываемые: cvn_m_container",
+      "evidence": {
+        "inclusive": 1000,
+        "exclusive": 10
+      },
+      "site": "tests/fixtures/observe_artifacts/slow.conv:10",
+      "suggestion": "Смотреть дерево вызовов процедуры cvn_m_container",
+      "suggestionEn": "Inspect the call tree of procedure cvn_m_container",
+      "action": "inspect-calltree"
+    },
+    {
+      "id": "fd-conflicts",
+      "severity": "medium",
+      "title": "fdConflicts=2: несколько задач ждут один дескриптор",
+      "evidence": {
+        "hypotheses": "fd-conflicts"
+      },
+      "site": "",
+      "suggestion": "Свести ожидания одного дескриптора в один event loop",
+      "suggestionEn": "Coalesce waits on the same descriptor into one event loop",
+      "action": "coalesce-fd-wait"
+    },
+    {
+      "id": "exec-imbalance",
+      "severity": "medium",
+      "title": "steals=0 при spawnedParallel=4: воркеры не крадут работу",
+      "evidence": {
+        "hypotheses": "steals-zero"
+      },
+      "site": "",
+      "suggestion": "Проверить размер пула и миграцию задач",
+      "suggestionEn": "Check pool size and work migration",
+      "action": "tune-pool"
+    },
+    {
+      "id": "watchdog-hits",
+      "severity": "medium",
+      "title": "watchdogHits=1: задача держала воркер дольше порога",
+      "evidence": {
+        "hypotheses": "watchdog-hits"
+      },
+      "site": "",
+      "suggestion": "Смотреть cvn-report.json (reason watchdog) и поле fibers",
+      "suggestionEn": "Inspect cvn-report.json (reason watchdog) and the fibers field",
+      "action": "inspect-watchdog"
+    },
+    {
+      "id": "alloc-in-loop",
+      "severity": "medium",
+      "title": "Аллокация в цикле: tests/fixtures/observe_artifacts/alloc.conv:9",
+      "evidence": {
+        "count": 200,
+        "bytes": 1600,
+        "tag": "Node"
+      },
+      "site": "tests/fixtures/observe_artifacts/alloc.conv:9",
+      "suggestion": "Вынести аллокацию из цикла, переиспользовать буфер или арену",
+      "suggestionEn": "Hoist the allocation out of the loop, reuse a buffer or use an arena",
+      "action": "hoist-allocation"
+    },
+    {
+      "id": "fine-grain-tasks",
+      "severity": "medium",
+      "title": "Переключений много выше выполненных задач",
+      "evidence": {
+        "contextSwitches": 5000,
+        "tasksDone": 100
+      },
+      "site": "",
+      "suggestion": "Слишком мелкое зерно spawn: укрупнить задачи",
+      "suggestionEn": "spawn granularity is too fine: coarsen tasks",
+      "action": "coarsen-tasks"
+    },
+    {
+      "id": "busy-loop",
+      "severity": "medium",
+      "title": "Активное ожидание вместо await/fd",
+      "evidence": {
+        "ioPolls": 5000,
+        "fdWaits": 10,
+        "loopRounds": 500,
+        "tasksDone": 100
+      },
+      "site": "",
+      "suggestion": "Перевести ожидание на await/fd",
+      "suggestionEn": "Replace busy polling with await/fd",
+      "action": "replace-polling-with-await"
+    },
+    {
+      "id": "bench-regression",
+      "severity": "high",
+      "title": "Регрессия производительности: 12.5% выше порога 5.0%",
+      "evidence": {
+        "deltaPct": 12.5,
+        "threshold": 5.0,
+        "journal": {
+          "file": "cvn-journal.jsonl",
+          "path": "build\\cvn-journal.jsonl",
+          "entries": 720,
+          "stages": [
+            {
+              "name": "импорт модулей",
+              "ms": 7
+            },
+            {
+              "name": "семантический анализ",
+              "ms": 4
+            },
+            {
+              "name": "понижение в HIR",
+              "ms": 3
+            },
+            {
+              "name": "генерация C",
+              "ms": 2
+            },
+            {
+              "name": "подготовка",
+              "ms": 21
+            },
+            {
+              "name": "компиляция C",
+              "ms": 23435
+            }
+          ],
+          "status": "ok",
+          "ts": "2026-12-23T07:57:42Z",
+          "entry": "bench\\echo_server\\echo_server.conv",
+          "release": false
+        }
+      },
+      "site": "",
+      "suggestion": "Связать с журналом сборки cvn-journal.jsonl",
+      "suggestionEn": "Correlate the regression with the build journal cvn-journal.jsonl",
+      "action": "bisect-regression"
+    }
+  ]
+}

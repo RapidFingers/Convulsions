@@ -1,5 +1,6 @@
 /* stackAllocator. */
 #include "cvnrt_alloc_internal.h"
+#include "cvnrt_ctl.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -12,8 +13,35 @@ typedef struct {
   char *buf;
   int64_t cap;
   int64_t off;
+  int64_t peak_off;
+  unsigned long long allocs;
+  unsigned long long total_bytes;
   int owner_pool; /* домен создания: stack не потокобезопасен */
 } stack_state;
+
+static void stack_visit(void *st, int mode, FILE *f, int *first,
+                        cvn_mem_totals *totals) {
+  stack_state *s = (stack_state *)st;
+  if (s == NULL || s->magic != CVN_STACK_MAGIC)
+    return;
+  if (mode == 0) {
+    if (totals != NULL) {
+      totals->liveBytes += (unsigned long long)(s->off > 0 ? s->off : 0);
+      totals->totalBytes += s->total_bytes;
+    }
+    return;
+  }
+  if (f != NULL) {
+    fputs(*first ? "\n    " : ",\n    ", f);
+    fprintf(f,
+            "{ \"label\": \"stack\", \"liveBytes\": %lld, \"peakBytes\": %lld, "
+            "\"totalBytes\": %llu, \"allocs\": %llu, \"frees\": 0 }",
+            (long long)(s->off > 0 ? s->off : 0),
+            (long long)(s->peak_off > 0 ? s->peak_off : 0),
+            s->total_bytes, s->allocs);
+    *first = 0;
+  }
+}
 
 static void *stack_alloc(void *st, size_t size, size_t align) {
   stack_state *s = (stack_state *)st;
@@ -26,6 +54,10 @@ static void *stack_alloc(void *st, size_t size, size_t align) {
   if (off < 0 || off + (int64_t)size > s->cap)
     return NULL;
   s->off = off + (int64_t)size;
+  if (s->off > s->peak_off)
+    s->peak_off = s->off;
+  s->allocs++;
+  s->total_bytes += (unsigned long long)size;
   return s->buf + off;
 }
 
@@ -61,6 +93,7 @@ static void stack_free(void *st, void *p, size_t size) {
 static void stack_destroy_state(void *st) {
   stack_state *s = (stack_state *)st;
   if (s != NULL && s->magic == CVN_STACK_MAGIC) {
+    cvn_ctl_unregister_allocator(CVN_CTL_REG_STACK, st);
     if (s->buf != NULL && s->backing.vtable != NULL &&
         s->backing.vtable->free != NULL)
       s->backing.vtable->free(s->backing.state, s->buf, (size_t)s->cap);
@@ -92,9 +125,13 @@ cvn_allocator cvn_stack_allocator(cvn_allocator backing, int64_t size) {
   s->buf = buf;
   s->cap = size;
   s->off = 0;
+  s->peak_off = 0;
+  s->allocs = 0;
+  s->total_bytes = 0;
   s->owner_pool = cvn_alloc_pool_now();
   a.vtable = &stack_vtable;
   a.state = s;
+  cvn_ctl_register_allocator(CVN_CTL_REG_STACK, s, stack_visit);
   return a;
 }
 

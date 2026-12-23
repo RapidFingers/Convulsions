@@ -242,7 +242,10 @@ struct cvn_fiber {
      моменту, когда кадры задачи разматываются, ожидающий мог уже освободить
      запись, и читать t->state здесь нельзя. */
   int completed;
+  int id; /* идентификатор фибры (для атрибуции аллокаций byFiber) */
 };
+
+static _Atomic int g_fiber_seq = 1;
 
 struct cvn_worker {
   int id;
@@ -2618,6 +2621,7 @@ static cvn_fiber *make_task_fiber(void) {
   cvn_fiber *f = (cvn_fiber *)calloc(1, sizeof *f);
   if (f == NULL)
     fatal("fiber allocation failed");
+  f->id = atomic_fetch_add_explicit(&g_fiber_seq, 1, memory_order_relaxed);
 #ifdef _WIN32
   {
     /* commit < reserve: фибра занимает память по факту, резерв остаётся
@@ -3544,6 +3548,13 @@ static void fatal_pool_mismatch(int task_pool, int worker_pool) {
   snprintf(buf, sizeof buf, "task of pool '%s' ran in pool '%s'",
            pool_name_of(task_pool), pool_name_of(worker_pool));
   fatal(buf);
+}
+
+/* id текущей фибры (поле struct cvn_fiber.id, заполняется при создании);
+   вне фибер-задачи — -1. */
+int cvn_fiber_current_id(void) {
+  cvn_fiber *f = fiber_tls()->fiber;
+  return f != NULL ? f->id : -1;
 }
 
 void cvn_task_mark(const char *where) {

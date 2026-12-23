@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #ifdef _WIN32
 #ifndef _WIN32_WINNT
@@ -37,7 +38,6 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
 #if defined(__linux__) || defined(__APPLE__)
 #include <execinfo.h>
@@ -662,6 +662,114 @@ __attribute__((constructor)) static void rep_signal_ctor(void) {
 }
 #endif
 
+static void rep_archive_dir(char *out, size_t cap) {
+  const char *dir = getenv("CVN_REPORT_DIR");
+  if (dir == NULL || dir[0] == '\0')
+    dir = "build";
+  snprintf(out, cap, "%s", dir);
+#ifdef _WIN32
+  (void)_mkdir(out);
+#else
+  (void)mkdir(out, 0755);
+#endif
+}
+
+static int rep_file_exists(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (f == NULL)
+    return 0;
+  fclose(f);
+  return 1;
+}
+
+void cvn_report_archive_artifact(const char *name, const char *schema,
+                                 const char *command) {
+  char dir[512];
+  char path[1024];
+  char backup[1280];
+  char base[256];
+  char ts[40];
+  char archived[320];
+  char index[1024];
+  char line[2048];
+  char logts[40];
+  const char *dot;
+  size_t n;
+  int attempt;
+  time_t now;
+  struct tm g;
+  FILE *f;
+
+  if (name == NULL || name[0] == '\0')
+    return;
+  rep_archive_dir(dir, sizeof dir);
+  snprintf(path, sizeof path, "%s/%s", dir, name);
+  now = time(NULL);
+#ifdef _WIN32
+  if (gmtime_s(&g, &now) != 0)
+    memset(&g, 0, sizeof g);
+#else
+  if (gmtime_r(&now, &g) == NULL)
+    memset(&g, 0, sizeof g);
+#endif
+  snprintf(ts, sizeof ts, "%04d%02d%02dT%02d%02d%02dZ", g.tm_year + 1900,
+           g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min, g.tm_sec);
+  snprintf(logts, sizeof logts, "%04d-%02d-%02dT%02d:%02d:%02dZ",
+           g.tm_year + 1900, g.tm_mon + 1, g.tm_mday, g.tm_hour, g.tm_min,
+           g.tm_sec);
+
+  archived[0] = '\0';
+  if (rep_file_exists(path)) {
+    /* Базовое имя без расширения .json: cvn-report.json -> cvn-report */
+    snprintf(base, sizeof base, "%s", name);
+    n = strlen(base);
+    if (n > 5 && strcmp(base + n - 5, ".json") == 0)
+      base[n - 5] = '\0';
+    for (attempt = 0; attempt < 100; attempt++) {
+      if (attempt == 0)
+        snprintf(backup, sizeof backup, "%s/%s.%s.json", dir, base, ts);
+      else
+        snprintf(backup, sizeof backup, "%s/%s.%s-%d.json", dir, base, ts,
+                 attempt);
+      if (!rep_file_exists(backup)) {
+        if (rename(path, backup) == 0) {
+          dot = strrchr(backup, '/');
+          snprintf(archived, sizeof archived, "%s",
+                   dot != NULL ? dot + 1 : backup);
+        }
+        break;
+      }
+    }
+  }
+
+  snprintf(index, sizeof index, "%s/cvn-artifacts.jsonl", dir);
+  if (!rep_file_exists(index)) {
+    f = fopen(index, "ab");
+    if (f != NULL) {
+      fputs("{\"schema\":\"cvn-artifacts-1\"}\n", f);
+      fclose(f);
+    }
+  }
+  f = fopen(index, "ab");
+  if (f == NULL)
+    return;
+  fputs("{\"ts\":", f);
+  rep_json_str(f, logts);
+  fputs(",\"name\":", f);
+  rep_json_str(f, name);
+  fputs(",\"schema\":", f);
+  rep_json_str(f, schema != NULL ? schema : "");
+  fputs(",\"command\":", f);
+  rep_json_str(f, command != NULL ? command : "");
+  if (archived[0] != '\0') {
+    fputs(",\"archived\":", f);
+    rep_json_str(f, archived);
+  }
+  fputs("}\n", f);
+  fclose(f);
+  (void)line;
+}
+
 int cvn_report_write(const char *reason, int exitCode, const char *message,
                      const char *site, const cvn_panic_info *info) {
   char path[1024];
@@ -673,6 +781,7 @@ int cvn_report_write(const char *reason, int exitCode, const char *message,
   dir = getenv("CVN_REPORT_DIR");
   if (dir == NULL || dir[0] == '\0')
     dir = "build";
+  cvn_report_archive_artifact("cvn-report.json", "cvn-report-1", reason);
   snprintf(path, sizeof path, "%s/cvn-report.json", dir);
   f = fopen(path, "wb");
   if (f == NULL) {

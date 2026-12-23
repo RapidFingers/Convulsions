@@ -9,8 +9,22 @@
 ## пишется diff-отчёт (cvn-bench-diff-1): регрессия выше порога — код 3.
 
 import std/[os, osproc, streams, strutils, json, times, monotimes, math,
-            algorithm]
-import options, diag
+            algorithm, tables]
+import options, diag, observe
+when defined(windows):
+  import std/winlean
+else:
+  type
+    BenchTimeval = object
+      tv_sec: clong
+      tv_usec: clong
+    BenchRusage = object
+      ru_utime: BenchTimeval
+      ru_stime: BenchTimeval
+      rest: array[32, clong]
+  proc getrusage(who: cint, usage: ptr BenchRusage): cint
+    {.importc: "getrusage", header: "<sys/resource.h>".}
+  const RUSAGE_CHILDREN_C = -1
 
 type
   BenchOptions* = object
@@ -222,17 +236,94 @@ proc benchBuild(entry, exe: string; workers: int): bool =
     return false
   result = true
 
+proc benchPercentile(xs: seq[float]; p: float): float =
+  if xs.len == 0:
+    return 0.0
+  var s = xs
+  s.sort()
+  let pos = p / 100.0 * float(s.len - 1)
+  let lo = int(floor(pos))
+  let hi = int(ceil(pos))
+  if lo == hi:
+    return s[lo]
+  s[lo] + (s[hi] - s[lo]) * (pos - float(lo))
+
+proc isHigherBetter(key: string): bool =
+  let k = key.toLowerAscii
+  for w in ["qps", "rps", "throughput", "ops", "rate", "score"]:
+    if w in k:
+      return true
+  false
+
+proc parseKeyValues(output: string): seq[(string, float)] =
+  var seen = initTable[string, float]()
+  var order: seq[string]
+  for line in output.splitLines():
+    for raw in line.split({' ', '\t', ',', ';'}):
+      let tok = raw.strip()
+      let eq = tok.find('=')
+      if eq <= 0 or eq >= tok.len - 1:
+        continue
+      let key = tok[0 ..< eq]
+      var ok = key.len > 0 and (key[0].isAlphaAscii or key[0] == '_')
+      for ch in key:
+        if not (ch.isAlphaNumeric or ch in {'_', '-', '.'}):
+          ok = false
+      if not ok:
+        continue
+      var val: float
+      try:
+        val = parseFloat(tok[eq + 1 .. ^1])
+      except ValueError:
+        continue
+      if val.isNaN or abs(val) > 1.0e300:
+        continue
+      if key notin seen:
+        order.add key
+      seen[key] = val
+  for k in order:
+    result.add (k, seen[k])
+
+when defined(windows):
+  proc getProcessTimes(hProcess: Handle, lpCreation, lpExit, lpKernel,
+                       lpUser: ptr FILETIME): WINBOOL
+    {.stdcall, dynlib: "kernel32", importc: "GetProcessTimes".}
+  proc ftMs(ft: FILETIME): float =
+    let v = (uint64(ft.dwHighDateTime) shl 32) or uint64(ft.dwLowDateTime)
+    float(v) / 10000.0
+else:
+  proc childrenCpuMs(): float =
+    var ru: BenchRusage
+    if getrusage(RUSAGE_CHILDREN_C, addr ru) != 0:
+      return 0.0
+    float(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) * 1000.0 +
+      float(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1000.0
+
 proc runOnce(exe, workDir: string): tuple[code: int, output: string,
-                                          ms: float] =
+                                          ms: float, cpuMs: float] =
   let t0 = getMonoTime()
+  when not defined(windows):
+    let cpu0 = childrenCpuMs()
   let p = startProcess(exe, workingDir = workDir, options = {poStdErrToStdOut})
+  when defined(windows):
+    let hproc = openProcess(0x0400, WINBOOL(0), DWORD(p.processID))
   let output = p.outputStream.readAll()
   let code = p.waitForExit()
+  when defined(windows):
+    var cpuMs = 0.0
+    if hproc != 0:
+      var c, e, k, u: FILETIME
+      if getProcessTimes(hproc, addr c, addr e, addr k, addr u) != 0:
+        cpuMs = ftMs(k) + ftMs(u)
+      discard closeHandle(hproc)
+  else:
+    let cpuMs = max(0.0, childrenCpuMs() - cpu0)
   p.close()
   let us = inMicroseconds(getMonoTime() - t0).float
   result.code = code
   result.output = output
   result.ms = us / 1000.0
+  result.cpuMs = cpuMs
 
 proc benchMain*(argv: seq[string]): int =
   let o = parseBench(argv)
@@ -253,15 +344,38 @@ proc benchMain*(argv: seq[string]): int =
       stderr.writeLine("cvn bench: прогрев завершился с кодом " & $r.code)
       return 1
   var samples: seq[float]
+  var cpuSamples: seq[float]
+  var metricSamples = initTable[string, seq[float]]()
+  var metricOrder: seq[string]
   for i in 0 ..< o.runs:
     let r = runOnce(exe, parentDir(entry))
     if r.code != 0:
       stderr.writeLine("cvn bench: прогон завершился с кодом " & $r.code)
       return 1
     samples.add r.ms
+    cpuSamples.add r.cpuMs
+    for (k, v) in parseKeyValues(r.output):
+      if k notin metricSamples:
+        metricOrder.add k
+      metricSamples[k].add v
   let med = benchMedian(samples)
+  let p50 = benchPercentile(samples, 50.0)
+  let p90 = benchPercentile(samples, 90.0)
+  let p99 = benchPercentile(samples, 99.0)
+  let cpuMed = benchMedian(cpuSamples)
   let mad = benchMad(samples, med)
   let outs = benchOutliers(samples, med, mad)
+  var metricsDoc = newJObject()
+  for k in metricOrder:
+    let xs = metricSamples[k]
+    var mo = newJObject()
+    mo["median"] = %benchMedian(xs)
+    mo["higherBetter"] = %isHigherBetter(k)
+    var sj2 = newJArray()
+    for x in xs:
+      sj2.add %x
+    mo["samples"] = sj2
+    metricsDoc[k] = mo
   var sum = 0.0
   var mn = samples[0]
   var mx = samples[0]
@@ -296,12 +410,17 @@ proc benchMain*(argv: seq[string]): int =
     "unit": "ms",
     "samples": sj,
     "median": %med,
+    "p50": %p50,
+    "p90": %p90,
+    "p99": %p99,
+    "cpuMs": %cpuMed,
     "mean": %mean,
     "min": %mn,
     "max": %mx,
     "mad": %mad,
     "outliers": oj,
-    "outlierRule": outs.rule
+    "outlierRule": outs.rule,
+    "metrics": metricsDoc
   }
   let outPath = if o.outPath.len > 0: o.outPath else: o.dir / "cvn-bench.json"
   let outDir = parentDir(outPath)
@@ -339,9 +458,66 @@ proc benchMain*(argv: seq[string]): int =
     fail("E-CLI", "", 0, 0, "в baseline нет поля median: " & o.baseline)
   let baseMed = baseDoc["median"].getFloat
   let deltaPct = if baseMed > 0.0: (med - baseMed) / baseMed * 100.0 else: 0.0
+  var metricRows = newJArray()
+  var anyReg = false
+  var anyImp = false
+  template addMetricRow(name, unit: string, baseVal, curVal: float,
+                        hasBase: bool, higherBetter: bool) =
+    block:
+      var st = "ok"
+      var dp = 0.0
+      if not hasBase:
+        st = "new"
+      elif baseVal > 0.0:
+        dp = (curVal - baseVal) / baseVal * 100.0
+        if higherBetter:
+          if dp < -o.threshold: st = "regression"
+          elif dp > o.threshold: st = "improvement"
+        else:
+          if dp > o.threshold: st = "regression"
+          elif dp < -o.threshold: st = "improvement"
+      if st == "regression":
+        anyReg = true
+      elif st == "improvement":
+        anyImp = true
+      var row = %*{"name": name, "unit": unit, "deltaPct": dp, "status": st}
+      if hasBase:
+        row["baseline"] = %baseVal
+      row["current"] = %curVal
+      metricRows.add row
+  addMetricRow("median", "ms", baseMed, med, true, false)
+  let hasP50 = baseDoc.hasKey("p50")
+  let bP50 = if hasP50: baseDoc["p50"].getFloat else: 0.0
+  addMetricRow("p50", "ms", bP50, p50, hasP50, false)
+  let hasP90 = baseDoc.hasKey("p90")
+  let bP90 = if hasP90: baseDoc["p90"].getFloat else: 0.0
+  addMetricRow("p90", "ms", bP90, p90, hasP90, false)
+  let hasP99 = baseDoc.hasKey("p99")
+  let bP99 = if hasP99: baseDoc["p99"].getFloat else: 0.0
+  addMetricRow("p99", "ms", bP99, p99, hasP99, false)
+  let hasCpu = baseDoc.hasKey("cpuMs")
+  let bCpu = if hasCpu: baseDoc["cpuMs"].getFloat else: 0.0
+  addMetricRow("cpuMs", "ms", bCpu, cpuMed, hasCpu, false)
+  for k in metricOrder:
+    let curVal = metricsDoc[k]["median"].getFloat
+    var hasB = false
+    var bVal = 0.0
+    if baseDoc.hasKey("metrics") and baseDoc["metrics"].kind == JObject and
+       baseDoc["metrics"].hasKey(k) and baseDoc["metrics"][k].kind == JObject and
+       baseDoc["metrics"][k].hasKey("median"):
+      hasB = true
+      bVal = baseDoc["metrics"][k]["median"].getFloat
+    addMetricRow(k, "", bVal, curVal, hasB, isHigherBetter(k))
+  if baseDoc.hasKey("metrics") and baseDoc["metrics"].kind == JObject:
+    for k, v in baseDoc["metrics"]:
+      if k notin metricSamples:
+        var row = %*{"name": k, "unit": "", "status": "gone"}
+        if v.kind == JObject and v.hasKey("median"):
+          row["baseline"] = v["median"]
+        metricRows.add row
   let status =
-    if deltaPct > o.threshold: "regression"
-    elif deltaPct < -o.threshold: "improvement"
+    if anyReg: "regression"
+    elif anyImp: "improvement"
     else: "ok"
   var envChanged = newJArray()
   if baseDoc.hasKey("environment") and baseDoc["environment"].kind == JObject:
@@ -359,10 +535,12 @@ proc benchMain*(argv: seq[string]): int =
     "current": {"file": outPath, "median": %med},
     "deltaPct": %deltaPct,
     "status": status,
+    "metrics": metricRows,
     "environmentChanged": envChanged
   }
   let diffPath = parentDir(outPath) / "cvn-bench-diff.json"
   writeFile(diffPath, pretty(diffDoc, 2) & "\n")
+  appendHistory("bench", parentDir(outPath))
   if not o.quiet:
     let sign = if deltaPct >= 0: "+" else: ""
     echo "сравнение с baseline: медиана " &

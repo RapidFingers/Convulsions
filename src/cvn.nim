@@ -28,7 +28,8 @@ proc usage() =
                          [--line-map|--no-line-map] [--error-path] [--keep-temp]
                          [-q|--quiet] [--verbose]
   cvn check <entry.conv> [флаги разрешения модулей и диагностик, как у build]
-  cvn run <entry.conv> [-- <args>]
+  cvn run <entry.conv> [--observe [--json] [--wait] [--mem=T0,T1] [--profile]
+                         [--analyze] [--report-dir=DIR] [--json-out=FILE]] [-- <args>]
   cvn clean [--cache-dir=DIR] [--all] [--older-than=DAYS]
             [--max-size=MB] [--dry-run] [--force] [-q|--verbose]
   cvn explain <E-...|W-...>
@@ -402,6 +403,20 @@ proc parseCli(argv: seq[string]): tuple[cmd: string, opts: BuildOptions,
       result.opts.observe = true
     elif a == "--analyze":
       result.opts.analyzeObserve = true
+    elif a == "--profile-functions":
+      result.opts.profileFunctions = true
+    elif a == "--json":
+      result.opts.runJson = true
+    elif a == "--wait":
+      result.opts.runWait = true
+    elif a.startsWith("--report-dir="):
+      result.opts.reportDir = a["--report-dir=".len .. ^1]
+    elif a == "--report-dir":
+      result.opts.reportDir = needValue(argv, i, a)
+    elif a.startsWith("--json-out="):
+      result.opts.jsonOut = a["--json-out=".len .. ^1]
+    elif a == "--json-out":
+      result.opts.jsonOut = needValue(argv, i, a)
     elif a.startsWith("--mem="):
       result.opts.observeMem = a["--mem=".len .. ^1]
     elif a == "--mem":
@@ -494,10 +509,18 @@ proc realMain(argv: seq[string]): int =
     return benchMain(argv)
   if cmd == "memdiff":
     return memdiffMain(argv)
+  if cmd == "profdiff":
+    return profdiffMain(argv)
+  if cmd == "optimize-report":
+    return optimizeReportMain(argv)
+  if cmd == "verify":
+    return verifyMain(argv)
   if cmd == "analyze":
     return analyzeMain(argv)
   if cmd == "snapshot":
     return snapshotMain(argv)
+  if cmd == "_wait-run":
+    return waitRunMain(argv)
   if cmd notin ["build", "run", "check"]:
     emit(stderr, kFailure, "cvn: неизвестная команда: " & cmd)
     usage()

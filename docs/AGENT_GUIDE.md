@@ -9,8 +9,9 @@
 ```console
 cvn check <entry.conv> [флаги разрешения модулей] [--diagnostics=json] [--lint]
 cvn build <entry.conv> -o build/app [--leak-check=fail] [--diagnostics=json]
-cvn run   <entry.conv> [-- <args>]
-cvn explain <E-...|W-...>
+cvn run   <entry.conv> [--observe [--json] [--wait] [--mem=T0,T1] [--profile]
+                        [--analyze] [--report-dir=DIR] [--json-out=FILE]] [-- <args>]
+cvn explain <E-...|W-...> [--json] [--all]
 cvn bench <каталог> [--baseline <prev results.json>] [--threshold=5]
           [--runs=7] [--warmup=2] [--workers=N] [--out=FILE]
 ```
@@ -106,6 +107,14 @@ stderr. Пример — `tests/cvn-diag-1.sample.json`.
 прежним: печатается только первая ошибка. Реализация: `CollectKind`,
 `Sema.collectDiag` в `src/cvnc/sema.nim`, `runFrontEnd(collectErrors=true)` из
 `checkMain` в `src/cvnc/driver.nim`, разбор `CVN_MULTI_ERROR` — `multiErrorKinds`.
+
+## `cvn explain --json` (схема cvn-explain-1)
+
+`cvn explain <CODE> --json` печатает один документ: `schema: "cvn-explain-1"`,
+`code`, `kind` (`error`/`warning`), `count`, `description`, `sites[]` (места в
+компиляторе). `cvn explain --all --json` возвращает `codes[]` из того же
+реестра; несколько кодов в одном вызове — тоже `codes[]`. `--all` без `--json`
+печатает таблицу «код, вид, описание». Текстовый вывод одного кода не изменился.
 
 ## `CVN_DEBUG_LEAK_JSON=1` (схема cvn-leak-1)
 
@@ -389,14 +398,19 @@ panic: <сообщение>
 | Файл | Когда появляется | Содержимое |
 |---|---|---|
 | `cvn-report.json` | аварийное завершение (паника, allocator, fatal, leak, signal) или срабатывание watchdog | схема `cvn-report-1`: `reason`, `exitCode`, `message`, `site`, `fiber`, `stats`, `errorPath`, `backtrace`, `fibers`, `logTail`, `trace` |
-| `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]` |
+| `cvn-leak.json` | завершение процесса с `CVN_DEBUG_LEAK_JSON=1` (включая нулевые утечки и exit 3) | схема `cvn-leak-1`: `blocks`, `bytes`, `sites[]`; при переполнении реестра destroyed — `truncated.destroyedRegistry` |
+| `cvn-leak.<ts>.json`, `cvn-report.<ts>.json` | перед перезаписью канонического `cvn-leak.json` / `cvn-report.json` | прежний файл с UTC-меткой времени (архив) |
+| `cvn-artifacts.jsonl` | перед каждой перезаписью `cvn-report.json` / `cvn-leak.json` | JSON Lines: первая строка — `{"schema":"cvn-artifacts-1"}`, далее `{ts, name, schema, command, archived?}` |
 | `cvn.map.json` | каждая сборка C-бэкенда при включённой карте (debug или `--line-map`) | схема `cvn-map-1`: модули, C-файлы, процедуры с диапазонами строк `.conv` и C |
 | `cvn-journal.jsonl` | каждая сборка `cvn build`/`run` дописывает строки (не перезаписывает) | JSON Lines: `build`, `stage`, `unit`, `done` — стадии с таймингом, единицы компиляции с `cache: hit\|miss`, итог с `cacheHits`/`cacheMisses` |
 | `cvn-stats.json` | завершение программы с `CVN_STATS=json` (после остановки исполнителя) | схема `cvn-stats-1`: опись счётчиков (`counters`), топ сайтов аллокаций (`hotAllocations`) и готовые гипотезы (`hypotheses`) |
 | `cvn-prof.json` | завершение процесса с `CVN_PROF=1` (debug-сборка) | схема `cvn-prof-1`: процедурные таймеры — `procs[]` (calls, inclusive/exclusive в мкс), `top[]`, `modules[]`, `pools[]`, `overflow` |
 
-Один инцидент — один `cvn-report.json`: файл перезаписывается следующим
-инцидентом. Кэш объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
+Один инцидент — один `cvn-report.json`, но прежний файл не теряется: перед
+перезаписью он переименовывается в `cvn-report.<UTC-ts>.json`, а в
+`cvn-artifacts.jsonl` дописывается строка с именем, схемой, временем и
+командой (`reason` отчёта или `leak`). То же для `cvn-leak.json`. Кэш
+объектов компилятора живёт в `CVN_CACHE_DIR` (по умолчанию
 `%LOCALAPPDATA%\cvn\cache` / `~/.cache/cvn`), а не в `build/`.
 
 ### Журнал сборки `cvn-journal.jsonl`
@@ -702,21 +716,36 @@ gate` прогоняет `cvn bench bench/fiber_spawn` и сравнивает �
 ### Команды
 
 ```console
-cvn run <entry.conv> --observe [--mem=T0,T1] [--profile] [--analyze] [-- <args>]
-cvn snapshot <pid> mem|prof|sample|stats [--label=NAME] [--report-dir=DIR] [--reset]
+cvn run <entry.conv> --observe [--mem=T0,T1] [--profile] [--analyze]
+        [--json] [--wait] [--report-dir=DIR] [--json-out=FILE] [-- <args>]
+cvn snapshot <pid> mem|prof|sample|stats|all [--label=NAME] [--report-dir=DIR]
+             [--reset] [--timeout=MS]
 cvn memdiff a.json b.json [--top=N] [--out=FILE]
 cvn analyze <каталог> [--out=FILE]
 ```
 
 - `cvn run --observe` включает `CVN_SNAPSHOT_ENABLE=1`, `CVN_PROF=1`,
-  `CVN_STATS=json`, `CVN_TRACE=1`. `--mem=T0,T1` задаёт `CVN_SNAPSHOT_PHASES`:
-  вызов `phaseMark("T0")` в программе сразу снимает `cvn-mem-1.T0.json`.
-  `--profile` — булев флаг (процедурные таймеры), `--analyze` запускает
-  `cvn analyze` после завершения программы.
+  `CVN_STATS=json`, `CVN_SAMPLE=1`, `CVN_TRACE=1`. `--mem=T0,T1` задаёт
+  `CVN_SNAPSHOT_PHASES`: вызов `phaseMark("T0")` в программе сразу снимает
+  `cvn-mem-1.T0.json`. `--profile` — булев флаг (процедурные таймеры),
+  `--analyze` запускает `cvn analyze` после завершения программы.
+- `cvn run --observe --json` — неблокирующий запуск: собирает программу,
+  порождает процесс в изолированном каталоге (`build/run-<UTC-время>` или
+  `--report-dir=DIR`) и печатает в stdout дескриптор схемы `cvn-run-1`
+  (`pid`, `artifactDir`, `cmdFile`, `pidFile`, `resultFile`, `binary`, `env`,
+  `startedTs`) — либо пишет его в `--json-out=FILE`, если stdout занят.
+  Процесс продолжает работать после выхода `cvn`. `--wait` возвращает старое
+  блокирующее поведение; код завершения публикуется в `cvn-run-result.json`
+  (схема `cvn-run-result-1`, на POSIX `exitCode` может быть `null`).
+  Внутренняя команда `cvn _wait-run <pid> <result.json>` — служебный ожидающий.
 - `cvn snapshot` кладёт `cvnctl.json` в `CVN_REPORT_DIR` (или `--report-dir`),
   сверяет PID с `cvn-pid.txt` и ждёт файл результата с указанной меткой. Рантайм
   публикует снимки атомарно (временный файл + замена), поэтому `cvn snapshot`
-  никогда не читает недописанный JSON.
+  никогда не читает недописанный JSON. Вид `all` последовательно снимает
+  `mem`, `prof`, `sample`, `stats` с общей меткой, печатает манифест
+  `cvn-snapshot-1` (schema, pid, label, dir, files{}, missing[]) и пишет его в
+  `cvn-snapshot-1.<label>.json`; недоступные виды попадают в `missing[]`,
+  ошибка — только если не снят ни один артефакт.
 - `cvn memdiff` принимает два снимка схемы `cvn-mem-1`, печатает в stdout
   `cvn-mem-diff-1` и при `--out` пишет его в файл.
 - `cvn analyze` читает все артефакты каталога (`cvn-mem-1*.json`,
@@ -730,12 +759,15 @@ cvn analyze <каталог> [--out=FILE]
 
 | Файл | Схема и основные поля |
 |---|---|
-| `cvn-mem-1.<label>.json` / `cvn-mem-1.json` | `schema: "cvn-mem-1"`, `ts`, `phase`, `label`, `consistent` (`true` — снимок снят под барьером stop-the-world; `false` — барьер не собрался за 50 мс или есть живые пользовательские OS-потоки мимо исполнителя), `barrierPauseUs` (длительность удерживаемой паузы барьера к моменту сериализации, мкс; `0` — паузы не было), `rssBytes`, `totals` (`liveBlocks`, `liveBytes`, `peakBytes`, `totalBytes`), `byTag[]`, `bySite[]` (`where`, `tag`, `count`, `bytes`), `byAllocator[]`, `arenas[]`, `fibers`, `sources[]`; при `CVN_SNAPSHOT_FULL=1` — `blocks[]` (адрес, размер, `tag`, `where`) до `CVN_SNAPSHOT_MAX` записей |
+| `cvn-run-1.json` (или дескриптор в stdout / `--json-out`) | `schema: "cvn-run-1"`, `pid`, `artifactDir`, `cmdFile`, `pidFile`, `resultFile`, `binary`, `entry`, `env`, `startedTs` |
+| `cvn-run-result.json` | `schema: "cvn-run-result-1"`, `pid`, `exitCode` (число или `null` на POSIX), `ts` — пишется ожидающим процессом после завершения |
+| `cvn-snapshot-1.<label>.json` | `schema: "cvn-snapshot-1"`, `ts`, `pid`, `label`, `dir`, `files` (`mem`, `prof`, `sample`, `stats`), `missing[]` — манифест `cvn snapshot ... all` |
+| `cvn-mem-1.<label>.json` / `cvn-mem-1.json` | `schema: "cvn-mem-1"`, `ts`, `phase`, `label`, `consistent` (`true` — снимок снят под барьером stop-the-world; `false` — барьер не собрался за 50 мс или есть живые пользовательские OS-потоки мимо исполнителя), `barrierPauseUs` (длительность удерживаемой паузы барьера к моменту сериализации, мкс; `0` — паузы не было), `rssBytes`, `totals` (`liveBlocks`, `liveBytes`, `peakBytes`, `totalBytes`), `byTag[]`, `bySite[]` (`where`, `tag`, `count`, `bytes`), `byAllocator[]` (у tracking-аллокатора при переполнении 16 сайтов — `truncatedSites`), `arenas[]`, `fibers`, `sources[]`; при `CVN_SNAPSHOT_FULL=1` — `blocks[]` (адрес, размер, `tag`, `where`) до `CVN_SNAPSHOT_BLOCKS_MAX` записей и `truncated.blocks` с числом отброшенных; `cvn-mem-1.exit.json` (`label: "exit"`) пишется при выходе после отчёта об утечках, если включён `CVN_SNAPSHOT_ENABLE=1` |
 | `cvn-mem-diff-1.json` | `schema: "cvn-mem-diff-1"`, `a`, `b`, `elapsedSec`, `rssDelta`, `growth[]` (`where`, `tag`, `deltaCount`, `deltaBytes`, `bytesPerSec`) |
 | `cvn-prof-1.<label>.json` | live-дамп процедурных таймеров: `ts`, `since` (`start`/`last`), `phase`, `label`, `procs[]` с `since`, `top[]`, `modules[]`, `pools[]`; `cvn snapshot ... prof --reset` обнуляет счётчики после дампа. Штатный `cvn-prof.json` на выходе сохранён |
-| `cvn-sample-1.<label>.json` / `cvn-sample-1.json` | `schema: "cvn-sample-1"`, `ts`, `phase`, `label`, `periodMs`, `samples`, `hotProcs[]` (`name`, `file`, `line`, `selfPct`, `totalPct`), `stacks[]`, `folded[]`, `counters`; рядом пишется `cvn-sample-1.<label>.folded` |
+| `cvn-sample-1.<label>.json` / `cvn-sample-1.json` | `schema: "cvn-sample-1"`, `ts`, `phase`, `label`, `periodMs`, `samples`, `hotProcs[]` (`name`, `file`, `line`, `selfPct`, `totalPct`), `stacks[]`, `folded[]`, `counters`; при переполнении лимитов — `truncated: {stacks, procs, folded}`; рядом пишется `cvn-sample-1.<label>.folded` |
 | `cvn-stats-1.<label>.json` / `cvn-stats-1.json` | `schema: "cvn-stats-1"`, `ts`, `phase`, `label`, `counters`, `hypotheses` (снимок по команде `stats`) |
-| `cvn-analysis-1.json` | `schema: "cvn-analysis-1"`, `artifacts[]`, `hypotheses[]` (`id`, `severity`, `title`, `evidence`, `site`, `suggestion`); стартовые правила: `mem-growth`, `hot-proc-self`, `hot-proc-container`, `small-allocs`, `alloc-in-loop`, `exec-imbalance`, `fd-conflicts`, `fine-grain-tasks`, `busy-loop`, `bench-regression` |
+| `cvn-analysis-1.json` | `schema: "cvn-analysis-1"`, `artifacts[]`, `hypotheses[]` (`id`, `severity`, `title`, `evidence`, `site`, `suggestion`, `suggestionEn`, `action`); стартовые правила: `mem-growth`, `hot-proc-self`, `hot-proc-container`, `small-allocs`, `alloc-in-loop`, `exec-imbalance`, `fd-conflicts`, `fine-grain-tasks`, `busy-loop`, `bench-regression`. Автодиф фаз игнорирует снимок `label: "exit"` |
 
 ### Переменные окружения
 
@@ -745,7 +777,9 @@ cvn analyze <каталог> [--out=FILE]
 | `CVN_SNAPSHOT_PHASES=T0,T1` | имена фаз, на которых `phaseMark` автоматически снимает `cvn-mem-1.<phase>.json` |
 | `CVN_SNAPSHOT_SIGNAL=usr1,usr2` | POSIX-быстрый путь: `SIGUSR1` — память, `SIGUSR2` — live-профиль |
 | `CVN_SNAPSHOT_FULL=1` | включить полные записи `blocks[]` в `cvn-mem-1` |
-| `CVN_SNAPSHOT_MAX=N` | лимит записей `blocks[]`/ротации снимков |
+| `CVN_SNAPSHOT_BLOCKS_MAX=N` | лимит записей `blocks[]` в полном дампе (по умолчанию 10000); отброшенные считаются в `truncated.blocks` |
+| `CVN_ARTIFACT_KEEP=N` | глубина ротации снимков `cvn-mem-1` (по умолчанию 10000) |
+| `CVN_SNAPSHOT_MAX=N` | устаревший псевдоним на один релиз: задаёт оба лимита сразу и печатает предупреждение; новые переменные имеют приоритет |
 | `CVN_SAMPLE=1` | включить семплирующий профайлер `cvn-sample-1` (по умолчанию выключен) |
 | `CVN_SAMPLE_MS=N` | период семплирования на воркера в миллисекундах (по умолчанию 10) |
 
@@ -755,15 +789,21 @@ cvn analyze <каталог> [--out=FILE]
 ### MCP-сервер
 
 `python tools/cvn-mcp/server.py` — минимальный JSON-RPC 2.0 MCP-сервер поверх
-stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
+stdio (`initialize`, `tools/list`, `tools/call`). Базовые инструменты:
 `cvn_check`, `cvn_build`, `cvn_run_observe`, `cvn_snapshot`, `cvn_memdiff`,
-`cvn_analyze`, `cvn_bench`, `cvn_explain`. Сервер вызывает `bin/cvn.exe` (или
-`CVN_BIN`) и возвращает stdout команды (JSON схемы) как MCP `content`.
-`cvn_snapshot` принимает `pid`, `kind`, `label`, `reportDir` и `reset`
-(`--reset` для live-дампа профиля); для снимка `prof` процесс должен быть
-запущен с `CVN_SNAPSHOT_ENABLE=1` и `CVN_PROF=1`.
-Сквозной smoke-тест MCP-цикла: `python tests/observe_mcp_smoke.py`
-(запускается из `tests/observe_smoke.ps1`, если найден `python`).
+`cvn_analyze`, `cvn_bench`, `cvn_explain`; управление запуском:
+`cvn_start` (неблокирующий `run --observe --json`, env — только `CVN_*`,
+возвращает `cvn-run-1`), `cvn_stop` (вежливо, затем принудительно),
+`cvn_artifact` (чтение файла по имени или схеме с проверкой схемы),
+`cvn_wait_artifact` (ожидание файла по маске), `cvn_run_simple` (короткий
+запуск до завершения с `exitCode`, `stdout`, `stderr`). Сервер вызывает
+`bin/cvn.exe` (или `CVN_BIN`) и возвращает stdout команды (JSON схемы) как
+MCP `content`. `cvn_snapshot` принимает `pid`, `kind` (`mem|prof|sample|stats|all`),
+`label`, `reportDir` и `reset` (`--reset` для live-дампа профиля); для снимка
+`prof` процесс должен быть запущен с `CVN_SNAPSHOT_ENABLE=1` и `CVN_PROF=1`.
+Сквозные smoke-тесты: `python tests/observe_mcp_smoke.py` (старые инструменты)
+и `python tests/observe_mcp_start_smoke.py` (цикл `cvn_start` → ... → `cvn_stop`);
+оба запускаются из `tests/observe_smoke.ps1`, если найден `python`.
 
 ### Ограничения текущей реализации
 
@@ -778,6 +818,9 @@ stdio (`initialize`, `tools/list`, `tools/call`). Инструменты:
   живых блоков) — 2,1 и 3,1 мс (≤ 5 мс), обход живого списка линеен по числу
   блоков.
 - POSIX-ветка `SIGUSR1/2` не проверялась на POSIX-раннере.
+- Неблокирующий `run --json` на POSIX не получает код выхода чужого процесса:
+  `cvn-run-result.json` пишется с `exitCode: null` (на Windows код доступен).
+  Внутренняя команда `_wait-run` не является публичным контрактом.
 - `cvn-sample-1` семплирует кооперативно: период `CVN_SAMPLE_MS` на воркера
   (прореживание — каждая 64-я задача/парковка), сэмпл снимается в
   `switch_to_sched` (стек фибры ещё активен, поэтому в folded-стек попадают

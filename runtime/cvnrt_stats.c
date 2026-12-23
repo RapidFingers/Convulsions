@@ -30,6 +30,8 @@ static _Atomic uint64_t g_counters[CVN_ST_COUNT];
 #if defined(__GNUC__) || defined(__clang__)
 extern int cvn_dbg_hot_snapshot(cvn_stats_hot_alloc *out, int max)
     __attribute__((weak));
+extern void cvn_dbg_hot_stats(int *total, int *dropped)
+    __attribute__((weak));
 #endif
 
 static void stats_json_str(FILE *f, const char *s) {
@@ -233,10 +235,19 @@ void cvn_stats_write_json(int workers, int stack_kb) {
   {
     cvn_stats_hot_alloc hot[16];
     int hn = 0, hi;
+    int trunc_hot = 0;
+    int hot_total = 0, hot_dropped = 0;
     if (cvn_dbg_hot_snapshot != NULL)
       hn = cvn_dbg_hot_snapshot(hot, 16);
     if (hn > 16)
       hn = 16;
+#if defined(__GNUC__) || defined(__clang__)
+    if (cvn_dbg_hot_stats != NULL)
+      cvn_dbg_hot_stats(&hot_total, &hot_dropped);
+#endif
+    if (hot_total > hn)
+      trunc_hot += hot_total - hn;
+    trunc_hot += hot_dropped;
     for (hi = 0; hi < hn; hi++) {
       fputs(hi > 0 ? ",\n    " : "\n    ", f);
       fputs("{ \"site\": ", f);
@@ -248,8 +259,11 @@ void cvn_stats_write_json(int workers, int stack_kb) {
     }
     if (hn > 0)
       fputs("\n  ", f);
+    fputs("]", f);
+    if (trunc_hot > 0)
+      fprintf(f, ",\n  \"truncated\": { \"hotAllocations\": %d }", trunc_hot);
   }
-  fputs("],\n  \"hypotheses\": [", f);
+  fputs(",\n  \"hypotheses\": [", f);
   fd_conf = (unsigned long long)stats_get(CVN_ST_FD_CONFLICTS);
   steals = (unsigned long long)stats_get(CVN_ST_STEALS);
   par = (unsigned long long)stats_get(CVN_ST_SPAWNED_PARALLEL);

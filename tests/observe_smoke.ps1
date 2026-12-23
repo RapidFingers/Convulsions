@@ -46,6 +46,7 @@ function Assert-Schema {
 
 $env:CVN_SNAPSHOT_FULL = '1'
 $env:CVN_REPORT_DIR = $OutDemo
+$env:CVN_DEBUG_LEAK_JSON = '1'
 Invoke-Cvn @('run', $Demo, '--observe', '--mem=T0,T1', '--profile', '--analyze')
 $mem0 = Read-Json (Join-Path $OutDemo 'cvn-mem-1.T0.json')
 $mem1 = Read-Json (Join-Path $OutDemo 'cvn-mem-1.T1.json')
@@ -62,6 +63,28 @@ if ($mem0.totals.liveBytes -ge $mem1.totals.liveBytes) { throw 'demo fixture: li
 if (-not ($mem0.PSObject.Properties.Name -contains 'blocks')) { throw 'CVN_SNAPSHOT_FULL=1: blocks[] missing' }
 $growth = @($analysis.hypotheses | Where-Object { $_.id -eq 'mem-growth' })
 if ($growth.Count -eq 0) { throw 'cvn analyze: mem-growth not found in observe_demo' }
+if (-not ($growth[0].action -and $growth[0].suggestionEn)) { throw 'cvn analyze: hypothesis missing action/suggestionEn' }
+
+$exitSnap = Read-Json (Join-Path $OutDemo 'cvn-mem-1.exit.json')
+Assert-Schema $exitSnap 'cvn-mem-1' 'cvn-mem-1.exit.json'
+if ($exitSnap.label -ne 'exit') { throw 'exit snapshot: label is not exit' }
+$leak = Read-Json (Join-Path $OutDemo 'cvn-leak.json')
+Assert-Schema $leak 'cvn-leak-1' 'cvn-leak.json'
+if ($leak.blocks -le 0) { throw 'cvn-leak.json: expected leaked blocks from observe_demo' }
+$idxPath = Join-Path $OutDemo 'cvn-artifacts.jsonl'
+if (-not (Test-Path -LiteralPath $idxPath)) { throw 'cvn-artifacts.jsonl missing' }
+$idxFirst = (Get-Content -LiteralPath $idxPath -Encoding UTF8 | Select-Object -First 1) | ConvertFrom-Json
+if ($idxFirst.schema -ne 'cvn-artifacts-1') { throw 'cvn-artifacts.jsonl: header schema mismatch' }
+# Повторный запуск в тот же каталог: прежний cvn-leak.json архивируется, индекс растёт.
+Invoke-Cvn @('run', $Demo, '--observe') | Out-Null
+$idxLines = @(Get-Content -LiteralPath $idxPath -Encoding UTF8 | Where-Object { $_.Trim() })
+if ($idxLines.Count -lt 3) { throw ("cvn-artifacts.jsonl: expected header + 2 records, got {0}" -f $idxLines.Count) }
+if (@(Get-ChildItem -LiteralPath $OutDemo -Filter 'cvn-leak.*.json').Count -lt 1) { throw 'cvn-artifacts: archived cvn-leak.*.json not found' }
+$ex = (& $Cvn explain 'E-PARSE' '--json' | ConvertFrom-Json)
+if ($ex.schema -ne 'cvn-explain-1' -or $ex.code -ne 'E-PARSE' -or @($ex.sites).Count -eq 0) { throw 'explain --json: unexpected document' }
+$exAll = (& $Cvn explain '--all' '--json' | ConvertFrom-Json)
+if ($exAll.schema -ne 'cvn-explain-1' -or @($exAll.codes).Count -lt 10) { throw 'explain --all --json: unexpected document' }
+Remove-Item Env:CVN_DEBUG_LEAK_JSON -ErrorAction SilentlyContinue
 
 $env:CVN_REPORT_DIR = $OutFixed
 Invoke-Cvn @('run', $Fixed, '--observe', '--mem=T0,T1')
@@ -120,12 +143,18 @@ if (Test-Path -LiteralPath $OutLimit) { Remove-Item -LiteralPath $OutLimit -Recu
 New-Item -ItemType Directory -Force -Path $OutLimit | Out-Null
 $env:CVN_REPORT_DIR = $OutLimit
 $env:CVN_SNAPSHOT_FULL = '1'
-$env:CVN_SNAPSHOT_MAX = '2'
+$env:CVN_SNAPSHOT_BLOCKS_MAX = '2'
+$env:CVN_ARTIFACT_KEEP = '5'
 Invoke-Cvn @('run', $Demo, '--observe', '--mem=T0,T1') | Out-Null
 $lim0 = Read-Json (Join-Path $OutLimit 'cvn-mem-1.T0.json')
-if (@($lim0.blocks).Count -eq 0) { throw 'CVN_SNAPSHOT_MAX: blocks[] unexpectedly empty' }
-if (@($lim0.blocks).Count -gt 2) { throw 'CVN_SNAPSHOT_MAX: blocks[] exceeds limit' }
-Remove-Item Env:CVN_SNAPSHOT_MAX -ErrorAction SilentlyContinue
+if (@($lim0.blocks).Count -eq 0) { throw 'CVN_SNAPSHOT_BLOCKS_MAX: blocks[] unexpectedly empty' }
+if (@($lim0.blocks).Count -gt 2) { throw 'CVN_SNAPSHOT_BLOCKS_MAX: blocks[] exceeds limit' }
+if (-not ($lim0.PSObject.Properties.Name -contains 'truncated')) { throw 'CVN_SNAPSHOT_BLOCKS_MAX: truncated missing' }
+if ($lim0.truncated.blocks -le 0) { throw 'CVN_SNAPSHOT_BLOCKS_MAX: truncated.blocks is not positive' }
+$limFiles = @(Get-ChildItem -LiteralPath $OutLimit -Filter 'cvn-mem-1*.json')
+if ($limFiles.Count -lt 3) { throw ("CVN_ARTIFACT_KEEP: expected T0,T1,exit snapshots, got {0}" -f $limFiles.Count) }
+Remove-Item Env:CVN_SNAPSHOT_BLOCKS_MAX -ErrorAction SilentlyContinue
+Remove-Item Env:CVN_ARTIFACT_KEEP -ErrorAction SilentlyContinue
 
 $Echo = Join-Path $Root 'bench\echo_server\echo_server.conv'
 $EchoExe = Join-Path $Build 'obs-smoke-echo.exe'
@@ -140,7 +169,7 @@ $psi.CreateNoWindow = $true
 $psi.EnvironmentVariables['CVN_SNAPSHOT_ENABLE'] = '1'
 $psi.EnvironmentVariables['CVN_PROF'] = '1'
 $psi.EnvironmentVariables['CVN_REPORT_DIR'] = $OutProf
-$psi.EnvironmentVariables['CVN_SNAPSHOT_MAX'] = '2'
+$psi.EnvironmentVariables['CVN_ARTIFACT_KEEP'] = '2'
 $proc = [System.Diagnostics.Process]::Start($psi)
 try {
   $pidFile = Join-Path $OutProf 'cvn-pid.txt'
@@ -179,8 +208,10 @@ $Py = Get-Command python -ErrorAction SilentlyContinue
 if ($Py) {
   & $Py.Source (Join-Path $PSScriptRoot 'observe_mcp_smoke.py') $EchoExe
   if ($LASTEXITCODE -ne 0) { throw 'observe_mcp_smoke.py failed' }
+  & $Py.Source (Join-Path $PSScriptRoot 'observe_mcp_start_smoke.py')
+  if ($LASTEXITCODE -ne 0) { throw 'observe_mcp_start_smoke.py failed' }
 } else {
   Write-Warning 'python not found; MCP smoke skipped'
 }
 
-Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, stop-the-world consistent snapshots, three snapshots T0->T1->T2 with deltaBytes=0 after fix, large-heap 25k->50k blocks pause<=5ms, live prof P0/P1 with reset, CVN_SNAPSHOT_MAX blocks+rotation)'
+Write-Output 'observe-smoke: ok (cvn-mem-1, cvn-prof-1, cvn-analysis-1, cvn-mem-diff-1, stop-the-world consistent snapshots, three snapshots T0->T1->T2 with deltaBytes=0 after fix, large-heap 25k->50k blocks pause<=5ms, live prof P0/P1 with reset, exit snapshot, leak JSON + cvn-artifacts.jsonl history, truncated, CVN_SNAPSHOT_BLOCKS_MAX + CVN_ARTIFACT_KEEP, explain --json, action/suggestionEn)'

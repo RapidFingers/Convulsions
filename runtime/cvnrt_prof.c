@@ -33,6 +33,9 @@
 #define PROF_POOLS 16
 #define PROF_MODULES 128
 #define PROF_TOP 10
+#define PROF_REGIONS 64
+#define PROF_REGION_STACK 16
+#define PROF_CALLTREE 256
 
 typedef struct {
   unsigned long long calls;
@@ -42,10 +45,42 @@ typedef struct {
 
 typedef struct {
   int id;
+  int parent;
   unsigned long long t0;
   unsigned long long child;
   const char *pool;
 } prof_frame;
+
+typedef struct {
+  char label[96];
+  unsigned long long calls;
+  unsigned long long incl;
+  unsigned long long excl;
+  unsigned long long min;
+  unsigned long long max;
+} prof_region;
+
+typedef struct {
+  int parent;
+  int child;
+  unsigned long long calls;
+  unsigned long long incl;
+  unsigned long long excl;
+} prof_edge;
+
+typedef struct {
+  int rid;
+  unsigned long long t0;
+  unsigned long long child;
+} prof_rframe;
+
+static prof_region g_regions[PROF_REGIONS];
+static int g_region_count = 0;
+static prof_edge g_edges[PROF_CALLTREE];
+static int g_edge_count = 0;
+static int g_tree_on = 0;
+static void prof_init(void);
+static void prof_write_trace(const char *label);
 
 typedef struct {
   const char *name;
@@ -73,6 +108,8 @@ static int g_max_depth = 0;
 typedef struct cvn_prof_tls {
   prof_frame stack[PROF_DEPTH];
   int depth;
+  prof_rframe rstack[PROF_REGION_STACK];
+  int rdepth;
 } cvn_prof_tls;
 
 static cvn_prof_tls *prof_tls(void) {
@@ -386,7 +423,45 @@ static int prof_write_json_ex(const char *label, int live, int reset) {
   }
   if (g_pool_count > 0)
     fputs("\n  ", f);
-  fputs("]\n}\n", f);
+  fputs("],\n  \"regions\": [", f);
+  for (i = 0; i < g_region_count; i++) {
+    fputs(i > 0 ? ",\n" : "\n", f);
+    fputs("    { \"label\": ", f);
+    prof_json_str(f, g_regions[i].label);
+    fprintf(f,
+            ", \"calls\": %llu, \"inclusive\": %llu, \"exclusive\": %llu, "
+            "\"min\": %llu, \"max\": %llu, \"avg\": %llu }",
+            g_regions[i].calls, g_regions[i].incl, g_regions[i].excl,
+            g_regions[i].min, g_regions[i].max,
+            g_regions[i].calls > 0 ? g_regions[i].incl / g_regions[i].calls
+                                   : 0);
+  }
+  if (g_region_count > 0)
+    fputs("\n  ", f);
+  fputs("]", f);
+  if (g_tree_on) {
+    fputs(",\n  \"calltree\": [", f);
+    for (i = 0; i < g_edge_count; i++) {
+      const cvn_map_proc *mp = cvn_rt_map_proc(g_edges[i].child);
+      fputs(i > 0 ? ",\n" : "\n", f);
+      if (g_edges[i].parent >= 0) {
+        const cvn_map_proc *pp = cvn_rt_map_proc(g_edges[i].parent);
+        fprintf(f, "    { \"parent\": %d, \"parentName\": ", g_edges[i].parent);
+        prof_json_str(f, pp != NULL && pp->cname != NULL ? pp->cname : "?");
+      } else {
+        fputs("    { \"parent\": null, \"parentName\": null", f);
+      }
+      fprintf(f, ", \"child\": %d, \"name\": ", g_edges[i].child);
+      prof_json_str(f, mp != NULL && mp->cname != NULL ? mp->cname : "?");
+      fprintf(f, ", \"calls\": %llu, \"inclusive\": %llu, "
+                 "\"exclusive\": %llu }",
+              g_edges[i].calls, g_edges[i].incl, g_edges[i].excl);
+    }
+    if (g_edge_count > 0)
+      fputs("\n  ", f);
+    fputs("]", f);
+  }
+  fputs("\n}\n", f);
   if (fclose(f) != 0) {
     fputs("[cvn-prof] cannot write cvn-prof.json\n", stderr);
     remove(tmppath);
@@ -397,6 +472,7 @@ static int prof_write_json_ex(const char *label, int live, int reset) {
     remove(tmppath);
     return -1;
   }
+  prof_write_trace(label);
   if (live) {
     /* since="last" фиксирует интервал до этого дампа; reset обнуляет итоги
        так, что следующий дамп показывает только следующий интервал. */
@@ -409,6 +485,14 @@ static int prof_write_json_ex(const char *label, int live, int reset) {
         g_prev_procs[i].incl = 0;
         g_prev_procs[i].excl = 0;
       }
+      for (i = 0; i < g_region_count; i++) {
+        g_regions[i].calls = 0;
+        g_regions[i].incl = 0;
+        g_regions[i].excl = 0;
+        g_regions[i].min = 0;
+        g_regions[i].max = 0;
+      }
+      g_edge_count = 0;
       g_overflow_calls = 0;
       g_overflow_incl = 0;
       g_overflow_excl = 0;
@@ -445,6 +529,7 @@ static void prof_init(void) {
   v = getenv("CVN_PROF");
   if (!prof_truthy(v))
     return;
+  g_tree_on = prof_truthy(getenv("CVN_PROF_TREE"));
 #ifdef _WIN32
   if (!prof_clock_init())
     return;
@@ -478,11 +563,13 @@ void cvn_prof_enter(int id) {
   }
   if (tls->depth + 1 > g_max_depth)
     g_max_depth = tls->depth + 1;
-  fr = &tls->stack[tls->depth++];
+  fr = &tls->stack[tls->depth];
   fr->id = id;
+  fr->parent = tls->depth > 0 ? tls->stack[tls->depth - 1].id : -1;
   fr->t0 = prof_now();
   fr->child = 0;
   fr->pool = prof_current_pool();
+  tls->depth++;
 }
 
 void cvn_prof_exit(int id) {
@@ -512,6 +599,25 @@ void cvn_prof_exit(int id) {
   excl = dt >= tls->stack[k].child ? dt - tls->stack[k].child : 0;
   if (k > 0)
     tls->stack[k - 1].child += dt;
+  if (g_tree_on) {
+    int parent = tls->stack[k].parent;
+    int e;
+    for (e = 0; e < g_edge_count; e++) {
+      if (g_edges[e].parent == parent && g_edges[e].child == id)
+        break;
+    }
+    if (e == g_edge_count && g_edge_count < PROF_CALLTREE) {
+      memset(&g_edges[g_edge_count], 0, sizeof g_edges[g_edge_count]);
+      g_edges[g_edge_count].parent = parent;
+      g_edges[g_edge_count].child = id;
+      g_edge_count++;
+    }
+    if (e < g_edge_count) {
+      g_edges[e].calls++;
+      g_edges[e].incl += dt;
+      g_edges[e].excl += excl;
+    }
+  }
   pool = tls->stack[k].pool;
   if (id >= 0 && id < g_limit) {
     g_procs[id].calls++;
@@ -524,4 +630,119 @@ void cvn_prof_exit(int id) {
     g_overflow_excl += excl;
   }
   prof_pool_add(pool, dt, excl);
+}
+
+/* --- Пользовательские регионы времени и экспорт Chrome Trace ------------- */
+
+void cvn_prof_region_begin(const char *label) {
+  cvn_prof_tls *tls;
+  int i, rid = -1;
+  if (label == NULL)
+    label = "region";
+  if (!g_on) {
+    if (!g_checked)
+      prof_init();
+    if (!g_on)
+      return;
+  }
+  for (i = 0; i < g_region_count; i++) {
+    if (strcmp(g_regions[i].label, label) == 0) {
+      rid = i;
+      break;
+    }
+  }
+  if (rid < 0) {
+    if (g_region_count >= PROF_REGIONS)
+      return;
+    rid = g_region_count++;
+    memset(&g_regions[rid], 0, sizeof g_regions[rid]);
+    snprintf(g_regions[rid].label, sizeof g_regions[rid].label, "%s", label);
+  }
+  tls = prof_tls();
+  if (tls->rdepth >= PROF_REGION_STACK)
+    return;
+  tls->rstack[tls->rdepth].rid = rid;
+  tls->rstack[tls->rdepth].t0 = prof_now();
+  tls->rstack[tls->rdepth].child = 0;
+  tls->rdepth++;
+}
+
+void cvn_prof_region_end(void) {
+  unsigned long long now, dt, excl;
+  cvn_prof_tls *tls;
+  prof_region *r;
+  int k;
+  if (!g_on)
+    return;
+  tls = prof_tls();
+  if (tls->rdepth <= 0)
+    return;
+  k = --tls->rdepth;
+  now = prof_now();
+  dt = now >= tls->rstack[k].t0 ? now - tls->rstack[k].t0 : 0;
+  excl = dt >= tls->rstack[k].child ? dt - tls->rstack[k].child : 0;
+  if (k > 0)
+    tls->rstack[k - 1].child += dt;
+  r = &g_regions[tls->rstack[k].rid];
+  r->calls++;
+  r->incl += dt;
+  r->excl += excl;
+  if (r->calls == 1 || dt < r->min)
+    r->min = dt;
+  if (dt > r->max)
+    r->max = dt;
+}
+
+static void prof_write_trace(const char *label) {
+  char path[1024], tmppath[1040];
+  const char *dir;
+  FILE *f;
+  int i;
+  dir = getenv("CVN_REPORT_DIR");
+  if (dir == NULL || dir[0] == '\0')
+    dir = "build";
+  if (label == NULL)
+    label = "";
+  if (label[0] != '\0')
+    snprintf(path, sizeof path, "%s/cvn-prof-1.%s.trace.json", dir, label);
+  else
+    snprintf(path, sizeof path, "%s/cvn-prof-1.trace.json", dir);
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
+  f = fopen(tmppath, "wb");
+  if (f == NULL)
+    return;
+  fputs("{\n  \"traceEvents\": [\n", f);
+  fputs("    { \"name\": \"process_name\", \"ph\": \"M\", \"pid\": 1, "
+        "\"tid\": 0, \"args\": { \"name\": \"cvn\" } }",
+        f);
+  for (i = 0; i < g_limit; i++) {
+    const cvn_map_proc *mp;
+    if (g_procs[i].calls == 0)
+      continue;
+    mp = cvn_rt_map_proc(i);
+    fputs(",\n    { \"name\": ", f);
+    prof_json_str(f, mp != NULL && mp->cname != NULL ? mp->cname : "?");
+    fprintf(f,
+            ", \"ph\": \"X\", \"ts\": 0, \"dur\": %llu, \"pid\": 1, "
+            "\"tid\": 0, \"args\": { \"calls\": %llu, \"exclusive\": %llu } }",
+            g_procs[i].incl, g_procs[i].calls, g_procs[i].excl);
+  }
+  for (i = 0; i < g_region_count; i++) {
+    if (g_regions[i].calls == 0)
+      continue;
+    fputs(",\n    { \"name\": \"region:", f);
+    {
+      char nbuf[128];
+      snprintf(nbuf, sizeof nbuf, "%s", g_regions[i].label);
+      prof_json_str(f, nbuf);
+    }
+    fprintf(f,
+            ", \"ph\": \"X\", \"ts\": 0, \"dur\": %llu, \"pid\": 1, "
+            "\"tid\": 0, \"args\": { \"calls\": %llu, \"exclusive\": %llu } }",
+            g_regions[i].incl, g_regions[i].calls, g_regions[i].excl);
+  }
+  fputs("\n  ],\n  \"displayTimeUnit\": \"ms\"\n}\n", f);
+  fclose(f);
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0)
+    remove(tmppath);
 }

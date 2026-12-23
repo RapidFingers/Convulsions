@@ -36,6 +36,7 @@ typedef struct track_state_s {
   int64_t peak_bytes;
   int64_t allocs;
   int64_t frees;
+  int64_t site_drops;
   int site_count;
   track_site sites[CVN_TRACK_SITES];
   struct track_state_s *next_global;
@@ -64,10 +65,13 @@ static void track_visit(void *st, int mode, FILE *f, int *first,
     fprintf(f,
             ", \"liveBlocks\": %lld, \"liveBytes\": %lld, "
             "\"peakBytes\": %lld, \"totalBytes\": %lld, \"allocs\": %lld, "
-            "\"frees\": %lld }",
+            "\"frees\": %lld",
             (long long)s->live_blocks, (long long)s->live_bytes,
             (long long)s->peak_bytes, (long long)s->total_bytes,
             (long long)s->allocs, (long long)s->frees);
+    if (s->site_drops > 0)
+      fprintf(f, ", \"truncatedSites\": %lld", (long long)s->site_drops);
+    fputs(" }", f);
     *first = 0;
   }
 }
@@ -113,6 +117,8 @@ static void track_note_site(track_state *s, const char *where,
     s->sites[s->site_count].count = 1;
     s->sites[s->site_count].bytes = bytes;
     s->site_count++;
+  } else {
+    s->site_drops++;
   }
 }
 

@@ -66,6 +66,19 @@ static int g_proc_n = 0;
 static char g_folded[SAMPLE_FOLDED][256];
 static int g_folded_n = 0;
 static unsigned long long g_folded_counts[SAMPLE_FOLDED];
+static unsigned long long g_drop_stacks = 0;
+static unsigned long long g_drop_procs = 0;
+static unsigned long long g_drop_folded = 0;
+static int g_max_stacks = SAMPLE_MAX_STACKS;
+static int g_max_procs = SAMPLE_MAX_PROCS;
+static int g_max_folded = 64;
+#define SAMPLE_MAX_TASKS 64
+#define SAMPLE_BUCKETS 512
+typedef struct { char mark[96]; unsigned long long samples; } sample_task;
+static sample_task g_tasks[SAMPLE_MAX_TASKS];
+static int g_task_n = 0;
+static unsigned long long g_buckets[SAMPLE_BUCKETS];
+static unsigned long long g_sample_start_us = 0;
 static char g_sample_label[96];
 static int g_sample_atexit = 0;
 
@@ -142,8 +155,10 @@ static sample_proc *sample_proc_for(const char *name, const char *file,
     if (strcmp(g_procs[i].name, name) == 0)
       return &g_procs[i];
   }
-  if (g_proc_n >= SAMPLE_MAX_PROCS)
+  if (g_proc_n >= g_max_procs) {
+    g_drop_procs++;
     return NULL;
+  }
   {
     sample_proc *p = &g_procs[g_proc_n++];
     memset(p, 0, sizeof *p);
@@ -158,11 +173,13 @@ static sample_proc *sample_proc_for(const char *name, const char *file,
   }
 }
 
+static unsigned long long sample_now_us(void);
 static void sample_note_stack(const char *stack, unsigned long long depth,
-                              const char *self_name) {
+                              const char *self_name, const char *mark) {
   int i;
   int si = -1;
   unsigned long long total_after = 0;
+  unsigned long long now;
   char buf[512];
   char *p;
   sample_proc *seen[32];
@@ -170,6 +187,29 @@ static void sample_note_stack(const char *stack, unsigned long long depth,
   (void)depth;
   if (stack == NULL || stack[0] == '\0')
     return;
+  now = sample_now_us();
+  if (g_sample_start_us == 0)
+    g_sample_start_us = now;
+  {
+    unsigned long long bslot = (now - g_sample_start_us) / 100000ULL;
+    if (bslot >= SAMPLE_BUCKETS)
+      bslot = SAMPLE_BUCKETS - 1;
+    g_buckets[bslot]++;
+  }
+  if (mark != NULL && mark[0] != '\0') {
+    int ti;
+    for (ti = 0; ti < g_task_n; ti++) {
+      if (strcmp(g_tasks[ti].mark, mark) == 0) {
+        g_tasks[ti].samples++;
+        break;
+      }
+    }
+    if (ti == g_task_n && g_task_n < SAMPLE_MAX_TASKS) {
+      snprintf(g_tasks[g_task_n].mark, sizeof g_tasks[g_task_n].mark, "%s", mark);
+      g_tasks[g_task_n].samples = 1;
+      g_task_n++;
+    }
+  }
   for (i = 0; i < g_stack_n; i++) {
     if (g_stacks[i].folded[0] != '\0' &&
         strcmp(g_stacks[i].folded, stack) == 0) {
@@ -177,10 +217,12 @@ static void sample_note_stack(const char *stack, unsigned long long depth,
       break;
     }
   }
-  if (si < 0 && g_stack_n < SAMPLE_MAX_STACKS) {
+  if (si < 0 && g_stack_n < g_max_stacks) {
     si = g_stack_n++;
     memset(&g_stacks[si], 0, sizeof g_stacks[si]);
     snprintf(g_stacks[si].folded, sizeof g_stacks[si].folded, "%s", stack);
+  } else if (si < 0) {
+    g_drop_stacks++;
   }
   if (si >= 0)
     g_stacks[si].count++;
@@ -192,10 +234,14 @@ static void sample_note_stack(const char *stack, unsigned long long depth,
       break;
     }
   }
-  if (!total_after && g_folded_n < 64) {
-    snprintf(g_folded[g_folded_n], sizeof g_folded[g_folded_n], "%s", stack);
-    g_folded_counts[g_folded_n] = 1;
-    g_folded_n++;
+  if (!total_after) {
+    if (g_folded_n < g_max_folded) {
+      snprintf(g_folded[g_folded_n], sizeof g_folded[g_folded_n], "%s", stack);
+      g_folded_counts[g_folded_n] = 1;
+      g_folded_n++;
+    } else {
+      g_drop_folded++;
+    }
   }
   /* Кадры стека для hotProcs: total — доля стеков, где процедура есть
      (один раз на стек); self — внутренний расшифрованный кадр (self_name).
@@ -239,7 +285,7 @@ void cvn_sample_note(const char *folded, const char *self_name) {
   if (!g_sample_on)
     return;
   g_samples++;
-  sample_note_stack(folded, 1, self_name);
+  sample_note_stack(folded, 1, self_name, NULL);
 }
 
 /* Провайдер стеков воркеров регистрируется исполнителем (файл cvnrt_fiber.c):
@@ -254,7 +300,7 @@ void cvn_sample_set_worker_provider(cvn_sample_worker_provider_fn fn) {
     g_worker_provider = fn;
 }
 
-static void sample_record_worker(void);
+static void sample_record_worker(const char *mark);
 static int sample_default_provider(char *folded, size_t cap, char *self_name,
                                    size_t self_cap);
 
@@ -285,7 +331,7 @@ void cvn_sample_worker_tick(int worker_id, const char *mark) {
   now = sample_now_us();
   period_us = (unsigned long long)g_sample_ms * 1000ULL;
   if (worker_id < 0 || worker_id >= SAMPLE_MAX_WORKERS) {
-    sample_record_worker();
+    sample_record_worker(mark);
   } else {
     last = atomic_load_explicit(&g_last_worker_us[worker_id],
                                 memory_order_relaxed);
@@ -293,12 +339,11 @@ void cvn_sample_worker_tick(int worker_id, const char *mark) {
       return;
     atomic_store_explicit(&g_last_worker_us[worker_id], now,
                           memory_order_relaxed);
-    sample_record_worker();
+    sample_record_worker(mark);
   }
-  (void)mark;
 }
 
-static void sample_record_worker(void) {
+static void sample_record_worker(const char *mark) {
   char folded[512];
   char self[96];
   folded[0] = '\0';
@@ -306,10 +351,10 @@ static void sample_record_worker(void) {
   if (g_worker_provider != NULL &&
       g_worker_provider(folded, sizeof folded, self, sizeof self)) {
     g_samples++;
-    sample_note_stack(folded, 1, self);
+    sample_note_stack(folded, 1, self, mark);
   } else {
     g_samples++;
-    sample_note_stack("external", 1, "");
+    sample_note_stack("external", 1, "", mark);
   }
 }
 
@@ -420,6 +465,35 @@ static void sample_write_json(const char *label, int live) {
   }
   if (g_folded_n > 0)
     fputs("\n  ", f);
+  fputs("]", f);
+  if (g_drop_stacks > 0 || g_drop_procs > 0 || g_drop_folded > 0)
+    fprintf(f,
+            ",\n  \"truncated\": { \"stacks\": %llu, \"procs\": %llu, "
+            "\"folded\": %llu }",
+            g_drop_stacks, g_drop_procs, g_drop_folded);
+  fputs(",\n  \"byTask\": [", f);
+  for (i = 0; i < g_task_n; i++) {
+    fputs(i > 0 ? ",\n    " : "\n    ", f);
+    fputs("{ \"mark\": ", f);
+    sample_json_str(f, g_tasks[i].mark);
+    fprintf(f, ", \"samples\": %llu }", g_tasks[i].samples);
+  }
+  if (g_task_n > 0)
+    fputs("\n  ", f);
+  fputs("],\n  \"timeBuckets\": [", f);
+  {
+    int firstb = 1;
+    for (i = 0; i < SAMPLE_BUCKETS; i++) {
+      if (g_buckets[i] == 0)
+        continue;
+      fputs(firstb ? "\n    " : ",\n    ", f);
+      firstb = 0;
+      fprintf(f, "{ \"tMs\": %d, \"samples\": %llu }", i * 100,
+              g_buckets[i]);
+    }
+    if (!firstb)
+      fputs("\n  ", f);
+  }
   fputs("],\n  \"counters\": {", f);
   {
     const char *names[16];
@@ -479,11 +553,24 @@ void cvn_sample_init(void) {
     return;
   {
     const char *ms = getenv("CVN_SAMPLE_MS");
+    int n;
     if (ms != NULL && ms[0] != '\0') {
-      int n = atoi(ms);
+      n = atoi(ms);
       if (n > 0)
         g_sample_ms = n;
     }
+    n = 0;
+    if (getenv("CVN_SAMPLE_MAX_STACKS") != NULL)
+      n = atoi(getenv("CVN_SAMPLE_MAX_STACKS"));
+    if (n > 0 && n <= SAMPLE_MAX_STACKS) g_max_stacks = n;
+    n = 0;
+    if (getenv("CVN_SAMPLE_MAX_PROCS") != NULL)
+      n = atoi(getenv("CVN_SAMPLE_MAX_PROCS"));
+    if (n > 0 && n <= SAMPLE_MAX_PROCS) g_max_procs = n;
+    n = 0;
+    if (getenv("CVN_SAMPLE_FOLDED") != NULL)
+      n = atoi(getenv("CVN_SAMPLE_FOLDED"));
+    if (n > 0 && n <= SAMPLE_FOLDED) g_max_folded = n;
   }
   g_sample_on = 1;
   if (!g_sample_atexit) {
@@ -503,7 +590,7 @@ int cvn_sample_period_ms(void) { return g_sample_ms; }
 void cvn_sample_tick(void) {
   if (!g_sample_on)
     return;
-  sample_record_worker();
+  sample_record_worker(NULL);
 }
 
 /* Встроенный провайдер по умолчанию: снимает стек текущего потока (main или
@@ -555,7 +642,7 @@ static int sample_default_provider(char *folded, size_t cap, char *self_name,
 void cvn_sample_host_tick(void) {
   if (!g_sample_on)
     return;
-  sample_record_worker();
+  sample_record_worker(NULL);
 }
 
 void cvn_sample_add_self(const char *self_name) {

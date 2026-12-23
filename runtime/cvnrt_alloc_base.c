@@ -5,6 +5,7 @@
 #define _DEFAULT_SOURCE 1
 #endif
 #include "cvnrt_alloc_internal.h"
+#include "cvnrt_ctl.h"
 #include "cvnrt_report.h"
 
 #include <limits.h>
@@ -105,23 +106,57 @@ cvn_allocator cvn_c_allocator(void) {
 
 /* -------------------------------------------------------------- page --- */
 
+static unsigned long long g_page_live = 0;
+static unsigned long long g_page_total = 0;
+static unsigned long long g_page_allocs = 0;
+static unsigned long long g_page_peak = 0;
+static int g_page_registered = 0;
+static int g_page_state = 1;
+
 static void *page_alloc(void *state, size_t size, size_t align) {
   size_t rounded;
+  void *p;
   (void)state;
   (void)align;
   if (size == 0 || size > (size_t)INT64_MAX - CVN_PAGE_SIZE)
     return NULL;
   rounded = (size + CVN_PAGE_SIZE - 1) & ~((size_t)CVN_PAGE_SIZE - 1);
 #ifdef _WIN32
-  return VirtualAlloc(NULL, rounded, MEM_COMMIT | MEM_RESERVE,
-                      PAGE_READWRITE);
+  p = VirtualAlloc(NULL, rounded, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 #else
-  {
-    void *p = mmap(NULL, rounded, PROT_READ | PROT_WRITE,
-                   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    return p == MAP_FAILED ? NULL : p;
-  }
+  p = mmap(NULL, rounded, PROT_READ | PROT_WRITE,
+           MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (p == MAP_FAILED)
+    p = NULL;
 #endif
+  if (p != NULL) {
+    g_page_live += size;
+    g_page_total += size;
+    g_page_allocs++;
+    if (g_page_live > g_page_peak)
+      g_page_peak = g_page_live;
+  }
+  return p;
+}
+
+static void page_visit(void *st, int mode, FILE *f, int *first,
+                       cvn_mem_totals *totals) {
+  (void)st;
+  if (mode == 0) {
+    if (totals != NULL) {
+      totals->liveBytes += g_page_live;
+      totals->totalBytes += g_page_total;
+    }
+    return;
+  }
+  if (f != NULL) {
+    fputs(*first ? "\n    " : ",\n    ", f);
+    fprintf(f,
+            "{ \"label\": \"page\", \"liveBytes\": %llu, \"peakBytes\": %llu, "
+            "\"totalBytes\": %llu, \"allocs\": %llu, \"frees\": 0 }",
+            g_page_live, g_page_peak, g_page_total, g_page_allocs);
+    *first = 0;
+  }
 }
 
 static void page_free(void *state, void *p, size_t size) {
@@ -129,6 +164,8 @@ static void page_free(void *state, void *p, size_t size) {
   (void)state;
   if (p == NULL)
     return;
+  if (g_page_live >= size)
+    g_page_live -= size;
   rounded = (size + CVN_PAGE_SIZE - 1) & ~((size_t)CVN_PAGE_SIZE - 1);
 #ifdef _WIN32
   (void)rounded;
@@ -158,6 +195,10 @@ cvn_allocator cvn_page_allocator(void) {
   cvn_allocator a;
   a.vtable = &page_vtable;
   a.state = NULL;
+  if (!g_page_registered) {
+    g_page_registered = 1;
+    cvn_ctl_register_allocator(CVN_CTL_REG_PAGE, &g_page_state, page_visit);
+  }
   return a;
 }
 void cvn_allocator_destroy(cvn_allocator *ap) {

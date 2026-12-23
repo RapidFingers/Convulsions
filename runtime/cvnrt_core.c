@@ -55,6 +55,7 @@ const char *cvn_error_text(cvn_error e) {
 }
 
 void cvn_rt_init(void) {
+  cvn_rt_observe_atexit_init();
 #ifdef CVN_DEBUG_ALLOC
   cvn_debug_global_init();
 #endif

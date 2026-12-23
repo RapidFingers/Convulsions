@@ -18,6 +18,8 @@ proc arenaAllocator*(backing: Allocator, chunk: int): Allocator
 
 proc stackAllocator*(backing: Allocator, size: int): Allocator
   {.importc: "cvn_stack_allocator", cdecl.}
+proc limitAllocator*(backing: Allocator, bytes: int): Allocator
+  {.importc: "cvn_limit_allocator", cdecl.}
 
 proc initDebug*(backing: Allocator): Allocator
   {.importc: "cvn_debug_allocator", cdecl.}

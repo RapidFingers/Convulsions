@@ -293,14 +293,245 @@ typedef struct {
 } mem_bucket;
 
 typedef struct {
+  const char *tag;
+  const char *cls;
+  unsigned long long count;
+  unsigned long long bytes;
+} mem_size_row;
+
+typedef struct {
   mem_bucket *by_site;
   int n_site;
   int cap_site;
   mem_bucket *by_tag;
   int n_tag;
   int cap_tag;
+  mem_size_row *by_size;
+  int n_size;
+  int cap_size;
   int oom;
 } mem_agg;
+
+static const char *mem_size_class(unsigned long long sz) {
+  if (sz <= 16) return "16";
+  if (sz <= 32) return "32";
+  if (sz <= 64) return "64";
+  if (sz <= 128) return "128";
+  if (sz <= 512) return "512";
+  if (sz <= 4096) return "4K";
+  if (sz <= 65536) return "64K";
+  return "64K+";
+}
+
+static void mem_add_size(mem_agg *a, const char *tag, unsigned long long sz) {
+  int i;
+  const char *cls = mem_size_class(sz);
+  if (a == NULL)
+    return;
+  for (i = 0; i < a->n_size; i++) {
+    if (strcmp(a->by_size[i].tag, tag) == 0 &&
+        strcmp(a->by_size[i].cls, cls) == 0) {
+      a->by_size[i].count++;
+      a->by_size[i].bytes += sz;
+      return;
+    }
+  }
+  if (a->n_size >= a->cap_size) {
+    int nc = a->cap_size > 0 ? a->cap_size * 2 : 32;
+    mem_size_row *na =
+        (mem_size_row *)realloc(a->by_size, (size_t)nc * sizeof *na);
+    if (na == NULL)
+      return;
+    a->by_size = na;
+    a->cap_size = nc;
+  }
+  a->by_size[a->n_size].tag = tag;
+  a->by_size[a->n_size].cls = cls;
+  a->by_size[a->n_size].count = 1;
+  a->by_size[a->n_size].bytes = sz;
+  a->n_size++;
+}
+
+static unsigned long long ctl_now_ms(void);
+#define CTL_DIFF_MAX 4
+#define CTL_DIFF_SITES 256
+typedef struct {
+  const char *where;
+  const char *tag;
+  unsigned long long count;
+  unsigned long long bytes;
+} ctl_diff_site;
+typedef struct {
+  char label[96];
+  int n;
+  ctl_diff_site sites[CTL_DIFF_SITES];
+  unsigned long long ts_ms;
+} ctl_prev_snap;
+static ctl_prev_snap g_prev[CTL_DIFF_MAX];
+static int g_prev_n = 0;
+
+static void ctl_auto_diff(const char *slabel, mem_agg *agg) {
+  int k, i, j, found = -1;
+  unsigned long long now = ctl_now_ms(), elapsed;
+  FILE *f;
+  char path[1024], tmppath[1040];
+  int wrote = 0;
+  if (!ctl_truthy(getenv("CVN_SNAPSHOT_DIFF")) || slabel == NULL ||
+      slabel[0] == '\0' || agg == NULL)
+    return;
+  for (k = 0; k < g_prev_n; k++) {
+    if (strcmp(g_prev[k].label, slabel) == 0) {
+      found = k;
+      break;
+    }
+  }
+  if (found < 0) {
+    if (g_prev_n >= CTL_DIFF_MAX)
+      return;
+    found = g_prev_n++;
+    memset(&g_prev[found], 0, sizeof g_prev[found]);
+    snprintf(g_prev[found].label, sizeof g_prev[found].label, "%s", slabel);
+    for (i = 0; i < agg->n_site && i < CTL_DIFF_SITES; i++) {
+      g_prev[found].sites[i].where = agg->by_site[i].where;
+      g_prev[found].sites[i].tag = agg->by_site[i].tag;
+      g_prev[found].sites[i].count = agg->by_site[i].count;
+      g_prev[found].sites[i].bytes = agg->by_site[i].bytes;
+    }
+    g_prev[found].n = i;
+    g_prev[found].ts_ms = now;
+    return;
+  }
+  elapsed = now > g_prev[found].ts_ms ? (now - g_prev[found].ts_ms) / 1000ULL
+                                      : 0;
+  {
+    char diffname[192];
+    snprintf(diffname, sizeof diffname, "cvn-mem-diff-1.%s.json", slabel);
+    cvn_ctl_report_path(path, sizeof path, diffname);
+  }
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
+  f = fopen(tmppath, "wb");
+  if (f == NULL)
+    return;
+  fputs("{\n  \"schema\": \"cvn-mem-diff-1\",\n  \"a\": ", f);
+  cvn_ctl_json_str(f, slabel);
+  fputs(",\n  \"b\": ", f);
+  cvn_ctl_json_str(f, slabel);
+  fprintf(f, ",\n  \"elapsedSec\": %llu,\n  \"growth\": [", elapsed);
+  for (i = 0; i < agg->n_site && wrote < 100; i++) {
+    long long dc;
+    long long db;
+    const ctl_diff_site *p = NULL;
+    for (j = 0; j < g_prev[found].n; j++) {
+      if (strcmp(g_prev[found].sites[j].where, agg->by_site[i].where) == 0 &&
+          strcmp(g_prev[found].sites[j].tag, agg->by_site[i].tag) == 0) {
+        p = &g_prev[found].sites[j];
+        break;
+      }
+    }
+    dc = (long long)agg->by_site[i].count - (p != NULL ? (long long)p->count : 0);
+    db = (long long)agg->by_site[i].bytes - (long long)(p != NULL ? p->bytes : 0);
+    if (dc <= 0 && db <= 0)
+      continue;
+    fputs(wrote > 0 ? ",\n    { \"where\": " : "\n    { \"where\": ", f);
+    cvn_ctl_json_str(f, agg->by_site[i].where);
+    fputs(", \"tag\": ", f);
+    cvn_ctl_json_str(f, agg->by_site[i].tag);
+    fprintf(f,
+            ", \"deltaCount\": %lld, \"deltaBytes\": %lld, "
+            "\"bytesPerSec\": %lld }",
+            dc, db, elapsed > 0 ? db / (long long)elapsed : 0);
+    wrote++;
+  }
+  if (wrote > 0)
+    fputs("\n  ", f);
+  fputs("]\n}\n", f);
+  fclose(f);
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0)
+    remove(tmppath);
+  for (i = 0; i < agg->n_site && i < CTL_DIFF_SITES; i++) {
+    g_prev[found].sites[i].where = agg->by_site[i].where;
+    g_prev[found].sites[i].tag = agg->by_site[i].tag;
+    g_prev[found].sites[i].count = agg->by_site[i].count;
+    g_prev[found].sites[i].bytes = agg->by_site[i].bytes;
+  }
+  g_prev[found].n = i;
+  g_prev[found].ts_ms = now;
+}
+
+#define CTL_SERIES_MAX 256
+typedef struct {
+  unsigned long long tMs;
+  unsigned long long liveBytes;
+  unsigned long long rssBytes;
+} ctl_series_pt;
+static ctl_series_pt g_series_pts[CTL_SERIES_MAX];
+static int g_series_n = 0;
+static int g_series_head = 0;
+static int g_series_on = 0;
+static unsigned long long g_series_start_ms = 0;
+
+static unsigned long long ctl_now_ms(void) {
+#ifdef _WIN32
+  return (unsigned long long)GetTickCount64();
+#else
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (unsigned long long)ts.tv_sec * 1000ULL +
+         (unsigned long long)(ts.tv_nsec / 1000000L);
+#endif
+}
+
+static void ctl_series_sample(void) {
+  cvn_mem_totals t;
+  cvn_mem_totals tr;
+  ctl_series_pt pt;
+  int idx;
+  if (!g_series_on)
+    return;
+  memset(&t, 0, sizeof t);
+  memset(&tr, 0, sizeof tr);
+  (void)cvn_dbg_live_visit(NULL, NULL, &t);
+  cvn_ctl_visit_allocators(CVN_CTL_REG_TRACKING, NULL, 0, NULL, NULL, &tr);
+  pt.tMs = ctl_now_ms() - g_series_start_ms;
+  pt.liveBytes = t.liveBytes + tr.liveBytes;
+  pt.rssBytes = ctl_rss_bytes();
+  idx = g_series_head;
+  g_series_pts[idx] = pt;
+  g_series_head = (g_series_head + 1) % CTL_SERIES_MAX;
+  if (g_series_n < CTL_SERIES_MAX)
+    g_series_n++;
+}
+
+static void ctl_series_write_file(void) {
+  char path[1024], tmppath[1040], ts[40];
+  FILE *f;
+  int i, n, start;
+  if (g_series_n == 0)
+    return;
+  cvn_ctl_report_path(path, sizeof path, "cvn-mem-series-1.json");
+  snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
+  f = fopen(tmppath, "wb");
+  if (f == NULL)
+    return;
+  ctl_iso_utc(ts, sizeof ts);
+  fputs("{\n  \"schema\": \"cvn-mem-series-1\",\n  \"ts\": \"", f);
+  fputs(ts, f);
+  fputs("\",\n  \"samples\": [", f);
+  n = g_series_n;
+  start = (g_series_head - n + CTL_SERIES_MAX) % CTL_SERIES_MAX;
+  for (i = 0; i < n; i++) {
+    ctl_series_pt *p = &g_series_pts[(start + i) % CTL_SERIES_MAX];
+    fprintf(f,
+            "%s\n    { \"tMs\": %llu, \"liveBytes\": %llu, \"rssBytes\": %llu }",
+            i > 0 ? "," : "", p->tMs, p->liveBytes, p->rssBytes);
+  }
+  if (n > 0)
+    fputs("\n  ", f);
+  fputs("]\n}\n", f);
+  fclose(f);
+  if (cvn_ctl_atomic_replace(tmppath, path) != 0)
+    remove(tmppath);
+}
 
 static void mem_add_bucket(mem_bucket **arr, int *n, int *cap, const char *where,
                            const char *tag, unsigned long long bytes) {
@@ -364,12 +595,47 @@ static void mem_add_tag(mem_bucket **arr, int *n, int *cap, const char *tag,
   (*n)++;
 }
 
+struct cs_ctx {
+  FILE *f;
+  int first;
+};
+
+static void mem_callsite_cb(void *ctx, void *const *frames, int n,
+                            unsigned long long calls,
+                            unsigned long long bytes) {
+  struct cs_ctx *c = (struct cs_ctx *)ctx;
+  int i;
+  fprintf(c->f, "%s\n    { \"calls\": %llu, \"bytes\": %llu, \"frames\": [",
+          c->first ? "" : ",", calls, bytes);
+  for (i = 0; i < n; i++) {
+    const cvn_map_proc *mp = NULL;
+    unsigned long long a = (unsigned long long)(uintptr_t)frames[i];
+    if (i > 0)
+      fputs(", ", c->f);
+    if (cvn_report_resolve(a, &mp) && mp != NULL) {
+      char site[512];
+      snprintf(site, sizeof site, "%s:%d",
+               mp->file != NULL ? mp->file : "?", mp->line);
+      fputs("{ \"proc\": ", c->f);
+      cvn_ctl_json_str(c->f, mp->cname != NULL ? mp->cname : "?");
+      fputs(", \"site\": ", c->f);
+      cvn_ctl_json_str(c->f, site);
+      fputs(" }", c->f);
+    } else {
+      fprintf(c->f, "{ \"addr\": \"0x%llx\" }", a);
+    }
+  }
+  fputs("] }", c->f);
+  c->first = 0;
+}
+
 struct live_ctx {
   mem_agg *agg;
   FILE *full;
   int full_max;
   int full_n;
   int full_first;
+  int full_dropped;
 };
 
 static void mem_live_cb(void *ctx, const void *addr, unsigned long long size,
@@ -382,18 +648,71 @@ static void mem_live_cb(void *ctx, const void *addr, unsigned long long size,
                    where, tag, size);
     mem_add_tag(&lc->agg->by_tag, &lc->agg->n_tag, &lc->agg->cap_tag, tag,
                 size);
+    mem_add_size(lc->agg, tag, size);
   }
-  if (lc->full != NULL && lc->full_n < lc->full_max) {
-    fprintf(lc->full, "%s\n    { \"addr\": \"%p\", \"size\": %llu, \"tag\": ",
-            lc->full_first ? "" : ",",
-            (const void *)addr, size);
-    cvn_ctl_json_str(lc->full, tag);
-    fputs(", \"where\": ", lc->full);
-    cvn_ctl_json_str(lc->full, where);
-    fputs(" }", lc->full);
-    lc->full_first = 0;
-    lc->full_n++;
+  if (lc->full != NULL) {
+    if (lc->full_n < lc->full_max) {
+      fprintf(lc->full, "%s\n    { \"addr\": \"%p\", \"size\": %llu, \"tag\": ",
+              lc->full_first ? "" : ",",
+              (const void *)addr, size);
+      cvn_ctl_json_str(lc->full, tag);
+      fputs(", \"where\": ", lc->full);
+      cvn_ctl_json_str(lc->full, where);
+      fputs(" }", lc->full);
+      lc->full_first = 0;
+      lc->full_n++;
+    } else {
+      lc->full_dropped++;
+    }
   }
+}
+
+#define CTL_BLOCKS_MAX_DEFAULT 10000
+#define CTL_ARTIFACT_KEEP_DEFAULT 10000
+
+static int g_legacy_max_warned = 0;
+
+static void ctl_warn_legacy_max(void) {
+  if (!g_legacy_max_warned) {
+    g_legacy_max_warned = 1;
+    fprintf(stderr,
+            "[cvn-ctl] CVN_SNAPSHOT_MAX устарела: используйте "
+            "CVN_SNAPSHOT_BLOCKS_MAX (лимит blocks[]) и CVN_ARTIFACT_KEEP "
+            "(глубина ротации)\n");
+  }
+}
+
+static int ctl_positive_env(const char *name, int dflt) {
+  const char *v = getenv(name);
+  int n;
+  if (v == NULL || v[0] == '\0')
+    return dflt;
+  n = atoi(v);
+  return n > 0 ? n : dflt;
+}
+
+static int ctl_blocks_max(void) {
+  const char *v = getenv("CVN_SNAPSHOT_BLOCKS_MAX");
+  if (v != NULL && v[0] != '\0')
+    return ctl_positive_env("CVN_SNAPSHOT_BLOCKS_MAX", CTL_BLOCKS_MAX_DEFAULT);
+  v = getenv("CVN_SNAPSHOT_MAX");
+  if (v != NULL && v[0] != '\0') {
+    ctl_warn_legacy_max();
+    return ctl_positive_env("CVN_SNAPSHOT_MAX", CTL_BLOCKS_MAX_DEFAULT);
+  }
+  return CTL_BLOCKS_MAX_DEFAULT;
+}
+
+static int ctl_artifact_keep(void) {
+  const char *v = getenv("CVN_ARTIFACT_KEEP");
+  if (v != NULL && v[0] != '\0')
+    return ctl_positive_env("CVN_ARTIFACT_KEEP", CTL_ARTIFACT_KEEP_DEFAULT);
+  v = getenv("CVN_SNAPSHOT_MAX");
+  if (v != NULL && v[0] != '\0') {
+    ctl_warn_legacy_max();
+    return ctl_positive_env("CVN_SNAPSHOT_MAX", CTL_ARTIFACT_KEEP_DEFAULT);
+  }
+  return CTL_ARTIFACT_KEEP_DEFAULT;
 }
 
 typedef struct {
@@ -525,8 +844,8 @@ int cvn_mem_snapshot_write(const char *label) {
   int sources = 0;
   char fullpath[1024];
   char tmppath[1040];
-  const char *full_env;
-  int full_max = 0;
+  int full_max = ctl_blocks_max();
+  int keep_max = ctl_artifact_keep();
   int barrier_ok;
 
   memset(&agg, 0, sizeof agg);
@@ -545,11 +864,6 @@ int cvn_mem_snapshot_write(const char *label) {
   snprintf(tmppath, sizeof tmppath, "%s.tmp", path);
 
   env = getenv("CVN_SNAPSHOT_FULL");
-  full_env = getenv("CVN_SNAPSHOT_MAX");
-  if (full_env != NULL && full_env[0] != '\0')
-    full_max = atoi(full_env);
-  if (full_max <= 0)
-    full_max = 10000;
   if (ctl_truthy(env)) {
     fullpath[0] = '\0';
     snprintf(fullpath, sizeof fullpath, "%s.full.tmp", path);
@@ -561,6 +875,7 @@ int cvn_mem_snapshot_write(const char *label) {
   lc.full_max = full_max;
   lc.full_n = 0;
   lc.full_first = 1;
+  lc.full_dropped = 0;
   live_blocks = cvn_dbg_live_visit(mem_live_cb, &lc, &totals);
   if (live_blocks > 0)
     sources = 1;
@@ -625,10 +940,26 @@ int cvn_mem_snapshot_write(const char *label) {
   }
   if (agg.n_site > 0)
     fputs("\n  ", f);
+  fputs("],\n  \"bySizeClass\": [", f);
+  for (i = 0; i < agg.n_size; i++) {
+    fputs(i > 0 ? ",\n    { \"tag\": " : "\n    { \"tag\": ", f);
+    cvn_ctl_json_str(f, agg.by_size[i].tag);
+    fputs(", \"class\": ", f);
+    cvn_ctl_json_str(f, agg.by_size[i].cls);
+    fprintf(f, ", \"count\": %llu, \"bytes\": %llu }", agg.by_size[i].count,
+            agg.by_size[i].bytes);
+  }
+  if (agg.n_size > 0)
+    fputs("\n  ", f);
   fputs("],\n  \"byAllocator\": [", f);
   {
     int first = 1;
     cvn_ctl_visit_allocators(CVN_CTL_REG_TRACKING, NULL, 1, f, &first, NULL);
+    cvn_ctl_visit_allocators(CVN_CTL_REG_ARENA, NULL, 1, f, &first, NULL);
+    cvn_ctl_visit_allocators(CVN_CTL_REG_FIXED, NULL, 1, f, &first, NULL);
+    cvn_ctl_visit_allocators(CVN_CTL_REG_STACK, NULL, 1, f, &first, NULL);
+    cvn_ctl_visit_allocators(CVN_CTL_REG_PAGE, NULL, 1, f, &first, NULL);
+    cvn_ctl_visit_allocators(CVN_CTL_REG_LIMIT, NULL, 1, f, &first, NULL);
     if (!first)
       fputs("\n  ", f);
   }
@@ -637,6 +968,30 @@ int cvn_mem_snapshot_write(const char *label) {
     int first = 1;
     cvn_ctl_visit_allocators(CVN_CTL_REG_ARENA, NULL, 1, f, &first, NULL);
     if (!first)
+      fputs("\n  ", f);
+  }
+  fputs("],\n  \"byFiber\": [", f);
+  {
+    int fib[64];
+    unsigned long long fb[64], fby[64];
+    int nf = cvn_dbg_live_by_fiber(fib, fb, fby, 64);
+    for (i = 0; i < nf; i++) {
+      fputs(i > 0 ? ",\n    { " : "\n    { ", f);
+      if (fib[i] >= 0)
+        fprintf(f, "\"fiber\": %d", fib[i]);
+      else
+        fputs("\"fiber\": null", f);
+      fprintf(f, ", \"blocks\": %llu, \"bytes\": %llu }", fb[i], fby[i]);
+    }
+    if (nf > 0)
+      fputs("\n  ", f);
+  }
+  fputs("],\n  \"byCallSite\": [", f);
+  {
+    struct cs_ctx cc;
+    cc.f = f;
+    cc.first = 1;
+    if (cvn_dbg_alloc_sites(mem_callsite_cb, &cc) > 0 && !cc.first)
       fputs("\n  ", f);
   }
   fputs("],\n  \"fibers\": { ", f);
@@ -673,6 +1028,22 @@ int cvn_mem_snapshot_write(const char *label) {
     }
   }
   fputs("]", f);
+  if (g_series_n > 0) {
+    int n = g_series_n;
+    int start = (g_series_head - n + CTL_SERIES_MAX) % CTL_SERIES_MAX;
+    fputs(",\n  \"series\": [", f);
+    for (i = 0; i < n; i++) {
+      ctl_series_pt *p = &g_series_pts[(start + i) % CTL_SERIES_MAX];
+      fprintf(f,
+              "%s\n    { \"tMs\": %llu, \"liveBytes\": %llu, \"rssBytes\": %llu }",
+              i > 0 ? "," : "", p->tMs, p->liveBytes, p->rssBytes);
+    }
+    if (n > 0)
+      fputs("\n  ", f);
+    fputs("]", f);
+  }
+  if (lc.full_dropped > 0)
+    fprintf(f, ",\n  \"truncated\": { \"blocks\": %d }", lc.full_dropped);
   if (full != NULL) {
     fputs(",\n  \"blocks\": [", f);
     fflush(full);
@@ -706,11 +1077,15 @@ int cvn_mem_snapshot_write(const char *label) {
     remove(tmppath);
     free(agg.by_site);
     free(agg.by_tag);
+    free(agg.by_size);
     return -1;
   }
-  ctl_rotate_snapshots("cvn-mem-1", fname, full_max);
+  ctl_series_write_file();
+  ctl_auto_diff(slabel, &agg);
+  ctl_rotate_snapshots("cvn-mem-1", fname, keep_max);
   free(agg.by_site);
   free(agg.by_tag);
+  free(agg.by_size);
   return 0;
 }
 
@@ -965,6 +1340,8 @@ static void *ctl_thread_proc(void *p) {
       (void)cvn_prof_dump("", 0);
     if (cvn_sample_enabled())
       cvn_sample_tick();
+    if (g_series_on)
+      ctl_series_sample();
     ctl_poll_once();
     ctl_sleep_ms(200);
   }
@@ -1010,6 +1387,27 @@ static void ctl_signal_setup(void) {
 #endif
 }
 
+static int g_exit_snapshot_installed = 0;
+
+static void ctl_exit_snapshot(void) {
+  if (g_ctl_started)
+    (void)cvn_mem_snapshot_write("exit");
+}
+
+/* Регистрируется в cvn_rt_init до инициализации debug-аллокатора, чтобы
+ * atexit-обработчик снимка при выходе выполнялся после отчёта об утечках
+ * (atexit вызывает обработчики в обратном порядке регистрации). */
+void cvn_rt_observe_atexit_init(void) {
+  const char *v;
+  if (g_exit_snapshot_installed)
+    return;
+  v = getenv("CVN_SNAPSHOT_ENABLE");
+  if (!ctl_truthy(v))
+    return;
+  g_exit_snapshot_installed = 1;
+  atexit(ctl_exit_snapshot);
+}
+
 void cvn_rt_observe_init(void) {
   const char *v;
   if (g_ctl_started)
@@ -1019,6 +1417,8 @@ void cvn_rt_observe_init(void) {
     return;
   g_ctl_started = 1;
   cvn_sample_init();
+  g_series_on = ctl_truthy(getenv("CVN_MEM_SERIES"));
+  g_series_start_ms = ctl_now_ms();
   atomic_store_explicit(&g_ctl_on, 1, memory_order_relaxed);
   atomic_store_explicit(&g_ctl_stop, 0, memory_order_relaxed);
   atomic_store_explicit(&g_ctl_sig_mem, 0, memory_order_relaxed);
